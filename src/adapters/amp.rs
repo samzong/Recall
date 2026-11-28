@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -126,6 +126,7 @@ fn scan_threads(
             Some((Path::new(session.source_file_path.as_deref()?), session.source_id.as_str()))
         })
         .collect();
+    let mut seen_ids = HashSet::new();
     let entries = collect_thread_files(roots).into_iter().filter_map(|path| {
         let session_id = known_ids
             .get(path.as_path())
@@ -137,6 +138,9 @@ fn scan_threads(
                     .map(str::to_string)
             })
             .or_else(|| parse_thread_file(&path).ok().flatten().map(|raw| raw.source_id))?;
+        if !seen_ids.insert(session_id.clone()) {
+            return None;
+        }
         Some(FileScanEntry { session_id, stat_target: path, directory: None })
     });
     let mut scan = file_scan::run_file_scan_with_options_and_snapshot(

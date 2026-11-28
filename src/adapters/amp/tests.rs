@@ -215,7 +215,16 @@ fn w3d_amp_warm_scan_skips_and_target_only_reads_one_thread() {
     }
     fs::copy(fixtures_dir().join("wrapped-thread.json"), root.path().join("conversation-1.json"))
         .unwrap();
-    let roots = [root.path().to_path_buf()];
+    let duplicate = tempfile::tempdir().unwrap();
+    let duplicate_path = duplicate.path().join("T-one.json");
+    fs::write(&duplicate_path, serde_json::json!({
+        "id": "T-one", "created": 2000, "messages": [{"role": "user", "content": [{"type": "text", "text": "duplicate"}], "created": 2000}]
+    }).to_string()).unwrap();
+    fs::File::open(&duplicate_path)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(2000))
+        .unwrap();
+    let roots = [root.path().to_path_buf(), duplicate.path().to_path_buf()];
     let initial = scan_threads(&roots, None, None).unwrap();
     assert_eq!(initial.sessions.len(), 3);
     let store = store();
