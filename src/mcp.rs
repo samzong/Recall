@@ -473,6 +473,10 @@ fn search_message_matches(
             hit.excerpt = excerpt;
         }
     }
+    while payload.matches.len() > 1 && enforce_inline_budget(&payload, budget).is_err() {
+        payload.matches.pop();
+    }
+    enforce_inline_budget(&payload, budget)?;
     serde_json::to_value(&payload).map_err(|e| e.to_string())
 }
 
@@ -505,9 +509,14 @@ fn file_history(
 ) -> std::result::Result<EventList, Box<EventList>> {
     match index {
         IndexState::Unavailable { message, .. } => Err(Box::new(empty_events(message.clone()))),
-        IndexState::Ready(store) => {
-            file_history_ready(store, args).map_err(|message| Box::new(empty_events(message)))
-        }
+        IndexState::Ready(store) => file_history_ready(store, args)
+            .and_then(|list| {
+                if args.limit.is_none() {
+                    enforce_inline_budget(&list, MCP_INLINE_MAX_BYTES)?;
+                }
+                Ok(list)
+            })
+            .map_err(|message| Box::new(empty_events(message))),
     }
 }
 
@@ -529,8 +538,9 @@ fn get_event_evidence(
     index: &IndexState,
     args: &GetSessionArgs,
 ) -> std::result::Result<crate::event_evidence::EvidencePage, String> {
-    let IndexState::Ready(store) = index else {
-        return Err(MISSING_INDEX.into());
+    let store = match index {
+        IndexState::Ready(store) => store,
+        IndexState::Unavailable { message, .. } => return Err(message.clone()),
     };
     if args.tail
         || args.include_events

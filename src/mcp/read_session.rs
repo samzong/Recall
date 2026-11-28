@@ -273,6 +273,9 @@ pub(super) fn get_ready(
             detail.events_truncated = Some(true);
         }
     }
+    if paging {
+        enforce_inline_budget(&detail, MCP_INLINE_MAX_BYTES)?;
+    }
     Ok(detail)
 }
 

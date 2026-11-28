@@ -209,6 +209,15 @@ def mcp(binary, env, cwd, session_id, future=False):
         result = send("tools/call", {"name": "search_sessions", "arguments": {"query": "adapter", "source": "rx-agent"}}, 4)
         assert not result.get("isError", False), result
         assert session_id in json.dumps(result), result
+        for request_id, path in enumerate(("src/lib.rs", "a" + "\x01" * 2000 + "z"), 5):
+            result = send("tools/call", {"name": "file_history", "arguments": {
+                "path": path, "target_project": "github.com/recall/contract"}}, request_id)
+            if path == "src/lib.rs":
+                assert not result.get("isError", False), result
+                assert result["structuredContent"]["coverage"]["sources"][0]["source"] == "rx-agent", result
+            payload = result["structuredContent"]
+            encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            assert len(encoded) <= 8800, ("default file_history bytes", len(encoded))
     finally:
         process.stdin.close()
         try:
@@ -278,6 +287,9 @@ def main():
         assert usage_projects["summary"]["tokens"] == usage_global["summary"]["tokens"]
         missing = run("session", "show", "--id", "missing-contract-session", "--format", "json", success=False)
         assert not missing.stdout and missing.stderr, missing
+        database, = home.rglob("recall.db")
+        with sqlite3.connect(database) as connection:
+            connection.execute("UPDATE sessions SET repo_remote = 'github.com/recall/contract'")
         mcp(binary, env, home, session_id)
         database, = home.rglob("recall.db")
         with sqlite3.connect(database) as connection:

@@ -135,7 +135,7 @@ pub(super) fn search_ready(
             })
             .collect(),
     };
-    Ok(fit_hit_list(list, inline_page_budget(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX)))
+    fit_hit_list(list, inline_page_budget(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX))
 }
 
 pub(super) fn list_ready(
@@ -178,12 +178,12 @@ pub(super) fn list_ready(
             })
             .collect(),
     };
-    Ok(fit_hit_list(list, inline_page_budget(args.limit, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX)))
+    fit_hit_list(list, inline_page_budget(args.limit, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX))
 }
 
-fn fit_hit_list(mut list: HitList, budget: usize) -> HitList {
+fn fit_hit_list(mut list: HitList, budget: usize) -> Result<HitList, String> {
     if serde_json::to_vec(&list).map_or(0, |bytes| bytes.len()) <= budget {
-        return list;
+        return Ok(list);
     }
     let mut excerpts: Vec<Option<String>> =
         list.hits.iter_mut().map(|hit| hit.excerpt.as_mut().map(std::mem::take)).collect();
@@ -207,5 +207,9 @@ fn fit_hit_list(mut list: HitList, budget: usize) -> HitList {
     for (hit, excerpt) in list.hits.iter_mut().zip(excerpts) {
         hit.excerpt = excerpt;
     }
-    list
+    while list.hits.len() > 1 && enforce_inline_budget(&list, budget).is_err() {
+        list.hits.pop();
+    }
+    enforce_inline_budget(&list, budget)?;
+    Ok(list)
 }

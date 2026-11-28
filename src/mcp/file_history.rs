@@ -198,21 +198,12 @@ pub(super) fn file_history_ready(
                 for (event, summary) in candidate.events.iter_mut().zip(summaries) {
                     event.summary = summary;
                 }
-                if kept == 1
-                    || serde_json::to_vec(&candidate).map_or(0, |bytes| bytes.len())
-                        <= MCP_INLINE_MAX_BYTES
-                {
+                if enforce_inline_budget(&candidate, MCP_INLINE_MAX_BYTES).is_ok() {
                     return Ok(candidate);
                 }
-            } else if kept == 1 {
-                water_fill_optional(&mut summaries, 96);
-                for (event, summary) in candidate.events.iter_mut().zip(summaries) {
-                    event.summary = summary;
-                }
-                return Ok(candidate);
             }
         }
-        unreachable!()
+        return Err("File evidence metadata exceeds the inline byte budget. Set an explicit limit to read it.".to_string());
     }
     if args.include_command_candidates.is_some() || args.cursor.is_some() {
         return Err("include_command_candidates and cursor require target_project".to_string());

@@ -357,8 +357,9 @@ impl SearchEngine<'_> {
             sources.is_none_or(|sources| sources.iter().any(|selected| selected == source))
         };
         let mut coverage = std::collections::BTreeMap::new();
-        for adapter in crate::adapters::all_adapters() {
-            if selected(adapter.id()) {
+        let adapters = crate::adapters::all_adapters();
+        for adapter in &adapters {
+            if sources.is_some() && selected(adapter.id()) {
                 coverage.insert(
                     adapter.id().to_string(),
                     FileHistorySourceCoverage {
@@ -385,9 +386,15 @@ impl SearchEngine<'_> {
             if !selected(&source) {
                 continue;
             }
-            let entry = coverage
-                .entry(source.clone())
-                .or_insert_with(|| FileHistorySourceCoverage { source, ..Default::default() });
+            let entry =
+                coverage.entry(source.clone()).or_insert_with(|| FileHistorySourceCoverage {
+                    registered: adapters.iter().any(|adapter| adapter.id() == source),
+                    supports_event_backfill: crate::adapters::source_supports_event_backfill(
+                        &source,
+                    ),
+                    source,
+                    ..Default::default()
+                });
             entry.indexed_sessions = indexed_sessions;
             entry.imported_sessions = imported_sessions;
             entry.sessions_without_parser_state = sessions_without_parser_state;
