@@ -1,14 +1,13 @@
 mod file_history;
+mod fts;
 mod query;
+mod vec;
 pub(crate) use file_history::{
     FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget,
 };
-use query::{
-    apply_filters, apply_target_path_match, qualified_session_columns, token_uses_trigram,
-    tokenize_query, trigram_fts5_query, unicode61_fts5_query,
-};
+use query::{apply_filters, apply_target_path_match, qualified_session_columns};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::{Local, TimeZone};
 use rusqlite::Connection;
@@ -16,7 +15,6 @@ use rusqlite::Connection;
 use crate::db::store::{SESSION_COLUMNS, session_from_row};
 use crate::project_scope::ProjectScope;
 use crate::types::{MatchSource, SearchResult, Session};
-use crate::utils::f32_slice_to_bytes;
 
 const SQLITE_VEC_MAX_K: usize = 4096;
 
@@ -164,95 +162,6 @@ impl<'a> SearchEngine<'a> {
         Self { conn }
     }
 
-    fn ensure_trigram_ready(&self, tokens: &[String]) -> anyhow::Result<()> {
-        if tokens.iter().any(|token| token_uses_trigram(token)) {
-            let ready: bool = self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job='trigram' AND phase IN ('ready', 'done'))",
-                [],
-                |row| row.get(0),
-            )?;
-            anyhow::ensure!(
-                ready,
-                "Substring search is unavailable while the search index rebuilds in the background. Retry after indexing finishes."
-            );
-        }
-        Ok(())
-    }
-
-    pub(crate) fn search_messages(
-        &self,
-        query: &str,
-        filters: &SearchFilters,
-        session_id: Option<&str>,
-        limit: usize,
-    ) -> anyhow::Result<Vec<MessageHit>> {
-        anyhow::ensure!((1..=50).contains(&limit), "limit must be between 1 and 50");
-        let tokens = tokenize_query(query);
-        self.ensure_trigram_ready(&tokens)?;
-        let queries = [
-            ("messages_fts", unicode61_fts5_query(&tokens)),
-            ("messages_fts_trigram", trigram_fts5_query(&tokens)),
-        ];
-        let mut hits: HashMap<i64, (MessageHit, f64)> = HashMap::new();
-        for (table, query) in queries {
-            if query.is_empty() {
-                continue;
-            }
-            let mut sql = format!(
-                "SELECT m.id, m.session_id, s.source_id, s.source, s.title, m.seq, m.role,
-                        m.timestamp, snippet({table}, 0, char(1), char(2), '…', 48)
-                 FROM {table} JOIN messages m ON m.id = {table}.rowid
-                 JOIN sessions s ON s.id = m.session_id WHERE {table} MATCH ?1"
-            );
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(query)];
-            let mut param_idx = 2;
-            apply_filters(&mut sql, &mut params, &mut param_idx, filters);
-            if let Some(id) = session_id {
-                sql.push_str(&format!(" AND m.session_id = ?{param_idx}"));
-                params.push(Box::new(id.to_string()));
-            }
-            sql.push_str(&format!(
-                " ORDER BY {table}.rank, m.session_id, m.seq, m.id LIMIT {limit}"
-            ));
-            let refs: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|p| p.as_ref()).collect();
-            let mut stmt = self.conn.prepare(&sql)?;
-            let rows = stmt.query_map(refs.as_slice(), |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    MessageHit {
-                        session_id: row.get(1)?,
-                        source_session_id: row.get(2)?,
-                        source: row.get(3)?,
-                        title: row.get::<_, String>(4)?.chars().take(200).collect(),
-                        seq: row.get(5)?,
-                        role: row.get(6)?,
-                        timestamp: row.get(7)?,
-                        excerpt: message_excerpt(&row.get::<_, String>(8)?),
-                        locations: crate::host::locations(self.conn, &row.get::<_, String>(1)?)?,
-                        alternative_versions: super::remote_store::alternative_versions(
-                            self.conn,
-                            &row.get::<_, String>(1)?,
-                        )?,
-                    },
-                ))
-            })?;
-            for (rank, row) in rows.enumerate() {
-                let (id, hit) = row?;
-                hits.entry(id).or_insert((hit, 0.0)).1 += 1.0 / (60 + rank) as f64;
-            }
-        }
-        let mut hits: Vec<_> = hits.into_iter().collect();
-        hits.sort_by(|a, b| {
-            b.1.1
-                .total_cmp(&a.1.1)
-                .then_with(|| a.1.0.session_id.cmp(&b.1.0.session_id))
-                .then_with(|| a.1.0.seq.cmp(&b.1.0.seq))
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        Ok(hits.into_iter().take(limit).map(|(_, (hit, _))| hit).collect())
-    }
-
     pub(crate) fn hybrid_search(
         &self,
         query: &str,
@@ -379,132 +288,6 @@ impl<'a> SearchEngine<'a> {
         Ok(results)
     }
 
-    fn fts_search(
-        &self,
-        query: &str,
-        filters: &SearchFilters,
-        limit: Option<usize>,
-    ) -> anyhow::Result<Vec<Hit>> {
-        let tokens = tokenize_query(query);
-        if tokens.is_empty() {
-            return Ok(vec![]);
-        }
-        self.ensure_trigram_ready(&tokens)?;
-        let queries = [
-            ("messages_fts_trigram", trigram_fts5_query(&tokens)),
-            ("messages_fts", unicode61_fts5_query(&tokens)),
-        ];
-        let mut hits = Vec::new();
-        let mut seen = HashSet::new();
-        for (table, match_query) in queries {
-            if match_query.is_empty() {
-                continue;
-            }
-            for hit in self.fts_table_search(table, match_query, filters, limit)? {
-                if seen.insert(hit.session_id.clone()) {
-                    hits.push(hit);
-                }
-            }
-        }
-        if let Some(limit) = limit {
-            hits.truncate(limit);
-        }
-        Ok(hits)
-    }
-
-    fn fts_table_search(
-        &self,
-        table: &'static str,
-        match_query: String,
-        filters: &SearchFilters,
-        limit: Option<usize>,
-    ) -> anyhow::Result<Vec<Hit>> {
-        let mut sql = format!(
-            "SELECT m.session_id, SUBSTR(m.content, 1, 200) AS snip,
-                    MIN({table}.rank) AS best_rank
-             FROM {table}
-             JOIN messages m ON m.id = {table}.rowid
-             JOIN sessions s ON s.id = m.session_id
-             WHERE {table} MATCH ?1",
-        );
-
-        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(match_query)];
-        let mut param_idx = 2;
-        apply_filters(&mut sql, &mut params, &mut param_idx, filters);
-
-        sql.push_str(" GROUP BY m.session_id ORDER BY best_rank, m.session_id");
-        if let Some(limit) = limit {
-            let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-            sql.push_str(&format!(" LIMIT {limit}"));
-        }
-
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|param| param.as_ref()).collect();
-
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(param_refs.as_slice(), |row| {
-            Ok(Hit { session_id: row.get(0)?, snippet: row.get(1)? })
-        })?;
-
-        let mut hits = Vec::new();
-        for row in rows {
-            hits.push(row?);
-        }
-        Ok(hits)
-    }
-
-    fn vec_search(
-        &self,
-        embedding: &[f32],
-        filters: &SearchFilters,
-        requested_k: usize,
-    ) -> anyhow::Result<Vec<Hit>> {
-        let blob = f32_slice_to_bytes(embedding);
-        let excluded_vectors = match filters.excluded_session_id.as_deref() {
-            Some(session_id) => self.conn.query_row(
-                "SELECT COUNT(*)
-                 FROM message_vec mv
-                 JOIN messages m ON m.id = mv.message_id
-                 WHERE m.session_id = ?1",
-                rusqlite::params![session_id],
-                |row| row.get::<_, usize>(0),
-            )?,
-            None => 0,
-        };
-        let fetch_k =
-            requested_k.saturating_add(excluded_vectors).clamp(1, SQLITE_VEC_MAX_K) as i64;
-
-        let mut sql = String::from(
-            "SELECT m.session_id, MIN(mv.distance) AS best_distance
-             FROM message_vec mv
-             JOIN messages m ON m.id = mv.message_id
-             JOIN sessions s ON s.id = m.session_id
-             WHERE mv.embedding MATCH ?1
-               AND k = ?2",
-        );
-
-        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
-            vec![Box::new(blob), Box::new(fetch_k)];
-        let mut param_idx = 3;
-        apply_filters(&mut sql, &mut params, &mut param_idx, filters);
-
-        sql.push_str(" GROUP BY m.session_id ORDER BY best_distance, m.session_id");
-
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|param| param.as_ref()).collect();
-
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(param_refs.as_slice(), |row| {
-            Ok(Hit { session_id: row.get(0)?, snippet: None })
-        })?;
-
-        let mut hits = Vec::new();
-        for row in rows {
-            hits.push(row?);
-        }
-        Ok(hits)
-    }
-
     fn load_sessions(&self, ids: &[&str]) -> anyhow::Result<HashMap<String, Session>> {
         const SESSION_LOAD_CHUNK_SIZE: usize = 900;
 
@@ -608,3 +391,6 @@ mod usage_boundary_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cjk_vec_tests;
