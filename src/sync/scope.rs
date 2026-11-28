@@ -33,8 +33,36 @@ pub(super) fn delete_excluded_sessions_for_source(
             matcher,
         ) {
             let source_id_to_delete = path.source_id;
-            store.delete_session_data(source_id, &source_id_to_delete)?;
+            store.purge_excluded_session_data(source_id, &source_id_to_delete)?;
             if deleted.insert(source_id_to_delete) {
+                count += 1;
+            }
+        }
+    }
+    let sources = [source_id.to_string()];
+    for session in store.list_export_sessions(
+        Some(&sources),
+        crate::db::search::TimeRange::All,
+        &ProjectScope::Global,
+        None,
+        None,
+    )? {
+        if !session.is_import || target_source_id.is_some_and(|target| target != session.source_id)
+        {
+            continue;
+        }
+        if scope.matches(SessionScopeFields {
+            directory: session.directory.as_deref(),
+            repo_remote: session.repo_remote.as_deref(),
+            repo_slug: session.repo_slug.as_deref(),
+            repo_name: session.repo_name.as_deref(),
+        }) && paths_match_excluded(
+            session.directory.as_deref(),
+            session.source_file_path.as_deref(),
+            matcher,
+        ) {
+            store.purge_excluded_session_id(&session.id)?;
+            if deleted.insert(session.source_id) {
                 count += 1;
             }
         }

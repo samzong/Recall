@@ -240,10 +240,13 @@ fn job_environment_with(
         "HOME",
         home.to_str().context("home directory must be valid UTF-8")?.to_string(),
     )]);
+    environment.insert(
+        "PATH",
+        "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".to_string(),
+    );
     if job == Job::LocalSync {
         return Ok(environment);
     }
-    environment.insert("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
     for name in ["AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE"] {
         if let Some(value) = variable(name) {
             environment.insert(name, aws_file_path(Path::new(&value), home)?);
@@ -303,7 +306,6 @@ fn render_plist(
     <array><string>{binary}</string>{arguments}</array>
 {environment}    <key>StartInterval</key><integer>{interval}</integer>
     <key>KeepAlive</key><false/>
-    <key>AbandonProcessGroup</key><true/>
     <key>StandardOutPath</key><string>{stdout}</string>
     <key>StandardErrorPath</key><string>{stderr}</string>
     <key>Umask</key><integer>63</integer>

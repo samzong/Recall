@@ -50,7 +50,7 @@ impl SyncJob {
             )
         {
             if self.event_backfill.is_none() && existing.remove(&raw_source_id) {
-                self.store.delete_session_data(source_id, &raw_source_id)?;
+                self.store.purge_excluded_session_data(source_id, &raw_source_id)?;
             }
             if purged_excluded_ids.insert(raw_source_id) {
                 self.stats.excluded_out += 1;

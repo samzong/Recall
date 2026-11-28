@@ -1,3 +1,4 @@
+mod durability;
 use super::*;
 use crate::db::remote_store::{Revision, digest, revision_heads};
 use crate::extension::transport::{Object, Page};
@@ -59,6 +60,7 @@ fn transfer_observing(
     exchange(
         store,
         &Connection { provider: "r2".into(), scope: ProjectScope::Global },
+        None,
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|operation| {
             if let Operation::Get { key, output_path, .. } = operation {

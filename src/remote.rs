@@ -201,7 +201,8 @@ fn synchronize(format: crate::info::InfoFormat) -> Result<()> {
     progress.phase("Scanning sources");
     crate::sync::scan_remote_scope(connection.scope.clone())?;
     let store = Store::open()?;
-    let summary = exchange(&store, &connection, &mut progress, &|operation| {
+    let excluded = crate::config::AppConfig::load()?.build_path_excluder()?;
+    let summary = exchange(&store, &connection, excluded.as_ref(), &mut progress, &|operation| {
         crate::extension::transport::invoke(&binary, operation, transport_budget(operation))
     })?;
     progress.finish();
@@ -254,9 +255,11 @@ fn list_pages(
 fn exchange(
     store: &Store,
     connection: &Connection,
+    excluded: Option<&globset::GlobSet>,
     progress: &mut crate::sync_progress::SyncProgress,
     transport: &(dyn Fn(&Operation) -> Result<Reply> + Sync),
 ) -> Result<SyncSummary> {
+    purge_excluded_sessions(store, excluded, false)?;
     progress.phase("Preparing sessions");
     store.prepare_remote(&connection.scope, &mut |done, total| {
         progress.detail(format!("Preparing sessions {done}/{total}"))
@@ -317,12 +320,38 @@ fn exchange(
     )?;
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;
+    purge_excluded_sessions(store, excluded, true)?;
     let uploads = store.remote_uploads(&connection.scope, &remote_keys)?;
     progress.phase("Uploading objects");
-    remote_keys.extend(uploads.iter().cloned());
     summary.uploaded =
         upload_objects(store, progress, transport, uploads, &remote_keys, temporary.path())?;
     Ok(summary)
+}
+
+fn purge_excluded_sessions(
+    store: &Store,
+    excluded: Option<&globset::GlobSet>,
+    preserve_native: bool,
+) -> Result<()> {
+    let Some(excluded) = excluded else {
+        return Ok(());
+    };
+    for session in store.list_export_sessions(
+        None,
+        crate::db::search::TimeRange::All,
+        &ProjectScope::Global,
+        None,
+        None,
+    )? {
+        let matches = session.directory.as_deref().is_some_and(|path| excluded.is_match(path))
+            || session.source_file_path.as_deref().is_some_and(|path| {
+                std::path::Path::new(path).ancestors().any(|path| excluded.is_match(path))
+            });
+        if matches && (!preserve_native || !store.has_native_binding(&session.id)?) {
+            store.purge_excluded_session_id(&session.id)?;
+        }
+    }
+    Ok(())
 }
 
 fn connect(
