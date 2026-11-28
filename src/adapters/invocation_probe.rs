@@ -159,27 +159,27 @@ where
         }
         files_read += 1;
         bytes_read += bytes.len();
-        let text = match String::from_utf8(bytes) {
+        let bytes = if start == 0 {
+            bytes.as_slice()
+        } else {
+            let newline = bytes.iter().position(|byte| *byte == b'\n');
+            let partial = &bytes[..newline.unwrap_or(bytes.len())];
+            if nonce.is_empty()
+                || partial.windows(nonce.len()).any(|window| window == nonce.as_bytes())
+            {
+                complete = false;
+            }
+            let Some(newline) = newline else {
+                continue;
+            };
+            &bytes[newline + 1..]
+        };
+        let text = match std::str::from_utf8(bytes) {
             Ok(text) => text,
             Err(_) => {
                 complete = false;
                 continue;
             }
-        };
-        let text = if start == 0 {
-            text.as_str()
-        } else {
-            let Some(newline) = text.find('\n') else {
-                if text.contains(nonce) {
-                    complete = false;
-                }
-                continue;
-            };
-            let partial = &text[..newline];
-            if partial.contains(nonce) {
-                complete = false;
-            }
-            &text[newline + 1..]
         };
         if !text.contains(nonce) {
             continue;
@@ -233,6 +233,23 @@ mod tests {
 
     fn confirms(value: &serde_json::Value, nonce: &str) -> anyhow::Result<bool> {
         Ok(value.get("invocation_nonce").and_then(serde_json::Value::as_str) == Some(nonce))
+    }
+
+    #[test]
+    fn tail_seek_preserves_nonce_after_split_utf8() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("split.jsonl");
+        let tail = "\n{\"invocation_nonce\":\"nonce-split\"}\n";
+        fs::write(&path, format!("{}{}", "界".repeat(MAX_FILE_BYTES), tail)).unwrap();
+        let result = probe_recent_files(
+            "nonce-split",
+            vec![entry(path, "split")],
+            InvocationProbeBudget::default(),
+            confirms,
+        );
+        assert_eq!(result.source_ids, vec!["split"]);
+        assert!(result.complete);
+        assert_eq!(result.bytes_read, MAX_FILE_BYTES);
     }
 
     #[test]

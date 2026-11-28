@@ -2,6 +2,17 @@ use crate::db::message_store::{json_escaped_char_bytes, json_escaped_str_bytes};
 
 pub(super) const MCP_INLINE_MAX_BYTES: usize = 8_800;
 
+pub(super) fn enforce_inline_budget(
+    value: &impl serde::Serialize,
+    budget: usize,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+    if bytes.len() > budget {
+        return Err("Response metadata exceeds the inline byte budget.".to_string());
+    }
+    Ok(())
+}
+
 pub(super) fn sanitize_lossy_text(input: &str) -> String {
     if !input.contains('\x1b') && !input.contains('\r') {
         return input.to_string();
