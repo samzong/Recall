@@ -126,7 +126,6 @@ fn scan_threads(
             Some((Path::new(session.source_file_path.as_deref()?), session.source_id.as_str()))
         })
         .collect();
-    let mut seen_ids = HashSet::new();
     let entries = collect_thread_files(roots).into_iter().filter_map(|path| {
         let session_id = known_ids
             .get(path.as_path())
@@ -138,32 +137,51 @@ fn scan_threads(
                     .map(str::to_string)
             })
             .or_else(|| parse_thread_file(&path).ok().flatten().map(|raw| raw.source_id))?;
-        if !seen_ids.insert(session_id.clone()) {
-            return None;
-        }
         Some(FileScanEntry { session_id, stat_target: path, directory: None })
     });
-    let mut scan = file_scan::run_file_scan_with_options_and_snapshot(
-        context,
-        None,
-        FileScanOptions {
-            event_parser_version: Some(EVENT_PARSER_VERSION),
-            metadata_parser_version: Some(METADATA_PARSER_VERSION),
-            ..Default::default()
-        },
-        entries,
-        |entry| {
-            let snapshot = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-            Some(FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot))
-        },
-        |entry, _| match parse_thread_file(&entry.stat_target) {
-            Ok(raw) => Ok(raw),
-            Err(error) => {
-                warn!("failed to parse Amp thread {}: {error}", entry.stat_target.display());
-                Ok(None)
-            }
-        },
-    )?;
+    let mut seen_ids = HashSet::new();
+    let mut scan = SyncScanResult::default();
+    for entry in entries {
+        if seen_ids.contains(&entry.session_id) {
+            continue;
+        }
+        let session_id = entry.session_id.clone();
+        let candidate = file_scan::run_file_scan_with_options_and_snapshot(
+            context,
+            None,
+            FileScanOptions {
+                event_parser_version: Some(EVENT_PARSER_VERSION),
+                metadata_parser_version: Some(METADATA_PARSER_VERSION),
+                ..Default::default()
+            },
+            [entry],
+            |entry| {
+                let snapshot = file_scan::file_metadata_snapshot(&entry.stat_target)?;
+                let changed_path = context.session_meta().contains_key(&entry.session_id)
+                    && known_ids.get(entry.stat_target.as_path()).copied()
+                        != Some(entry.session_id.as_str());
+                Some(
+                    FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot)
+                        .requiring_parse(changed_path),
+                )
+            },
+            |entry, _| match parse_thread_file(&entry.stat_target) {
+                Ok(raw) => Ok(raw),
+                Err(error) => {
+                    warn!("failed to parse Amp thread {}: {error}", entry.stat_target.display());
+                    Ok(None)
+                }
+            },
+        )?;
+        if candidate.stats.skipped_sessions > 0
+            || candidate.sessions.iter().any(|raw| {
+                since_ts.is_none_or(|cutoff| raw.updated_at.is_none_or(|updated| updated >= cutoff))
+            })
+        {
+            seen_ids.insert(session_id);
+        }
+        scan.absorb(candidate);
+    }
     let mut by_id: HashMap<String, RawSession> = HashMap::new();
     for raw in scan.sessions {
         if since_ts.is_some_and(|cutoff| raw.updated_at.is_some_and(|updated| updated < cutoff)) {

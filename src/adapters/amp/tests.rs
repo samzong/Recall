@@ -267,3 +267,24 @@ fn w3d_amp_warm_scan_skips_and_target_only_reads_one_thread() {
         assert_eq!(targeted.sessions[0].source_id, target);
     }
 }
+
+#[test]
+fn w3d_amp_unusable_first_copy_does_not_hide_valid_thread() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let roots = [first.path().to_path_buf(), second.path().to_path_buf()];
+    fs::write(second.path().join("T-copy.json"), serde_json::json!({
+        "id": "T-copy", "messages": [{"role": "user", "content": [{"type": "text", "text": "valid copy"}]}]
+    }).to_string()).unwrap();
+    for invalid in [r#"{"id":"T-copy","messages":[]}"#, "invalid JSON"] {
+        fs::write(first.path().join("T-copy.json"), invalid).unwrap();
+        let scan = scan_threads(&roots, None, None).unwrap();
+        assert_eq!(scan.sessions.len(), 1);
+        assert_eq!(scan.sessions[0].source_id, "T-copy");
+        assert_eq!(scan.sessions[0].messages[0].content, "valid copy");
+        assert_eq!(
+            scan.sessions[0].source_file_path.as_deref(),
+            second.path().join("T-copy.json").to_str()
+        );
+    }
+}
