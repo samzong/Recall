@@ -56,14 +56,9 @@ impl App {
         self.project_directories = store.list_project_directories().unwrap_or_default();
         self.update_scope_metrics(store);
         if matches!(self.mode, AppMode::Viewing) && self.viewing.search_input.is_none() {
-            let selected = self.viewing.selected_msg;
-            if let Some(session) = self.viewing.session.clone() {
-                let session =
-                    store.get_session_by_id(&session.id).ok().flatten().unwrap_or(session);
-                if self.viewing.load(session, store) && !self.viewing.messages.is_empty() {
-                    self.viewing.selected_msg = selected.min(self.viewing.messages.len() - 1);
-                    self.anchor_viewing_scroll();
-                }
+            self.viewing.reload_current(store);
+            if !self.viewing.loading {
+                self.anchor_viewing_scroll();
             }
         }
         if self.query.trim().is_empty() {

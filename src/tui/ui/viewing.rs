@@ -41,6 +41,18 @@ fn lineage_suffix(app: &App) -> String {
 
 pub(super) fn render_viewing(f: &mut Frame, app: &App) {
     let layout = viewing_layout(f.area());
+    if app.viewing.loading || app.viewing.load_error.is_some() {
+        let text = app
+            .viewing
+            .load_error
+            .as_ref()
+            .map(|error| format!("Session load failed: {error}"))
+            .unwrap_or_else(|| "Loading session...".to_string());
+        let block = Block::default().title(" Conversation ").borders(Borders::ALL);
+        f.render_widget(Paragraph::new(text).block(block), layout.content);
+        f.render_widget(Paragraph::new(" Esc/q back"), layout.help);
+        return;
+    }
 
     let session_info = app
         .viewing

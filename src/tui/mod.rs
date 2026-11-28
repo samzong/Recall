@@ -13,3 +13,4 @@ pub(crate) mod usage_state;
 pub(crate) mod usage_worker;
 pub(crate) mod viewing_state;
 pub(crate) mod viewing_usage_worker;
+pub(crate) mod viewing_worker;

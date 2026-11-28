@@ -8,6 +8,12 @@ use crate::tui::share_state::{
 };
 
 impl App {
+    pub(crate) fn poll_viewing(&mut self, store: &Store) {
+        if self.viewing.poll_viewing(store) {
+            self.anchor_viewing_scroll();
+        }
+    }
+
     pub(super) fn load_preview(&mut self, store: &Store) {
         self.preview_selected_msg = 0;
         self.preview_scroll_offset = 0;
@@ -37,9 +43,6 @@ impl App {
             .join(" ");
         if self.viewing.load(session, store) {
             self.viewing.stack.clear();
-            if let Some(&first) = self.viewing.matches.first() {
-                self.viewing.selected_msg = first;
-            }
             self.mode = AppMode::Viewing;
         }
     }
@@ -104,6 +107,7 @@ impl App {
     pub(super) fn preview_current_session(&mut self) {
         let started = Instant::now();
         self.viewing.search_status = None;
+        self.viewing.ensure_preview();
         self.status_message = Some(match self.viewing.local_preview.as_ref() {
             Some(Ok(file)) => match crate::share::open_preview_file(file.path()) {
                 Ok(()) => format!("Opened preview in {} ms", started.elapsed().as_millis()),
@@ -115,6 +119,9 @@ impl App {
     }
 
     pub(super) fn share_current_session(&mut self, store: &Store) {
+        if self.viewing.loading || self.viewing.load_error.is_some() {
+            return;
+        }
         let Some(session) = self.viewing.session.clone() else {
             return;
         };
@@ -388,3 +395,6 @@ fn load_bundled_inputs_from_store(
     }
     Ok(inputs)
 }
+
+#[cfg(test)]
+mod tests;
