@@ -3,6 +3,8 @@ use crate::db::project_store::apply_project_scope;
 use crate::db::store::SESSION_COLUMNS;
 
 const FTS_TRIGRAM_MIN_CHARS: usize = 3;
+const MAX_SHORT_CJK_TOKENS: usize = 8;
+const MAX_CJK_FALLBACK_TRIGRAMS: usize = 64;
 
 pub(super) fn qualified_session_columns() -> String {
     SESSION_COLUMNS.split(", ").map(|name| format!("s.{name}")).collect::<Vec<_>>().join(", ")
@@ -102,4 +104,73 @@ pub(super) fn unicode61_fts5_query(tokens: &[String]) -> String {
 
 pub(super) fn token_uses_trigram(token: &str) -> bool {
     token.chars().count() >= FTS_TRIGRAM_MIN_CHARS && crate::utils::text_needs_trigram(token)
+}
+
+pub(super) fn is_short_cjk_token(token: &str) -> bool {
+    (1..=2).contains(&token.chars().count()) && crate::utils::text_needs_trigram(token)
+}
+
+pub(super) fn short_cjk_tokens(tokens: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    tokens
+        .iter()
+        .filter(|token| is_short_cjk_token(token) && seen.insert(token.as_str()))
+        .take(MAX_SHORT_CJK_TOKENS)
+        .cloned()
+        .collect()
+}
+
+pub(super) fn cjk_trigram_fallback(tokens: &[String]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut terms = Vec::new();
+    for token in tokens {
+        let chars: Vec<_> = token.chars().collect();
+        for run in chars.split(|c| !crate::utils::text_needs_trigram(&c.to_string())) {
+            if run.len() < 4 {
+                continue;
+            }
+            for window in run.windows(3) {
+                let term: String = window.iter().collect();
+                if seen.insert(term.clone()) {
+                    terms.push(fts5_term(&term, false));
+                    if terms.len() == MAX_CJK_FALLBACK_TRIGRAMS {
+                        return terms.join(" OR ");
+                    }
+                }
+            }
+        }
+    }
+    terms.join(" OR ")
+}
+
+pub(super) fn apply_short_cjk(
+    sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    param_idx: &mut usize,
+    tokens: &[String],
+) {
+    let mut clauses = Vec::new();
+    for token in tokens {
+        clauses.push(format!("INSTR(LOWER(m.content), ?{}) > 0", *param_idx));
+        params.push(Box::new(token.clone()));
+        *param_idx += 1;
+    }
+    sql.push_str(&format!(" AND ({})", clauses.join(" OR ")));
+}
+
+pub(super) fn apply_session_candidates(
+    sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    param_idx: &mut usize,
+    candidates: Option<&[String]>,
+) -> anyhow::Result<()> {
+    if let Some(candidates) = candidates {
+        sql.push_str(&format!(
+            " AND m.session_id IN (SELECT value FROM json_each(?{}))",
+            *param_idx
+        ));
+        params.push(Box::new(serde_json::to_string(candidates)?));
+        *param_idx += 1;
+    }
+    Ok(())
 }
