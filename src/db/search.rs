@@ -71,7 +71,6 @@ impl RepoFilter {
     }
 }
 
-/// `Unknown` maps to persisted `thread_role IS NULL` (source could not classify).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum ThreadRoleFilter {
     Primary,

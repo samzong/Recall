@@ -4,6 +4,7 @@ use crate::db::store::SESSION_COLUMNS;
 
 const FTS_TRIGRAM_MIN_CHARS: usize = 3;
 const MAX_SHORT_CJK_TOKENS: usize = 8;
+const MAX_CJK_FALLBACK_TRIGRAMS: usize = 64;
 
 pub(super) fn qualified_session_columns() -> String {
     SESSION_COLUMNS.split(", ").map(|name| format!("s.{name}")).collect::<Vec<_>>().join(", ")
@@ -132,6 +133,9 @@ pub(super) fn cjk_trigram_fallback(tokens: &[String]) -> String {
                 let term: String = window.iter().collect();
                 if seen.insert(term.clone()) {
                     terms.push(fts5_term(&term, false));
+                    if terms.len() == MAX_CJK_FALLBACK_TRIGRAMS {
+                        return terms.join(" OR ");
+                    }
                 }
             }
         }

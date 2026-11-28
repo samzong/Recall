@@ -202,3 +202,18 @@ fn short_cjk_query_work_is_bounded_after_deduplication() {
     let duplicate_prefix: Vec<_> = repeated.into_iter().chain(tokens.clone()).collect();
     assert_eq!(super::query::short_cjk_tokens(&duplicate_prefix), tokens[..8]);
 }
+
+#[test]
+fn long_cjk_fallback_work_is_bounded_without_losing_early_matches() {
+    let query: String =
+        (0x4e00..0x4e00 + 256).map(|value| char::from_u32(value).unwrap()).collect();
+    let fallback = super::query::cjk_trigram_fallback(std::slice::from_ref(&query));
+    assert_eq!(fallback.split(" OR ").count(), 64);
+    let store = seed(&[("match", "前缀一丁丂后缀")]);
+    let engine = SearchEngine::new(&store.conn);
+    assert_eq!(engine.fts_search(&query, &filters(), Some(10)).unwrap()[0].session_id, "match");
+    assert_eq!(
+        engine.search_messages(&query, &filters(), None, 10).unwrap()[0].session_id,
+        "match"
+    );
+}
