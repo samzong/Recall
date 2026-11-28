@@ -576,3 +576,15 @@ pub(super) fn map_usage_event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<U
         token_source: row.get(12)?,
     })
 }
+
+pub(super) fn update_source_timestamp_tx(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    source_updated_at: Option<i64>,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE usage_session_state SET source_updated_at = ?2 WHERE session_id = ?1",
+        rusqlite::params![session_id, source_updated_at],
+    )?;
+    Ok(())
+}

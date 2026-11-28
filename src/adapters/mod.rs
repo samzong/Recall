@@ -31,6 +31,8 @@ pub(crate) mod openhands;
 pub(crate) mod paths;
 pub(crate) mod pi;
 mod pi_session;
+mod raw_session;
+pub(crate) use raw_session::RawSession;
 pub(crate) mod qoder;
 pub(crate) mod qwen;
 pub(crate) mod roo;
@@ -48,9 +50,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::db::store::{IndexedSessionMeta, ParserStateMeta, SessionPath};
-use crate::types::{
-    ExcludedCodexUsage, ParentLink, RawSessionEvent, RawUsageEvent, Role, ThreadRole,
-};
+use crate::types::{RawSessionEvent, RawUsageEvent, Role};
 
 pub(crate) trait SourceAdapter {
     fn id(&self) -> &str;
@@ -122,8 +122,13 @@ impl<'a> AdapterSyncContext<'a> {
         imported_ids: HashSet<String>,
         usage_state: HashMap<String, ParserStateMeta>,
         event_state: HashMap<String, ParserStateMeta>,
-        metadata_state: HashMap<String, ParserStateMeta>,
+        mut metadata_state: HashMap<String, ParserStateMeta>,
     ) -> Self {
+        for (id, state) in &mut metadata_state {
+            if let Some(events) = event_state.get(id) {
+                state.source_updated_at = events.source_updated_at;
+            }
+        }
         Self {
             source,
             target_source_id: None,
@@ -255,79 +260,6 @@ impl<'a> AdapterSyncContext<'a> {
             store.event_state_meta_map(source)?,
             store.metadata_state_meta_map(source)?,
         ))
-    }
-}
-
-pub(crate) struct RawSession {
-    pub(crate) source_id: String,
-    pub(crate) directory: Option<String>,
-    pub(crate) started_at: i64,
-    pub(crate) updated_at: Option<i64>,
-    pub(crate) entrypoint: Option<String>,
-    pub(crate) messages: Vec<RawMessage>,
-    pub(crate) usage_events: Vec<RawUsageEvent>,
-    pub(crate) excluded_codex_usage: Vec<ExcludedCodexUsage>,
-    pub(crate) usage_parser_version: Option<u32>,
-    pub(crate) events: Vec<RawSessionEvent>,
-    pub(crate) event_parser_version: Option<u32>,
-    pub(crate) source_file_path: Option<String>,
-    pub(crate) custom_title: Option<String>,
-    pub(crate) summary: Option<String>,
-    pub(crate) duration_minutes: Option<u32>,
-    pub(crate) thread_role: Option<ThreadRole>,
-    pub(crate) parent_links: Vec<ParentLink>,
-    pub(crate) metadata_parser_version: Option<u32>,
-    pub(crate) refresh_session_on_metadata_backfill: bool,
-    pub(crate) refresh_session_metadata: bool,
-}
-
-impl RawSession {
-    pub(crate) fn search_only(
-        source_id: impl Into<String>,
-        directory: Option<String>,
-        started_at: i64,
-        updated_at: Option<i64>,
-        entrypoint: Option<String>,
-        messages: Vec<RawMessage>,
-    ) -> Self {
-        Self {
-            source_id: source_id.into(),
-            directory,
-            started_at,
-            updated_at,
-            entrypoint,
-            messages,
-            usage_events: Vec::new(),
-            excluded_codex_usage: Vec::new(),
-            usage_parser_version: None,
-            events: Vec::new(),
-            event_parser_version: None,
-            source_file_path: None,
-            custom_title: None,
-            summary: None,
-            duration_minutes: None,
-            thread_role: None,
-            parent_links: Vec::new(),
-            metadata_parser_version: None,
-            refresh_session_on_metadata_backfill: false,
-            refresh_session_metadata: false,
-        }
-    }
-
-    pub(crate) fn with_usage(
-        mut self,
-        usage_events: Vec<RawUsageEvent>,
-        parser_version: u32,
-    ) -> Self {
-        self.usage_events = usage_events;
-        self.usage_parser_version = Some(parser_version);
-        self
-    }
-
-    pub(crate) fn with_events(mut self, events: Vec<RawSessionEvent>, parser_version: u32) -> Self {
-        self.events = events;
-        self.event_parser_version = Some(parser_version);
-        self
     }
 }
 

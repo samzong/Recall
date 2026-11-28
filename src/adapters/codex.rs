@@ -1275,6 +1275,7 @@ fn parse_rollout_components(
         directory: meta_cwd,
         started_at,
         updated_at: last_timestamp(None, &messages, &usage_events, &events),
+        source_updated_at: None,
         entrypoint: None,
         messages,
         usage_events,

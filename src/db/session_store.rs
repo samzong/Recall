@@ -121,6 +121,19 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn invalidate_metadata_parser_state(
+        &self,
+        source: &str,
+        source_id: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET metadata_parser_version = NULL WHERE id =
+             (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
+            rusqlite::params![source, source_id],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn metadata_state_meta_map(
         &self,
         source: &str,

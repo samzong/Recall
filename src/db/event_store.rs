@@ -245,3 +245,15 @@ pub(crate) fn event_reference(
     )?;
     Ok(EventReference { version: 1, index_id, event_id })
 }
+
+pub(super) fn update_source_timestamp_tx(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    source_updated_at: Option<i64>,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE event_session_state SET source_updated_at = ?2 WHERE session_id = ?1",
+        rusqlite::params![session_id, source_updated_at],
+    )?;
+    Ok(())
+}

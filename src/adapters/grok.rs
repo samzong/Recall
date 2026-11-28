@@ -704,18 +704,13 @@ fn parse_grok_session_for_entry_with_unified(
             ctx.session_meta().contains_key(&entry.session_id)
                 && ctx.usage_state().get(&entry.session_id).is_some_and(|usage| {
                     usage.parser_version >= USAGE_PARSER_VERSION
-                        && local_updated_at.is_none_or(|timestamp| {
-                            usage.source_updated_at.is_some_and(|stored| timestamp <= stored)
-                        })
+                        && usage.source_updated_at == Some(mtime_ms)
                 })
         });
     let preserved_updated_at = context.filter(|_| preserve_rotated_usage).and_then(|ctx| {
         let stored = ctx.session_meta().get(&entry.session_id)?.updated_at?;
         let metadata = ctx.metadata_state().get(&entry.session_id)?;
-        let usage = ctx.usage_state().get(&entry.session_id)?;
-        (metadata.parser_version >= METADATA_PARSER_VERSION
-            && usage.source_updated_at == Some(stored))
-        .then_some(stored)
+        (metadata.parser_version >= METADATA_PARSER_VERSION).then_some(stored)
     });
     let usage_events = if preserve_rotated_usage {
         Vec::new()
@@ -784,6 +779,7 @@ fn parse_grok_session_for_entry_with_unified(
         session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
     }
 
+    session.source_updated_at = Some(mtime_ms);
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
     if include_events {
@@ -2421,9 +2417,8 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(rotated.scan.sessions.len(), 1);
-        assert_eq!(rotated.scan.sessions[0].updated_at, Some(1_795_168_938_502));
-        assert!(rotated.scan.sessions[0].usage_events.is_empty());
+        assert!(rotated.scan.sessions.is_empty());
+        assert_eq!(rotated.scan.stats.skipped_sessions, 2);
         let stored_events =
             store.list_usage_events_for_session(&format!("internal-{active_id}")).unwrap();
         assert_eq!(stored_events.len(), 2);
@@ -2431,27 +2426,22 @@ mod tests {
 
         let rotated_full = scan_for_sync_impl(
             &sessions_dir,
-            &AdapterSyncContext::from_store_for_test(&store, "grok")
-                .unwrap()
-                .with_usage_only(false),
+            &AdapterSyncContext::from_store_for_test(&store, "grok").unwrap(),
             None,
-            false,
+            true,
             false,
         )
         .unwrap();
-        let refreshed = rotated_full
-            .scan
-            .sessions
-            .into_iter()
-            .find(|session| session.source_id == active_id)
-            .unwrap();
-        assert_eq!(refreshed.source_id, active_id);
-        assert_eq!(refreshed.updated_at, Some(1_795_168_938_502));
-        assert!(refreshed.usage_parser_version.is_none());
-        assert!(refreshed.usage_events.is_empty());
-
-        let store =
-            crate::sync::persist_raw_session_for_conformance(store, "grok", refreshed).unwrap();
+        assert_eq!(rotated_full.scan.sessions.len(), 2);
+        let mut store = store;
+        for refreshed in rotated_full.scan.sessions {
+            if refreshed.source_id == active_id {
+                assert_eq!(refreshed.updated_at, Some(1_795_168_938_502));
+                assert!(refreshed.usage_parser_version.is_none());
+            }
+            store =
+                crate::sync::persist_raw_session_for_conformance(store, "grok", refreshed).unwrap();
+        }
         let stored_events =
             store.list_usage_events_for_session(&format!("internal-{active_id}")).unwrap();
         assert_eq!(stored_events.len(), 2);
@@ -2459,22 +2449,14 @@ mod tests {
 
         let rotated_full_again = scan_for_sync_impl(
             &sessions_dir,
-            &AdapterSyncContext::from_store_for_test(&store, "grok")
-                .unwrap()
-                .with_usage_only(false),
+            &AdapterSyncContext::from_store_for_test(&store, "grok").unwrap(),
             None,
-            false,
+            true,
             false,
         )
         .unwrap();
-        let active = rotated_full_again
-            .scan
-            .sessions
-            .iter()
-            .find(|session| session.source_id == active_id)
-            .unwrap();
-        assert_eq!(active.updated_at, Some(1_795_168_938_502));
-        assert!(active.usage_events.is_empty());
+        assert!(rotated_full_again.scan.sessions.is_empty());
+        assert_eq!(rotated_full_again.scan.stats.skipped_sessions, 2);
 
         let _ = fs::remove_dir_all(&root);
     }

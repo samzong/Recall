@@ -1418,3 +1418,110 @@ fn usage_only_backfills_missing_directory_for_project_usage() {
     assert!(report.projects[0].project != "unattributed");
     assert_eq!(existing.paths["cid-1"].directory.as_deref(), Some("/Users/x/git/samzong/Recall"));
 }
+
+#[test]
+fn independent_scan_timestamp_survives_full_and_partial_syncs() {
+    fn raw(updated_at: i64, detected_at: i64) -> RawSession {
+        let event = crate::adapters::events::tool_call_event(
+            crate::adapters::events::EventContext {
+                event_seq: 0,
+                timestamp: Some(updated_at),
+                source_path: None,
+                source_event_id: Some("event".into()),
+                message_seq: None,
+                parser_version: 1,
+            },
+            "Read".into(),
+            None,
+        );
+        let mut raw = RawSession::search_only(
+            "session",
+            None,
+            1,
+            Some(updated_at),
+            None,
+            vec![RawMessage {
+                role: Role::User,
+                content: "hello".into(),
+                timestamp: Some(updated_at),
+            }],
+        )
+        .with_usage(Vec::new(), 1)
+        .with_events(vec![event], 1);
+        raw.source_updated_at = Some(detected_at);
+        raw.metadata_parser_version = Some(1);
+        raw.refresh_session_on_metadata_backfill = true;
+        raw
+    }
+    fn scan(context: &AdapterSyncContext, detected_at: i64) -> SyncScanResult {
+        file_scan::run_file_scan_with_options_and_mtime(
+            context,
+            None,
+            file_scan::FileScanOptions {
+                usage_parser_version: Some(1),
+                event_parser_version: Some(1),
+                metadata_parser_version: Some(1),
+                stream_sessions: false,
+            },
+            [FileScanEntry {
+                session_id: "session".into(),
+                stat_target: PathBuf::from("unused"),
+                directory: None,
+            }],
+            |_| Some(detected_at),
+            |_, _| Ok(Some(raw(20, detected_at))),
+        )
+        .unwrap()
+    }
+    for mode in 0..3 {
+        let mut job = global_job(&[]);
+        let context = job.load_adapter_sync_context("test").unwrap();
+        let mut existing = job.prepare_existing_state("test", context).unwrap();
+        job.process_raw_session("test", raw(10, 100), &mut existing, &mut HashSet::new()).unwrap();
+        let stored = job.store.get_session_by_source_id("test", "session").unwrap().unwrap();
+        assert_eq!(stored.updated_at, Some(10));
+        let steady = scan(&job.load_adapter_sync_context("test").unwrap(), 100);
+        assert!(steady.sessions.is_empty());
+        assert_eq!(steady.stats.skipped_sessions, 1);
+        job.options.usage_only = mode < 2;
+        job.options.backfill_events = mode == 1;
+        if mode == 2 {
+            job.event_backfill = Some(super::EventBackfillReport::default());
+        }
+        job.process_raw_session("test", raw(20, 200), &mut existing, &mut HashSet::new()).unwrap();
+        assert_eq!(
+            job.store.get_session_by_source_id("test", "session").unwrap().unwrap().updated_at,
+            Some(10)
+        );
+        let context = job.load_adapter_sync_context("test").unwrap();
+        assert_eq!(
+            context.usage_state()["session"].source_updated_at,
+            Some(if mode == 2 { 100 } else { 200 })
+        );
+        let full_context = context.with_usage_only(false);
+        let full = scan(&full_context, 200);
+        assert_eq!(full.sessions.len(), 1);
+        assert_eq!(full.stats.skipped_sessions, 0);
+        job.options.usage_only = false;
+        job.options.backfill_events = false;
+        job.event_backfill = None;
+        let mut existing = job.prepare_existing_state("test", full_context).unwrap();
+        job.process_raw_session(
+            "test",
+            full.sessions.into_iter().next().unwrap(),
+            &mut existing,
+            &mut HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            job.store.get_session_by_source_id("test", "session").unwrap().unwrap().updated_at,
+            Some(20)
+        );
+        let context = job.load_adapter_sync_context("test").unwrap();
+        assert_eq!(context.usage_state()["session"].source_updated_at, Some(200));
+        assert_eq!(context.event_state()["session"].source_updated_at, Some(200));
+        let steady = scan(&context, 200);
+        assert!(steady.sessions.is_empty());
+        assert_eq!(steady.stats.skipped_sessions, 1);
+    }
+}

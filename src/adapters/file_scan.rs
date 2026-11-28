@@ -194,7 +194,9 @@ where
 
         if let Some(old) = existing.get(&entry.session_id)
             && !snapshot.requires_parse
-            && (context.is_usage_only() || old.updated_at == Some(mtime_ms))
+            && (context.is_usage_only()
+                || old.updated_at == Some(mtime_ms)
+                || options.event_parser_version.is_some())
             && parser_state_is_current_for_mtime(
                 options.usage_parser_version,
                 usage_state.get(&entry.session_id).copied(),
@@ -224,7 +226,8 @@ where
             stats.unstable_sessions += 1;
             continue;
         }
-        if let Some(raw) = raw {
+        if let Some(mut raw) = raw {
+            raw.source_updated_at = Some(mtime_ms);
             observations.extend(observation);
             let raw =
                 if options.stream_sessions { context.stream_session(raw)? } else { Some(raw) };
