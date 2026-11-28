@@ -30,6 +30,11 @@ pub(crate) fn ensure_background_worker(sync_first: bool) -> Result<()> {
         cmd.arg("--sync-first");
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let _ = cmd.spawn()?;
     Ok(())
 }

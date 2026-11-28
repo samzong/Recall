@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn excluded_unscanned_native_session_cannot_reach_uploads() {
+    crate::db::schema::register_sqlite_vec();
+    let store = Store::open_in_memory().unwrap();
+    let id = seed(&store, "excluded native transcript", true);
+    assert!(store.has_native_binding(&id).unwrap());
+    let excluded = globset::GlobSetBuilder::new()
+        .add(globset::Glob::new("/synthetic/project").unwrap())
+        .build()
+        .unwrap();
+    purge_excluded_sessions(&store, Some(&excluded), false).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    assert!(store.remote_uploads(&ProjectScope::Global, &HashSet::new()).unwrap().is_empty());
+    assert!(store.get_session_by_id(&id).unwrap().is_none());
+}
+
 fn offline_chain(store: &Store) -> Vec<String> {
     let id = seed(store, &"offline revision payload ".repeat(512), true);
     let mut keys = Vec::new();

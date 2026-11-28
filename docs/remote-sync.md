@@ -16,8 +16,9 @@ It saves configuration without uploading sessions. Connect uses `r2` when
 data. Running from another working directory does not change the saved scope.
 Local `recall sync` and skip-existing `recall import` retain their meanings.
 
-Local `excluded_paths` also apply to received replicas. Core removes excluded
-sessions and their unreferenced synchronization data from the local index.
+Local `excluded_paths` also apply to received replicas and indexed sessions
+from disabled sources. Core removes excluded sessions and their unreferenced
+revisions from the local index. Cached location metadata can remain locally.
 Core does not delete remote objects. A later synchronization can download an
 excluded replica again, then remove it locally before upload.
 

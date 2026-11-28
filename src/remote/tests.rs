@@ -60,6 +60,7 @@ fn transfer_observing(
     exchange(
         store,
         &Connection { provider: "r2".into(), scope: ProjectScope::Global },
+        None,
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|operation| {
             if let Operation::Get { key, output_path, .. } = operation {
