@@ -120,22 +120,21 @@ fn scan_threads(
         Default::default(),
     );
     let context = context.unwrap_or(&empty_context);
+    let known_ids: HashMap<_, _> = context
+        .session_paths()
+        .filter_map(|session| {
+            Some((Path::new(session.source_file_path.as_deref()?), session.source_id.as_str()))
+        })
+        .collect();
     let entries = collect_thread_files(roots).into_iter().filter_map(|path| {
-        let session_id = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .filter(|stem| *stem != "thread")
-            .map(str::to_string)
+        let session_id = known_ids
+            .get(path.as_path())
+            .map(|id| (*id).to_string())
             .or_else(|| {
-                context
-                    .session_paths()
-                    .find(|session| {
-                        session
-                            .source_file_path
-                            .as_deref()
-                            .is_some_and(|known| Path::new(known) == path)
-                    })
-                    .map(|session| session.source_id.clone())
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .filter(|stem| stem.starts_with("T-"))
+                    .map(str::to_string)
             })
             .or_else(|| parse_thread_file(&path).ok().flatten().map(|raw| raw.source_id))?;
         Some(FileScanEntry { session_id, stat_target: path, directory: None })

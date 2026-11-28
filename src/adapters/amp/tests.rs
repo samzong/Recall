@@ -213,9 +213,11 @@ fn w3d_amp_warm_scan_skips_and_target_only_reads_one_thread() {
             "id": id, "created": 1000, "messages": [{"role": "user", "content": [{"type": "text", "text": "hello"}], "created": 1000}]
         }).to_string()).unwrap();
     }
+    fs::copy(fixtures_dir().join("wrapped-thread.json"), root.path().join("conversation-1.json"))
+        .unwrap();
     let roots = [root.path().to_path_buf()];
     let initial = scan_threads(&roots, None, None).unwrap();
-    assert_eq!(initial.sessions.len(), 2);
+    assert_eq!(initial.sessions.len(), 3);
     let store = store();
     for raw in &initial.sessions {
         let session = crate::types::Session {
@@ -238,19 +240,21 @@ fn w3d_amp_warm_scan_skips_and_target_only_reads_one_thread() {
     let context = AdapterSyncContext::from_store_for_test(&store, SOURCE).unwrap();
     let warm = scan_threads(&roots, None, Some(&context)).unwrap();
     assert_eq!(warm.stats.parsed, 0);
-    assert_eq!(warm.stats.skipped_sessions, 2);
-    assert_eq!(warm.observations.len(), 2);
-    seed_empty_event_state(
-        &store,
-        SOURCE,
-        "T-one",
-        0,
-        initial.sessions.iter().find(|s| s.source_id == "T-one").unwrap().source_updated_at,
-    );
-    let context =
-        AdapterSyncContext::from_store_for_test(&store, SOURCE).unwrap().restricted_to("T-one");
-    let targeted = scan_threads(&roots, None, Some(&context)).unwrap();
-    assert_eq!(targeted.stats.candidates, 1);
-    assert_eq!(targeted.sessions.len(), 1);
-    assert_eq!(targeted.sessions[0].source_id, "T-one");
+    assert_eq!(warm.stats.skipped_sessions, 3);
+    assert_eq!(warm.observations.len(), 3);
+    for target in ["T-one", "T-0199cccc-dddd-7eee-8fff-000011112222"] {
+        seed_empty_event_state(
+            &store,
+            SOURCE,
+            target,
+            0,
+            initial.sessions.iter().find(|s| s.source_id == target).unwrap().source_updated_at,
+        );
+        let context =
+            AdapterSyncContext::from_store_for_test(&store, SOURCE).unwrap().restricted_to(target);
+        let targeted = scan_threads(&roots, None, Some(&context)).unwrap();
+        assert_eq!(targeted.stats.candidates, 1);
+        assert_eq!(targeted.sessions.len(), 1);
+        assert_eq!(targeted.sessions[0].source_id, target);
+    }
 }
