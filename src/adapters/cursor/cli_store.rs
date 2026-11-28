@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::Value;
 use tracing::debug;
 
@@ -184,10 +184,7 @@ fn parse_store_db(
     usage_parser_version: u32,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
-    let conn = match Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) {
+    let conn = match crate::adapters::open_readonly_sqlite(path) {
         Ok(conn) => conn,
         Err(err) => {
             debug!("cannot open Cursor CLI store {}: {err}", path.display());

@@ -1,10 +1,11 @@
+#[cfg(test)]
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use tracing::{debug, warn};
 use walkdir::WalkDir;
@@ -221,10 +222,7 @@ fn read_workspace_dirs(db_path: &Path) -> HashMap<String, String> {
 }
 
 fn query_workspace_dirs(db_path: &Path) -> anyhow::Result<HashMap<String, String>> {
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let conn = crate::adapters::open_readonly_sqlite(db_path)?;
     let mut statement = conn
         .prepare("SELECT session_id, workspace_dir, record_json FROM local_runtime_sessions")
         .or_else(|_| {

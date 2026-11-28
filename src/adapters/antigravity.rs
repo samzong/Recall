@@ -1,9 +1,10 @@
+#[cfg(test)]
+use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use tracing::{debug, warn};
 use walkdir::WalkDir;
@@ -345,7 +346,7 @@ fn load_summaries_workspace_map(path: &Path) -> anyhow::Result<HashMap<String, S
     if !path.is_file() {
         return Ok(HashMap::new());
     }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let conn = crate::adapters::open_readonly_sqlite(path)?;
     let mut stmt =
         conn.prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries")?;
     let rows =

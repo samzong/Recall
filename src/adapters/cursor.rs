@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::Value;
 use tracing::debug;
 use walkdir::WalkDir;
@@ -528,10 +528,8 @@ fn discover_composer_ids(conn: &Connection) -> anyhow::Result<BTreeSet<String>> 
             if !db_path.exists() {
                 continue;
             }
-            if let Ok(workspace_conn) = Connection::open_with_flags(
-                &db_path,
-                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            ) && let Some(raw) = read_item_value(&workspace_conn, "composer.composerData")
+            if let Ok(workspace_conn) = crate::adapters::open_readonly_sqlite(&db_path)
+                && let Some(raw) = read_item_value(&workspace_conn, "composer.composerData")
                 && let Ok(value) = serde_json::from_str::<Value>(&raw)
             {
                 collect_composer_ids_from_workspace_data(&value, &mut ids);
@@ -1259,12 +1257,7 @@ fn open_global_db() -> anyhow::Result<Option<Connection>> {
         debug!("Cursor global state DB not found, skipping composer sessions");
         return Ok(None);
     };
-    Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map(Some)
-    .map_err(Into::into)
+    crate::adapters::open_readonly_sqlite(&path).map(Some).map_err(Into::into)
 }
 
 fn max_opt(a: Option<i64>, b: Option<i64>) -> Option<i64> {
@@ -1303,10 +1296,7 @@ fn build_agent_cwd_map(db_path: Option<&Path>) -> HashMap<String, String> {
 }
 
 fn read_agent_cwd_map(db_path: &Path) -> anyhow::Result<HashMap<String, String>> {
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let conn = crate::adapters::open_readonly_sqlite(db_path)?;
     let mut project_to_path: HashMap<String, String> = HashMap::new();
     if let Some(projects_json) = read_item_value(&conn, "glass.localAgentProjects.v1")
         && let Ok(projects) = serde_json::from_str::<Value>(&projects_json)
@@ -1379,10 +1369,7 @@ pub(crate) fn read_content_evidence(
             ),
         "source_unverified"
     );
-    let conn = Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let conn = crate::adapters::open_readonly_sqlite(&path)?;
     let tx = conn.unchecked_transaction()?;
     content_evidence_from_conn(&tx, composer_id, bubble_id, call_id, attrs, before, remaining)
 }
@@ -2445,11 +2432,7 @@ mod tests {
         let db_mtime_before = stat_mtime_ms(&db_path).unwrap();
         assert_eq!(db_mtime_with_wal(&db_path), Some(db_mtime_before));
 
-        let ro_conn = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .unwrap();
+        let ro_conn = crate::adapters::open_readonly_sqlite(&db_path).unwrap();
         let store = Store::open_in_memory().unwrap();
         let initial = scan_for_sync_conn(
             &ro_conn,

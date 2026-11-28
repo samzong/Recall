@@ -47,7 +47,7 @@ pub(crate) mod zed;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::db::store::{IndexedSessionMeta, ParserStateMeta, SessionPath};
 use crate::types::{RawSessionEvent, RawUsageEvent, Role};
@@ -376,7 +376,20 @@ impl ResumeCommand {
     }
 }
 
+pub(crate) fn open_readonly_sqlite(path: &Path) -> rusqlite::Result<rusqlite::Connection> {
+    let conn = rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(std::time::Duration::from_millis(1500))?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+mod sqlite_busy_tests;
+
 pub(crate) fn prompt_start(program: &str, prompt: String) -> ResumeCommand {
+    let prompt = if prompt.starts_with('-') { format!(" {prompt}") } else { prompt };
     ResumeCommand { program: program.to_string(), args: vec![prompt] }
 }
 

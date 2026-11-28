@@ -96,25 +96,25 @@ impl CurrentSessionContext {
     where
         F: FnOnce(&str) -> adapters::invocation_probe::InvocationProbeResult,
     {
-        if let Some(identity) = self.host_identity.as_ref()
-            && let Ok(Some(session)) =
-                store.get_native_session(&identity.source, &identity.source_session_id)
-        {
-            return CurrentSession::resolved(&session);
+        if let Some(invocation_nonce) = invocation_nonce.filter(|value| !value.trim().is_empty()) {
+            let result = probe(invocation_nonce);
+            if result.complete && result.candidates.len() == 1 {
+                let candidate = &result.candidates[0];
+                if let Ok(Some(session)) =
+                    store.get_native_session(&candidate.source, &candidate.source_id)
+                {
+                    return CurrentSession::resolved(&session);
+                }
+            }
         }
-        let Some(invocation_nonce) = invocation_nonce.filter(|value| !value.trim().is_empty())
-        else {
-            return CurrentSession::unknown();
-        };
-        let result = probe(invocation_nonce);
-        if !result.complete || result.candidates.len() != 1 {
-            return CurrentSession::unknown();
-        }
-        let candidate = &result.candidates[0];
-        store
-            .get_native_session(&candidate.source, &candidate.source_id)
-            .ok()
-            .flatten()
+        self.host_identity
+            .as_ref()
+            .and_then(|identity| {
+                store
+                    .get_native_session(&identity.source, &identity.source_session_id)
+                    .ok()
+                    .flatten()
+            })
             .as_ref()
             .map(CurrentSession::resolved)
             .unwrap_or_else(CurrentSession::unknown)
@@ -124,3 +124,6 @@ impl CurrentSessionContext {
 pub(super) fn verified_session_id(value: Option<&str>) -> Option<&str> {
     opt_trimmed(value).filter(|value| uuid::Uuid::try_parse(value).is_ok())
 }
+
+#[cfg(test)]
+mod tests;

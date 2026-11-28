@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::Value;
 use tracing::{debug, warn};
 
@@ -743,7 +743,7 @@ fn scan_sqlite_sessions() -> Vec<RawSession> {
         debug!("Kiro CLI DB not found at {}, skipping", db_path.display());
         return Vec::new();
     }
-    let conn = match Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+    let conn = match crate::adapters::open_readonly_sqlite(&db_path) {
         Ok(conn) => conn,
         Err(error) => {
             warn!("failed to open {}: {error}", db_path.display());
