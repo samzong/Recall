@@ -5,7 +5,10 @@ use crate::tui::text_layout::wrap_visual_rows;
 use crate::tui::viewing_usage_worker::{
     ViewingUsageRequest, ViewingUsageResponse, ViewingUsageWorker,
 };
-use crate::types::{Message, ParentRelation, Role, Session, SessionEventRecord, ThreadRole};
+use crate::tui::viewing_worker::{ViewingData, ViewingRequest, ViewingResponse, ViewingWorker};
+use crate::types::{
+    Message, ParentRelation, Role, Session, SessionEventRecord, SessionUsageEventRecord, ThreadRole,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ViewingFrame {
@@ -100,6 +103,13 @@ pub(crate) struct ViewingState {
     pub(crate) lines: Vec<Vec<SanitizedLine>>,
     pub(crate) matches: Vec<usize>,
     pub(crate) local_preview: Option<Result<tempfile::NamedTempFile, String>>,
+    pub(crate) loading: bool,
+    pub(crate) load_error: Option<String>,
+    usage_events: Vec<SessionUsageEventRecord>,
+    pending_session: Option<Session>,
+    worker: Option<ViewingWorker>,
+    request_id: u64,
+    restore_position: Option<(usize, usize)>,
     usage_worker: Option<ViewingUsageWorker>,
     usage_request_id: u64,
 }
@@ -124,10 +134,7 @@ impl ViewingState {
                 scroll_offset: self.scroll_offset,
             });
         }
-        if self.load(child, store) {
-            if let Some(&first) = self.matches.first() {
-                self.selected_msg = first;
-            }
+        if self.load(child, store) && !self.loading {
             self.anchor(area);
         }
         true
@@ -137,9 +144,8 @@ impl ViewingState {
         let Some(frame) = self.stack.pop() else {
             return false;
         };
-        if self.load(frame.session, store) {
-            self.selected_msg = frame.selected_msg.min(self.messages.len().saturating_sub(1));
-            self.scroll_offset = frame.scroll_offset;
+        self.reload(frame.session, store, frame.selected_msg, frame.scroll_offset);
+        if !self.loading {
             self.anchor(area);
         }
         true
@@ -203,52 +209,145 @@ impl ViewingState {
         }
     }
     pub(crate) fn load(&mut self, session: Session, store: &Store) -> bool {
-        let Ok(msgs) = store.get_messages(&session.id) else {
-            return false;
-        };
-        let usage_events = store.list_usage_events_for_session(&session.id).unwrap_or_default();
-        let events = store.list_session_events_for_session(&session.id).unwrap_or_default();
-        self.summary = Some(ViewingSessionSummary::from_session(
-            &msgs,
-            session.duration_minutes,
-            usage_events.len(),
-        ));
-        self.request_usage(store, &session.id, usage_events.len());
-        let topology = store.session_topology(&session.id).unwrap_or_default();
-        let parents = topology
-            .parents
-            .iter()
-            .map(|parent| {
-                let indexed = store
-                    .resolve_parent(&session.id, parent)
-                    .map(|found| found.is_some())
-                    .unwrap_or(false);
-                ViewingParent {
-                    relation: parent.relation,
-                    source: parent.source.clone(),
-                    source_id: parent.source_id.clone(),
-                    indexed,
-                }
-            })
-            .collect();
-        self.lineage = Some(ViewingLineage { role: topology.thread_role, parents });
-        self.children = store.child_subagents(&session.id).unwrap_or_default();
-        self.lines = build_viewing_caches(&msgs);
-        self.local_preview = Some(
-            crate::share::create_session_preview(&session, &msgs, &events, &usage_events)
-                .map_err(|error| error.to_string()),
-        );
-        self.messages = msgs;
-        self.events = events;
-        self.session = Some(session);
+        self.request_id = self.request_id.checked_add(1).expect("viewing request ID exhausted");
+        self.usage_request_id = self.usage_request_id.wrapping_add(1);
+        self.loading = true;
+        self.load_error = None;
+        self.restore_position = None;
+        self.messages.clear();
+        self.events.clear();
+        self.usage_events.clear();
+        self.lines.clear();
+        self.matches.clear();
+        self.children.clear();
+        self.summary = None;
+        self.lineage = None;
+        self.local_preview = None;
         self.selected_msg = 0;
         self.scroll_offset = 0;
         self.search_input = None;
         self.search_cursor = 0;
         self.search_status = None;
+        self.session = None;
+        self.pending_session = Some(session.clone());
+        if let Some(path) = store.conn.path().filter(|path| !path.is_empty()) {
+            let worker = self.worker.get_or_insert_with(|| ViewingWorker::spawn(path.into()));
+            if !worker.refresh(ViewingRequest { id: self.request_id, session }) {
+                self.loading = false;
+                self.load_error = Some("Session worker unavailable".into());
+            }
+            return true;
+        }
+        let result = ViewingData::load(store, session.clone()).map_err(|error| error.to_string());
+        self.apply_viewing_response(
+            ViewingResponse { id: self.request_id, session_id: session.id, result },
+            store,
+        )
+    }
+
+    pub(crate) fn reload(
+        &mut self,
+        session: Session,
+        store: &Store,
+        selected_msg: usize,
+        scroll_offset: usize,
+    ) {
+        if self.load(session, store) {
+            if self.loading {
+                self.restore_position = Some((selected_msg, scroll_offset));
+            } else {
+                self.selected_msg = selected_msg.min(self.messages.len().saturating_sub(1));
+                self.scroll_offset = scroll_offset;
+            }
+        }
+    }
+
+    pub(crate) fn reload_current(&mut self, store: &Store) {
+        let Some(session) = self.pending_session.as_ref().or(self.session.as_ref()).cloned() else {
+            return;
+        };
+        let position = if self.loading {
+            self.restore_position
+        } else {
+            Some((self.selected_msg, self.scroll_offset))
+        };
+        if let Some((selected, scroll)) = position {
+            self.reload(session, store, selected, scroll);
+        } else {
+            self.load(session, store);
+        }
+    }
+
+    pub(crate) fn poll_viewing(&mut self, store: &Store) -> bool {
+        let mut changed = false;
+        while let Some(worker) = self.worker.as_ref() {
+            match worker.try_recv() {
+                Ok(response) => changed |= self.apply_viewing_response(response, store),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if self.loading {
+                        self.loading = false;
+                        self.load_error = Some("Session worker unavailable".into());
+                    }
+                    break;
+                }
+            }
+        }
+        changed
+    }
+
+    fn apply_viewing_response(&mut self, response: ViewingResponse, store: &Store) -> bool {
+        if response.id != self.request_id
+            || self.pending_session.as_ref().is_none_or(|session| session.id != response.session_id)
+            || !self.loading
+        {
+            return false;
+        }
+        self.loading = false;
+        let data = match response.result {
+            Ok(data) => data,
+            Err(error) => {
+                self.load_error = Some(error);
+                return false;
+            }
+        };
+        self.pending_session = None;
+        self.session = Some(data.session);
+        self.messages = data.messages;
+        self.events = data.events;
+        self.usage_events = data.usage_events;
+        self.summary = Some(data.summary);
+        self.lineage = Some(data.lineage);
+        self.children = data.children;
+        self.lines = data.lines;
         self.recompute_matches();
+        if let Some((selected_msg, scroll_offset)) = self.restore_position.take() {
+            self.selected_msg = selected_msg.min(self.messages.len().saturating_sub(1));
+            self.scroll_offset = scroll_offset;
+        } else if let Some(&first) = self.matches.first() {
+            self.selected_msg = first;
+        }
+        self.request_usage(store, &response.session_id, self.usage_events.len());
         true
     }
+
+    pub(crate) fn ensure_preview(&mut self) {
+        if self.loading || self.load_error.is_some() || self.local_preview.is_some() {
+            return;
+        }
+        if let Some(session) = self.session.as_ref() {
+            self.local_preview = Some(
+                crate::share::create_session_preview(
+                    session,
+                    &self.messages,
+                    &self.events,
+                    &self.usage_events,
+                )
+                .map_err(|error| error.to_string()),
+            );
+        }
+    }
+
     fn request_usage(&mut self, store: &Store, session_id: &str, events: usize) {
         self.usage_request_id = self.usage_request_id.wrapping_add(1);
         if events == 0 {
@@ -299,6 +398,8 @@ impl ViewingState {
     pub(crate) fn clear(&mut self) {
         *self = Self {
             local_preview: self.local_preview.take(),
+            worker: self.worker.take(),
+            request_id: self.request_id.checked_add(1).expect("viewing request ID exhausted"),
             usage_worker: self.usage_worker.take(),
             usage_request_id: self.usage_request_id,
             child_selected: self.child_selected,
@@ -341,3 +442,6 @@ mod tests {
         assert_eq!(state.summary.unwrap().usage.unwrap().unwrap().tokens.total_tokens, 10);
     }
 }
+
+#[cfg(test)]
+mod loading_tests;
