@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::types::{EvidenceVisibility, Message, Session, SessionEventRecord};
 
@@ -97,9 +97,86 @@ fn scan_json_value(value: &serde_json::Value, counts: &mut BTreeMap<&'static str
     }
 }
 
+struct JsonStrings(Vec<String>);
+
+impl<'de> Deserialize<'de> for JsonStrings {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = JsonStrings;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON value")
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                Ok(JsonStrings(vec![value.to_string()]))
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+                Ok(JsonStrings(Vec::new()))
+            }
+
+            fn visit_bool<E: serde::de::Error>(
+                self,
+                _: bool,
+            ) -> std::result::Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> std::result::Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> std::result::Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> std::result::Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut sequence: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut strings = Vec::new();
+                while let Some(JsonStrings(values)) = sequence.next_element()? {
+                    strings.extend(values);
+                }
+                Ok(JsonStrings(strings))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut strings = Vec::new();
+                while let Some((key, JsonStrings(values))) =
+                    map.next_entry::<String, JsonStrings>()?
+                {
+                    strings.push(key);
+                    strings.extend(values);
+                }
+                Ok(JsonStrings(strings))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 fn scan_json_string(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
-        scan_json_value(&value, counts);
+    if let Ok(JsonStrings(strings)) = serde_json::from_str(text) {
+        for value in strings {
+            scan_json_string(&value, counts);
+        }
     } else {
         scan_text(text, counts);
     }
@@ -147,7 +224,8 @@ fn scan_text(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
         ("pypi-AgEIcHlwaS5vcmc", "pypi_upload_token", 16, false, 2),
     ] {
         for (offset, _) in text.match_indices(prefix) {
-            if text[..offset].bytes().next_back().is_some_and(token_char) {
+            let before = &text[..offset];
+            if before.bytes().next_back().is_some_and(token_char) && !escaped_boundary(before) {
                 continue;
             }
             let suffix = &text.as_bytes()[offset + prefix.len()..];
@@ -214,6 +292,18 @@ fn scan_text(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
             }
         }
     }
+}
+
+fn escaped_boundary(before: &str) -> bool {
+    if ["\\n", "\\r", "\\t", "\\b", "\\f"].iter().any(|value| before.ends_with(value)) {
+        return true;
+    }
+    before
+        .get(before.len().saturating_sub(6)..)
+        .and_then(|value| value.strip_prefix("\\u"))
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .and_then(char::from_u32)
+        .is_some_and(|value| !value.is_ascii() || !token_char(value as u8))
 }
 
 fn token_char(byte: u8) -> bool {
