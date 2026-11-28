@@ -64,7 +64,14 @@ pub(super) fn cmd_session_export(
                     content.push_str("\n\n");
                 }
                 let messages = store.get_messages(&session.id)?;
-                content.push_str(&transcript::render_plain(session, &messages));
+                let transcript = transcript::render_plain(session, &messages);
+                if reject_secrets {
+                    crate::share::secrets::refuse(
+                        &crate::share::secrets::scan_output(&session.id, &transcript),
+                        None,
+                    )?;
+                }
+                content.push_str(&transcript);
             }
             snapshot.commit()?;
             if let Some(path) = output {

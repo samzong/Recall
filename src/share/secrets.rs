@@ -53,6 +53,19 @@ pub(crate) fn diagnostic_title(title: &str) -> String {
     if counts.is_empty() { title.to_string() } else { "[credentials withheld]".to_string() }
 }
 
+pub(crate) fn scan_output(session_id: &str, text: &str) -> Vec<SecretWarning> {
+    let mut counts = BTreeMap::new();
+    scan_text(text, &mut counts);
+    counts
+        .into_iter()
+        .map(|(rule_id, count)| SecretWarning {
+            session_id: session_id.to_string(),
+            rule_id,
+            count,
+        })
+        .collect()
+}
+
 pub(crate) fn refuse(warnings: &[SecretWarning], override_flag: Option<&str>) -> Result<()> {
     if warnings.is_empty() {
         return Ok(());

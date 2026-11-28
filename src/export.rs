@@ -375,6 +375,15 @@ fn collect_session_records(
                 usage.is_counted = Some(keys.contains(&usage.event.event_key));
             }
         }
+        if reject_secrets {
+            crate::share::secrets::refuse(
+                &crate::share::secrets::scan_output(
+                    &record.session.id,
+                    &serde_json::to_string(&record)?,
+                ),
+                None,
+            )?;
+        }
         if let Some(file) = spool.as_mut() {
             write_session_record(file, &record)?;
         } else {

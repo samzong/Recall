@@ -43,12 +43,32 @@ pub(super) fn normalize_prefix_dir(dir: Option<&str>) -> Option<String> {
     if cleaned.is_empty() { None } else { Some(cleaned.to_string()) }
 }
 
-pub(super) fn is_path_prefix_start_boundary(prev: Option<char>) -> bool {
-    match prev {
+pub(super) fn is_path_prefix_start_boundary(prefix: &str) -> bool {
+    if prefix.ends_with("://") {
+        return true;
+    }
+    match prefix.chars().next_back() {
         None => true,
         Some(ch) => {
             ch.is_whitespace()
-                || matches!(ch, '"' | '\'' | '`' | '=' | '(' | '[' | '{' | ':' | ',' | ';' | '<')
+                || matches!(
+                    ch,
+                    '"' | '\''
+                        | '`'
+                        | '='
+                        | '('
+                        | '['
+                        | '{'
+                        | ':'
+                        | ','
+                        | ';'
+                        | '<'
+                        | '>'
+                        | '*'
+                        | '|'
+                        | '@'
+                        | '!'
+                )
         }
     }
 }
@@ -58,7 +78,10 @@ pub(super) fn is_path_end_boundary(next: Option<char>) -> bool {
         None => true,
         Some(ch) => {
             ch.is_whitespace()
-                || matches!(ch, '"' | '\'' | '`' | ')' | ']' | '}' | ',' | ';' | '>' | ':')
+                || matches!(
+                    ch,
+                    '"' | '\'' | '`' | ')' | ']' | '}' | ',' | ';' | '>' | ':' | '*' | '|'
+                )
         }
     }
 }
@@ -69,10 +92,9 @@ pub(super) fn strip_dir_prefix(text: &str, dir: &str) -> String {
     while let Some(rel) = text[cursor..].find(dir) {
         let idx = cursor + rel;
         let end = idx + dir.len();
-        let prev = text[..idx].chars().next_back();
         let rest = &text[end..];
         let next = rest.chars().next();
-        if is_path_prefix_start_boundary(prev) {
+        if is_path_prefix_start_boundary(&text[..idx]) {
             if next == Some('/') {
                 let after_slash = rest[1..].chars().next();
                 out.push_str(&text[cursor..idx]);
@@ -102,9 +124,9 @@ pub(super) fn replace_home_prefix(text: &str, home: &str) -> String {
     while let Some(rel) = text[cursor..].find(home) {
         let idx = cursor + rel;
         let end = idx + home.len();
-        let prev = text[..idx].chars().next_back();
         let next = text[end..].chars().next();
-        if is_path_prefix_start_boundary(prev) && (next == Some('/') || is_path_end_boundary(next))
+        if is_path_prefix_start_boundary(&text[..idx])
+            && (next == Some('/') || is_path_end_boundary(next))
         {
             out.push_str(&text[cursor..idx]);
             out.push('~');
