@@ -8,7 +8,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::adapters::paths::file_uri_to_path;
 use crate::types::RawUsageEvent;
 
-pub(super) const USAGE_PARSER_VERSION: u32 = 1;
+pub(super) const USAGE_PARSER_VERSION: u32 = 2;
 
 const INHERITED_ORPHAN_SEQ_OFFSET: u32 = 1 << 30;
 

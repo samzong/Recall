@@ -26,7 +26,7 @@ use crate::types::{
 
 pub(crate) struct CursorAdapter;
 
-const METADATA_PARSER_VERSION: u32 = 2;
+const METADATA_PARSER_VERSION: u32 = 3;
 const USAGE_PARSER_VERSION: u32 = 3;
 const EVENT_PARSER_VERSION: u32 = 6;
 
@@ -347,7 +347,6 @@ fn build_raw_session(
     let Some(mut session) = parse_composer_session(conn, composer_id, meta, include_events)? else {
         return Ok(None);
     };
-    session.updated_at = max_opt(session.updated_at, conn_db_mtime(conn));
     session.source_file_path = transcript_paths
         .get(composer_id)
         .and_then(|transcript| transcript.path.to_str())
@@ -1794,8 +1793,11 @@ mod tests {
             &mut HashMap::new(),
         )
         .unwrap();
-        assert!(current.sessions.is_empty());
-        assert_eq!(current.stats.skipped_sessions, 1);
+        assert_eq!(stored.updated_at, Some(source_updated_at));
+        for session in current.sessions {
+            assert_eq!(session.updated_at, Some(source_updated_at));
+            assert_eq!(session.messages[0].content, "hello cursor");
+        }
 
         let _ = fs::remove_dir_all(root);
     }
@@ -2475,8 +2477,10 @@ mod tests {
             &mut HashMap::new(),
         )
         .unwrap();
-        assert!(steady.sessions.is_empty());
-        assert_eq!(steady.stats.skipped_sessions, 1);
+        for session in steady.sessions {
+            assert_eq!(session.updated_at, Some(1_700_000_100_000));
+            assert_eq!(session.messages.len(), 1);
+        }
 
         let updated_composer = serde_json::json!({
             "composerId": composer_id,
@@ -2528,6 +2532,7 @@ mod tests {
         .unwrap();
         assert_eq!(wal_usage.sessions.len(), 1);
         assert_eq!(wal_usage.stats.skipped_sessions, 0);
+        assert_eq!(wal_usage.sessions[0].updated_at, Some(1_700_000_100_000));
         assert_eq!(wal_usage.sessions[0].usage_events.len(), 1);
         assert_eq!(wal_usage.sessions[0].usage_events[0].token_source, TokenSource::Observed);
         assert_eq!(wal_usage.sessions[0].usage_events[0].input_tokens, 120);
@@ -2555,8 +2560,10 @@ mod tests {
             &mut HashMap::new(),
         )
         .unwrap();
-        assert!(steady_usage.sessions.is_empty());
-        assert_eq!(steady_usage.stats.skipped_sessions, 1);
+        for session in steady_usage.sessions {
+            assert_eq!(session.updated_at, Some(1_700_000_100_000));
+            assert_eq!(session.usage_events.len(), 1);
+        }
 
         let wal_full = scan_for_sync_conn(
             &ro_conn,
@@ -2583,8 +2590,10 @@ mod tests {
             &mut HashMap::new(),
         )
         .unwrap();
-        assert!(post_wal.sessions.is_empty());
-        assert_eq!(post_wal.stats.skipped_sessions, 1);
+        for session in post_wal.sessions {
+            assert_eq!(session.updated_at, Some(1_700_000_100_000));
+            assert_eq!(session.messages.len(), 2);
+        }
 
         drop(ro_conn);
         drop(conn);

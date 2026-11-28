@@ -543,7 +543,7 @@ fn uuid7_timestamp_ms(id: &str) -> Option<i64> {
 }
 
 fn extract_session_id_from_filename(stem: &str) -> Option<String> {
-    if stem.len() < 37 {
+    if stem.len() < 37 || !stem.is_char_boundary(stem.len() - 36) {
         return None;
     }
     let (prefix, tail) = stem.split_at(stem.len() - 36);
