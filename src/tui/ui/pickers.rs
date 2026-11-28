@@ -37,8 +37,8 @@ pub(super) fn render_subagents_picker(f: &mut Frame, app: &App) {
     let area = f.area();
     let width = area.width.saturating_sub(4).clamp(48, 96).min(area.width);
     let count = app.viewing.children.len();
-    let desired_height = count as u16 + 5;
-    let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8));
+    let desired_height = count.saturating_add(5).min(u16::MAX as usize) as u16;
+    let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
@@ -114,9 +114,10 @@ pub(super) fn render_handoff_target_picker(f: &mut Frame, app: &App) {
     let area = f.area();
     let width = area.width.clamp(36, 56).min(area.width);
     let count = app.handoff_targets.len();
-    let desired_height = count as u16 + 5;
+    let desired_height = count.saturating_add(5).min(u16::MAX as usize) as u16;
     let max_height = area.height.max(1);
-    let height = if max_height < 8 { max_height } else { desired_height.clamp(8, max_height) };
+    let height = if max_height < 8 { max_height } else { desired_height.clamp(8, max_height) }
+        .min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
@@ -214,8 +215,8 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
             })
             .collect()
     };
-    let desired_height = rows.len() as u16 + 7;
-    let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8));
+    let desired_height = rows.len().saturating_add(7).min(u16::MAX as usize) as u16;
+    let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
@@ -278,9 +279,11 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
     ]));
     f.render_widget(Clear, popup);
     f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), popup);
-    if picker.typing {
-        let cursor_x = popup.x + 9 + UnicodeWidthStr::width(&picker.query[..picker.cursor]) as u16;
-        f.set_cursor_position((cursor_x.min(popup.right().saturating_sub(2)), popup.y + 1));
+    if picker.typing && popup.width > 2 && popup.height > 2 {
+        let cursor_offset = UnicodeWidthStr::width(&picker.query[..picker.cursor])
+            .saturating_add(9)
+            .min(popup.width.saturating_sub(2) as usize) as u16;
+        f.set_cursor_position((popup.x + cursor_offset, popup.y + 1));
     }
 }
 
@@ -291,8 +294,8 @@ pub(super) fn render_share_picker(f: &mut Frame, app: &App) {
     let area = f.area();
     let width = area.width.saturating_sub(4).clamp(52, 100).min(area.width);
     let count = picker.items.len();
-    let desired_height = count as u16 + 5;
-    let height = desired_height.clamp(9, area.height.saturating_sub(2).max(9));
+    let desired_height = count.saturating_add(5).min(u16::MAX as usize) as u16;
+    let height = desired_height.clamp(9, area.height.saturating_sub(2).max(9)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
@@ -377,4 +380,50 @@ pub(super) fn render_share_picker(f: &mut Frame, app: &App) {
     let widget = Paragraph::new(lines).block(block);
     f.render_widget(Clear, rect);
     f.render_widget(widget, rect);
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::*;
+    use crate::config::AppConfig;
+    use crate::db::store::Store;
+    use crate::tui::share_state::SharePickerState;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn picker_bounds_at_tiny_terminal_sizes() {
+        crate::db::schema::register_sqlite_vec();
+        let store = Store::open_in_memory().unwrap();
+        let mut app = App::new(&store, Vec::new(), AppConfig::default());
+        app.share_picker =
+            Some(SharePickerState { items: Vec::new(), selected: 0, local_preview: None });
+        let renderers = [
+            render_subagents_picker,
+            render_handoff_target_picker,
+            render_filter_picker,
+            render_share_picker,
+        ];
+        let mut failures = Vec::new();
+        for editing in [FilterFocus::Project, FilterFocus::Source] {
+            app.filters.editing = Some(editing);
+            app.filters.picker_mut().typing = true;
+            for (index, render) in renderers.into_iter().enumerate() {
+                for (width, height) in [(0, 0), (1, 1), (5, 3), (12, 4), (80, 24)] {
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                        terminal.draw(|frame| render(frame, &app)).unwrap();
+                        if width > 0 && height > 0 {
+                            let cursor = terminal.get_cursor_position().unwrap();
+                            assert!(cursor.x < width && cursor.y < height);
+                        }
+                    }))
+                    .is_err()
+                    {
+                        failures.push((index, width, height));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "picker render failures: {failures:?}");
+    }
 }

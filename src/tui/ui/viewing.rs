@@ -150,7 +150,13 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
     }
 
     render_viewing_summary(f, app, layout.summary);
-    let p = Paragraph::new(lines).scroll((viewport_start as u16, 0));
+    let scroll = viewport_start.min(u16::MAX as usize) as u16;
+    let visible_lines = lines
+        .into_iter()
+        .skip(scroll as usize)
+        .take(layout.messages.height as usize)
+        .collect::<Vec<_>>();
+    let p = Paragraph::new(visible_lines);
     f.render_widget(p, layout.messages);
     render_vertical_scrollbar(
         f,
@@ -305,4 +311,44 @@ fn format_duration_minutes(minutes: Option<u32>) -> String {
     let hours = minutes / 60;
     let remaining = minutes % 60;
     if remaining == 0 { format!("{hours}h") } else { format!("{hours}h{remaining}m") }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+    use crate::config::AppConfig;
+    use crate::db::store::Store;
+    use crate::types::Message;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn viewing_scroll_saturates_beyond_u16_rows() {
+        crate::db::schema::register_sqlite_vec();
+        let store = Store::open_in_memory().unwrap();
+        let mut app = App::new(&store, Vec::new(), AppConfig::default());
+        app.viewing.messages = vec![Message {
+            session_id: "long".into(),
+            role: Role::User,
+            content: String::new(),
+            timestamp: None,
+            seq: 0,
+        }];
+        app.viewing.lines = vec![
+            (0..65550)
+                .map(|index| {
+                    let text = if index == 65534 { "boundary" } else { "body" }.to_string();
+                    SanitizedLine { lower: text.clone(), text }
+                })
+                .collect(),
+        ];
+        app.viewing.scroll_offset = 65536;
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        terminal.draw(|frame| render_viewing(frame, &app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let layout = viewing_layout(buffer.area);
+        let first_row: String = (layout.messages.x..layout.messages.right())
+            .map(|x| buffer[(x, layout.messages.y)].symbol())
+            .collect();
+        assert!(first_row.contains("boundary"), "first visible row: {first_row}");
+    }
 }
