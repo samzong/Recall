@@ -124,11 +124,11 @@ version into file scanning:
 
 ```rust
 file_scan::run_file_scan_with_options(
-    store,
-    "my-tool",
+    context,
     since_ts,
     file_scan::FileScanOptions {
         usage_parser_version: Some(USAGE_PARSER_VERSION),
+        ..Default::default()
     },
     entries,
     parse_my_tool_session_for_entry,
@@ -160,19 +160,22 @@ Usage event rules:
 ## Verify
 
 ```bash
-make check                  # must pass before push — same gate as CI
-cargo run -- sync -v        # should show "Scanning MT..." with session count
+make check
+cargo run -- sync -v
 make search Q="test --source mt"
-cargo run -- usage --source my-tool   # only when usage support was added
-make run                    # TUI filter should include MT
+cargo run -- usage --source my-tool
+make run
 ```
+
+Before push, run `make check`. Make sure that sync reports the session count and
+the TUI filter includes `MT`. Run the usage command only if the adapter supports usage.
 
 ## CI
 
-CI runs `make check` — the same single command you run locally. `release-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.
+CI runs `make check` — the same single command you run locally. `build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.
 
 ```
-make check = cargo audit → cargo fmt --check → cargo clippy --workspace --all-targets --features bench -- -D warnings → cargo test --workspace
+make check = cargo audit --file Cargo.lock → cargo fmt --all -- --check → cargo clippy --workspace --all-targets --features bench -- -D warnings → cargo test --workspace → cargo build --workspace → python3 scripts/check-contracts target/debug/recall --extensions
 ```
 
 Regression and eval harness tests live in `src/integration/` inside the library crate. Run them with:

@@ -184,7 +184,7 @@ recall reflect
 recall reflect --personal --time 30d
 recall reflect --project /path/to/repo
 recall reflect --repo owner/repo
-recall reflect --personal --source codex --source claude-code --time 7d
+recall reflect --personal --source codex --time 7d
 recall reflect --format json
 ```
 
@@ -195,9 +195,8 @@ Options:
 - `--repo <identity>`: repository identity such as `owner/repo` or a remote URL.
   Cannot be combined with `--project`.
 - `--time <today|7d|week|30d|month|all>`: time window.
-- `--source <source>`: optional source filter. Repeated values mean a
-  mixed-source reflection. The current implementation accepts one source; repeated
-  source values are a later enhancement.
+- `--source <source>`: optional source filter. The current implementation accepts
+  one source.
 - `--format <text|json>`: implemented output modes. A future TUI milestone may
   add `tui` and make it the default interactive mode.
 - `--sync`: optionally run incremental sync before reflection.
