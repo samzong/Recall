@@ -195,6 +195,7 @@ impl Store {
 
     pub(crate) fn open_read_only_at(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         crate::db::schema::ensure_supported_version(&conn)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         anyhow::ensure!(
@@ -203,7 +204,6 @@ impl Store {
         );
         conn.execute_batch(
             "PRAGMA query_only=ON;
-             PRAGMA busy_timeout=5000;
              PRAGMA foreign_keys=ON;",
         )?;
         Ok(Store { conn })
@@ -211,7 +211,8 @@ impl Store {
 
     pub(crate) fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
-        conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         crate::db::schema::init(&conn)?;
         Ok(Store { conn })
     }
@@ -221,11 +222,11 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         crate::db::schema::ensure_supported_version(&conn)?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA journal_size_limit=67108864;
-             PRAGMA busy_timeout=5000;
              PRAGMA foreign_keys=ON;",
         )?;
         backup_before_remote_migration(&conn, path)?;

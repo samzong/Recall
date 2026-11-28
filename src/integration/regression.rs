@@ -4,6 +4,7 @@ mod export_usage;
 mod parsers;
 mod persistence;
 mod search;
+mod semantic_races;
 mod semantic_toggle;
 mod usage_index;
 

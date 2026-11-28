@@ -64,7 +64,10 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) fn insert_session(&self, session: &Session) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         tx.execute(
             "INSERT INTO sessions (id, source, source_id, title, directory, repo_remote, repo_slug, repo_name, started_at, updated_at, message_count, entrypoint, custom_title, summary, duration_minutes, source_file_path, is_import)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
@@ -95,7 +98,10 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) fn insert_messages(&self, messages: &[Message]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         insert_messages_tx(&tx, messages)?;
         tx.commit()?;
         Ok(())
@@ -151,7 +157,10 @@ impl Store {
         event_parser_version: Option<u32>,
         topology: &SessionTopologyWrite<'_>,
     ) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         persist_session_with_usage_and_events_tx(
             &tx,
             session,
@@ -276,7 +285,10 @@ impl Store {
         topology: &SessionTopologyWrite<'_>,
         source_updated_at: Option<i64>,
     ) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let old_id: Option<String> = tx
             .query_row(
                 "SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2",
@@ -341,7 +353,10 @@ impl Store {
     }
 
     pub(crate) fn delete_session_data(&self, source: &str, source_id: &str) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         delete_session_data_tx(&tx, source, source_id)?;
         usage_store::flush_dirty_usage_tx(&tx)?;
         skill_audit_store::flush_dirty_skill_tx(&tx)?;

@@ -87,7 +87,10 @@ impl Store {
     }
 
     pub(crate) fn merge_remote(&self) -> Result<usize> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let hashes = self
             .conn
             .prepare(
