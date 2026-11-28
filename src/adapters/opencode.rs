@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, params_from_iter, types::ValueRef};
+use rusqlite::{Connection, params_from_iter, types::ValueRef};
 use serde_json::Value;
 use tracing::{debug, warn};
 
@@ -182,9 +182,7 @@ pub(crate) fn open_readonly(db_path: &Path) -> anyhow::Result<Option<Connection>
         return Ok(None);
     }
 
-    Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map(Some)
-        .map_err(Into::into)
+    crate::adapters::open_readonly_sqlite(db_path).map(Some).map_err(Into::into)
 }
 
 pub(crate) fn scan(conn: &Connection, include_events: bool) -> anyhow::Result<Vec<RawSession>> {

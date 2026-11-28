@@ -1,9 +1,10 @@
+#[cfg(test)]
+use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::adapters::events::{
@@ -95,7 +96,7 @@ fn scan_database(
     if !path.exists() {
         return Ok(result);
     }
-    let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let mut conn = crate::adapters::open_readonly_sqlite(path)
         .with_context(|| format!("cannot open Zed threads database {}", path.display()))?;
     let tx = conn.transaction()?;
     let columns: HashSet<String> = tx

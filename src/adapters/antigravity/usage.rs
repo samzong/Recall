@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 use crate::adapters::paths::file_uri_to_path;
 use crate::types::RawUsageEvent;
@@ -51,10 +51,7 @@ pub(super) fn parse_antigravity_db(
         anyhow::bail!("Antigravity usage database is empty");
     }
 
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let conn = crate::adapters::open_readonly_sqlite(db_path)?;
     conn.busy_timeout(Duration::from_secs(3))?;
     let tx = conn.unchecked_transaction()?;
 

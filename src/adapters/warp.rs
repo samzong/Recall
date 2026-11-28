@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDateTime};
 use prost::Message as _;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -167,8 +167,8 @@ fn scan_db_with_seen(
     if !path.is_file() {
         return Ok(());
     }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .context("opening Warp database read-only")?;
+    let conn =
+        crate::adapters::open_readonly_sqlite(path).context("opening Warp database read-only")?;
     conn.busy_timeout(Duration::from_secs(3))?;
     let snapshot = conn.unchecked_transaction()?;
     if !has_table(&snapshot, "agent_conversations")? || !has_table(&snapshot, "agent_tasks")? {
