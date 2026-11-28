@@ -14,9 +14,7 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
     let repo_filter = args.repo.as_deref();
     let (thread_role, limit, offset, all, sync, sort, format) =
         (args.thread_role, args.limit, args.offset, args.all, args.sync, args.sort, args.format);
-    if all && limit != 50 {
-        anyhow::bail!("--all cannot be combined with --limit");
-    }
+    anyhow::ensure!(limit > 0, "--limit must be greater than 0");
 
     let sources = adapters::source_labels();
     let resolved_source = resolve_source_filter(source_filter, &sources)?;

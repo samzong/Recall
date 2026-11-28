@@ -322,6 +322,11 @@ pub(super) fn cmd_session_command(
     format: SessionActionFormat,
     action: SessionAction,
 ) -> Result<()> {
+    anyhow::ensure!(
+        print_command || format != SessionActionFormat::Json,
+        "--format json requires --print-command for session {}",
+        action.label()
+    );
     let store = Store::open()?;
     let sources = adapters::source_labels();
     let session = resolve_session_ref(&store, &sources, selector)?;

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -141,11 +141,14 @@ fn write_temp_preview_html(html: &str) -> Result<tempfile::NamedTempFile> {
 pub(crate) fn open_preview_file(path: &Path) -> Result<()> {
     let path_arg = path.as_os_str();
     let status = if cfg!(target_os = "macos") {
-        Command::new("open").arg(path_arg).status()
+        Command::new("open").arg(path_arg).stdout(Stdio::null()).status()
     } else if cfg!(target_os = "windows") {
-        Command::new("cmd").args(["/C", "start", "", &path.to_string_lossy()]).status()
+        Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .stdout(Stdio::null())
+            .status()
     } else {
-        Command::new("xdg-open").arg(path_arg).status()
+        Command::new("xdg-open").arg(path_arg).stdout(Stdio::null()).status()
     }
     .map_err(|e| anyhow!("failed to open browser for {}: {e}", path.display()))?;
     if status.success() {

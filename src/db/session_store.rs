@@ -289,7 +289,7 @@ impl Store {
             param_idx + 1
         ));
         let mut stmt = self.conn.prepare(&sql)?;
-        let page_size = limit as i64;
+        let page_size = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut offset = 0_i64;
         let mut sessions = Vec::with_capacity(limit);
         loop {
@@ -301,7 +301,7 @@ impl Store {
                 stmt.query_map(param_refs.as_slice(), |row| session_from_row(row, &self.conn))?;
             let page = rows.collect::<std::result::Result<Vec<_>, _>>()?;
             let fetched = page.len();
-            offset += fetched as i64;
+            offset = offset.saturating_add(i64::try_from(fetched).unwrap_or(i64::MAX));
             let mut page = page.into_iter();
             while !page.as_slice().is_empty() {
                 let needed = limit - sessions.len();
@@ -386,15 +386,15 @@ impl Store {
         sql.push_str(&format!(" ORDER BY {order_by}"));
         if let Some(limit) = limit {
             sql.push_str(&format!(" LIMIT ?{param_idx}"));
-            params.push(Box::new(limit as i64));
+            params.push(Box::new(i64::try_from(limit).unwrap_or(i64::MAX)));
             param_idx += 1;
             if offset > 0 {
                 sql.push_str(&format!(" OFFSET ?{param_idx}"));
-                params.push(Box::new(offset as i64));
+                params.push(Box::new(i64::try_from(offset).unwrap_or(i64::MAX)));
             }
         } else if offset > 0 {
             sql.push_str(&format!(" LIMIT -1 OFFSET ?{param_idx}"));
-            params.push(Box::new(offset as i64));
+            params.push(Box::new(i64::try_from(offset).unwrap_or(i64::MAX)));
         }
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(|p| p.as_ref()).collect();

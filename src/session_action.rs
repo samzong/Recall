@@ -44,7 +44,7 @@ pub(crate) fn run(command: &ResumeCommand, directory: Option<&str>) -> Result<()
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    if let Some(directory) = directory {
+    if let Some(directory) = directory.filter(|dir| std::path::Path::new(dir).is_dir()) {
         process.current_dir(directory);
     }
     let status = process.status()?;

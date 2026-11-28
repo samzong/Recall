@@ -131,7 +131,7 @@ pub(crate) fn open_url_in_default_browser(url: &str) -> anyhow::Result<()> {
     } else {
         ("xdg-open", vec![url])
     };
-    let status = Command::new(program).args(args).status()?;
+    let status = Command::new(program).args(args).stdout(Stdio::null()).status()?;
     if !status.success() {
         anyhow::bail!("{program} exited with status {status}");
     }
@@ -155,7 +155,12 @@ pub(crate) fn clipboard_candidates() -> &'static [(&'static str, &'static [&'sta
 fn try_clipboard_candidates(candidates: &[(&str, &[&str])], text: &str) -> anyhow::Result<()> {
     let mut last_error = None;
     for (program, args) in candidates {
-        let mut child = match Command::new(program).args(*args).stdin(Stdio::piped()).spawn() {
+        let mut child = match Command::new(program)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+        {
             Ok(child) => child,
             Err(error) => {
                 last_error = Some(error.into());
