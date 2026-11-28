@@ -128,7 +128,7 @@ jobs:
             gh release upload "$tag" --clobber recall-*.tar.gz recall-*.zip
             exit 0
           fi
-          if [[ -s release-notes.md ]]; then
+          if grep -q '[^[:space:]]' release-notes.md; then
             notes_args=(--notes-file release-notes.md)
           else
             notes_args=(--generate-notes)

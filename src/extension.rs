@@ -10,7 +10,10 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod catalog;
 pub(crate) mod transport;
+
+use catalog::{fetch_catalog, select_latest, select_latest_from_extension};
 
 pub(crate) fn remote_binary(provider: &str) -> Result<PathBuf> {
     remote_binary_with_root(provider, &extension_root()?)
@@ -46,7 +49,6 @@ fn remote_binary_with_root(provider: &str, root: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-const CATALOG_URL: &str = "https://samzong.github.io/Recall/extensions/catalog.json";
 const EMPTY_INSTALLED_HELP: &str = "\nExtensions:\n  none\n";
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -247,10 +249,12 @@ fn run_external_with_root(args: Vec<OsString>, root: &Path) -> Result<ExitStatus
     if !is_executable_file(&path) {
         bail!("unknown recall command '{name}' and official extension is not installed");
     }
-    Command::new(&path)
-        .args(args)
-        .status()
-        .with_context(|| format!("failed to run {}", path.display()))
+    let mut command = Command::new(&path);
+    command.args(args);
+    if std::env::var_os("RECALL_BIN").is_none() {
+        command.env("RECALL_BIN", std::env::current_exe()?);
+    }
+    command.status().with_context(|| format!("failed to run {}", path.display()))
 }
 
 fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Result<()> {
@@ -316,17 +320,6 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
     Ok(())
 }
 
-fn fetch_catalog() -> Result<Catalog> {
-    let mut response =
-        ureq::get(CATALOG_URL).call().with_context(|| format!("failed to fetch {CATALOG_URL}"))?;
-    let body = response.body_mut().read_to_string().context("failed to read catalog")?;
-    let catalog: Catalog = serde_json::from_str(&body).context("invalid extension catalog JSON")?;
-    if catalog.schema != 1 {
-        bail!("unsupported extension catalog schema {}", catalog.schema);
-    }
-    Ok(catalog)
-}
-
 fn download(url: &str) -> Result<Vec<u8>> {
     let mut response =
         ureq::get(url).call().with_context(|| format!("failed to download {url}"))?;
@@ -337,53 +330,6 @@ fn download(url: &str) -> Result<Vec<u8>> {
         .read_to_end(&mut bytes)
         .context("failed to read extension archive")?;
     Ok(bytes)
-}
-
-fn select_latest(name: &str, catalog: &Catalog) -> Result<SelectedExtension> {
-    let extension = catalog
-        .extensions
-        .get(name)
-        .ok_or_else(|| anyhow!("unknown official extension: {name}"))?;
-    select_latest_from_extension(name, extension)
-}
-
-fn select_latest_from_extension(
-    name: &str,
-    extension: &CatalogExtension,
-) -> Result<SelectedExtension> {
-    let target_triple = target_triple()?;
-    let current_recall = semver_key(env!("CARGO_PKG_VERSION"))?;
-    let mut selected: Option<(semver::Version, SelectedExtension)> = None;
-
-    for (version, info) in &extension.versions {
-        if info.protocol > crate::PROTOCOL_VERSION
-            || info.transport_version.is_some_and(|version| version != transport::VERSION)
-        {
-            continue;
-        }
-        if semver_key(&info.min_recall)? > current_recall {
-            continue;
-        }
-        let Some(target) = info.targets.get(&target_triple) else {
-            continue;
-        };
-        let key = semver_key(version)?;
-        let candidate = SelectedExtension {
-            version: version.clone(),
-            description: extension.description.clone(),
-            protocol: info.protocol,
-            min_recall: info.min_recall.clone(),
-            transport_version: info.transport_version,
-            target: target.clone(),
-        };
-        if selected.as_ref().is_none_or(|(selected_key, _)| key > *selected_key) {
-            selected = Some((key, candidate));
-        }
-    }
-
-    selected
-        .map(|(_, selected)| selected)
-        .ok_or_else(|| anyhow!("no compatible release for extension {name} on {target_triple}"))
 }
 
 fn validate_manifest(

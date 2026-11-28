@@ -1,4 +1,4 @@
-name: Release cache
+name: Build cache
 
 on:
   schedule:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-cache
+  group: build-cache
   cancel-in-progress: true
 
 jobs:
