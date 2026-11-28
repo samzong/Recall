@@ -13,8 +13,8 @@ use unicode_width::UnicodeWidthStr;
 
 pub(super) fn render_export_input(f: &mut Frame, app: &App) {
     let area = f.area();
-    let popup_height = 3u16;
-    let y = area.height.saturating_sub(popup_height + 1);
+    let popup_height = 3u16.min(area.height);
+    let y = area.y + area.height.saturating_sub(popup_height + 1);
     let popup_area = Rect::new(area.x, y, area.width, popup_height);
 
     let block = Block::default()
@@ -30,15 +30,23 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App) {
     f.render_widget(Clear, popup_area);
     f.render_widget(input, popup_area);
 
-    let cursor_x =
-        popup_area.x + 1 + UnicodeWidthStr::width(&app.export_path[..app.export_cursor]) as u16;
-    f.set_cursor_position((cursor_x.min(popup_area.right() - 2), y + 1));
+    if popup_area.width > 2 && popup_area.height > 2 {
+        let cursor_offset = UnicodeWidthStr::width(&app.export_path[..app.export_cursor])
+            .min(popup_area.width.saturating_sub(2) as usize) as u16;
+        let cursor_x = (popup_area.x + 1 + cursor_offset).min(popup_area.right().saturating_sub(2));
+        f.set_cursor_position((cursor_x, y + 1));
+    }
 }
 
 pub(super) fn render_settings(f: &mut Frame, app: &App) {
     let area = f.area();
     let width = area.width.min(70);
-    let height = (app.all_sources.len() as u16 + 8).min(area.height.saturating_sub(2).max(7));
+    let height = app
+        .all_sources
+        .len()
+        .saturating_add(8)
+        .min(area.height.saturating_sub(2).max(7) as usize)
+        .min(area.height as usize) as u16;
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
@@ -91,8 +99,8 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App) {
     };
 
     let area = f.area();
-    let width = area.width.clamp(46, 88);
-    let height: u16 = if popup.url.is_some() { 9 } else { 8 };
+    let width = area.width.clamp(46, 88).min(area.width);
+    let height = (if popup.url.is_some() { 9u16 } else { 8 }).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
@@ -159,8 +167,8 @@ pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
     };
 
     let area = f.area();
-    let width = area.width.clamp(40, 76);
-    let height: u16 = 9;
+    let width = area.width.clamp(40, 76).min(area.width);
+    let height = 9u16.min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
@@ -182,16 +190,17 @@ pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
         .border_style(Style::default().fg(THEME.accent))
         .style(Style::default().bg(THEME.popup_bg));
 
-    let title: String = pending.session_title.chars().take(width as usize - 10).collect();
+    let title: String =
+        pending.session_title.chars().take(width.saturating_sub(10) as usize).collect();
     let command_text: String =
-        pending.command.display().chars().take(width as usize - 14).collect();
+        pending.command.display().chars().take(width.saturating_sub(14) as usize).collect();
     let cwd_text: String = pending
         .cwd
         .as_deref()
         .unwrap_or("-")
         .chars()
         .rev()
-        .take(width as usize - 10)
+        .take(width.saturating_sub(10) as usize)
         .collect::<String>()
         .chars()
         .rev()
@@ -332,4 +341,55 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         }
     };
     f.render_widget(Paragraph::new(line), area);
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::*;
+    use crate::adapters::ResumeCommand;
+    use crate::config::AppConfig;
+    use crate::db::store::Store;
+    use crate::tui::share_state::{PendingResume, ResumeOrigin, SharePopup};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn popup_bounds_at_tiny_terminal_sizes() {
+        crate::db::schema::register_sqlite_vec();
+        let store = Store::open_in_memory().unwrap();
+        let mut app = App::new(&store, Vec::new(), AppConfig::default());
+        app.share_popup = Some(SharePopup {
+            url: Some("https://example.com".into()),
+            message: "Shared".into(),
+            is_error: false,
+        });
+        app.pending_resume = Some(PendingResume {
+            native_session_id: None,
+            command: ResumeCommand::new("recall", &[]),
+            action: PendingCommandAction::Resume,
+            source_label: "Codex".into(),
+            session_title: "Session".into(),
+            cwd: None,
+            origin: ResumeOrigin::Search,
+        });
+        let renderers =
+            [render_export_input, render_settings, render_share_result, render_confirm_resume];
+        let mut failures = Vec::new();
+        for (index, render) in renderers.into_iter().enumerate() {
+            for (width, height) in [(0, 0), (1, 1), (5, 3), (12, 4), (80, 24)] {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                    terminal.draw(|frame| render(frame, &app)).unwrap();
+                    if width > 0 && height > 0 {
+                        let cursor = terminal.get_cursor_position().unwrap();
+                        assert!(cursor.x < width && cursor.y < height);
+                    }
+                }))
+                .is_err()
+                {
+                    failures.push((index, width, height));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "popup render failures: {failures:?}");
+    }
 }

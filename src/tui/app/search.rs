@@ -20,7 +20,8 @@ impl App {
         self.result_scroll_offset = 0;
         self.panel_focus = PanelFocus::SessionList;
         self.search_pending = false;
-        self.search_in_flight = false;
+        self.search_feedback = None;
+        self.invalidate_active_search();
         self.load_preview(store);
     }
 
@@ -175,5 +176,40 @@ impl App {
                 ))
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod race_tests {
+    use super::*;
+
+    #[test]
+    fn load_recent_discards_in_flight_empty_query_response() {
+        crate::db::schema::register_sqlite_vec();
+        let store = Store::open_in_memory().unwrap();
+        let mut app = App::new(&store, Vec::new(), AppConfig::default());
+        let request_id = app.next_search_request_id();
+        app.active_search_id = request_id;
+        app.search_in_flight = true;
+        app.search_feedback = Some("Searching...".into());
+        app.load_recent(&store);
+        app.apply_search_response(
+            &store,
+            SearchResponse {
+                id: request_id,
+                query: String::new(),
+                phase: SearchPhase::Text,
+                result: Err("stale response".into()),
+            },
+        );
+        assert_eq!(app.status_message, None);
+        assert!(!app.search_in_flight);
+        assert_eq!(app.search_feedback, None);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::tui::ui::render(frame, &app)).unwrap();
+        let screen: String =
+            terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+        assert!(screen.contains("Type to search..."));
     }
 }
