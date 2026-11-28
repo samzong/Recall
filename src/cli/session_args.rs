@@ -32,7 +32,7 @@ pub(crate) struct SessionListArgs {
     pub(crate) limit: usize,
     #[arg(long, default_value_t = 0, help = "Skip sessions for pagination")]
     pub(crate) offset: usize,
-    #[arg(long, help = "Return all matching sessions")]
+    #[arg(long, conflicts_with = "limit", help = "Return all matching sessions")]
     pub(crate) all: bool,
     #[arg(long, help = "Run incremental sync before listing")]
     pub(crate) sync: bool,
