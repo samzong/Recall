@@ -27,6 +27,7 @@ impl SyncJob {
         purged_excluded_ids: &mut HashSet<String>,
     ) -> Result<()> {
         let raw_source_id = raw.source_id.clone();
+        let source_updated_at = raw.source_updated_at();
         if self.options.target_session.as_deref().is_some_and(|target| target != raw_source_id) {
             return Ok(());
         }
@@ -140,7 +141,7 @@ impl SyncJob {
                     && crate::adapters::sync_state::parser_state_is_current(
                         version,
                         existing.event_meta.get(&raw_source_id).copied(),
-                        raw.updated_at,
+                        source_updated_at,
                     )
                 {
                     self.stats.skipped += 1;
@@ -182,7 +183,7 @@ impl SyncJob {
                 !crate::adapters::sync_state::parser_state_is_current(
                     version,
                     state.copied(),
-                    raw.updated_at,
+                    source_updated_at,
                 )
             })
         };
@@ -309,7 +310,7 @@ impl SyncJob {
             parents: &raw.parent_links,
             parser_version: metadata_parser_version,
         };
-        self.store.replace_session_with_usage_events_and_codex_exclusions(
+        self.store.replace_session_with_usage_events_and_codex_exclusions_at(
             source_id,
             &raw_source_id,
             &session,
@@ -320,6 +321,7 @@ impl SyncJob {
             &events,
             event_parser_version,
             &topology,
+            source_updated_at,
         )?;
         if let Some(host) = &self.host {
             host.observe(&self.store.conn, source_id, &raw_source_id)?;
@@ -329,6 +331,7 @@ impl SyncJob {
             raw.usage_parser_version,
             event_parser_version,
             metadata_parser_version,
+            source_updated_at,
         );
         self.stats.total_messages += msg_count;
         Ok(())

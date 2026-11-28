@@ -26,7 +26,7 @@ use crate::types::{
 
 pub(crate) struct CursorAdapter;
 
-const METADATA_PARSER_VERSION: u32 = 2;
+const METADATA_PARSER_VERSION: u32 = 3;
 const USAGE_PARSER_VERSION: u32 = 3;
 const EVENT_PARSER_VERSION: u32 = 6;
 
@@ -173,13 +173,12 @@ fn scan_for_sync_conn(
         }
 
         let source_updated_at = max_opt(updated_at, global_mtime);
-        if let Some(old) = existing.get(&composer_id)
+        if existing.contains_key(&composer_id)
             && cli_store::find_store_db(&composer_id).is_none()
             && !existing_paths
                 .get(&composer_id)
                 .and_then(|path| path.as_deref())
                 .is_some_and(|path| path.ends_with("store.db"))
-            && (context.is_usage_only() || old.updated_at == source_updated_at)
             && crate::adapters::sync_state::session_state_is_current(
                 USAGE_PARSER_VERSION,
                 EVENT_PARSER_VERSION,
@@ -347,7 +346,8 @@ fn build_raw_session(
     let Some(mut session) = parse_composer_session(conn, composer_id, meta, include_events)? else {
         return Ok(None);
     };
-    session.updated_at = max_opt(session.updated_at, conn_db_mtime(conn));
+    session.source_updated_at =
+        max_opt(meta.last_updated_at.or(meta.created_at), conn_db_mtime(conn));
     session.source_file_path = transcript_paths
         .get(composer_id)
         .and_then(|transcript| transcript.path.to_str())
@@ -1794,6 +1794,7 @@ mod tests {
             &mut HashMap::new(),
         )
         .unwrap();
+        assert_eq!(stored.updated_at, Some(source_updated_at));
         assert!(current.sessions.is_empty());
         assert_eq!(current.stats.skipped_sessions, 1);
 
@@ -2528,6 +2529,7 @@ mod tests {
         .unwrap();
         assert_eq!(wal_usage.sessions.len(), 1);
         assert_eq!(wal_usage.stats.skipped_sessions, 0);
+        assert_eq!(wal_usage.sessions[0].updated_at, Some(1_700_000_100_000));
         assert_eq!(wal_usage.sessions[0].usage_events.len(), 1);
         assert_eq!(wal_usage.sessions[0].usage_events[0].token_source, TokenSource::Observed);
         assert_eq!(wal_usage.sessions[0].usage_events[0].input_tokens, 120);
@@ -2541,7 +2543,7 @@ mod tests {
                 &composer_id,
                 &usage_session.usage_events,
                 USAGE_PARSER_VERSION,
-                usage_session.updated_at,
+                usage_session.source_updated_at(),
             )
             .unwrap();
         let steady_usage = scan_for_sync_conn(

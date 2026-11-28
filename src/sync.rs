@@ -129,6 +129,7 @@ impl ExistingState {
         usage_parser_version: Option<u32>,
         event_parser_version: Option<u32>,
         metadata_parser_version: Option<u32>,
+        source_updated_at: Option<i64>,
     ) {
         self.meta.insert(
             session.source_id.clone(),
@@ -160,7 +161,7 @@ impl ExistingState {
             if let Some(parser_version) = version {
                 states.insert(
                     session.source_id.clone(),
-                    ParserStateMeta { parser_version, source_updated_at: session.updated_at },
+                    ParserStateMeta { parser_version, source_updated_at },
                 );
             }
         }

@@ -231,6 +231,7 @@ impl Store {
         )
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn replace_session_with_usage_events_and_codex_exclusions(
         &self,
@@ -244,6 +245,36 @@ impl Store {
         session_events: &[RawSessionEvent],
         event_parser_version: Option<u32>,
         topology: &SessionTopologyWrite<'_>,
+    ) -> Result<()> {
+        self.replace_session_with_usage_events_and_codex_exclusions_at(
+            old_source,
+            old_source_id,
+            session,
+            messages,
+            usage_events,
+            excluded_codex_usage,
+            usage_parser_version,
+            session_events,
+            event_parser_version,
+            topology,
+            session.updated_at,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn replace_session_with_usage_events_and_codex_exclusions_at(
+        &self,
+        old_source: &str,
+        old_source_id: &str,
+        session: &Session,
+        messages: &[Message],
+        usage_events: &[RawUsageEvent],
+        excluded_codex_usage: &[ExcludedCodexUsage],
+        usage_parser_version: Option<u32>,
+        session_events: &[RawSessionEvent],
+        event_parser_version: Option<u32>,
+        topology: &SessionTopologyWrite<'_>,
+        source_updated_at: Option<i64>,
     ) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let old_id: Option<String> = tx
@@ -284,6 +315,16 @@ impl Store {
             event_parser_version,
             topology,
         )?;
+        if usage_parser_version.is_some() {
+            usage_store::update_source_timestamp_tx(&tx, &session.id, source_updated_at)?;
+        }
+        if event_parser_version.is_some() {
+            crate::db::event_store::update_source_timestamp_tx(
+                &tx,
+                &session.id,
+                source_updated_at,
+            )?;
+        }
         bind_native_tx(&tx, session)?;
         usage_store::replace_codex_excluded_usage_tx(
             &tx,

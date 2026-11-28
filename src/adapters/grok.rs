@@ -20,7 +20,7 @@ use crate::types::{
 };
 
 const USAGE_PARSER_VERSION: u32 = 4;
-const METADATA_PARSER_VERSION: u32 = 2;
+const METADATA_PARSER_VERSION: u32 = 3;
 const EVENT_PARSER_VERSION: u32 = 2;
 
 pub(crate) struct GrokAdapter;
@@ -318,8 +318,28 @@ fn load_unified_log_index_from_path(path: &Path) -> anyhow::Result<UnifiedLogInd
     };
     let mut current_models: HashMap<String, String> = HashMap::new();
     let mut seen_keys: HashMap<String, HashMap<String, usize>> = HashMap::new();
-    for item in jsonl_indexed(BufReader::new(file).lines()) {
-        let (line_index, doc) = item?;
+    for (line_index, line) in BufReader::new(file).lines().enumerate() {
+        let line = match line {
+            Ok(line) => line,
+            Err(err) => {
+                tracing::warn!("skipping Grok unified log line {}: {err}", line_index + 1);
+                if err.kind() != std::io::ErrorKind::InvalidData {
+                    return Err(err.into());
+                }
+                continue;
+            }
+        };
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() {
+            continue;
+        }
+        let doc: Value = match serde_json::from_str(line) {
+            Ok(doc) => doc,
+            Err(err) => {
+                tracing::warn!("skipping Grok unified log line {}: {err}", line_index + 1);
+                continue;
+            }
+        };
         let Some(msg) = doc.get("msg").and_then(Value::as_str) else {
             continue;
         };
@@ -671,6 +691,14 @@ fn parse_grok_session_for_entry_with_unified(
         .and_then(|index| index.source_path.as_deref())
         .and_then(|path| path.to_str())
         .map(str::to_string);
+    let local_updated_at = summary
+        .updated_at
+        .into_iter()
+        .chain(Some(summary.started_at).filter(|ts| *ts > 0))
+        .chain(messages.iter().filter_map(|message| message.timestamp))
+        .chain(session_events.iter().filter_map(|event| event.timestamp))
+        .chain(prompts.iter().filter_map(|prompt| prompt.timestamp))
+        .max();
     let preserve_rotated_usage = unified_events.is_empty()
         && context.is_some_and(|ctx| {
             ctx.session_meta().contains_key(&entry.session_id)
@@ -679,6 +707,11 @@ fn parse_grok_session_for_entry_with_unified(
                         && usage.source_updated_at == Some(mtime_ms)
                 })
         });
+    let preserved_updated_at = context.filter(|_| preserve_rotated_usage).and_then(|ctx| {
+        let stored = ctx.session_meta().get(&entry.session_id)?.updated_at?;
+        let metadata = ctx.metadata_state().get(&entry.session_id)?;
+        (metadata.parser_version >= METADATA_PARSER_VERSION).then_some(stored)
+    });
     let usage_events = if preserve_rotated_usage {
         Vec::new()
     } else {
@@ -691,6 +724,12 @@ fn parse_grok_session_for_entry_with_unified(
         )
     };
 
+    let updated_at = local_updated_at
+        .into_iter()
+        .chain(preserved_updated_at)
+        .chain(unified_events.iter().map(|event| event.timestamp))
+        .chain(usage_events.iter().map(|event| event.timestamp))
+        .max();
     let mut source_path = usage_source_path.clone();
     if messages.is_empty() {
         let chat_history_path = session_dir.join("chat_history.jsonl");
@@ -732,7 +771,7 @@ fn parse_grok_session_for_entry_with_unified(
         summary.session_id,
         directory,
         started_at,
-        summary.updated_at.or(Some(mtime_ms)),
+        updated_at,
         None,
         messages,
     );
@@ -740,12 +779,12 @@ fn parse_grok_session_for_entry_with_unified(
         session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
     }
 
+    session.source_updated_at = Some(mtime_ms);
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
     if include_events {
         session = session.with_events(session_events, EVENT_PARSER_VERSION);
     }
-    session.updated_at = Some(mtime_ms);
     session.source_file_path = source_path;
     Ok(Some(session))
 }
@@ -2354,7 +2393,7 @@ mod tests {
         assert_eq!(updated.scan.stats.skipped_sessions, 1);
         let parsed = &updated.scan.sessions[0];
         assert_eq!(parsed.source_id, active_id);
-        assert_eq!(parsed.updated_at, Some(bumped_mtime));
+        assert_eq!(parsed.updated_at, Some(1_795_168_938_502));
         assert_eq!(parsed.usage_events.len(), 2);
         assert!(parsed.usage_events.iter().all(|e| e.token_source == TokenSource::Observed));
         assert_eq!(parsed.usage_events[1].input_tokens, 300);
@@ -2362,17 +2401,12 @@ mod tests {
         assert_eq!(parsed.usage_events[1].output_tokens, 50);
         assert_eq!(parsed.usage_events[1].reasoning_tokens, 30);
 
-        assert!(
-            store
-                .persist_usage_events_for_existing_session(
-                    "grok",
-                    active_id,
-                    &parsed.usage_events,
-                    USAGE_PARSER_VERSION,
-                    Some(bumped_mtime),
-                )
-                .unwrap()
-        );
+        let store = crate::sync::persist_raw_session_for_conformance(
+            store,
+            "grok",
+            updated.scan.sessions.into_iter().next().unwrap(),
+        )
+        .unwrap();
         fs::remove_file(&unified_path).unwrap();
 
         let rotated = scan_for_sync_impl(
@@ -2392,23 +2426,22 @@ mod tests {
 
         let rotated_full = scan_for_sync_impl(
             &sessions_dir,
-            &AdapterSyncContext::from_store_for_test(&store, "grok")
-                .unwrap()
-                .with_usage_only(false),
+            &AdapterSyncContext::from_store_for_test(&store, "grok").unwrap(),
             None,
-            false,
+            true,
             false,
         )
         .unwrap();
-        assert_eq!(rotated_full.scan.sessions.len(), 1);
-        let refreshed = rotated_full.scan.sessions.into_iter().next().unwrap();
-        assert_eq!(refreshed.source_id, active_id);
-        assert_eq!(refreshed.updated_at, Some(bumped_mtime));
-        assert!(refreshed.usage_parser_version.is_none());
-        assert!(refreshed.usage_events.is_empty());
-
-        let store =
-            crate::sync::persist_raw_session_for_conformance(store, "grok", refreshed).unwrap();
+        assert_eq!(rotated_full.scan.sessions.len(), 2);
+        let mut store = store;
+        for refreshed in rotated_full.scan.sessions {
+            if refreshed.source_id == active_id {
+                assert_eq!(refreshed.updated_at, Some(1_795_168_938_502));
+                assert!(refreshed.usage_parser_version.is_none());
+            }
+            store =
+                crate::sync::persist_raw_session_for_conformance(store, "grok", refreshed).unwrap();
+        }
         let stored_events =
             store.list_usage_events_for_session(&format!("internal-{active_id}")).unwrap();
         assert_eq!(stored_events.len(), 2);
@@ -2416,11 +2449,9 @@ mod tests {
 
         let rotated_full_again = scan_for_sync_impl(
             &sessions_dir,
-            &AdapterSyncContext::from_store_for_test(&store, "grok")
-                .unwrap()
-                .with_usage_only(false),
+            &AdapterSyncContext::from_store_for_test(&store, "grok").unwrap(),
             None,
-            false,
+            true,
             false,
         )
         .unwrap();

@@ -137,6 +137,7 @@ impl SyncJob {
                 }
             }
         }
+        let source_updated_at = raw.source_updated_at();
         let mut reprocessed = false;
         if plan.usage
             && let Some(parser_version) = raw.usage_parser_version
@@ -146,12 +147,12 @@ impl SyncJob {
                 &raw.usage_events,
                 &raw.excluded_codex_usage,
                 parser_version,
-                raw.updated_at,
+                source_updated_at,
             )?
         {
             existing.usage_meta.insert(
                 raw_source_id.to_string(),
-                ParserStateMeta { parser_version, source_updated_at: raw.updated_at },
+                ParserStateMeta { parser_version, source_updated_at },
             );
             reprocessed = true;
         }
@@ -162,14 +163,18 @@ impl SyncJob {
                 raw_source_id,
                 &raw.events,
                 parser_version,
-                raw.updated_at,
+                source_updated_at,
             )?
         {
             existing.event_meta.insert(
                 raw_source_id.to_string(),
-                ParserStateMeta { parser_version, source_updated_at: raw.updated_at },
+                ParserStateMeta { parser_version, source_updated_at },
             );
             reprocessed = true;
+        }
+        if (self.event_backfill.is_some() || self.options.usage_only) && plan.events {
+            self.store.invalidate_metadata_parser_state(source_id, raw_source_id)?;
+            existing.metadata_meta.remove(raw_source_id);
         }
         if plan.metadata
             && let Some(parser_version) = raw.metadata_parser_version
@@ -186,7 +191,7 @@ impl SyncJob {
             )? {
                 existing.metadata_meta.insert(
                     raw_source_id.to_string(),
-                    ParserStateMeta { parser_version, source_updated_at: raw.updated_at },
+                    ParserStateMeta { parser_version, source_updated_at },
                 );
                 reprocessed = true;
             }

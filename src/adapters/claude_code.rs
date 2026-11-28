@@ -475,6 +475,7 @@ fn parse_claude_session_file(
         directory,
         started_at,
         updated_at: Some(mtime_ms),
+        source_updated_at: None,
         entrypoint,
         messages: parsed.messages,
         usage_events: parsed.usage_events,
