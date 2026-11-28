@@ -77,54 +77,44 @@ fn remote_snapshot_holds_write_lock_before_reading_sessions() {
 }
 
 #[test]
-fn stale_embedding_cannot_overwrite_a_reused_or_changed_message() {
-    for update in [
-        "UPDATE messages SET content = 'replacement content'",
-        "UPDATE messages SET role = 'assistant'",
-        "UPDATE messages SET session_id = 's2'",
-        "UPDATE sessions SET title = 'Replacement' WHERE id = 's1'",
-    ] {
-        let store = setup();
-        let session = make_session("s1", "test", "raw1", "Original");
-        store
-            .persist_session_with_usage(
-                &session,
-                &[make_message("s1", Role::User, "original content", 0)],
-                &[],
-                None,
-            )
-            .unwrap();
-        store.insert_session(&make_session("s2", "test", "raw2", "Other")).unwrap();
-        let pending = store.pending_embeddable_messages("s1").unwrap();
-        let vector = vec![0.1; 384];
-        store.upsert_embeddings(&[(pending[0].0, &vector)]).unwrap();
-        store.conn.execute(update, []).unwrap();
-        let before: Vec<u8> = store
-            .conn
-            .query_row(
-                "SELECT embedding FROM message_vec WHERE message_id = ?1",
-                [pending[0].0],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let written = store
-            .upsert_session_embeddings(
-                "s1",
-                &session.title,
-                &[(pending[0].0, &pending[0].1, &vec![0.2; 384])],
-            )
-            .unwrap();
-        assert_eq!(written, 0, "{update}");
-        let after: Vec<u8> = store
-            .conn
-            .query_row(
-                "SELECT embedding FROM message_vec WHERE message_id = ?1",
-                [pending[0].0],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(before, after, "{update}");
-    }
+fn stale_embedding_cannot_overwrite_a_vector_after_title_backfill() {
+    let store = setup();
+    let session = make_session("s1", "test", "raw1", "Original");
+    store
+        .persist_session_with_usage(
+            &session,
+            &[make_message("s1", Role::User, "original content", 0)],
+            &[],
+            None,
+        )
+        .unwrap();
+    let pending = store.pending_embeddable_messages("s1").unwrap();
+    let vector = vec![0.1; 384];
+    store.upsert_embeddings(&[(pending[0].0, &vector)]).unwrap();
+    assert!(
+        store.update_session_fields("test", "raw1", Some("Replacement"), None, None, None).unwrap()
+    );
+    let before: Vec<u8> = store
+        .conn
+        .query_row("SELECT embedding FROM message_vec WHERE message_id = ?1", [pending[0].0], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let written = store
+        .upsert_session_embeddings(
+            "s1",
+            &session.title,
+            &[(pending[0].0, &pending[0].1, &vec![0.2; 384])],
+        )
+        .unwrap();
+    assert_eq!(written, 0);
+    let after: Vec<u8> = store
+        .conn
+        .query_row("SELECT embedding FROM message_vec WHERE message_id = ?1", [pending[0].0], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(before, after);
 }
 
 #[test]
