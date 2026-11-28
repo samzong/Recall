@@ -182,3 +182,23 @@ fn short_cjk_supplements_stay_inside_sufficient_primary_candidates() {
     assert_eq!(hits[0].session_id, "z-both");
     assert!(hits.iter().all(|hit| !hit.session_id.starts_with("noise-")));
 }
+
+#[test]
+fn short_cjk_query_work_is_bounded_after_deduplication() {
+    let store = seed(&[("match", "前缀一后缀")]);
+    let engine = SearchEngine::new(&store.conn);
+    let tokens: Vec<_> =
+        (0x4e00..0x4e00 + 1050).map(|value| char::from_u32(value).unwrap().to_string()).collect();
+    let repeated = vec![tokens[0].clone(); 1050];
+    for input in [&tokens, &repeated] {
+        let query = input.join(" ");
+        let sessions = engine.fts_search(&query, &filters(), Some(10)).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session_id, "match");
+        let messages = engine.search_messages(&query, &filters(), None, 10).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].session_id, "match");
+    }
+    let duplicate_prefix: Vec<_> = repeated.into_iter().chain(tokens.clone()).collect();
+    assert_eq!(super::query::short_cjk_tokens(&duplicate_prefix), tokens[..8]);
+}

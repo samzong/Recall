@@ -3,6 +3,7 @@ use crate::db::project_store::apply_project_scope;
 use crate::db::store::SESSION_COLUMNS;
 
 const FTS_TRIGRAM_MIN_CHARS: usize = 3;
+const MAX_SHORT_CJK_TOKENS: usize = 8;
 
 pub(super) fn qualified_session_columns() -> String {
     SESSION_COLUMNS.split(", ").map(|name| format!("s.{name}")).collect::<Vec<_>>().join(", ")
@@ -104,12 +105,16 @@ pub(super) fn token_uses_trigram(token: &str) -> bool {
     token.chars().count() >= FTS_TRIGRAM_MIN_CHARS && crate::utils::text_needs_trigram(token)
 }
 
+pub(super) fn is_short_cjk_token(token: &str) -> bool {
+    (1..=2).contains(&token.chars().count()) && crate::utils::text_needs_trigram(token)
+}
+
 pub(super) fn short_cjk_tokens(tokens: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
     tokens
         .iter()
-        .filter(|token| {
-            (1..=2).contains(&token.chars().count()) && crate::utils::text_needs_trigram(token)
-        })
+        .filter(|token| is_short_cjk_token(token) && seen.insert(token.as_str()))
+        .take(MAX_SHORT_CJK_TOKENS)
         .cloned()
         .collect()
 }

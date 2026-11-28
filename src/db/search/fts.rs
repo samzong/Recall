@@ -1,6 +1,6 @@
 use super::query::{
-    apply_session_candidates, apply_short_cjk, cjk_trigram_fallback, short_cjk_tokens,
-    token_uses_trigram, tokenize_query, trigram_fts5_query, unicode61_fts5_query,
+    apply_session_candidates, apply_short_cjk, cjk_trigram_fallback, is_short_cjk_token,
+    short_cjk_tokens, token_uses_trigram, tokenize_query, trigram_fts5_query, unicode61_fts5_query,
 };
 use super::*;
 use std::collections::HashSet;
@@ -35,7 +35,7 @@ impl SearchEngine<'_> {
         }
         self.ensure_trigram_ready(&tokens)?;
         let short = short_cjk_tokens(&tokens);
-        let only_short = short.len() == tokens.len();
+        let only_short = tokens.iter().all(|token| is_short_cjk_token(token));
         let queries: Vec<_> = [
             ("messages_fts_trigram", trigram_fts5_query(&tokens)),
             ("messages_fts", unicode61_fts5_query(&tokens)),
@@ -118,7 +118,7 @@ impl SearchEngine<'_> {
         let tokens = tokenize_query(query);
         self.ensure_trigram_ready(&tokens)?;
         let short = short_cjk_tokens(&tokens);
-        let only_short = short.len() == tokens.len();
+        let only_short = tokens.iter().all(|token| is_short_cjk_token(token));
         let mut lists = Vec::new();
         for (table, query) in [
             ("messages_fts", unicode61_fts5_query(&tokens)),
