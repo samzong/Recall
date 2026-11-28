@@ -20,7 +20,12 @@ pub(crate) struct ImportSummary {
 
 pub(crate) fn run_cli(file: &str, dry_run: bool) -> Result<()> {
     let _lock = crate::utils::acquire_sync_lock()?;
-    let store = Store::open()?;
+    let store = if dry_run {
+        let path = Store::default_db_path()?;
+        if path.try_exists()? { Store::open_read_only_at(&path)? } else { Store::open_in_memory()? }
+    } else {
+        Store::open()?
+    };
     let summary = if file == "-" {
         let stdin = std::io::stdin();
         import_jsonl(&store, dry_run, stdin.lock())?
@@ -35,6 +40,12 @@ pub(crate) fn run_cli(file: &str, dry_run: bool) -> Result<()> {
         summary.total, summary.imported, summary.skipped
     );
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct ImportEnvelope {
+    schema_version: u32,
+    record_type: String,
 }
 
 #[derive(Deserialize)]
@@ -142,15 +153,17 @@ pub(crate) fn import_jsonl<R: BufRead>(
             continue;
         }
 
-        let record: ImportRecord = serde_json::from_str(&line)
+        let envelope: ImportEnvelope = serde_json::from_str(&line)
             .map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
-        if record.record_type != RECORD_TYPE {
-            bail!("line {line_no}: unsupported record_type '{}'", record.record_type);
+        if envelope.record_type != RECORD_TYPE {
+            bail!("line {line_no}: unsupported record_type '{}'", envelope.record_type);
         }
-        if !matches!(record.schema_version, 2..=7) {
-            bail!("line {line_no}: unsupported schema_version {}", record.schema_version);
+        if !matches!(envelope.schema_version, 2..=7) {
+            bail!("line {line_no}: unsupported schema_version {}", envelope.schema_version);
         }
 
+        let record: ImportRecord = serde_json::from_str(&line)
+            .map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
         summary.total += 1;
 
         let key = (record.session.source.clone(), record.session.source_id.clone());
@@ -162,11 +175,12 @@ pub(crate) fn import_jsonl<R: BufRead>(
         }
         seen.insert(key);
         summary.imported += 1;
+        let data = decode_record(record, uuid::Uuid::new_v4().to_string(), line_no)?;
         if dry_run {
             continue;
         }
 
-        persist_record(store, record, line_no)?;
+        persist_record(store, data)?;
     }
 
     Ok(summary)
@@ -204,8 +218,7 @@ pub(crate) fn decode_remote(
     Ok(data)
 }
 
-fn persist_record(store: &Store, record: ImportRecord, line_no: usize) -> Result<()> {
-    let data = decode_record(record, uuid::Uuid::new_v4().to_string(), line_no)?;
+fn persist_record(store: &Store, data: DecodedSession) -> Result<()> {
     store.persist_session_with_usage_and_events_with_topology(
         &data.session,
         &data.messages,

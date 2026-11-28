@@ -319,6 +319,22 @@ fn dry_run_writes_nothing() {
     {
         assert_eq!(count(&b, &format!("SELECT COUNT(*) FROM {table}")), 0, "{table} dirty");
     }
+    let record: serde_json::Value = serde_json::from_str(exported.trim()).unwrap();
+    for (field, value) in [
+        ("/messages/0/role", serde_json::json!("invalid")),
+        ("/usage_events/0/token_source", serde_json::json!("invalid")),
+        ("/usage_events/0/input_tokens", serde_json::json!(-1)),
+    ] {
+        let mut invalid = record.clone();
+        *invalid.pointer_mut(field).unwrap() = value;
+        let line = invalid.to_string();
+        let changes = b.conn.total_changes();
+        let dry_error = import_jsonl(&b, true, line.as_bytes()).unwrap_err();
+        assert_eq!(b.conn.total_changes(), changes);
+        let real_error = import_jsonl(&b, false, line.as_bytes()).unwrap_err();
+        assert_eq!(dry_error.to_string(), real_error.to_string());
+        assert_eq!(b.conn.total_changes(), changes);
+    }
 }
 
 #[test]
@@ -354,13 +370,15 @@ fn malformed_line_fails_with_line_number_keeping_prior_rows() {
 #[test]
 fn rejects_unsupported_schema_version_and_record_type() {
     let store = setup();
-    let bad_version = r#"{"schema_version":99,"record_type":"session","session":{"source":"codex","source_id":"x","title":"t","started_at":0}}"#;
-    let err = import_jsonl(&store, false, bad_version.as_bytes()).unwrap_err();
-    assert!(err.to_string().contains("schema_version"), "unexpected error: {err}");
+    for dry_run in [true, false] {
+        let bad_version = r#"{"schema_version":8,"record_type":"session","session":{"source":[]}}"#;
+        let err = import_jsonl(&store, dry_run, bad_version.as_bytes()).unwrap_err();
+        assert_eq!(err.to_string(), "line 1: unsupported schema_version 8");
 
-    let bad_type = r#"{"schema_version":3,"record_type":"snapshot","session":{"source":"codex","source_id":"x","title":"t","started_at":0}}"#;
-    let err = import_jsonl(&store, false, bad_type.as_bytes()).unwrap_err();
-    assert!(err.to_string().contains("record_type"), "unexpected error: {err}");
+        let bad_type = r#"{"schema_version":3,"record_type":"snapshot","session":[]}"#;
+        let err = import_jsonl(&store, dry_run, bad_type.as_bytes()).unwrap_err();
+        assert_eq!(err.to_string(), "line 1: unsupported record_type 'snapshot'");
+    }
 
     let bad_visibility = r#"{"schema_version":6,"record_type":"session","session":{"source":"codex","source_id":"x","title":"t","started_at":0},"events":[{"event_seq":0,"kind":"tool","actor":"assistant","visibility":"unknown"}]}"#;
     let err = import_jsonl(&store, false, bad_visibility.as_bytes()).unwrap_err();
