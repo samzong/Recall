@@ -66,6 +66,45 @@ pub(crate) fn scan_output(session_id: &str, text: &str) -> Vec<SecretWarning> {
         .collect()
 }
 
+pub(crate) fn scan_json_output(session_id: &str, value: &serde_json::Value) -> Vec<SecretWarning> {
+    let mut counts = BTreeMap::new();
+    scan_json_value(value, &mut counts);
+    counts
+        .into_iter()
+        .map(|(rule_id, count)| SecretWarning {
+            session_id: session_id.to_string(),
+            rule_id,
+            count,
+        })
+        .collect()
+}
+
+fn scan_json_value(value: &serde_json::Value, counts: &mut BTreeMap<&'static str, usize>) {
+    match value {
+        serde_json::Value::String(text) => scan_json_string(text, counts),
+        serde_json::Value::Array(values) => {
+            for value in values {
+                scan_json_value(value, counts);
+            }
+        }
+        serde_json::Value::Object(values) => {
+            for (key, value) in values {
+                scan_json_string(key, counts);
+                scan_json_value(value, counts);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn scan_json_string(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+        scan_json_value(&value, counts);
+    } else {
+        scan_text(text, counts);
+    }
+}
+
 pub(crate) fn refuse(warnings: &[SecretWarning], override_flag: Option<&str>) -> Result<()> {
     if warnings.is_empty() {
         return Ok(());

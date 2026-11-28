@@ -377,9 +377,9 @@ fn collect_session_records(
         }
         if reject_secrets {
             crate::share::secrets::refuse(
-                &crate::share::secrets::scan_output(
+                &crate::share::secrets::scan_json_output(
                     &record.session.id,
-                    &serde_json::to_string(&record)?,
+                    &serde_json::to_value(&record)?,
                 ),
                 None,
             )?;
