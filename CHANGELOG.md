@@ -1,6 +1,49 @@
 # Changelog
 
 
+## [1.0.0-rc.2](https://github.com/samzong/Recall/compare/v1.0.0-rc.1...v1.0.0-rc.2) (2026-11-28)
+
+
+### Features
+
+* **usage:** add per-project usage, over-time charts, and wrapped cards ([#370](https://github.com/samzong/Recall/issues/370))
+* **share:** bundle related subagent and peer sessions ([#372](https://github.com/samzong/Recall/issues/372))
+* **usage:** collect antigravity desktop, cli, and acp token usage ([#376](https://github.com/samzong/Recall/issues/376))
+* **codex:** decode .jsonl.zst archived rollouts ([#381](https://github.com/samzong/Recall/issues/381))
+
+
+### Fixes
+
+* **adapters:** log missing kimi-code session directories at debug ([#369](https://github.com/samzong/Recall/issues/369))
+* **adapters:** index subagent transcripts, hierarchy, and titles ([#371](https://github.com/samzong/Recall/issues/371))
+* **usage:** eliminate query latency and sync contention ([#373](https://github.com/samzong/Recall/issues/373))
+* **usage:** harden ownership dedup, overflow safety, copilot reasoning, and v22 schema ([#378](https://github.com/samzong/Recall/issues/378))
+* **antigravity,gemini:** guard null gen_metadata, display_label, and GEMINI_CLI_HOME ([#380](https://github.com/samzong/Recall/issues/380))
+* **grok:** prefer logs/unified.jsonl and preserve compaction-drop usage ([#382](https://github.com/samzong/Recall/issues/382))
+* **adapters:** prevent auxiliary metadata errors from dropping usage sessions ([#384](https://github.com/samzong/Recall/issues/384))
+* **usage:** check cursor WAL mtime, infer qoder provider, and clarify usage docs ([#383](https://github.com/samzong/Recall/issues/383))
+* **grok:** extract turn_completed usage and reconcile unified logs ([#387](https://github.com/samzong/Recall/issues/387))
+* **codex:** reconcile fork prefixes, continuation segments, and compaction usage ([#388](https://github.com/samzong/Recall/issues/388))
+* **mcp:** enforce inline byte budgets and preserve index errors ([#389](https://github.com/samzong/Recall/issues/389))
+* **cli:** enforce action json purity and session list pagination guards ([#390](https://github.com/samzong/Recall/issues/390))
+* **tui:** bound popups and discard stale search responses ([#391](https://github.com/samzong/Recall/issues/391))
+* **release:** harden builds, extension metadata, and host ([#393](https://github.com/samzong/Recall/issues/393))
+* **adapters:** restore session timestamps and guard malformed input ([#392](https://github.com/samzong/Recall/issues/392))
+* **core:** isolate git identity and validate usage and imports ([#397](https://github.com/samzong/Recall/issues/397))
+* **db:** serialize writes and reject stale embeddings ([#394](https://github.com/samzong/Recall/issues/394))
+* **sync:** purge excluded sessions and order remote delta uploads ([#404](https://github.com/samzong/Recall/issues/404))
+* **share:** gate credentials and sanitize rendered paths ([#403](https://github.com/samzong/Recall/issues/403))
+* **adapters:** restore Amp sync and current session resolution ([#406](https://github.com/samzong/Recall/issues/406))
+* **tui:** load conversations asynchronously and defer previews ([#408](https://github.com/samzong/Recall/issues/408))
+* **extensions:** align manifests and Chinese scope signals ([#407](https://github.com/samzong/Recall/issues/407))
+* **search:** recover filtered vectors and CJK matches ([#405](https://github.com/samzong/Recall/issues/405))
+
+
+### Known limitations
+
+* Unflagged `recall export` and `recall session export` keep raw JSONL output for extension compatibility. Pass `--reject-secrets` to refuse detected credentials, or scrub exports with `recall publish`.
+* Chinese queries with only 1-to-2 character terms scan message content directly. Supplemental CJK scans examine at most 8 short terms or 64 fallback trigrams.
+
 ## [1.0.0-rc.1](https://github.com/samzong/Recall/compare/v0.7.0...v1.0.0-rc.1) (2026-11-25)
 
 
