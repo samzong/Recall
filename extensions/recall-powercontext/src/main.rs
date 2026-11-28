@@ -108,6 +108,6 @@ fn manifest_json() -> Value {
         "name": "powercontext",
         "version": env!("CARGO_PKG_VERSION"),
         "protocol": 2,
-        "min_recall": "0.4.0"
+        "min_recall": "1.0.0-rc.1"
     })
 }

@@ -369,6 +369,9 @@ fn validate_manifest(
 }
 
 fn validate_compatibility(manifest: &ExtensionManifest) -> Result<()> {
+    if manifest.protocol == 0 {
+        bail!("unsupported CLI protocol {}", manifest.protocol);
+    }
     if manifest.protocol > crate::PROTOCOL_VERSION {
         bail!("extension requires CLI protocol {}; upgrade Recall", manifest.protocol);
     }

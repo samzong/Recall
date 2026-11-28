@@ -201,6 +201,7 @@ fn remote_provider_requires_matching_identity_and_compatible_transport() {
     assert_eq!(super::remote_binary_with_root("opendal", root.path()).unwrap(), binary);
     for (field, value) in [
         ("name", serde_json::json!("r2")),
+        ("protocol", serde_json::json!(0)),
         ("protocol", serde_json::json!(crate::PROTOCOL_VERSION + 1)),
         ("min_recall", serde_json::json!("999.0.0")),
         ("transport_version", serde_json::json!(2)),
