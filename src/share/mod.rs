@@ -3,6 +3,7 @@ mod inventory;
 pub(crate) mod meta;
 mod publish;
 pub(crate) mod render;
+pub(crate) mod secrets;
 
 pub(crate) use inventory::{ShareFormat, run_list, run_unpublish};
 pub(crate) use publish::{

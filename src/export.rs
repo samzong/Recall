@@ -49,7 +49,38 @@ pub(crate) struct ExportOptions {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn run_cli(
+    store: &Store,
+    writer: impl Write,
+    source_filter: Option<&str>,
+    time_filter: Option<&str>,
+    project_filter: Option<&str>,
+    repo_filter: Option<&str>,
+    thread_role: Option<ThreadRoleFilter>,
+    limit: usize,
+    include_filter: Option<&str>,
+    messages: MessageMode,
+    with_scope: bool,
+) -> Result<()> {
+    run_cli_with_policy(
+        store,
+        writer,
+        source_filter,
+        time_filter,
+        project_filter,
+        repo_filter,
+        thread_role,
+        limit,
+        include_filter,
+        messages,
+        with_scope,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_cli_with_policy(
     store: &Store,
     mut writer: impl Write,
     source_filter: Option<&str>,
@@ -61,6 +92,7 @@ pub(crate) fn run_cli(
     include_filter: Option<&str>,
     messages: MessageMode,
     with_scope: bool,
+    reject_secrets: bool,
 ) -> Result<()> {
     let time_range = parse_time_range(time_filter)?;
     let sources = adapters::source_labels();
@@ -95,10 +127,7 @@ pub(crate) fn run_cli(
             includes
         },
     };
-    if with_scope {
-        write_scope_record(&options, &mut writer)?;
-    }
-    write_jsonl(store, &options, &mut writer)
+    write_jsonl_with_policy(store, &options, &mut writer, reject_secrets, with_scope)
 }
 
 pub(crate) fn scope_envelope(options: &ExportOptions) -> serde_json::Value {
@@ -215,10 +244,21 @@ struct ExportMessage {
     content: String,
 }
 
+#[cfg(any(test, feature = "bench"))]
 pub(crate) fn write_jsonl<W: Write>(
     store: &Store,
     options: &ExportOptions,
+    writer: W,
+) -> Result<()> {
+    write_jsonl_with_policy(store, options, writer, false, false)
+}
+
+pub(crate) fn write_jsonl_with_policy<W: Write>(
+    store: &Store,
+    options: &ExportOptions,
     mut writer: W,
+    reject_secrets: bool,
+    with_scope: bool,
 ) -> Result<()> {
     let snapshot = store.conn.unchecked_transaction()?;
     let sessions = if options.session_ids.is_empty() {
@@ -245,11 +285,15 @@ pub(crate) fn write_jsonl<W: Write>(
         sessions,
         options.includes,
         !options.session_ids.is_empty(),
+        reject_secrets,
     )?;
     if let Some(spool) = spool.as_mut() {
         spool.flush()?;
     }
     snapshot.commit()?;
+    if with_scope {
+        write_scope_record(options, &mut writer)?;
+    }
     if let Some(spool) = spool {
         let mut file = spool.into_inner()?;
         file.rewind()?;
@@ -283,6 +327,7 @@ fn collect_session_records(
     sessions: Vec<Session>,
     includes: ExportIncludes,
     force_spool: bool,
+    reject_secrets: bool,
 ) -> Result<(Vec<ExportSessionRecord>, Option<BufWriter<std::fs::File>>)> {
     let page_count: usize = store.conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
     let page_size: usize = store.conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
@@ -299,6 +344,17 @@ fn collect_session_records(
         HashMap::new()
     };
     for session in sessions {
+        if reject_secrets {
+            crate::share::secrets::refuse(
+                &crate::share::secrets::scan_session(
+                    &session,
+                    &store.get_messages(&session.id)?,
+                    &store.list_session_events_for_session(&session.id)?,
+                    None,
+                ),
+                None,
+            )?;
+        }
         let topology = store.session_topology(&session.id)?;
         let messages =
             if includes.messages { store.get_messages(&session.id)? } else { Vec::new() };
@@ -382,3 +438,6 @@ impl From<Message> for ExportMessage {
         Self { seq: message.seq, role, timestamp: message.timestamp, content: message.content }
     }
 }
+
+#[cfg(test)]
+mod secret_tests;

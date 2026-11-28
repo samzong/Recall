@@ -27,6 +27,7 @@ Options:
 - `--open`: open the resulting URL in the default browser.
 - `--copy-url`: copy the resulting URL to the system clipboard.
 - `--tldr-file <path>`: render this Markdown file as the top summary block. Skips missing, unreadable, or blank files.
+- `--allow-secrets`: allow detected credentials after review. Prints a warning to stderr and returns `secret_warnings` in JSON. Credential-bearing titles in the JSON response become `[credentials withheld]`; the allowed HTML retains the content.
 - `--format <text|json>`: default `text`.
 
 Behavior:
@@ -38,7 +39,11 @@ Behavior:
 - Single-session shares keep the 2-column layout and unchanged HTML structure.
 - Multi-session bundles render a 3-column layout with a sticky session tree, active panel switching, and inline spawn cards.
 - Forked subagents trim inherited leading messages when their parent session also exists in the bundle.
-- Tool targets and legacy tool logs strip the session directory prefix and replace home paths with `~`.
+- Titles, navigation, TL;DR, prose, code blocks, tool targets, and legacy logs remove session directory prefixes and replace home paths with `~`.
+- The offline credential scan checks titles, summaries, messages, public event targets and summaries, and the optional TL;DR before rendering or deployment.
+- Credential hits refuse output by default. Errors and warnings contain only `session_id`, `rule_id`, and `count`, never matched values.
+- The scan detects known credential patterns. It does not guarantee that shared content contains no private material. Review the content before publication.
+- Imported sessions use indexed display metadata and never read local source files for display metadata.
 - Re-publishing the same primary source session overwrites the deterministic route and reports added or removed sessions.
 - Make sure that `project_domain` comes from configuration or Cloudflare Pages metadata.
 - Prints progress to stderr and the final result to stdout.
@@ -71,6 +76,7 @@ JSON output:
     "url": "https://recall-share-7f3a2c.pages.dev/019e6d8d-588b-7fd2-a326-c525469ed120",
     "html_bytes": 18432
   },
+  "secret_warnings": [],
   "dry_run": false,
   "bundle_diff": {
     "added": [
@@ -176,3 +182,15 @@ JSON output:
   "dry_run": false
 }
 ```
+
+### Export and message read budgets
+
+`recall export` and `recall session export` preserve raw content by default for extensions and export/import round trips.
+Use `--reject-secrets` on either command to refuse a selected batch before writing any output when the credential scan finds a hit.
+A refusal exits with a nonzero status and empty stdout, including when `recall export --with-scope` is set.
+For example, run `recall session export --id <id> --reject-secrets` or `recall export --project all --reject-secrets`.
+
+MCP `get_session` selected or paged message reads fit within an 8,800-byte UTF-8 response budget and 6,000 Unicode content characters.
+Legacy head/tail reads without selectors, `cursor`, or `max_chars` do not use that response budget.
+Legacy reads truncate each message at 2,000 characters and cap combined message text at 32,000 bytes.
+Event evidence reads use a separate `max_bytes` budget, default 8,800 and maximum 65,536.
