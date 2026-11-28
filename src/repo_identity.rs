@@ -233,7 +233,27 @@ fn host_looks_like_host(host: &str) -> bool {
 pub(crate) const GIT_METADATA_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn git_output<const N: usize>(args: [&str; N], probe: GitProbe) -> Result<Option<String>> {
-    probe_output(Command::new("git").args(args), GIT_METADATA_PROBE_TIMEOUT, probe)
+    probe_output(
+        Command::new("git")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+            .env_remove("GIT_CONFIG")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_IMPLICIT_WORK_TREE")
+            .env_remove("GIT_GRAFT_FILE")
+            .env_remove("GIT_NO_REPLACE_OBJECTS")
+            .env_remove("GIT_REPLACE_REF_BASE")
+            .env_remove("GIT_PREFIX")
+            .env_remove("GIT_SHALLOW_FILE")
+            .args(args),
+        GIT_METADATA_PROBE_TIMEOUT,
+        probe,
+    )
 }
 
 fn stop_probe(child: &mut Child) -> Result<()> {

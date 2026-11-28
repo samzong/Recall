@@ -75,3 +75,7 @@ mod usage_number_tests {
         }
     }
 }
+
+pub(crate) fn usage_json_count(usage: &Value, keys: &[&str]) -> i64 {
+    keys.iter().find_map(|key| usage_json_i64(usage.get(*key))).unwrap_or(0).max(0)
+}

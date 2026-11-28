@@ -13,9 +13,8 @@ use walkdir::WalkDir;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
-use crate::adapters::json_util::json_i64;
+use crate::adapters::json_util::{json_i64, usage_json_count, usage_json_i64};
 use crate::adapters::paths::resolve_home_dir;
-use crate::adapters::usage::usage_count;
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, SyncScanStats,
     first_timestamp, last_timestamp,
@@ -27,7 +26,7 @@ use crate::types::{
 pub(crate) struct CursorAdapter;
 
 const METADATA_PARSER_VERSION: u32 = 3;
-const USAGE_PARSER_VERSION: u32 = 3;
+const USAGE_PARSER_VERSION: u32 = 4;
 const EVENT_PARSER_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Default)]
@@ -822,8 +821,8 @@ fn extract_bubble_usage_event(
     composer_data: &Value,
 ) -> Option<RawUsageEvent> {
     let token_count = bubble.get("tokenCount")?;
-    let input_tokens = usage_count(token_count, &["inputTokens"]);
-    let output_tokens = usage_count(token_count, &["outputTokens"]);
+    let input_tokens = usage_json_count(token_count, &["inputTokens"]);
+    let output_tokens = usage_json_count(token_count, &["outputTokens"]);
     if input_tokens == 0 && output_tokens == 0 {
         return None;
     }
@@ -852,7 +851,7 @@ fn extract_session_usage_event(
     meta: &ComposerMeta,
 ) -> Option<RawUsageEvent> {
     if let Some(breakdown) = composer_data.get("promptTokenBreakdown") {
-        let total_used = json_i64(breakdown.get("totalUsedTokens")).unwrap_or(0).max(0);
+        let total_used = usage_json_i64(breakdown.get("totalUsedTokens")).unwrap_or(0).max(0);
         if total_used == 0 {
             return None;
         }
@@ -867,7 +866,7 @@ fn extract_session_usage_event(
         ));
     }
 
-    let total_used = json_i64(composer_data.get("contextTokensUsed")).unwrap_or(0).max(0);
+    let total_used = usage_json_i64(composer_data.get("contextTokensUsed")).unwrap_or(0).max(0);
     if total_used == 0 {
         return None;
     }
@@ -875,21 +874,23 @@ fn extract_session_usage_event(
 }
 
 fn map_context_breakdown(breakdown: &Value, total_used: i64) -> (i64, i64) {
-    let mut conversation_tokens = 0;
-    let mut prompt_tokens = 0;
+    let mut conversation_tokens: i64 = 0;
+    let mut prompt_tokens: i64 = 0;
     if let Some(categories) = breakdown.get("categories").and_then(|value| value.as_array()) {
         for category in categories {
             let id = category.get("id").and_then(|value| value.as_str()).unwrap_or("");
-            let estimated = json_i64(category.get("estimatedTokens")).unwrap_or(0).max(0);
+            let estimated = usage_json_i64(category.get("estimatedTokens")).unwrap_or(0).max(0);
             match id {
-                "conversation" | "summarized_conversation" => conversation_tokens += estimated,
-                _ => prompt_tokens += estimated,
+                "conversation" | "summarized_conversation" => {
+                    conversation_tokens = conversation_tokens.saturating_add(estimated)
+                }
+                _ => prompt_tokens = prompt_tokens.saturating_add(estimated),
             }
         }
     }
-    let categorized = conversation_tokens + prompt_tokens;
+    let categorized = conversation_tokens.saturating_add(prompt_tokens);
     if categorized < total_used {
-        prompt_tokens += total_used - categorized;
+        prompt_tokens = prompt_tokens.saturating_add(total_used.saturating_sub(categorized));
     }
     (prompt_tokens, conversation_tokens)
 }
