@@ -8,7 +8,7 @@ fn main() -> ExitCode {
     match args.next().as_deref() {
         Some("--recall-extension-manifest") => {
             println!(
-                "{{\"name\":\"probe\",\"version\":\"{VERSION}\",\"protocol\":1,\"min_recall\":\"{MIN_RECALL}\",\"commands\":[\"probe\"]}}"
+                "{{\"name\":\"probe\",\"version\":\"{VERSION}\",\"protocol\":2,\"min_recall\":\"{MIN_RECALL}\",\"commands\":[\"probe\"]}}"
             );
             ExitCode::SUCCESS
         }

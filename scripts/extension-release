@@ -9,10 +9,11 @@ import re
 import subprocess
 import tomllib
 
+SEMVER_RE = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc)\.([1-9][0-9]*))?$"
+)
+
 def check():
-    SEMVER_RE = re.compile(
-        r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc)\.([1-9][0-9]*))?$"
-    )
     STAGE_RANK = {"alpha": 0, "beta": 1, "rc": 2, None: 3}
     def run(args, **kwargs):
         return subprocess.run(args, text=True, check=True, **kwargs)
@@ -90,7 +91,8 @@ def check():
             "name": manifest.get("name") == expected_name,
             "version": manifest.get("version") == version,
             "protocol": isinstance(manifest.get("protocol"), int),
-            "min_recall": isinstance(manifest.get("min_recall"), str),
+            "min_recall": isinstance(manifest.get("min_recall"), str)
+                and SEMVER_RE.fullmatch(manifest["min_recall"]),
             "transport_version": "transport_version" not in manifest or (
                 type(manifest["transport_version"]) is int
                 and 0 < manifest["transport_version"] <= 0xFFFFFFFF
@@ -105,9 +107,6 @@ def check():
 
 
 def tags():
-    SEMVER_RE = re.compile(
-        r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc)\.([1-9][0-9]*))?$"
-    )
     rows = []
     for cargo_toml in sorted(pathlib.Path("extensions").glob("recall-*/Cargo.toml")):
         data = tomllib.loads(cargo_toml.read_text())
@@ -154,6 +153,12 @@ def verify():
     tag_sha = subprocess.check_output(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True).strip()
     if head_sha != tag_sha:
         raise SystemExit(f"checked out commit {head_sha} does not match tag {tag} ({tag_sha})")
+    manifest = json.loads(subprocess.check_output([
+        "cargo", "run", "--locked", "-p", package, "--", "--recall-extension-manifest",
+    ], text=True))
+    if not (isinstance(manifest.get("min_recall"), str)
+            and SEMVER_RE.fullmatch(manifest["min_recall"])):
+        raise SystemExit(f"{package} manifest has invalid min_recall")
     is_prerelease = "true" if "-" in version else "false"
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
         handle.write(f"package={package}\n")

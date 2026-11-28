@@ -52,7 +52,7 @@ fn main() -> Result<()> {
             "name": "calibrate",
             "version": env!("CARGO_PKG_VERSION"),
             "protocol": 2,
-            "min_recall": "0.7.1"
+            "min_recall": "1.0.0-rc.1"
         });
         println!("{manifest}");
         return Ok(());

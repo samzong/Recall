@@ -1,6 +1,7 @@
 [package]
 name = "recall-publish"
 version = "0.1.0"
+description = "Scrub secrets and PII from Recall exports and publish datasets"
 edition = "2024"
 license = "MIT"
 publish = false

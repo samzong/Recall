@@ -35,7 +35,7 @@ fn manifest_is_protocol_two() {
     assert_eq!(json["name"], "powercontext");
     assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(json["protocol"], 2);
-    assert_eq!(json["min_recall"], "0.4.0");
+    assert_eq!(json["min_recall"], "1.0.0-rc.1");
 }
 
 #[test]
