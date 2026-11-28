@@ -22,9 +22,9 @@ pub(crate) struct SessionListArgs {
     pub(crate) source: Option<String>,
     #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
     pub(crate) time: Option<String>,
-    #[arg(long, help = "Filter by project directory, including child paths")]
+    #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
     pub(crate) project: Option<String>,
-    #[arg(long, help = "Filter by repository identity")]
+    #[arg(long, help = "[deprecated: use --project] Filter by repository identity")]
     pub(crate) repo: Option<String>,
     #[arg(long, value_enum, help = "Filter by topology thread role")]
     pub(crate) thread_role: Option<ThreadRoleFilter>,
@@ -92,6 +92,8 @@ pub(crate) enum SessionCommands {
         include: Option<String>,
         #[arg(long, help = "Output path; stdout when omitted")]
         output: Option<PathBuf>,
+        #[arg(long, help = "Refuse output when the credential scan finds secrets")]
+        reject_secrets: bool,
     },
     #[command(about = "Share one or more selected sessions")]
     Share {
@@ -122,6 +124,8 @@ pub(crate) enum SessionCommands {
         copy_url: bool,
         #[arg(long, help = "Markdown file to render as the share page TL;DR")]
         tldr_file: Option<PathBuf>,
+        #[arg(long, help = "Allow sharing when the credential scan finds secrets")]
+        allow_secrets: bool,
         #[arg(long, value_enum, default_value_t = SessionActionFormat::Text)]
         format: SessionActionFormat,
     },

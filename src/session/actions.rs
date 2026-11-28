@@ -16,6 +16,7 @@ pub(super) fn cmd_session_share(
     open: bool,
     copy_url: bool,
     tldr_file: Option<&Path>,
+    allow_secrets: bool,
     format: SessionActionFormat,
 ) -> Result<()> {
     let store = Store::open()?;
@@ -32,7 +33,7 @@ pub(super) fn cmd_session_share(
     )?;
     let primary = inputs[0].session.clone();
     let tldr_markdown = tldr_file.and_then(read_tldr_file);
-    let render_options = crate::share::ShareRenderOptions { tldr_markdown };
+    let render_options = crate::share::ShareRenderOptions { tldr_markdown, allow_secrets };
 
     let (preview, url) = if dry_run {
         let preview = if let Some(out_path) = output {
@@ -99,9 +100,9 @@ fn share_result_json(
     dry_run: bool,
 ) -> Result<serde_json::Value> {
     let sessions_json: Vec<serde_json::Value> =
-        inputs.iter().map(|item| session_ref_json(&item.session)).collect();
+        inputs.iter().map(|item| share_session_ref_json(&item.session)).collect();
     let mut payload = serde_json::json!({
-        "session": session_ref_json(primary),
+        "session": share_session_ref_json(primary),
         "sessions": sessions_json,
         "share": {
             "provider": preview.provider,
@@ -113,12 +114,19 @@ fn share_result_json(
             "url": url,
             "html_bytes": preview.html_bytes
         },
-        "dry_run": dry_run
+        "dry_run": dry_run,
+        "secret_warnings": preview.secret_warnings
     });
     if let Some(ref diff) = preview.bundle_diff {
         payload["bundle_diff"] = serde_json::to_value(diff)?;
     }
     Ok(payload)
+}
+
+fn share_session_ref_json(session: &Session) -> serde_json::Value {
+    let mut value = session_ref_json(session);
+    value["title"] = crate::share::secrets::diagnostic_title(&session.title).into();
+    value
 }
 
 fn resolve_share_bundle_inputs(

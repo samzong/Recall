@@ -40,6 +40,9 @@ fn enrich_display_meta_from_usage(
 }
 
 fn enrich_display_meta_from_source(session: &Session, meta: &mut SessionDisplayMeta) -> Result<()> {
+    if session.is_import {
+        return Ok(());
+    }
     match session.source.as_str() {
         "grok" => enrich_display_meta_from_grok(&session.source_id, meta)?,
         "codex" => {
@@ -183,6 +186,20 @@ fn push_unique(values: &mut Vec<String>, value: &str) {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn imported_sessions_do_not_read_local_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        fs::write(&path, r#"{"type":"turn_context","payload":{"model":"private-local-model"}}"#)
+            .unwrap();
+        let mut session = crate::share::test_session("imported");
+        session.source = "codex".into();
+        session.is_import = true;
+        session.source_file_path = Some(path.to_string_lossy().into_owned());
+        let meta = collect_session_display_meta(&session, &[]);
+        assert!(meta.models.is_empty());
+    }
 
     #[test]
     fn collect_display_meta_from_usage_and_codex_rollout() {

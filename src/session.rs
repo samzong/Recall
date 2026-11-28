@@ -57,17 +57,25 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             role,
             format,
         ),
-        SessionCommands::Export { ids, source, source_id, ids_file, format, include, output } => {
-            cmd_session_export(
-                ids,
-                source.as_deref(),
-                source_id.as_deref(),
-                ids_file,
-                format,
-                include.as_deref(),
-                output,
-            )
-        }
+        SessionCommands::Export {
+            ids,
+            source,
+            source_id,
+            ids_file,
+            format,
+            include,
+            output,
+            reject_secrets,
+        } => cmd_session_export(
+            ids,
+            source.as_deref(),
+            source_id.as_deref(),
+            ids_file,
+            format,
+            include.as_deref(),
+            output,
+            reject_secrets,
+        ),
         SessionCommands::Share {
             ids,
             source,
@@ -79,6 +87,7 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             open,
             copy_url,
             tldr_file,
+            allow_secrets,
             format,
         } => cmd_session_share(
             ids,
@@ -91,6 +100,7 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             open,
             copy_url,
             tldr_file.as_deref(),
+            allow_secrets,
             format,
         ),
         SessionCommands::Resume { selector, print_command, format } => {

@@ -33,9 +33,9 @@ enum Commands {
         source: Option<String>,
         #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
         time: Option<String>,
-        #[arg(long, help = "Filter by project directory, including child paths")]
+        #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
         project: Option<String>,
-        #[arg(long, help = "Filter by repository identity")]
+        #[arg(long, help = "[deprecated: use --project] Filter by repository identity")]
         repo: Option<String>,
         #[arg(long, value_enum, default_value_t = crate::query::SearchFormat::Text)]
         format: crate::query::SearchFormat,
@@ -117,9 +117,9 @@ enum Commands {
         source: Option<String>,
         #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
         time: Option<String>,
-        #[arg(long, help = "Filter by project directory, including child paths")]
+        #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
         project: Option<String>,
-        #[arg(long, help = "Filter by repository identity")]
+        #[arg(long, help = "[deprecated: use --project] Filter by repository identity")]
         repo: Option<String>,
         #[arg(long, value_enum, help = "Filter by topology thread role")]
         thread_role: Option<crate::db::search::ThreadRoleFilter>,
@@ -138,6 +138,8 @@ enum Commands {
         messages: crate::export::MessageMode,
         #[arg(long, help = "Emit a scope record before session records, including empty results")]
         with_scope: bool,
+        #[arg(long, help = "Refuse output when the credential scan finds secrets")]
+        reject_secrets: bool,
     },
     #[command(about = "Import session records from JSON Lines")]
     Import {
@@ -381,7 +383,8 @@ pub(crate) fn run() -> Result<()> {
             include,
             messages,
             with_scope,
-        }) => crate::export::run_cli(
+            reject_secrets,
+        }) => crate::export::run_cli_with_policy(
             &crate::db::store::Store::open()?,
             std::io::stdout().lock(),
             source.as_deref(),
@@ -393,6 +396,7 @@ pub(crate) fn run() -> Result<()> {
             include.as_deref(),
             messages,
             with_scope,
+            reject_secrets,
         )?,
         Some(Commands::Import { file, dry_run }) => crate::import::run_cli(&file, dry_run)?,
         Some(Commands::Share { command }) => match command {

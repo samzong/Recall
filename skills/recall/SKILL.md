@@ -29,7 +29,7 @@ Use these tool signatures with `ServerName: "recall"`:
 - `list_recent_sessions`: `{ project?: string, source?: string, limit?: 1..50, invocation_nonce?: string }`. All fields are optional, and `limit` defaults to `10`.
 - `get_session`: `{ session_id: string, around_seq?: u32, before?: u32, after?: u32, from_seq?: u32, to_seq?: u32, max_chars?: 1..6000, cursor?: string, max_messages?: u32, tail?: bool, include_events?: bool, event_ref?: string, evidence_part?: "payload"|"before"|"after", max_bytes?: 1024..65536 }`. Keep these three read modes separate:
   - Selected or paged message reads: Do not combine `around_seq` with `from_seq` or `to_seq`. Optional `before` and `after` require `around_seq` and default to `3` each. For continuation, pass `cursor` with `session_id` alone, without selectors or `tail`. One page returns up to `50` messages within `6,000` Unicode characters and an `8,800` UTF-8 byte response budget.
-  - Head or tail reads (without selectors, `cursor`, or `max_chars`): `tail` defaults to `false`. Do not combine `tail: true` with message selectors, `cursor`, or `max_chars`.
+  - Legacy head/tail reads omit selectors, `cursor`, and `max_chars`. `tail` defaults to `false`. The 8,800-byte response budget does not apply. Each message stops at 2,000 characters; combined text stops at 32,000 bytes.
   - Event evidence reads: Pass `event_ref` with optional `evidence_part` (default `"payload"`), `max_bytes` (default `8,800`, maximum `65,536`), and continuation `cursor`. Do not combine `event_ref` with message selectors, `tail`, `include_events`, `max_messages`, or `max_chars`. Do not pass `evidence_part` or `max_bytes` without `event_ref`.
 - `file_history`: `{ path: string, target_project?: string, include_command_candidates?: bool, cursor?: string, project?: string, source?: string, kind?: string, limit?: 1..50 }`. Do not combine `target_project` with legacy session-scoped `project`. Pass `include_command_candidates` and `cursor` only with `target_project`.
 
@@ -170,13 +170,13 @@ Read the `related` array from the output. If related sessions exist, show them t
 
 Create a temporary directory when you write a summary or dry-run preview file. If `/Volumes/git` is mounted, run `mktemp -d /Volumes/git/scratch/recall-share-XXXXXX`. Otherwise run `mktemp -d`.
 
-Before live publish, write the rendered HTML to `<scratch>/share.html` and scan it for credentials:
+Before publishing, preview the selected content:
 
 ```bash
 recall session share --id <session-id> --include-related --dry-run --output <scratch>/share.html --format json
 ```
 
-Make sure that the rendered HTML contains no unauthorized credentials or private material. Stop and ask the user if sensitive data appears in the output.
+Sharing scans titles, summaries, messages, public event text, and TL;DR offline before output. Hits refuse output. Only after user approval, use `--allow-secrets`; stderr and JSON `secret_warnings` report session IDs, rule IDs, and counts. Titles, prose, code, and navigation sanitize local paths. Review other private material.
 
 Base the optional summary on the selected session. For another session, read its retrieved transcript instead of the current context. Write a short Markdown summary to `<scratch>/tldr.md` when evidence supports it, or omit `--tldr-file`.
 
@@ -208,7 +208,7 @@ recall search "<query>" --messages --project /absolute/project/path --format jso
 recall export --project /absolute/project/path --limit 0
 ```
 
-Treat search snippets as leads. Parse exports as JSONL instead of text, and verify historical conclusions against current code. Token usage is not monetary cost without an explicit price source.
+Exports preserve raw content by default. Add `--reject-secrets` to `recall export` or `recall session export` to refuse credential hits before output. Parse JSONL and confirm historical claims against current code. Token usage is not monetary cost without prices.
 
 Synthesize relevant facts, recurring risks, rejected approaches, user constraints, and next checks. Distinguish history from current-code assumptions. Cite source, title or session id, message sequence when available, and approximate time; quote only short supporting excerpts.
 

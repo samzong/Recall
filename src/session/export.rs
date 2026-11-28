@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn cmd_session_export(
     ids: Vec<String>,
     source_filter: Option<&str>,
@@ -8,6 +9,7 @@ pub(super) fn cmd_session_export(
     format: SessionExportFormat,
     include: Option<&str>,
     output: Option<PathBuf>,
+    reject_secrets: bool,
 ) -> Result<()> {
     let store = Store::open()?;
     let sources = adapters::source_labels();
@@ -28,22 +30,50 @@ pub(super) fn cmd_session_export(
                 includes: crate::export::parse_export_includes(include)?,
             };
             if let Some(path) = output {
-                write_jsonl_file(&store, &options, &path)?;
+                write_jsonl_file_with_policy(&store, &options, &path, reject_secrets)?;
             } else {
                 let stdout = std::io::stdout();
                 let handle = stdout.lock();
-                crate::export::write_jsonl(&store, &options, handle)?;
+                crate::export::write_jsonl_with_policy(
+                    &store,
+                    &options,
+                    handle,
+                    reject_secrets,
+                    false,
+                )?;
             }
         }
         SessionExportFormat::Text => {
+            let snapshot = store.conn.unchecked_transaction()?;
+            if reject_secrets {
+                for session in &sessions {
+                    crate::share::secrets::refuse(
+                        &crate::share::secrets::scan_session(
+                            session,
+                            &store.get_messages(&session.id)?,
+                            &store.list_session_events_for_session(&session.id)?,
+                            None,
+                        ),
+                        None,
+                    )?;
+                }
+            }
             let mut content = String::new();
             for (idx, session) in sessions.iter().enumerate() {
                 if idx > 0 {
                     content.push_str("\n\n");
                 }
                 let messages = store.get_messages(&session.id)?;
-                content.push_str(&transcript::render_plain(session, &messages));
+                let transcript = transcript::render_plain(session, &messages);
+                if reject_secrets {
+                    crate::share::secrets::refuse(
+                        &crate::share::secrets::scan_output(&session.id, &transcript),
+                        None,
+                    )?;
+                }
+                content.push_str(&transcript);
             }
+            snapshot.commit()?;
             if let Some(path) = output {
                 ensure_parent_dir(&path)?;
                 fs::write(path, content)?;
@@ -64,7 +94,17 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn write_jsonl_file(store: &Store, options: &ExportOptions, path: &Path) -> Result<()> {
+    write_jsonl_file_with_policy(store, options, path, false)
+}
+
+fn write_jsonl_file_with_policy(
+    store: &Store,
+    options: &ExportOptions,
+    path: &Path,
+    reject_secrets: bool,
+) -> Result<()> {
     ensure_parent_dir(path)?;
     let target = resolve_output_target(path)?;
     let path = target.as_path();
@@ -89,7 +129,13 @@ pub(super) fn write_jsonl_file(store: &Store, options: &ExportOptions, path: &Pa
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
     let mut temp = builder.tempfile_in(parent)?;
-    crate::export::write_jsonl(store, options, temp.as_file_mut())?;
+    crate::export::write_jsonl_with_policy(
+        store,
+        options,
+        temp.as_file_mut(),
+        reject_secrets,
+        false,
+    )?;
     #[cfg(unix)]
     if let Some(permissions) = existing_permissions {
         temp.as_file().set_permissions(permissions)?;
