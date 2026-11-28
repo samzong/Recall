@@ -196,7 +196,8 @@ where
             && !snapshot.requires_parse
             && (context.is_usage_only()
                 || old.updated_at == Some(mtime_ms)
-                || options.event_parser_version.is_some())
+                || (options.event_parser_version.is_some()
+                    && options.metadata_parser_version.is_some()))
             && parser_state_is_current_for_mtime(
                 options.usage_parser_version,
                 usage_state.get(&entry.session_id).copied(),

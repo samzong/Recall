@@ -1421,7 +1421,7 @@ fn usage_only_backfills_missing_directory_for_project_usage() {
 
 #[test]
 fn independent_scan_timestamp_survives_full_and_partial_syncs() {
-    fn raw(updated_at: i64, detected_at: i64) -> RawSession {
+    fn raw(updated_at: i64, detected_at: i64, metadata: bool) -> RawSession {
         let event = crate::adapters::events::tool_call_event(
             crate::adapters::events::EventContext {
                 event_seq: 0,
@@ -1449,18 +1449,21 @@ fn independent_scan_timestamp_survives_full_and_partial_syncs() {
         .with_usage(Vec::new(), 1)
         .with_events(vec![event], 1);
         raw.source_updated_at = Some(detected_at);
-        raw.metadata_parser_version = Some(1);
+        raw.metadata_parser_version = metadata.then_some(1);
+        if !metadata {
+            raw.usage_parser_version = None;
+        }
         raw.refresh_session_on_metadata_backfill = true;
         raw
     }
-    fn scan(context: &AdapterSyncContext, detected_at: i64) -> SyncScanResult {
+    fn scan(context: &AdapterSyncContext, detected_at: i64, metadata: bool) -> SyncScanResult {
         file_scan::run_file_scan_with_options_and_mtime(
             context,
             None,
             file_scan::FileScanOptions {
-                usage_parser_version: Some(1),
+                usage_parser_version: metadata.then_some(1),
                 event_parser_version: Some(1),
-                metadata_parser_version: Some(1),
+                metadata_parser_version: metadata.then_some(1),
                 stream_sessions: false,
             },
             [FileScanEntry {
@@ -1469,18 +1472,25 @@ fn independent_scan_timestamp_survives_full_and_partial_syncs() {
                 directory: None,
             }],
             |_| Some(detected_at),
-            |_, _| Ok(Some(raw(20, detected_at))),
+            |_, _| Ok(Some(raw(if metadata { 20 } else { detected_at }, detected_at, metadata))),
         )
         .unwrap()
     }
-    for mode in 0..3 {
+    for (mode, metadata) in [(0, true), (1, true), (2, true), (2, false)] {
+        let (old_updated_at, new_updated_at) = if metadata { (10, 20) } else { (100, 200) };
         let mut job = global_job(&[]);
         let context = job.load_adapter_sync_context("test").unwrap();
         let mut existing = job.prepare_existing_state("test", context).unwrap();
-        job.process_raw_session("test", raw(10, 100), &mut existing, &mut HashSet::new()).unwrap();
+        job.process_raw_session(
+            "test",
+            raw(old_updated_at, 100, metadata),
+            &mut existing,
+            &mut HashSet::new(),
+        )
+        .unwrap();
         let stored = job.store.get_session_by_source_id("test", "session").unwrap().unwrap();
-        assert_eq!(stored.updated_at, Some(10));
-        let steady = scan(&job.load_adapter_sync_context("test").unwrap(), 100);
+        assert_eq!(stored.updated_at, Some(old_updated_at));
+        let steady = scan(&job.load_adapter_sync_context("test").unwrap(), 100, metadata);
         assert!(steady.sessions.is_empty());
         assert_eq!(steady.stats.skipped_sessions, 1);
         job.options.usage_only = mode < 2;
@@ -1488,18 +1498,26 @@ fn independent_scan_timestamp_survives_full_and_partial_syncs() {
         if mode == 2 {
             job.event_backfill = Some(super::EventBackfillReport::default());
         }
-        job.process_raw_session("test", raw(20, 200), &mut existing, &mut HashSet::new()).unwrap();
+        job.process_raw_session(
+            "test",
+            raw(new_updated_at, 200, metadata),
+            &mut existing,
+            &mut HashSet::new(),
+        )
+        .unwrap();
         assert_eq!(
             job.store.get_session_by_source_id("test", "session").unwrap().unwrap().updated_at,
-            Some(10)
+            Some(old_updated_at)
         );
         let context = job.load_adapter_sync_context("test").unwrap();
-        assert_eq!(
-            context.usage_state()["session"].source_updated_at,
-            Some(if mode == 2 { 100 } else { 200 })
-        );
+        if metadata {
+            assert_eq!(
+                context.usage_state()["session"].source_updated_at,
+                Some(if mode == 2 { 100 } else { 200 })
+            );
+        }
         let full_context = context.with_usage_only(false);
-        let full = scan(&full_context, 200);
+        let full = scan(&full_context, 200, metadata);
         assert_eq!(full.sessions.len(), 1);
         assert_eq!(full.stats.skipped_sessions, 0);
         job.options.usage_only = false;
@@ -1515,12 +1533,14 @@ fn independent_scan_timestamp_survives_full_and_partial_syncs() {
         .unwrap();
         assert_eq!(
             job.store.get_session_by_source_id("test", "session").unwrap().unwrap().updated_at,
-            Some(20)
+            Some(new_updated_at)
         );
         let context = job.load_adapter_sync_context("test").unwrap();
-        assert_eq!(context.usage_state()["session"].source_updated_at, Some(200));
+        if metadata {
+            assert_eq!(context.usage_state()["session"].source_updated_at, Some(200));
+        }
         assert_eq!(context.event_state()["session"].source_updated_at, Some(200));
-        let steady = scan(&context, 200);
+        let steady = scan(&context, 200, metadata);
         assert!(steady.sessions.is_empty());
         assert_eq!(steady.stats.skipped_sessions, 1);
     }
