@@ -104,8 +104,12 @@ fn remote_delta_without_its_base_waits_until_the_base_is_restored() {
     assert!(revision_keys(&cloud).iter().all(|key| key.contains(".delta-")));
 
     let c = Store::open_in_memory().unwrap();
-    let summary = transfer(&c, &mut cloud).unwrap();
-    assert_eq!((summary.downloaded, summary.uploaded), (cloud.len() - 1, 0));
+    let error = transfer(&c, &mut cloud).err().expect("orphan delta must fail");
+    assert!(
+        error
+            .to_string()
+            .contains("1 remote delta revision(s) are missing their base object on remote")
+    );
     assert_eq!(c.stats().unwrap().0, 0);
 
     assert_eq!(transfer(&a, &mut cloud).unwrap().uploaded, 1);

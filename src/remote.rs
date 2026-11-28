@@ -257,6 +257,8 @@ fn exchange(
     progress: &mut crate::sync_progress::SyncProgress,
     transport: &(dyn Fn(&Operation) -> Result<Reply> + Sync),
 ) -> Result<SyncSummary> {
+    let excluded = crate::config::AppConfig::load()?.build_path_excluder()?;
+    purge_excluded_replicas(store, excluded.as_ref())?;
     progress.phase("Preparing sessions");
     store.prepare_remote(&connection.scope, &mut |done, total| {
         progress.detail(format!("Preparing sessions {done}/{total}"))
@@ -317,12 +319,34 @@ fn exchange(
     )?;
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;
+    purge_excluded_replicas(store, excluded.as_ref())?;
     let uploads = store.remote_uploads(&connection.scope, &remote_keys)?;
     progress.phase("Uploading objects");
-    remote_keys.extend(uploads.iter().cloned());
     summary.uploaded =
         upload_objects(store, progress, transport, uploads, &remote_keys, temporary.path())?;
     Ok(summary)
+}
+
+fn purge_excluded_replicas(store: &Store, excluded: Option<&globset::GlobSet>) -> Result<()> {
+    let Some(excluded) = excluded else {
+        return Ok(());
+    };
+    for session in store.list_export_sessions(
+        None,
+        crate::db::search::TimeRange::All,
+        &ProjectScope::Global,
+        None,
+        None,
+    )? {
+        let matches = session.directory.as_deref().is_some_and(|path| excluded.is_match(path))
+            || session.source_file_path.as_deref().is_some_and(|path| {
+                std::path::Path::new(path).ancestors().any(|path| excluded.is_match(path))
+            });
+        if matches && !store.has_native_binding(&session.id)? {
+            store.purge_excluded_session_id(&session.id)?;
+        }
+    }
+    Ok(())
 }
 
 fn connect(

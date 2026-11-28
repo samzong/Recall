@@ -76,6 +76,8 @@ struct ImportSession {
     repo_name: Option<String>,
     started_at: i64,
     #[serde(default)]
+    message_count: u32,
+    #[serde(default)]
     updated_at: Option<i64>,
     #[serde(default)]
     entrypoint: Option<String>,
@@ -164,6 +166,11 @@ pub(crate) fn import_jsonl<R: BufRead>(
 
         let record: ImportRecord = serde_json::from_str(&line)
             .map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
+        if record.messages.is_empty() && record.session.message_count > 0 {
+            bail!(
+                "line {line_no}: cannot import metadata-only session record (--messages none); export with messages included"
+            );
+        }
         summary.total += 1;
 
         let key = (record.session.source.clone(), record.session.source_id.clone());

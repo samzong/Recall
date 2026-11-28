@@ -21,11 +21,20 @@ fn job_environment_only_preserves_variables_allowed_for_each_job() {
         ]);
         let variable = |name: &str| variables.get(name).copied().flatten().map(OsString::from);
         let local = job_environment_with(Job::LocalSync, home, variable).unwrap();
-        assert_eq!(local, BTreeMap::from([("HOME", "/Users/example".to_string())]));
+        assert_eq!(
+            local,
+            BTreeMap::from([
+                ("HOME", "/Users/example".to_string()),
+                (
+                    "PATH",
+                    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".to_string()
+                )
+            ])
+        );
         let remote = job_environment_with(Job::RemoteSync, home, variable).unwrap();
         let mut expected = BTreeMap::from([
             ("HOME", "/Users/example".to_string()),
-            ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".to_string()),
+            ("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".to_string()),
             ("AWS_PROFILE", "recall-storage".to_string()),
             ("AWS_DEFAULT_PROFILE", "fallback-storage".to_string()),
         ]);
@@ -62,12 +71,12 @@ fn plist_roundtrips_paths_and_global_sync_arguments() {
     );
     assert_eq!(value["StartInterval"], 1800);
     assert_eq!(value["KeepAlive"], false);
-    assert_eq!(value["AbandonProcessGroup"], true);
+    assert!(value.get("AbandonProcessGroup").is_none());
     assert_eq!(value["Umask"], 0o77);
     let definition: Definition = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(definition.standard_out_path, stdout);
     assert_eq!(definition.standard_error_path, stderr);
-    assert_eq!(value["EnvironmentVariables"], serde_json::json!({"HOME": "/Users/example"}));
+    assert_eq!(value["EnvironmentVariables"], serde_json::to_value(&environment).unwrap());
     assert!(
         render_plist(Job::LocalSync, Path::new("recall"), 1800, stdout, stderr, &environment)
             .is_err()
@@ -124,7 +133,7 @@ fn schedules_keep_separate_identity_paths_arguments_and_environment() {
         serde_json::json!(["/opt/homebrew/bin/recall", "remote", "sync"])
     );
     assert_eq!(value["StartInterval"], 120);
-    assert_eq!(value["EnvironmentVariables"], serde_json::to_value(environment).unwrap());
+    assert_eq!(value["EnvironmentVariables"], serde_json::to_value(&environment).unwrap());
     assert_eq!(value["StandardOutPath"], remote.stdout.to_str().unwrap());
     assert_eq!(value["StandardErrorPath"], remote.stderr.to_str().unwrap());
 }

@@ -128,11 +128,10 @@ pub(super) fn download_objects(
                 ));
             }
             let unresolved: usize = waiting.values().map(Vec::len).sum();
-            if unresolved > 0 {
-                tracing::warn!(
-                    "skipped {unresolved} remote revisions whose base revision is not available yet"
-                );
-            }
+            ensure!(
+                unresolved == 0,
+                "{unresolved} remote delta revision(s) are missing their base object on remote"
+            );
             Ok(())
         })();
         if cached.is_err() {
@@ -165,6 +164,42 @@ fn stage_upload(
 }
 
 pub(super) fn upload_objects(
+    store: &Store,
+    progress: &mut crate::sync_progress::SyncProgress,
+    transport: &(dyn Fn(&Operation) -> Result<Reply> + Sync),
+    uploads: Vec<String>,
+    available: &HashSet<String>,
+    directory: &Path,
+) -> Result<usize> {
+    let mut confirmed_remote = available.clone();
+    let mut pending = uploads
+        .into_iter()
+        .map(|key| {
+            let parent = object::parent_key(store, &key)?;
+            Ok((key, parent))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut uploaded = 0;
+    while !pending.is_empty() {
+        let keys: HashSet<_> = pending.iter().map(|(key, _)| key.clone()).collect();
+        let (mut wave, waiting): (Vec<_>, Vec<_>) = pending.into_iter().partition(|(_, parent)| {
+            parent
+                .as_ref()
+                .is_none_or(|parent| confirmed_remote.contains(parent) || !keys.contains(parent))
+        });
+        pending = waiting;
+        if wave.is_empty() {
+            wave = std::mem::take(&mut pending);
+        }
+        let wave: Vec<_> = wave.into_iter().map(|(key, _)| key).collect();
+        uploaded +=
+            upload_wave(store, progress, transport, wave.clone(), &confirmed_remote, directory)?;
+        confirmed_remote.extend(wave);
+    }
+    Ok(uploaded)
+}
+
+fn upload_wave(
     store: &Store,
     progress: &mut crate::sync_progress::SyncProgress,
     transport: &(dyn Fn(&Operation) -> Result<Reply> + Sync),

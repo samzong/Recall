@@ -1,3 +1,4 @@
+mod purge;
 mod write;
 pub(super) use write::{clear_session_contents_tx, persist_session_with_usage_and_events_tx};
 

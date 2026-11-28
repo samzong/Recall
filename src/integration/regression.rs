@@ -3,6 +3,7 @@ mod export;
 mod export_usage;
 mod parsers;
 mod persistence;
+mod remote_and_exclusions;
 mod search;
 mod semantic_races;
 mod semantic_toggle;

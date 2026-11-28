@@ -101,3 +101,14 @@ pub(super) fn encode(
     }
     Ok((format!("{REVISIONS}{hash}{COMPRESSED}"), full))
 }
+
+pub(super) fn parent_key(store: &Store, canonical: &str) -> Result<Option<String>> {
+    let Some(hash) = canonical.strip_prefix(REVISIONS).and_then(|name| name.strip_suffix(".json"))
+    else {
+        return Ok(None);
+    };
+    Ok(store
+        .remote_revision(hash)?
+        .and_then(|revision| revision.parent)
+        .map(|parent| revision_key(&parent)))
+}

@@ -29,7 +29,7 @@ fn export_usage_marks_global_ownership_without_removing_raw_events() {
         store
             .persist_session_with_usage(
                 &make_session(id, source, id, id),
-                &[],
+                &[make_message(id, Role::Assistant, "Usage fixture", 1)],
                 &events,
                 Some(version),
             )

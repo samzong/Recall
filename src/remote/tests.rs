@@ -1,3 +1,4 @@
+mod durability;
 use super::*;
 use crate::db::remote_store::{Revision, digest, revision_heads};
 use crate::extension::transport::{Object, Page};

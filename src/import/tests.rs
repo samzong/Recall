@@ -441,3 +441,23 @@ fn local_sync_refresh_clears_is_import() {
     persist_full(&b, "codex", "src-1", "Now local");
     assert_eq!(count(&b, "SELECT COUNT(*) FROM sessions WHERE is_import = 1"), 0);
 }
+
+#[test]
+fn metadata_only_records_cannot_shadow_complete_imports() {
+    for dry_run in [true, false] {
+        let store = setup();
+        let mut record = serde_json::json!({
+            "schema_version": 7, "record_type": "session",
+            "session": {"source":"codex", "source_id":"stripped", "title":"metadata only", "started_at":100, "message_count":1},
+            "messages":[]
+        });
+        let error = import_jsonl(&store, dry_run, record.to_string().as_bytes())
+            .expect_err("metadata-only import must fail");
+        assert!(error.to_string().contains("cannot import metadata-only session record"));
+        assert_eq!(store.stats().unwrap(), (0, 0));
+        record["messages"] =
+            serde_json::json!([{"seq":0,"role":"user","content":"complete transcript"}]);
+        assert_eq!(import_jsonl(&store, false, record.to_string().as_bytes()).unwrap().imported, 1);
+        assert_eq!(store.stats().unwrap(), (1, 1));
+    }
+}

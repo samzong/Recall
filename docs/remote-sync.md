@@ -16,6 +16,11 @@ It saves configuration without uploading sessions. Connect uses `r2` when
 data. Running from another working directory does not change the saved scope.
 Local `recall sync` and skip-existing `recall import` retain their meanings.
 
+Local `excluded_paths` also apply to received replicas. Core removes excluded
+sessions and their unreferenced synchronization data from the local index.
+Core does not delete remote objects. A later synchronization can download an
+excluded replica again, then remove it locally before upload.
+
 Core owns session identity, merging, index transactions, local scan ownership,
 and synchronization/recovery orchestration. A managed `recall-<provider>` owns
 provider configuration, SDK calls, and object transport. Extensions never
@@ -89,7 +94,9 @@ label and paths. Each schedule has its own interval and load state. Installing,
 updating, or uninstalling one does not change the other. Repeat install with
 `--interval` to change an interval. Uninstall retains logs and the remote connection.
 
-The remote plist records the installing user's HOME and a system PATH. Core
+The remote plist records the installing user's HOME. Both local and remote
+schedules use `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
+as their PATH. Core
 resolves the provider from its managed extension directory without PATH lookup.
 The provider reads its saved configuration and selected AWS profile under that
 HOME. The plist also preserves `AWS_PROFILE` and `AWS_DEFAULT_PROFILE` when set.
@@ -147,8 +154,10 @@ v1/metadata/<sha256>.json
 Core uploads each revision in one of two compressed forms. A `.json.zst` object
 is a zstd frame of the revision JSON. A `.delta-<parent>.zst` object is a zstd
 frame that uses the uncompressed parent revision as its reference prefix. Core
-uploads a delta only when the parent revision is in the remote library or in the
-same upload. The delta must also be smaller than the `.json.zst` form.
+uploads a delta only after the parent is confirmed on remote storage.
+Core uploads parent revisions before their children. If a parent is missing
+or revisions form a cycle, core uploads complete `.json.zst` snapshots.
+The delta must also be smaller than the `.json.zst` form.
 Metadata objects stay uncompressed. Core still reads `.json` revisions that
 earlier versions uploaded.
 
@@ -173,9 +182,9 @@ objects under these prefixes fail the operation. Core ignores keys outside these
 prefixes. Core maps each listed key to its digest. If the library holds more
 than one encoding of a revision, core downloads only one of them. It prefers a
 form that does not need a parent. A delta whose parent is not cached locally
-waits for the parent in the same synchronization. If the parent is not
-available, core logs a warning and resolves the delta in a later
-synchronization. There is no high-water mark or remote deletion. Missing objects
+waits for the parent in the same synchronization. If a delta still lacks its
+base after downloads finish, synchronization fails.
+There is no high-water mark or remote deletion. Missing objects
 within the upload scope are restored from the retained local bytes.
 
 Core records which local sessions changed since the last synchronization. It
