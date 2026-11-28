@@ -37,7 +37,9 @@ impl Host {
         source_id: &str,
     ) -> Result<()> {
         use rusqlite::OptionalExtension;
-        let native: Option<(String, Option<String>, Option<String>)> = conn
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let native: Option<(String, Option<String>, Option<String>)> = tx
             .query_row(
                 "SELECT s.id, s.directory, s.source_file_path FROM sessions s
              JOIN native_bindings n ON n.session_id = s.id
@@ -47,7 +49,7 @@ impl Host {
             )
             .optional()?;
         if let Some((session_id, directory, source_file_path)) = native {
-            let observed_at = locations(conn, &session_id)?
+            let observed_at = locations(&tx, &session_id)?
                 .into_iter()
                 .find(|location| {
                     location.host.id == self.id
@@ -58,14 +60,13 @@ impl Host {
                     || chrono::Utc::now().timestamp_millis(),
                     |location| location.observed_at,
                 );
-            let tx = conn.unchecked_transaction()?;
             merge_location(
                 &tx,
                 &session_id,
                 &Location { host: self.clone(), directory, source_file_path, observed_at },
             )?;
-            tx.commit()?;
         }
+        tx.commit()?;
         Ok(())
     }
 }

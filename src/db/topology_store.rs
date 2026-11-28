@@ -11,7 +11,10 @@ impl Store {
         source_id: &str,
         topology: &SessionTopologyWrite<'_>,
     ) -> Result<bool> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let session_id: Option<String> = tx
             .query_row(
                 "SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2",

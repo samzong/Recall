@@ -10,20 +10,62 @@ use crate::types::{BackgroundJobStatus, SemanticProgress, SemanticSessionJob};
 use crate::utils::f32_slice_to_bytes;
 
 impl Store {
+    #[cfg(any(test, feature = "bench"))]
     pub(crate) fn upsert_embeddings(&self, items: &[(i64, &[f32])]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        for &(id, embedding) in items {
+            let expected: Option<(String, String, String)> = self
+                .conn
+                .query_row(
+                    "SELECT m.session_id, s.title, m.content FROM messages m
+                 JOIN sessions s ON s.id = m.session_id WHERE m.id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            if let Some((session_id, title, content)) = expected {
+                self.upsert_session_embeddings(&session_id, &title, &[(id, &content, embedding)])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn upsert_session_embeddings(
+        &self,
+        session_id: &str,
+        title: &str,
+        items: &[(i64, &str, &[f32])],
+    ) -> Result<usize> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let mut written = 0;
         {
+            let mut matches = tx.prepare(
+                "SELECT EXISTS(SELECT 1 FROM messages m
+                 JOIN sessions s ON s.id = m.session_id
+                 WHERE m.id = ?1 AND m.session_id = ?2 AND m.content = ?3
+                   AND m.role = 'user' AND LENGTH(m.content) > 2 AND s.title = ?4)",
+            )?;
             let mut del = tx.prepare("DELETE FROM message_vec WHERE message_id = ?1")?;
             let mut ins =
                 tx.prepare("INSERT INTO message_vec (message_id, embedding) VALUES (?1, ?2)")?;
-            for &(message_id, embedding) in items {
+            for &(message_id, content, embedding) in items {
+                if !matches
+                    .query_row(rusqlite::params![message_id, session_id, content, title], |row| {
+                        row.get::<_, bool>(0)
+                    })?
+                {
+                    continue;
+                }
                 let blob = f32_slice_to_bytes(embedding);
                 del.execute(rusqlite::params![message_id])?;
                 ins.execute(rusqlite::params![message_id, blob])?;
+                written += 1;
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(written)
     }
 
     pub(crate) fn embeddable_messages(&self, session_id: &str) -> Result<Vec<(i64, String)>> {
@@ -145,16 +187,26 @@ impl Store {
     }
 
     pub(crate) fn complete_session_embedding(&self, session_id: &str) -> Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let pending = !self.pending_embeddable_messages(session_id)?.is_empty();
         let now = Utc::now().timestamp_millis();
-        self.conn.execute(
+        tx.execute(
             "UPDATE session_embedding_state
-             SET status = 'done',
-                 units_done = units_total,
+             SET status = ?3,
+                 units_done = CASE WHEN ?3 = 'done' THEN units_total ELSE units_done END,
                  finished_at = ?2,
                  last_error = NULL
              WHERE session_id = ?1 AND status = 'processing'",
-            rusqlite::params![session_id, now],
+            rusqlite::params![
+                session_id,
+                if pending { None } else { Some(now) },
+                if pending { "pending" } else { "done" }
+            ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 

@@ -83,7 +83,10 @@ impl Store {
         scope: &ProjectScope,
         on_progress: &mut dyn FnMut(usize, usize),
     ) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let state = format!("{} {}", env!("CARGO_PKG_VERSION"), serde_json::to_string(scope)?);
         let full = !self.sync_state_current(PREPARE_STATE, &state)?;
         let pending: HashSet<String> = self

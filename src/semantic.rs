@@ -180,13 +180,14 @@ fn process_session(
         let texts: Vec<String> =
             chunk.iter().map(|(_, content)| build_embedding_text(&job.title, content)).collect();
         let embeddings = provider.embed_documents(&texts)?;
-        let items: Vec<(i64, &[f32])> = chunk
+        let items: Vec<(i64, &str, &[f32])> = chunk
             .iter()
             .zip(embeddings.iter())
-            .map(|((message_id, _), embedding)| (*message_id, embedding.as_slice()))
+            .map(|((message_id, content), embedding)| {
+                (*message_id, content.as_str(), embedding.as_slice())
+            })
             .collect();
-        store.upsert_embeddings(&items)?;
-        units_done += chunk.len() as u64;
+        units_done += store.upsert_session_embeddings(&job.session_id, &job.title, &items)? as u64;
         store.update_session_embedding_progress(&job.session_id, units_done)?;
         let detail = format!("{} ({}/{}) • {device}", job.title, units_done, job.units_total);
         store.set_background_job_state(BACKGROUND_JOB, "semantic", Some(&detail))?;
@@ -213,13 +214,11 @@ pub(crate) enum SemanticCommands {
 pub(crate) fn run_semantic_command(command: SemanticCommands) -> Result<()> {
     match command {
         SemanticCommands::Enable => {
+            let progress = current_semantic_progress()?;
             let mut config = AppConfig::load()?;
             config.semantic_enabled = true;
             config.save()?;
-            let pending = Store::open()
-                .and_then(|store| store.semantic_progress())
-                .map(|progress| progress.pending_sessions + progress.processing_sessions)
-                .unwrap_or(0);
+            let pending = progress.pending_sessions + progress.processing_sessions;
             println!("Semantic search enabled.");
             println!("{pending} sessions queued; indexing runs in the background.");
             ensure_background_worker(false)?;
@@ -235,8 +234,7 @@ pub(crate) fn run_semantic_command(command: SemanticCommands) -> Result<()> {
         }
         SemanticCommands::Status => {
             let config = AppConfig::load()?;
-            let progress =
-                Store::open().and_then(|store| store.semantic_progress()).unwrap_or_default();
+            let progress = current_semantic_progress()?;
             if config.semantic_enabled {
                 println!("Semantic search: enabled");
             } else {
@@ -251,4 +249,12 @@ pub(crate) fn run_semantic_command(command: SemanticCommands) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn current_semantic_progress() -> Result<crate::types::SemanticProgress> {
+    let path = Store::default_db_path()?;
+    if !path.try_exists()? {
+        return Ok(crate::types::SemanticProgress::default());
+    }
+    Store::open_at(&path)?.semantic_progress()
 }

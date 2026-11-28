@@ -107,7 +107,10 @@ impl Store {
     }
 
     pub(crate) fn clear_import_marker(&self, source: &str, source_id: &str) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         tx.execute(
             "UPDATE sessions SET is_import = 0 WHERE id =
              (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
