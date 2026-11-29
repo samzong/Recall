@@ -33,6 +33,9 @@ fn enrich_display_meta_from_usage(
         if event.model != "unknown" {
             push_unique(&mut meta.models, &event.model);
         }
+        if let Some(effort) = event.effort.as_deref() {
+            push_unique(&mut meta.thinking_depths, effort);
+        }
         if let Some(raw) = event.raw_usage_json.as_deref() {
             enrich_display_meta_from_json_text(meta, raw);
         }
@@ -213,6 +216,7 @@ mod tests {
                 timestamp: 0,
                 model: "gpt-5.5".to_string(),
                 provider: "openai".to_string(),
+                effort: Some("xhigh".to_string()),
                 input_tokens: 1,
                 output_tokens: 1,
                 cache_read_tokens: 0,
@@ -237,6 +241,6 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
 
         assert_eq!(meta.models, vec!["gpt-5.5", "gpt-5-codex"]);
-        assert_eq!(meta.thinking_depths, vec!["high", "medium"]);
+        assert_eq!(meta.thinking_depths, vec!["xhigh", "high", "medium"]);
     }
 }

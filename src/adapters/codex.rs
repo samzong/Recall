@@ -27,7 +27,7 @@ use crate::types::{
 
 pub(crate) struct CodexAdapter;
 
-pub(crate) const USAGE_PARSER_VERSION: u32 = 7;
+pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
 const EVENT_PARSER_VERSION: u32 = 6;
 const METADATA_PARSER_VERSION: u32 = 2;
@@ -633,6 +633,7 @@ struct PendingCompactionUsage {
     line_index: usize,
     timestamp: i64,
     model: Option<String>,
+    effort: Option<String>,
     usage_json: Value,
     totals: CodexUsageTotals,
     source_path: String,
@@ -701,8 +702,10 @@ fn parse_rollout_components(
     let mut excluded_codex_usage = Vec::new();
     let mut events = Vec::new();
     let mut current_model: Option<String> = None;
+    let mut current_effort: Option<String> = None;
     let mut provider: Option<String> = None;
     let mut pending_model_usage_indices: Vec<usize> = Vec::new();
+    let mut pending_effort_usage_indices: Vec<usize> = Vec::new();
     let mut last_visible_message_seq: Option<u32> = None;
     let mut user_dedup = CodexUserDedup::default();
     let mut seen_tool_items = HashSet::new();
@@ -745,6 +748,12 @@ fn parse_rollout_components(
             let event_has_model = payload.and_then(extract_codex_model).is_some()
                 || (is_token_count
                     && payload.and_then(|p| p.get("info")).and_then(extract_codex_model).is_some());
+            let event_has_effort = payload.and_then(extract_codex_effort).is_some()
+                || (is_token_count
+                    && payload
+                        .and_then(|p| p.get("info"))
+                        .and_then(extract_codex_effort)
+                        .is_some());
 
             if !pending_model_usage_indices.is_empty()
                 && !event_has_model
@@ -752,6 +761,13 @@ fn parse_rollout_components(
                 && msg_type != "session_meta"
             {
                 pending_model_usage_indices.clear();
+            }
+            if !pending_effort_usage_indices.is_empty()
+                && !event_has_effort
+                && !is_token_count
+                && msg_type != "session_meta"
+            {
+                pending_effort_usage_indices.clear();
             }
 
             if forked_child_waiting_for_turn_context {
@@ -802,6 +818,14 @@ fn parse_rollout_components(
                                 &model,
                             );
                         }
+                        if let Some(effort) = extract_codex_effort(payload) {
+                            current_effort = Some(effort.clone());
+                            apply_pending_codex_effort(
+                                &mut usage_events,
+                                &mut pending_effort_usage_indices,
+                                &effort,
+                            );
+                        }
                         meta_topologies.push(CodexMetaTopology {
                             meta_id: payload_id.clone(),
                             thread_role: codex_thread_role(payload),
@@ -847,15 +871,23 @@ fn parse_rollout_components(
                     {
                         event_cwd = Some(cwd.into());
                     }
-                    if let Some(payload) = payload
-                        && let Some(model) = extract_codex_model(payload)
-                    {
-                        current_model = Some(model.clone());
-                        apply_pending_codex_model(
-                            &mut usage_events,
-                            &mut pending_model_usage_indices,
-                            &model,
-                        );
+                    if let Some(payload) = payload {
+                        if let Some(model) = extract_codex_model(payload) {
+                            current_model = Some(model.clone());
+                            apply_pending_codex_model(
+                                &mut usage_events,
+                                &mut pending_model_usage_indices,
+                                &model,
+                            );
+                        }
+                        if let Some(effort) = extract_codex_effort(payload) {
+                            current_effort = Some(effort.clone());
+                            apply_pending_codex_effort(
+                                &mut usage_events,
+                                &mut pending_effort_usage_indices,
+                                &effort,
+                            );
+                        }
                     }
                 }
                 "token_usage_record" if dialect == RolloutDialect::Codex => {
@@ -867,6 +899,7 @@ fn parse_rollout_components(
                             line_index,
                             timestamp: parse_timestamp(&v).unwrap_or(fallback_timestamp),
                             model: extract_codex_model(p).or_else(|| current_model.clone()),
+                            effort: extract_codex_effort(p).or_else(|| current_effort.clone()),
                             usage_json: usage,
                             totals,
                             source_path: source_path.clone(),
@@ -1000,11 +1033,17 @@ fn parse_rollout_components(
                                         compaction,
                                         provider.as_deref().unwrap_or("openai"),
                                         current_model.as_deref(),
+                                        current_effort.as_deref(),
                                     ) {
                                         if event.model == "unknown" {
                                             pending_model_usage_indices.push(usage_events.len());
                                         } else {
                                             current_model = Some(event.model.clone());
+                                        }
+                                        if let Some(effort) = event.effort.as_ref() {
+                                            current_effort = Some(effort.clone());
+                                        } else {
+                                            pending_effort_usage_indices.push(usage_events.len());
                                         }
                                         usage_events.push(event);
                                     }
@@ -1021,6 +1060,7 @@ fn parse_rollout_components(
                                     parse_timestamp(&v).unwrap_or(fallback_timestamp),
                                     provider.as_deref().unwrap_or("openai"),
                                     current_model.as_deref(),
+                                    current_effort.as_deref(),
                                     &source_path,
                                     dialect,
                                 ) {
@@ -1039,6 +1079,11 @@ fn parse_rollout_components(
                                             pending_model_usage_indices.push(usage_events.len());
                                         } else {
                                             current_model = Some(event.model.clone());
+                                        }
+                                        if let Some(effort) = event.effort.as_ref() {
+                                            current_effort = Some(effort.clone());
+                                        } else {
+                                            pending_effort_usage_indices.push(usage_events.len());
                                         }
                                         usage_events.push(event);
                                     }
@@ -1910,6 +1955,7 @@ fn compaction_usage_event(
     compaction: PendingCompactionUsage,
     provider: &str,
     current_model: Option<&str>,
+    current_effort: Option<&str>,
 ) -> Option<RawUsageEvent> {
     let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens) =
         compaction.totals.disjoint_buckets()?;
@@ -1917,9 +1963,11 @@ fn compaction_usage_event(
         .model
         .or_else(|| current_model.map(str::to_string))
         .unwrap_or_else(|| "unknown".to_string());
+    let effort = compaction.effort.or_else(|| current_effort.map(str::to_string));
     Some(RawUsageEvent {
         model,
         provider: provider.to_string(),
+        effort,
         input_tokens,
         output_tokens,
         cache_read_tokens,
@@ -1945,6 +1993,7 @@ fn extract_codex_usage_event(
     timestamp: i64,
     provider: &str,
     current_model: Option<&str>,
+    current_effort: Option<&str>,
     source_path: &str,
     dialect: RolloutDialect,
 ) -> Option<RawUsageEvent> {
@@ -1998,10 +2047,14 @@ fn extract_codex_usage_event(
         .or_else(|| extract_codex_model(info))
         .or_else(|| current_model.map(str::to_string))
         .unwrap_or_else(|| "unknown".to_string());
+    let effort = extract_codex_effort(payload)
+        .or_else(|| extract_codex_effort(info))
+        .or_else(|| current_effort.map(str::to_string));
 
     Some(RawUsageEvent {
         model,
         provider: provider.to_string(),
+        effort,
         input_tokens,
         output_tokens,
         cache_read_tokens,
@@ -2045,6 +2098,46 @@ fn apply_pending_codex_model(
             && event.model == "unknown"
         {
             event.model = model.to_string();
+        }
+    }
+}
+
+fn extract_codex_effort(value: &Value) -> Option<String> {
+    for key in [
+        "effort",
+        "reasoning_effort",
+        "model_reasoning_effort",
+        "thinking",
+        "thinking_depth",
+        "thinkingDepth",
+    ] {
+        if let Some(raw) = value.get(key) {
+            if let Some(text) = raw.as_str() {
+                if let Some(effort) = crate::adapters::usage::normalize_effort(text) {
+                    return Some(effort);
+                }
+            } else if key == "thinking"
+                && let Some(text) =
+                    raw.get("effort").or_else(|| raw.get("level")).and_then(Value::as_str)
+                && let Some(effort) = crate::adapters::usage::normalize_effort(text)
+            {
+                return Some(effort);
+            }
+        }
+    }
+    None
+}
+
+fn apply_pending_codex_effort(
+    usage_events: &mut [RawUsageEvent],
+    pending_indices: &mut Vec<usize>,
+    effort: &str,
+) {
+    for index in pending_indices.drain(..) {
+        if let Some(event) = usage_events.get_mut(index)
+            && event.effort.is_none()
+        {
+            event.effort = Some(effort.to_string());
         }
     }
 }
@@ -3611,7 +3704,7 @@ mod tests {
         assert_eq!(raw.usage_events[0].cache_read_tokens, 10);
         assert_eq!(raw.usage_events[0].output_tokens, 8);
         assert_eq!(raw.usage_events[0].reasoning_tokens, 2);
-        assert_eq!(CodexAdapter.usage_parser_version(), Some(7));
+        assert_eq!(CodexAdapter.usage_parser_version(), Some(USAGE_PARSER_VERSION));
         assert_eq!(crate::adapters::trae_cli::TraeCliAdapter.usage_parser_version(), Some(6));
     }
 
@@ -3976,5 +4069,88 @@ mod tests {
         assert_eq!(recovered.model, "gpt-5.4");
         assert_eq!(raw.usage_events[2].input_tokens, 15);
         assert_eq!(raw.usage_events[2].output_tokens, 3);
+    }
+
+    #[test]
+    fn extracts_effort_across_turn_context_session_meta_and_pending_usage() {
+        let root = temp_codex_root("effort");
+        let sessions_dir = root.join("sessions");
+        fs::create_dir_all(&sessions_dir).unwrap();
+        let uuid = "019a4c01-e8f4-7270-bdab-7f19273b2399";
+        let path = sessions_dir.join(format!("rollout-2026-04-13T10-00-00-{uuid}.jsonl"));
+        let lines = [
+            serde_json::json!({
+                "type": "session_meta",
+                "timestamp": "2026-04-13T10:00:00Z",
+                "payload": {
+                    "id": uuid,
+                    "timestamp": "2026-04-13T10:00:00Z",
+                    "cwd": "/tmp/foo"
+                }
+            }),
+            serde_json::json!({
+                "type": "event_msg",
+                "timestamp": "2026-04-13T10:00:01Z",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {
+                            "input_tokens": 100,
+                            "cached_input_tokens": 50,
+                            "output_tokens": 10,
+                            "reasoning_output_tokens": 2
+                        }
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "turn_context",
+                "timestamp": "2026-04-13T10:00:02Z",
+                "payload": {
+                    "cwd": "/tmp/foo",
+                    "model": "gpt-5.4",
+                    "effort": "high"
+                }
+            }),
+            serde_json::json!({
+                "type": "turn_context",
+                "timestamp": "2026-04-13T10:00:03Z",
+                "payload": {
+                    "cwd": "/tmp/foo",
+                    "model": "gpt-5.4",
+                    "reasoning_effort": "xhigh"
+                }
+            }),
+            serde_json::json!({
+                "type": "event_msg",
+                "timestamp": "2026-04-13T10:00:04Z",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {
+                            "input_tokens": 250,
+                            "cached_input_tokens": 150,
+                            "output_tokens": 30,
+                            "reasoning_output_tokens": 8
+                        },
+                        "last_token_usage": {
+                            "input_tokens": 150,
+                            "cached_input_tokens": 100,
+                            "output_tokens": 20,
+                            "reasoning_output_tokens": 6
+                        }
+                    }
+                }
+            }),
+        ];
+        let mut f = fs::File::create(&path).unwrap();
+        for line in &lines {
+            writeln!(f, "{line}").unwrap();
+        }
+
+        let raw = parse_rollout(&path, false, RolloutDialect::Codex).unwrap().unwrap();
+        assert_eq!(raw.usage_events.len(), 2);
+        assert_eq!(raw.usage_events[0].effort.as_deref(), Some("high"));
+        assert_eq!(raw.usage_events[1].effort.as_deref(), Some("xhigh"));
     }
 }

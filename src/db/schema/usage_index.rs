@@ -295,3 +295,14 @@ pub(super) fn migrate_v23(conn: &Connection) -> anyhow::Result<()> {
     tx.commit()?;
     Ok(())
 }
+
+pub(super) fn migrate_v24(conn: &Connection) -> anyhow::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if super::read_schema_version(&tx)? >= 24 {
+        return Ok(());
+    }
+    super::add_column_if_missing(&tx, "ALTER TABLE usage_events ADD COLUMN effort TEXT")?;
+    tx.execute_batch("PRAGMA user_version = 24;")?;
+    tx.commit()?;
+    Ok(())
+}

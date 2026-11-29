@@ -446,6 +446,7 @@ pub(super) fn replace_usage_events(
                 timestamp = excluded.timestamp,
                 model = excluded.model,
                 provider = excluded.provider,
+                effort = excluded.effort,
                 input_tokens = excluded.input_tokens,
                 output_tokens = excluded.output_tokens,
                 cache_read_tokens = excluded.cache_read_tokens,
@@ -462,11 +463,11 @@ pub(super) fn replace_usage_events(
                 session_id, source, source_id, event_key, event_seq, message_seq,
                 timestamp, model, provider, input_tokens, output_tokens,
                 cache_read_tokens, cache_write_tokens, reasoning_tokens,
-                token_source, parser_version, source_path, raw_usage_json, created_at
+                token_source, parser_version, source_path, raw_usage_json, effort, created_at
              )
              VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-                ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+                ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20
              ){conflict}",
         ))?;
         for event in usage_events {
@@ -490,6 +491,7 @@ pub(super) fn replace_usage_events(
                 event.parser_version,
                 event.source_path,
                 event.raw_usage_json,
+                event.effort,
                 created_at,
             ])?;
         }

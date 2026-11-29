@@ -153,6 +153,7 @@ pub(crate) fn parse_session(
             timestamp,
             None,
             None,
+            None,
             &path,
             None,
             &mut raw.messages,

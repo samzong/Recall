@@ -126,6 +126,8 @@ struct ImportUsageEvent {
     timestamp: i64,
     model: String,
     provider: String,
+    #[serde(default)]
+    effort: Option<String>,
     input_tokens: i64,
     output_tokens: i64,
     cache_read_tokens: i64,
@@ -302,6 +304,7 @@ fn decode_record(
                 timestamp: e.timestamp,
                 model: e.model,
                 provider: e.provider,
+                effort: e.effort.as_deref().and_then(crate::adapters::usage::normalize_effort),
                 input_tokens: e.input_tokens,
                 output_tokens: e.output_tokens,
                 cache_read_tokens: e.cache_read_tokens,

@@ -376,7 +376,7 @@ mod tests {
             1,
             3_000,
             Some(1),
-            (None, None),
+            (None, None, None),
             "/tmp/session.jsonl",
         )
         .unwrap();
@@ -476,5 +476,60 @@ mod tests {
     #[test]
     fn parse_pi_session_maps_parent_session_to_primary_fork() {
         pi_session::test_support::maps_parent_session_to_primary_fork(Format::Pi);
+    }
+
+    #[test]
+    fn parse_pi_session_extracts_thinking_level_effort() {
+        let root = temp_pi_root("effort");
+        let session_dir = root.join("--tmp-pi-project--");
+        let session_id = "019e5af2-5528-7d10-888a-b299c21d0e99";
+        let path = write_pi_session(
+            &session_dir,
+            session_id,
+            &[
+                serde_json::json!({
+                    "type": "session",
+                    "version": 3,
+                    "id": session_id,
+                    "timestamp": "1970-01-01T00:00:01.000Z",
+                    "cwd": "/tmp/pi-project"
+                }),
+                serde_json::json!({
+                    "type": "thinking_level_change",
+                    "id": "tlc-1",
+                    "timestamp": "1970-01-01T00:00:02.000Z",
+                    "thinkingLevel": "high"
+                }),
+                serde_json::json!({
+                    "type": "message",
+                    "id": "msg-1",
+                    "timestamp": "1970-01-01T00:00:03.000Z",
+                    "message": {
+                        "role": "assistant",
+                        "provider": "anthropic",
+                        "model": "claude-opus-4-6",
+                        "usage": { "input": 10, "output": 5 },
+                        "content": [{ "type": "text", "text": "ok" }]
+                    }
+                }),
+            ],
+        );
+
+        let mtime = file_scan::stat_mtime_ms(&path).unwrap();
+        let raw = parse_pi_session_file(
+            FileScanEntry {
+                session_id: session_id.to_string(),
+                stat_target: path,
+                directory: None,
+            },
+            mtime,
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(raw.usage_events.len(), 1);
+        assert_eq!(raw.usage_events[0].effort.as_deref(), Some("high"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

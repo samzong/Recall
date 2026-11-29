@@ -20,7 +20,7 @@ use crate::types::{
 };
 
 pub(super) const METADATA_PARSER_VERSION: u32 = 2;
-pub(super) const USAGE_PARSER_VERSION: u32 = 3;
+pub(super) const USAGE_PARSER_VERSION: u32 = 4;
 pub(super) const EVENT_PARSER_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -248,6 +248,7 @@ fn parse_session(
     let mut custom_title = None;
     let mut current_provider: Option<String> = None;
     let mut current_model: Option<String> = None;
+    let mut current_effort: Option<String> = None;
     let mut inherited_usage_cutoff = None;
     let mut parent_session = None;
     let mut messages = Vec::new();
@@ -306,6 +307,16 @@ fn parse_session(
                     .map(str::to_string)
                     .or(current_model);
             }
+            "thinking_level_change" => {
+                if let Some(effort) = [entry.get("thinkingLevel"), entry.get("level")]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .find_map(crate::adapters::usage::normalize_effort)
+                {
+                    current_effort = Some(effort);
+                }
+            }
             "message" => {
                 if let Some(message) = entry.get("message") {
                     let timestamp = json_i64(message.get("timestamp"))
@@ -332,6 +343,7 @@ fn parse_session(
                         timestamp,
                         current_provider.as_deref(),
                         current_model.as_deref(),
+                        current_effort.as_deref(),
                         &source_path,
                         inherited_usage_cutoff,
                         &mut messages,
@@ -386,6 +398,7 @@ pub(super) fn parse_message(
     timestamp: i64,
     current_provider: Option<&str>,
     current_model: Option<&str>,
+    current_effort: Option<&str>,
     source_path: &str,
     inherited_usage_cutoff: Option<i64>,
     messages: &mut Vec<RawMessage>,
@@ -410,7 +423,7 @@ pub(super) fn parse_message(
                     line_index,
                     timestamp,
                     message_seq,
-                    (current_provider, current_model),
+                    (current_provider, current_model, current_effort),
                     source_path,
                 )
             {
@@ -579,10 +592,10 @@ pub(super) fn extract_usage_event(
     event_seq: u32,
     timestamp: i64,
     message_seq: Option<u32>,
-    current_provider_model: (Option<&str>, Option<&str>),
+    current_context: (Option<&str>, Option<&str>, Option<&str>),
     source_path: &str,
 ) -> Option<RawUsageEvent> {
-    let (current_provider, current_model) = current_provider_model;
+    let (current_provider, current_model, current_effort) = current_context;
     let usage = message.get("usage")?;
     let provider = non_empty_str(message.get("provider"))
         .or(current_provider)
@@ -590,6 +603,12 @@ pub(super) fn extract_usage_event(
         .to_string();
     let model =
         non_empty_str(message.get("model")).or(current_model).unwrap_or("unknown").to_string();
+    let effort = [entry.get("thinkingLevel"), message.get("thinkingLevel")]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find_map(crate::adapters::usage::normalize_effort)
+        .or_else(|| current_effort.map(str::to_string));
 
     let event_key = entry
         .get("id")
@@ -634,6 +653,7 @@ pub(super) fn extract_usage_event(
         message_seq,
         model,
         provider,
+        effort,
         input_tokens,
         output_tokens,
         cache_read_tokens,
