@@ -5,7 +5,7 @@ use crate::manifest::{DATASET_SCHEMA_NAME, DATASET_SCHEMA_VERSION, SOURCE_SCHEMA
 
 const NESTED_JSON_KEYS: [&str; 2] = ["attrs_json", "raw_usage_json"];
 
-const STRUCTURAL_KEYS: [&str; 17] = [
+const STRUCTURAL_KEYS: [&str; 16] = [
     "id",
     "source",
     "source_id",
@@ -22,7 +22,6 @@ const STRUCTURAL_KEYS: [&str; 17] = [
     "visibility",
     "record_type",
     "command_evidence_status",
-    "effort",
 ];
 
 pub struct ExportRecord {
@@ -267,7 +266,7 @@ mod tests {
         assert!(pointers.contains(&"/session/title"));
         assert!(!pointers.contains(&"/session/id"));
         assert!(!pointers.contains(&"/session/source"));
-        assert!(!pointers.contains(&"/usage_events/0/effort"));
+        assert!(pointers.contains(&"/usage_events/0/effort"));
         assert!(!pointers.contains(&"/events/0/tool_call_id"));
     }
 
