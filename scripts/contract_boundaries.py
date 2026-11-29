@@ -1,0 +1,147 @@
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+
+def check_boundaries(binary, root, inherited):
+    def environment(name):
+        home = root / name
+        home.mkdir(parents=True)
+        env = dict(inherited, HOME=str(home), RX_HOME=str(home / "rx"))
+        for kind in ("DATA", "CONFIG", "CACHE", "STATE"):
+            env[f"XDG_{kind}_HOME"] = str(home / kind.lower())
+        support = home / "Library" / "Application Support"
+        data = support if sys.platform == "darwin" else home / "data"
+        config = support if sys.platform == "darwin" else home / "config"
+        return home, env, data / "recall" / "recall.db", config
+
+    def run(env, home, *arguments, success=True):
+        result = subprocess.run([str(binary), *arguments], env=env, cwd=home,
+                                capture_output=True, text=True, timeout=30)
+        assert (result.returncode == 0) == success, (home.name, arguments, result.returncode, result.stdout, result.stderr)
+        return result
+
+    record = {"schema_version": 7, "record_type": "session", "session": {
+        "source": "rx-agent", "source_id": "import-contract", "title": "Import boundary",
+        "started_at": 1792922400000, "message_count": 1},
+        "messages": [{"seq": 0, "role": "user", "content": "Import boundary"}]}
+    for state in ("missing", "legacy", "existing"):
+        home, env, database, _ = environment(f"import-{state}")
+        source = home / "import.jsonl"
+        source.write_text(json.dumps(record) + "\n")
+        if state == "legacy":
+            database.parent.mkdir(parents=True)
+            with sqlite3.connect(database) as connection:
+                connection.execute("PRAGMA user_version = 23")
+        elif state == "existing":
+            seed = home / "seed.jsonl"
+            seed.write_text(json.dumps(dict(record, session=dict(record["session"], source_id="existing-seed"))) + "\n")
+            run(env, home, "import", str(seed))
+        before = database.read_bytes() if database.exists() else None
+        result = run(env, home, "import", str(source), "--dry-run", success=state != "legacy")
+        assert (database.read_bytes() if database.exists() else None) == before, (state, "import changed index")
+        if state == "legacy":
+            assert "requires_index_upgrade" in result.stderr, result
+        else:
+            assert "dry-run" in result.stdout and "total 1 | imported 1 | skipped 0" in result.stdout, result
+
+    for state in ("missing", "schema24", "corrupt"):
+        for configured in (False, True):
+            home, env, database, config = environment(f"semantic-{state}-{configured}")
+            configuration = config / "recall" / "config.json"
+            if configured:
+                configuration.parent.mkdir(parents=True)
+                configuration.write_text('{"semantic_enabled":false}\n')
+            if state != "missing":
+                database.parent.mkdir(parents=True, exist_ok=True)
+                if state == "schema24":
+                    with sqlite3.connect(database) as connection:
+                        connection.execute("PRAGMA user_version = 24")
+                else:
+                    database.write_bytes(b"corrupt recall contract index\x00\xff")
+            before = database.read_bytes() if database.exists() else None
+            config_before = configuration.read_bytes() if configuration.exists() else None
+            for command in (("status",) if state == "missing" else ("status", "enable")):
+                result = run(env, home, "semantic", command, success=state == "missing")
+                assert (database.read_bytes() if database.exists() else None) == before, (state, command, "semantic changed index")
+                assert (configuration.read_bytes() if configuration.exists() else None) == config_before, (state, command, "semantic changed configuration")
+                if state == "missing":
+                    assert "0 done, 0 pending, 0 failed" in result.stdout, result
+                else:
+                    assert not result.stdout and result.stderr, result
+
+    home, env, _, _ = environment("git-hook")
+    repositories = [home / name for name in ("session-repo", "hook-repo")]
+    for repository in repositories:
+        subprocess.run(["git", "init", "-q", str(repository)], env=env, check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repository), "remote", "add", "origin",
+                        f"https://github.com/contract/{repository.name}.git"], env=env, check=True, capture_output=True)
+    sessions = Path(env["RX_HOME"]) / "sessions"
+    sessions.mkdir(parents=True)
+    source_id = "019a0000-0000-7000-8000-000000000002"
+    (sessions / f"{source_id}.jsonl").write_text("\n".join(json.dumps(value) for value in (
+        {"v": 1, "type": "session", "id": source_id, "cwd": str(repositories[0]), "createdAt": "2026-10-25T10:00:00Z"},
+        {"type": "message", "message": {"role": "user", "content": "Git hook identity contract"}},
+    )) + "\n")
+    hook = repositories[1] / ".git" / "hooks" / "pre-commit"
+    hook.write_text('#!/bin/sh\nexec "$RECALL_CONTRACT_BINARY" sync --source rx-agent --project all\n')
+    hook.chmod(0o755)
+    env.update(RECALL_CONTRACT_BINARY=str(binary), GIT_DIR=str(repositories[1] / ".git"),
+               GIT_WORK_TREE=str(repositories[1]), GIT_INDEX_FILE=str(home / "hook-index"),
+               GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="url.https://hijacked.invalid/.insteadOf",
+               GIT_CONFIG_VALUE_0="https://github.com/", GIT_AUTHOR_NAME="Contract", GIT_COMMITTER_NAME="Contract",
+               GIT_AUTHOR_EMAIL="contract@example.invalid", GIT_COMMITTER_EMAIL="contract@example.invalid")
+    commit = subprocess.run(["git", "-C", str(repositories[1]), "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Contract"],
+                            env=env, capture_output=True, text=True, timeout=30)
+    assert commit.returncode == 0, commit
+    listed = json.loads(run(env, home, "session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
+    assert len(listed["sessions"]) == 1, listed
+    session = listed["sessions"][0]
+    assert session["source_id"] == source_id and session["repo_remote"] == "github.com/contract/session-repo", session
+
+    for source in ("codebuddy", "cursor"):
+        home, env, _, config = environment(f"usage-{source}")
+        maximum = 2**63 - 1
+        cases = [("valid", 11, 11), ("fractional", 1.5, 0), ("negative", -1, 0),
+                 ("out-of-range", 2**63, 0), ("huge", 1e100, 0), ("maximum", maximum, maximum)]
+        if source == "codebuddy":
+            transcripts = home / ".codebuddy" / "projects" / "contract"
+            transcripts.mkdir(parents=True)
+            for name, value, _ in cases:
+                (transcripts / f"{name}.jsonl").write_text(json.dumps({
+                    "type": "message", "role": "assistant", "content": "Native usage contract",
+                    "timestamp": 1792922400000, "providerData": {"model": "contract", "usage": {"inputTokens": value}}}) + "\n")
+            overflow_record = {"id": "overflow-event", "type": "model-usage", "timestamp": 1792922400000,
+                               "providerData": {"model": "contract", "usage": {"inputTokens": maximum, "outputTokens": 1,
+                               "inputTokensDetails": [{"cached_tokens": maximum}, {"cached_tokens": maximum}]}}}
+            (transcripts / "overflow.jsonl").write_text((json.dumps(overflow_record) + "\n") * 2)
+        else:
+            native = config / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+            native.parent.mkdir(parents=True)
+            with sqlite3.connect(native) as connection:
+                connection.executescript("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT);")
+                for name, value, _ in cases:
+                    data = {"contextTokensUsed": value, "modelConfig": {"modelName": "contract"}}
+                    connection.execute("INSERT INTO cursorDiskKV VALUES (?, ?)", (f"composerData:{name}", json.dumps(data)))
+                    bubble = {"fullConversationHeadersOnly": [{"bubbleId": "usage", "type": 2}],
+                              "conversationMap": {"usage": {"text": "Native usage contract", "tokenCount": {"inputTokens": value}}}}
+                    connection.execute("INSERT INTO cursorDiskKV VALUES (?, ?)", (f"composerData:{name}-bubble", json.dumps(bubble)))
+                connection.execute("INSERT INTO cursorDiskKV VALUES (?, ?)", ("composerData:overflow", json.dumps({
+                    "promptTokenBreakdown": {"totalUsedTokens": maximum, "categories": [
+                        {"id": "conversation", "estimatedTokens": maximum},
+                        {"id": "conversation", "estimatedTokens": maximum}]}})))
+        run(env, home, "sync", "--source", source, "--project", "all")
+        records = [json.loads(line) for line in run(env, home, "export", "--source", source, "--project", "all").stdout.splitlines()]
+        events = {record["session"]["source_id"]: record["usage_events"] for record in records}
+        for name, _, expected in cases:
+            for suffix in (("", "-bubble") if source == "cursor" else ("",)):
+                usage = events.get(name + suffix, [])
+                assert len(usage) == (1 if expected else 0), (source, name + suffix, usage)
+                if expected:
+                    assert usage[0]["input_tokens"] == expected, (source, name + suffix, usage)
+        overflow, = events["overflow"]
+        assert overflow["cache_read_tokens"] == maximum and overflow["input_tokens"] == 0, overflow
+        report = json.loads(run(env, home, "usage", "--source", source, "--json").stdout)
+        assert report["summary"]["tokens"]["total_tokens"] == maximum, (source, report)

@@ -261,5 +261,5 @@ fn current_semantic_progress() -> Result<crate::types::SemanticProgress> {
     if !path.try_exists()? {
         return Ok(crate::types::SemanticProgress::default());
     }
-    Store::open_at(&path)?.semantic_progress()
+    Store::open_read_only_at(&path)?.semantic_progress()
 }
