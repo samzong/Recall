@@ -29,7 +29,7 @@ pub(super) fn expected_contract(source: &str, raw: &RawSession) -> Value {
         .usage_events
         .iter()
         .map(|event| {
-            json!({
+            let mut value = json!({
                 "event_key": event.event_key,
                 "event_seq": event.event_seq,
                 "message_seq": event.message_seq,
@@ -45,7 +45,11 @@ pub(super) fn expected_contract(source: &str, raw: &RawSession) -> Value {
                 "parser_version": event.parser_version,
                 "source_path": event.source_path,
                 "raw_usage_json": event.raw_usage_json,
-            })
+            });
+            if let Some(effort) = &event.effort {
+                value.as_object_mut().unwrap().insert("effort".to_string(), json!(effort));
+            }
+            value
         })
         .collect::<Vec<_>>();
     let mut identities = crate::repo_identity::RepoIdentityCache::default();

@@ -61,6 +61,7 @@ fn full_usage_event() -> RawUsageEvent {
         timestamp: 1_500,
         model: "gpt-test".to_string(),
         provider: "openai".to_string(),
+        effort: Some("high".to_string()),
         input_tokens: 10,
         output_tokens: 20,
         cache_read_tokens: 3,
@@ -183,6 +184,7 @@ fn roundtrip_preserves_all_fields() {
     let reexported = export_all(&b);
     let mut orig: serde_json::Value = serde_json::from_str(exported.trim()).unwrap();
     let mut copy: serde_json::Value = serde_json::from_str(reexported.trim()).unwrap();
+    assert_eq!(orig["usage_events"][0]["effort"], "high");
     assert_eq!(orig["events"][0]["command_evidence_status"], "unsupported");
     orig["session"]["id"] = serde_json::Value::Null;
     copy["session"]["id"] = serde_json::Value::Null;

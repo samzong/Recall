@@ -5,7 +5,7 @@ use crate::manifest::{DATASET_SCHEMA_NAME, DATASET_SCHEMA_VERSION, SOURCE_SCHEMA
 
 const NESTED_JSON_KEYS: [&str; 2] = ["attrs_json", "raw_usage_json"];
 
-const STRUCTURAL_KEYS: [&str; 16] = [
+const STRUCTURAL_KEYS: [&str; 17] = [
     "id",
     "source",
     "source_id",
@@ -22,6 +22,7 @@ const STRUCTURAL_KEYS: [&str; 16] = [
     "visibility",
     "record_type",
     "command_evidence_status",
+    "effort",
 ];
 
 pub struct ExportRecord {
@@ -211,7 +212,7 @@ pub fn collect_text_leaves(value: &Value) -> Result<Vec<(String, String)>> {
 mod tests {
     use super::*;
 
-    const RECORD: &str = r#"{"schema_version":7,"record_type":"session","session":{"id":"s1","source":"codex","source_id":"native-1","title":"Fix sync","directory":"/Users/x/git/Recall","repo_remote":"github.com/samzong/Recall","repo_slug":"samzong/Recall","repo_name":"Recall","started_at":1756684800000,"updated_at":1756688400000,"message_count":1,"entrypoint":"cli","custom_title":null,"summary":null,"duration_minutes":3,"source_file_path":"/Users/x/.codex/sessions/a.jsonl","topology":{"thread_role":"primary","parents":[]}},"messages":[{"seq":0,"role":"user","timestamp":1756684800000,"content":"hello"}],"usage_events":[{"event_key":"u1","event_seq":0,"message_seq":0,"timestamp":1756684800000,"model":"gpt","provider":"openai","input_tokens":1,"output_tokens":1,"cache_read_tokens":0,"cache_write_tokens":0,"reasoning_tokens":0,"token_source":"observed","parser_version":1,"source_path":"/Users/x/.codex/sessions/a.jsonl","raw_usage_json":"{\"total\":2}"}],"events":[{"command_evidence_status":null,"files":[{"path":"src/lib.rs","operation":"read","kind":"call","cwd":"/Users/x/git/Recall","target":{"absolute_path":"/Users/x/git/Recall/src/lib.rs","repo_root":"/Users/x/git/Recall","repo_relative_path":"src/lib.rs","repo_remote":"github.com/samzong/Recall"}}],"event_seq":0,"timestamp":1756684800000,"kind":"tool","actor":"assistant","name":"Read","status":null,"target":null,"message_seq":0,"summary":"read lib.rs","source_path":"/Users/x/.codex/sessions/a.jsonl","source_event_id":"e1","tool_call_id":"t1","is_meta":null,"visibility":"visible","attrs_json":"{\"input\":{\"command\":\"cat /Users/x/secret\"}}","parser_version":1}]}"#;
+    const RECORD: &str = r#"{"schema_version":7,"record_type":"session","session":{"id":"s1","source":"codex","source_id":"native-1","title":"Fix sync","directory":"/Users/x/git/Recall","repo_remote":"github.com/samzong/Recall","repo_slug":"samzong/Recall","repo_name":"Recall","started_at":1756684800000,"updated_at":1756688400000,"message_count":1,"entrypoint":"cli","custom_title":null,"summary":null,"duration_minutes":3,"source_file_path":"/Users/x/.codex/sessions/a.jsonl","topology":{"thread_role":"primary","parents":[]}},"messages":[{"seq":0,"role":"user","timestamp":1756684800000,"content":"hello"}],"usage_events":[{"event_key":"u1","event_seq":0,"message_seq":0,"timestamp":1756684800000,"model":"gpt","provider":"openai","effort":"high","input_tokens":1,"output_tokens":1,"cache_read_tokens":0,"cache_write_tokens":0,"reasoning_tokens":0,"token_source":"observed","parser_version":1,"source_path":"/Users/x/.codex/sessions/a.jsonl","raw_usage_json":"{\"total\":2}"}],"events":[{"command_evidence_status":null,"files":[{"path":"src/lib.rs","operation":"read","kind":"call","cwd":"/Users/x/git/Recall","target":{"absolute_path":"/Users/x/git/Recall/src/lib.rs","repo_root":"/Users/x/git/Recall","repo_relative_path":"src/lib.rs","repo_remote":"github.com/samzong/Recall"}}],"event_seq":0,"timestamp":1756684800000,"kind":"tool","actor":"assistant","name":"Read","status":null,"target":null,"message_seq":0,"summary":"read lib.rs","source_path":"/Users/x/.codex/sessions/a.jsonl","source_event_id":"e1","tool_call_id":"t1","is_meta":null,"visibility":"visible","attrs_json":"{\"input\":{\"command\":\"cat /Users/x/secret\"}}","parser_version":1}]}"#;
 
     fn public() -> Value {
         let record = parse_export_record(RECORD, 1).unwrap();
@@ -266,6 +267,7 @@ mod tests {
         assert!(pointers.contains(&"/session/title"));
         assert!(!pointers.contains(&"/session/id"));
         assert!(!pointers.contains(&"/session/source"));
+        assert!(!pointers.contains(&"/usage_events/0/effort"));
         assert!(!pointers.contains(&"/events/0/tool_call_id"));
     }
 

@@ -200,7 +200,7 @@ impl Store {
             "SELECT event_key, event_seq, message_seq, timestamp, model, provider,
                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                     reasoning_tokens, token_source, parser_version, source_path, raw_usage_json,
-                    source
+                    source, effort
              FROM usage_events
              WHERE session_id = ?1
              ORDER BY event_seq ASC, event_key ASC",
@@ -226,6 +226,7 @@ impl Store {
                 timestamp: row.get(3)?,
                 model: row.get(4)?,
                 provider: row.get(5)?,
+                effort: row.get(16)?,
                 input_tokens: usage.input_tokens,
                 output_tokens: usage.output_tokens,
                 cache_read_tokens: usage.cache_read_tokens,

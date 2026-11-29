@@ -137,7 +137,7 @@ pub(crate) fn usage_normalizes_reasoning_included_in_output(_format: Format) {
         1,
         3_000,
         Some(1),
-        (None, None),
+        (None, None, None),
         "/tmp/session.jsonl",
     )
     .unwrap();

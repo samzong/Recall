@@ -47,6 +47,7 @@ Each item in `advice` has these fields:
 - `saving` is the share of weighted tokens that the suggested value saves.
 - `skipped` gives the reason when the group has no advice: fewer than 50 calls, or no candidate window between the post-compaction floor and the model window.
 - `compaction` has the full cost curve and the observed facts.
+- `context` has the `over_128k` summary and the per-range `buckets` array for all usable calls in the group. Each bucket reports `calls`, `call_share`, `prompt_tokens`, `token_share`, `cache_read_tokens`, `cache_read_share`, `cache_read_per_write`, and `cache_read_per_input`.
 
 Write `apply` to `setting.key` in `setting.file`. If `setting.locked_by` is set, the environment variable overrides the file for every Claude Code model. Then pick one value for that variable, for example the `apply` of the group with the most calls, or remove the variable and write each model's `apply` to its `setting.key`.
 

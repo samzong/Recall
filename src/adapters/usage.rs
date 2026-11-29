@@ -36,6 +36,7 @@ impl RawUsageEvent {
             timestamp,
             model: "unknown".to_string(),
             provider: "unknown".to_string(),
+            effort: None,
             input_tokens: 0,
             output_tokens: 0,
             cache_read_tokens: 0,
@@ -47,6 +48,11 @@ impl RawUsageEvent {
             raw_usage_json: None,
         }
     }
+}
+
+pub(crate) fn normalize_effort(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("unknown")).then(|| trimmed.to_string())
 }
 
 pub(crate) fn usage_count(usage: &Value, keys: &[&str]) -> i64 {

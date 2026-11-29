@@ -26,7 +26,7 @@ use crate::types::{
 
 pub(crate) struct ClaudeCodeAdapter;
 
-const USAGE_PARSER_VERSION: u32 = 6;
+const USAGE_PARSER_VERSION: u32 = 7;
 const EVENT_PARSER_VERSION: u32 = 8;
 const METADATA_PARSER_VERSION: u32 = 4;
 
@@ -968,6 +968,11 @@ fn extract_claude_usage_event(
         usage.get("cache_creation_input_tokens").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
 
     let model = message.get("model").and_then(|v| v.as_str()).filter(|v| !v.trim().is_empty())?;
+    let effort = [row.get("perTurnEffort"), row.get("effort"), message.get("effort")]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find_map(crate::adapters::usage::normalize_effort);
 
     let request_id = row.get("requestId").and_then(|v| v.as_str());
     let message_id = message.get("id").and_then(|v| v.as_str());
@@ -982,6 +987,7 @@ fn extract_claude_usage_event(
         message_seq,
         model: model.to_string(),
         provider: "anthropic".to_string(),
+        effort,
         input_tokens,
         output_tokens,
         cache_read_tokens,
@@ -999,6 +1005,9 @@ fn merge_claude_usage_event(existing: &mut RawUsageEvent, next: RawUsageEvent) {
     existing.cache_write_tokens = existing.cache_write_tokens.max(next.cache_write_tokens);
     existing.reasoning_tokens = existing.reasoning_tokens.max(next.reasoning_tokens);
     existing.timestamp = existing.timestamp.max(next.timestamp);
+    if next.effort.is_some() {
+        existing.effort = next.effort;
+    }
     existing.raw_usage_json = next.raw_usage_json;
 }
 
@@ -2183,6 +2192,80 @@ mod tests {
                 source_id: "agent-parent999".to_string(),
             }]
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extracts_per_turn_and_row_effort_and_preserves_across_duplicate_rows() {
+        let root = temp_claude_root("effort");
+        let proj = root.join("projects").join("-Users-x-project");
+        fs::create_dir_all(&proj).unwrap();
+        let path = proj.join("sess-effort.jsonl");
+        let lines = [
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-04-01T10:00:00Z",
+                "message": { "role": "user", "content": "hi" }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-04-01T10:00:01Z",
+                "requestId": "req-1",
+                "perTurnEffort": "xhigh",
+                "effort": "high",
+                "message": {
+                    "id": "msg-1",
+                    "model": "claude-opus-4-6",
+                    "usage": { "input_tokens": 10, "output_tokens": 2 },
+                    "content": []
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-04-01T10:00:02Z",
+                "requestId": "req-1",
+                "message": {
+                    "id": "msg-1",
+                    "model": "claude-opus-4-6",
+                    "usage": { "input_tokens": 10, "output_tokens": 8 },
+                    "content": [{ "type": "text", "text": "done" }]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-04-01T10:00:03Z",
+                "requestId": "req-2",
+                "perTurnEffort": null,
+                "effort": "medium",
+                "message": {
+                    "id": "msg-2",
+                    "model": "claude-sonnet-4-6",
+                    "usage": { "input_tokens": 5, "output_tokens": 3 },
+                    "content": [{ "type": "text", "text": "ok" }]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-04-01T10:00:04Z",
+                "requestId": "req-3",
+                "effort": "unknown",
+                "message": {
+                    "id": "msg-3",
+                    "model": "claude-sonnet-4-6",
+                    "usage": { "input_tokens": 4, "output_tokens": 1 },
+                    "content": [{ "type": "text", "text": "plain" }]
+                }
+            }),
+        ];
+        fs::write(&path, lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))
+            .unwrap();
+
+        let parsed = parse_conversation_jsonl(&path, 1_760_000_000_000, false).unwrap();
+        assert_eq!(parsed.usage_events.len(), 3);
+        assert_eq!(parsed.usage_events[0].effort.as_deref(), Some("xhigh"));
+        assert_eq!(parsed.usage_events[1].effort.as_deref(), Some("medium"));
+        assert_eq!(parsed.usage_events[2].effort, None);
 
         let _ = fs::remove_dir_all(&root);
     }

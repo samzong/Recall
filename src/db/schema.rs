@@ -8,7 +8,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 23;
+pub(crate) const SCHEMA_VERSION: i64 = 24;
 
 #[allow(clippy::missing_transmute_annotations)]
 pub(crate) fn register_sqlite_vec() {
@@ -88,6 +88,9 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     }
     if version < 23 {
         usage_index::migrate_v23(conn)?;
+    }
+    if version < 24 {
+        usage_index::migrate_v24(conn)?;
     }
     Ok(())
 }
@@ -479,7 +482,7 @@ fn backfill_trigram_flags(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn add_column_if_missing(conn: &Connection, stmt: &str) -> anyhow::Result<()> {
+pub(super) fn add_column_if_missing(conn: &Connection, stmt: &str) -> anyhow::Result<()> {
     if let Err(err) = conn.execute(stmt, []) {
         let msg = err.to_string();
         if !msg.contains("duplicate column name") {
