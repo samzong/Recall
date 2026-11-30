@@ -1,0 +1,297 @@
+{
+  "meta": {
+    "session_id": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+    "start_time": "2026-11-30T15:58:00.678000+00:00",
+    "end_time": "2026-11-30T15:58:12.649000+00:00",
+    "environment": {
+      "working_directory": "/tmp/recall-vibe-project"
+    },
+    "title": null
+  },
+  "snapshot": {
+    "activeCallbacks": [],
+    "format": "harness.public-session-state/v1",
+    "history": {
+      "cursor": {
+        "after": null,
+        "before": null
+      },
+      "entries": [
+        {
+          "content": [
+            {
+              "text": "Read note.txt with the read_file tool. Run the shell command pwd with the bash tool. Edit note.txt with an editing tool to replace pending with complete. Finally say RECALL_VIBE_ACCEPTED.",
+              "type": "text"
+            }
+          ],
+          "createdAt": 1796054280926,
+          "generationStatus": "completed",
+          "id": "user-turn-7305aaa0fef40691f9da797117e83a79-1",
+          "inputEntryId": null,
+          "relatedEntryId": null,
+          "role": "user",
+          "sessionId": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+          "source": "turn_start",
+          "turnId": "turn-7305aaa0fef40691f9da797117e83a79",
+          "type": "message",
+          "updatedAt": 1796054280926
+        },
+        {
+          "createdAt": 1796054283735,
+          "detail": {
+            "display": {
+              "message": "file_system.read_file",
+              "settledMessage": "file_system.read_file",
+              "settledVerb": "Ran",
+              "statusText": "Running file_system.read_file",
+              "summary": "file_system.read_file",
+              "verb": "Running"
+            },
+            "input": {
+              "path": "/tmp/recall-vibe-project/note.txt"
+            },
+            "kind": "tool",
+            "toolName": "file_system.read_file"
+          },
+          "generationStatus": "completed",
+          "id": "effect-a4abaf8d-5bdf-5a1f-bd3e-5fa32067fe1c",
+          "inputEntryId": "user-turn-7305aaa0fef40691f9da797117e83a79-1",
+          "relatedEntryId": null,
+          "sessionId": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+          "state": {
+            "approvalSource": "bypass",
+            "approvalType": "always",
+            "decision": "execute",
+            "display": {
+              "message": "file_system.read_file",
+              "success": true
+            },
+            "output": {
+              "_meta": {
+                "approval": {
+                  "approvalSource": "bypass",
+                  "approvalType": "always",
+                  "decision": "execute"
+                }
+              },
+              "content": [],
+              "structured_content": {
+                "content": "Recall Vibe acceptance: pending\n",
+                "file_size_bytes": 32,
+                "lines_read": 1,
+                "next_offset": null,
+                "offset": 0,
+                "path": "/tmp/recall-vibe-project/note.txt",
+                "returned_bytes": 32,
+                "total_lines": 1,
+                "was_truncated": false
+              },
+              "type": "success"
+            },
+            "outputText": "",
+            "status": "completed"
+          },
+          "title": "file_system.read_file",
+          "toolCallId": "tooluse_Xfs6siqGjQdT60YWOTZ1vF",
+          "turnId": "turn-7305aaa0fef40691f9da797117e83a79",
+          "type": "effect",
+          "updatedAt": 1796054283752
+        },
+        {
+          "createdAt": 1796054283738,
+          "detail": {
+            "display": {
+              "message": "file_system.bash",
+              "settledMessage": "file_system.bash",
+              "settledVerb": "Ran",
+              "statusText": "Running file_system.bash",
+              "summary": "file_system.bash",
+              "verb": "Running"
+            },
+            "input": {
+              "command": "pwd",
+              "timeout_seconds": 120
+            },
+            "kind": "tool",
+            "toolName": "file_system.bash"
+          },
+          "generationStatus": "completed",
+          "id": "effect-92fcd100-31a5-592d-b5a3-7fe378a04b56",
+          "inputEntryId": "user-turn-7305aaa0fef40691f9da797117e83a79-1",
+          "relatedEntryId": null,
+          "sessionId": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+          "state": {
+            "approvalSource": "bypass",
+            "approvalType": "always",
+            "decision": "execute",
+            "display": {
+              "message": "file_system.bash",
+              "success": true
+            },
+            "output": {
+              "_meta": {
+                "approval": {
+                  "approvalSource": "bypass",
+                  "approvalType": "always",
+                  "decision": "execute"
+                }
+              },
+              "content": [],
+              "structured_content": {
+                "command": "pwd",
+                "returncode": 0,
+                "stderr": "",
+                "stdout": "/tmp/recall-vibe-project\n",
+                "timed_out": false,
+                "was_truncated": false
+              },
+              "type": "success"
+            },
+            "outputText": "",
+            "status": "completed"
+          },
+          "title": "file_system.bash",
+          "toolCallId": "tooluse_gAsa00X9w0io4SG4ASGdpm",
+          "turnId": "turn-7305aaa0fef40691f9da797117e83a79",
+          "type": "effect",
+          "updatedAt": 1796054283775
+        },
+        {
+          "createdAt": 1796054287578,
+          "detail": {
+            "display": {
+              "message": "file_system.edit",
+              "settledMessage": "file_system.edit",
+              "settledVerb": "Ran",
+              "statusText": "Running file_system.edit",
+              "summary": "file_system.edit",
+              "verb": "Running"
+            },
+            "input": {
+              "file_path": "/tmp/recall-vibe-project/note.txt",
+              "new_string": "Recall Vibe acceptance: complete",
+              "old_string": "Recall Vibe acceptance: pending"
+            },
+            "kind": "tool",
+            "toolName": "file_system.edit"
+          },
+          "generationStatus": "completed",
+          "id": "effect-3472b074-ba06-5d4c-a913-747a4b7643b0",
+          "inputEntryId": "user-turn-7305aaa0fef40691f9da797117e83a79-1",
+          "relatedEntryId": null,
+          "sessionId": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+          "state": {
+            "approvalSource": "bypass",
+            "approvalType": "always",
+            "decision": "execute",
+            "display": {
+              "message": "file_system.edit",
+              "success": true
+            },
+            "output": {
+              "_meta": {
+                "approval": {
+                  "approvalSource": "bypass",
+                  "approvalType": "always",
+                  "decision": "execute"
+                },
+                "mistralai.vibe.sdk.search_replace": {
+                  "blocks": [
+                    {
+                      "new_lines": [
+                        "Recall Vibe acceptance: complete"
+                      ],
+                      "new_start_line": 1,
+                      "old_lines": [
+                        "Recall Vibe acceptance: pending"
+                      ],
+                      "old_start_line": 1
+                    }
+                  ],
+                  "previous_content": "Recall Vibe acceptance: pending\n"
+                }
+              },
+              "content": [],
+              "structured_content": {
+                "file": "/tmp/recall-vibe-project/note.txt",
+                "lines_changed": 1,
+                "warnings": []
+              },
+              "type": "success"
+            },
+            "outputText": "",
+            "status": "completed"
+          },
+          "title": "file_system.edit",
+          "toolCallId": "tooluse_nNL7jq5caS9tH75zud2Jn6",
+          "turnId": "turn-7305aaa0fef40691f9da797117e83a79",
+          "type": "effect",
+          "updatedAt": 1796054287585
+        },
+        {
+          "content": [
+            {
+              "text": "RECALL_VIBE_ACCEPTED",
+              "type": "text"
+            }
+          ],
+          "createdAt": 1796054292649,
+          "generationStatus": "completed",
+          "id": "assistant-2c7069ce-0384-5239-bfff-8a8a3cd913a7",
+          "inputEntryId": "user-turn-7305aaa0fef40691f9da797117e83a79-1",
+          "outcome": {
+            "type": "committed"
+          },
+          "relatedEntryId": null,
+          "role": "assistant",
+          "sessionId": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+          "source": "harness",
+          "turnId": "turn-7305aaa0fef40691f9da797117e83a79",
+          "type": "message",
+          "updatedAt": 1796054292649
+        }
+      ],
+      "range": "latest"
+    },
+    "latestTurn": {
+      "completedAt": 1796054292649,
+      "id": "turn-7305aaa0fef40691f9da797117e83a79",
+      "inputEntryId": "user-turn-7305aaa0fef40691f9da797117e83a79-1",
+      "queueItemId": null,
+      "sessionId": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+      "startedAt": 1796054280926,
+      "status": "completed",
+      "stopReason": null
+    },
+    "session": {
+      "contextUsage": {
+        "cachedInputTokens": 0,
+        "inputTokens": 8569,
+        "outputTokens": 7,
+        "totalTokens": 8576
+      },
+      "createdAt": 1796054280678,
+      "id": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+      "parentSessionId": null,
+      "preview": "Read note.txt with the read_file tool. Run the shell command pwd with the bash tool. Edit note.txt with an editing tool to replace pending with complete. Finally say RECALL_VIBE_ACCEPTED.",
+      "rootSessionId": "7e6961da-04a2-de6c-1bf9-8ea8cda11377",
+      "status": {
+        "type": "idle"
+      },
+      "title": null,
+      "titleSource": "auto",
+      "tokenUsage": {
+        "cachedInputTokens": 0,
+        "inputTokens": 25277,
+        "outputTokens": 143,
+        "totalTokens": 25420
+      },
+      "updatedAt": 1796054292649
+    },
+    "turnQueue": {
+      "items": [],
+      "maxItems": 32,
+      "paused": false
+    }
+  }
+}

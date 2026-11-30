@@ -64,6 +64,7 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | Codex           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Pi              |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | OMP             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
+| Mistral Vibe    |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | rx-agent        |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Antigravity CLI |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Antigravity desktop |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
@@ -97,6 +98,8 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | Warp            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 
 Qoder CLI usage requires exposed, nonzero token counts. Cache-inclusive input is split into fresh input, cache read, and cache write. Hidden token counts are not estimated.
+
+Mistral Vibe sessions use `$VIBE_HOME/logs/session` (default `~/.vibe/logs/session`). Recall reads legacy session directories and unified stores. Usage totals remain unattributed to a model or provider because the session totals do not record that split.
 
 rx-agent sessions use `$RX_HOME/sessions` (default `~/.rx/sessions`). Recall reads version 1 logs and preserves the complete history across compaction checkpoints.
 
