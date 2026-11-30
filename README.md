@@ -62,6 +62,7 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | Claude Code     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | OpenClaude      |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Cherry Studio   |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
+| CodeWhale       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | OpenCode        |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Codex           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Pi              |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
@@ -150,6 +151,35 @@ Search, session show, export, and usage use the same `cherry-studio` source.
 Tool calls and results remain structured events. Usage reads stored token counts;
 the provider is `unknown` because Cherry Studio can route a model through a
 custom provider.
+
+### CodeWhale sessions
+
+Recall reads CodeWhale JSON sessions from `~/.codewhale/sessions` and legacy
+DeepSeek-TUI sessions from `~/.deepseek/sessions`. The CodeWhale copy wins when
+both directories contain the same session ID. `CODEWHALE_HOME` selects an
+absolute application directory and disables legacy discovery. Configuration
+file overrides do not change the session directory.
+
+Run `recall sync --source codewhale --project all`, then
+`recall search CODEWHALE_ACCEPTANCE_COMPLETE --source codewhale --project all`
+after asking CodeWhale to read a file, run a shell command, edit the file, and
+reply with that marker. Find the source ID with
+`recall session list --source codewhale --project all`, then run
+`recall session show --source codewhale --source-id <id> --include metadata,messages,usage,events --format json`.
+`recall session resume --source codewhale --source-id <id> --print-command`
+prints `codewhale --resume <id>`.
+
+Tool payloads remain structured events. Runtime instructions and turn metadata
+are excluded from searchable conversation text. Usage reports count nonzero
+request usage recorded in the session, with cache tokens counted once.
+CodeWhale can record zero usage for an OpenAI-compatible provider; Recall does
+not estimate those missing counts from text or session totals.
+
+This path was verified with CodeWhale 0.10.4 and Recall 1.0.0-rc.2 on macOS on
+2026-11-30, including a native resume. For isolated checks, set `HOME` to a
+temporary directory and `CODEWHALE_HOME` to a temporary application directory.
+The test fixture is a sanitized recording of the read, shell, and edit session;
+workspace paths are replaced and unrelated system and pricing data are removed.
 
 ## Acknowledgements
 
