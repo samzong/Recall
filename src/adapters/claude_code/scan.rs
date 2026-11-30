@@ -1,0 +1,468 @@
+use super::*;
+
+#[derive(Clone)]
+pub(in crate::adapters) enum SessionRoot {
+    ConfigDir(PathBuf),
+    ProjectsDir(PathBuf),
+}
+
+impl SessionRoot {
+    fn indexes(&self) -> SessionIndexes {
+        match self {
+            Self::ConfigDir(dir) => load_session_indexes(dir),
+            Self::ProjectsDir(_) => SessionIndexes::default(),
+        }
+    }
+
+    fn entries(&self, indexes: &mut SessionIndexes) -> Vec<FileScanEntry> {
+        match self {
+            Self::ConfigDir(dir) => {
+                let mut entries = collect_project_entries(dir, indexes);
+                entries.extend(collect_transcript_entries(dir));
+                entries
+            }
+            Self::ProjectsDir(dir) => collect_projects_root_entries(dir, indexes),
+        }
+    }
+}
+
+pub(super) fn scan_claude_dirs(claude_dirs: &[PathBuf]) -> anyhow::Result<Vec<RawSession>> {
+    scan_roots(
+        &claude_dirs.iter().cloned().map(SessionRoot::ConfigDir).collect::<Vec<_>>(),
+        "claude-code",
+    )
+}
+
+pub(in crate::adapters) fn scan_roots(
+    roots: &[SessionRoot],
+    source: &str,
+) -> anyhow::Result<Vec<RawSession>> {
+    let mut sessions = Vec::new();
+    let mut claimed = HashSet::new();
+    for root in roots {
+        let mut indexes = root.indexes();
+        let mut entries = root.entries(&mut indexes);
+        claim_session_entries(&mut entries, &mut claimed);
+        for entry in entries {
+            let Some(mtime_ms) = claude_entry_mtime_ms(&entry.stat_target) else {
+                continue;
+            };
+            if let Some(raw) = parse_session_for_source(entry, mtime_ms, &indexes, true, source)? {
+                sessions.push(raw);
+            }
+        }
+    }
+    Ok(sessions)
+}
+
+pub(super) fn scan_claude_dirs_for_sync(
+    claude_dirs: &[PathBuf],
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+) -> anyhow::Result<SyncScanResult> {
+    scan_roots_for_sync(
+        &claude_dirs.iter().cloned().map(SessionRoot::ConfigDir).collect::<Vec<_>>(),
+        context,
+        since_ts,
+        include_events,
+        "claude-code",
+    )
+}
+
+pub(in crate::adapters) fn scan_roots_for_sync(
+    roots: &[SessionRoot],
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+    source: &str,
+) -> anyhow::Result<SyncScanResult> {
+    let mut combined = SyncScanResult::default();
+    let mut claimed = HashSet::new();
+    for root in roots {
+        combined.absorb(scan_root_for_sync(
+            root,
+            context,
+            since_ts,
+            include_events,
+            &mut claimed,
+            source,
+        )?);
+    }
+    Ok(combined)
+}
+
+fn parse_session_for_source(
+    entry: FileScanEntry,
+    mtime_ms: i64,
+    indexes: &SessionIndexes,
+    include_events: bool,
+    source: &str,
+) -> anyhow::Result<Option<RawSession>> {
+    let mut raw = parse_claude_session_file(entry, mtime_ms, indexes, include_events)?;
+    if let Some(raw) = &mut raw {
+        if source != "claude-code" {
+            for event in &mut raw.usage_events {
+                event.provider = "unknown".to_string();
+            }
+        }
+        for link in &mut raw.parent_links {
+            link.source = source.to_string();
+        }
+    }
+    Ok(raw)
+}
+
+fn claim_session_entries(entries: &mut Vec<FileScanEntry>, claimed: &mut HashSet<String>) {
+    entries.retain(|entry| claimed.insert(entry.session_id.clone()));
+}
+
+pub(super) struct SessionMeta {
+    pub(super) cwd: Option<String>,
+    pub(super) started_at: Option<i64>,
+    pub(super) entrypoint: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct SessionIndexes {
+    pub(super) live: HashMap<String, SessionMeta>,
+    pub(super) project_summaries: HashMap<String, String>,
+}
+
+pub(super) fn load_session_indexes(claude_dir: &Path) -> SessionIndexes {
+    SessionIndexes { live: load_session_index(claude_dir), project_summaries: HashMap::new() }
+}
+
+pub(super) fn transcript_source_id(path: &Path) -> Option<String> {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+pub(super) fn scan_for_sync_impl(
+    claude_dir: &Path,
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+) -> anyhow::Result<SyncScanResult> {
+    scan_root_for_sync(
+        &SessionRoot::ConfigDir(claude_dir.to_path_buf()),
+        context,
+        since_ts,
+        include_events,
+        &mut HashSet::new(),
+        "claude-code",
+    )
+}
+
+pub(super) fn claude_entry_mtime_ms(path: &Path) -> Option<i64> {
+    let jsonl_ms = file_scan::stat_mtime_ms(path)?;
+    if path.components().any(|c| c.as_os_str() == "subagents")
+        && let Some(meta_ms) = file_scan::stat_mtime_ms(&path.with_extension("meta.json"))
+    {
+        return Some(jsonl_ms.max(meta_ms));
+    }
+    Some(jsonl_ms)
+}
+
+fn scan_root_for_sync(
+    root: &SessionRoot,
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+    claimed: &mut HashSet<String>,
+    source: &str,
+) -> anyhow::Result<SyncScanResult> {
+    let mut indexes = root.indexes();
+    let mut entries = root.entries(&mut indexes);
+    claim_session_entries(&mut entries, claimed);
+
+    file_scan::run_file_scan_with_options_and_mtime(
+        context,
+        since_ts,
+        file_scan::FileScanOptions {
+            stream_sessions: true,
+            usage_parser_version: Some(USAGE_PARSER_VERSION),
+            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
+            metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
+        },
+        entries,
+        |entry| claude_entry_mtime_ms(&entry.stat_target),
+        |entry, mtime_ms| {
+            parse_session_for_source(entry, mtime_ms, &indexes, include_events, source)
+        },
+    )
+}
+
+fn load_session_index(claude_dir: &Path) -> HashMap<String, SessionMeta> {
+    let sessions_dir = claude_dir.join("sessions");
+    let mut index = HashMap::new();
+    if !sessions_dir.exists() {
+        return index;
+    }
+
+    let entries = match fs::read_dir(&sessions_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            debug!("cannot read {}: {e}", sessions_dir.display());
+            return index;
+        }
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let content = match fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let v: Value = match serde_json::from_str(&content) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if let Some(session_id) = v.get("sessionId").and_then(|s| s.as_str()) {
+            let meta = SessionMeta {
+                cwd: v.get("cwd").and_then(|s| s.as_str()).map(|s| s.to_string()),
+                started_at: v.get("startedAt").and_then(|s| s.as_i64()),
+                entrypoint: v.get("entrypoint").and_then(|s| s.as_str()).map(|s| s.to_string()),
+            };
+            index.insert(session_id.to_string(), meta);
+        }
+    }
+    index
+}
+
+pub(super) fn collect_project_entries(
+    claude_dir: &Path,
+    indexes: &mut SessionIndexes,
+) -> Vec<FileScanEntry> {
+    collect_projects_root_entries(&claude_dir.join("projects"), indexes)
+}
+
+fn collect_projects_root_entries(
+    projects_dir: &Path,
+    indexes: &mut SessionIndexes,
+) -> Vec<FileScanEntry> {
+    if !projects_dir.exists() {
+        return vec![];
+    }
+
+    let mut entries = Vec::new();
+
+    let project_dirs = match fs::read_dir(projects_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            debug!("cannot read {}: {e}", projects_dir.display());
+            return vec![];
+        }
+    };
+
+    for project_entry in project_dirs.flatten() {
+        let project_path = project_entry.path();
+        if !project_path.is_dir() {
+            continue;
+        }
+
+        let dir_name = project_entry.file_name().to_string_lossy().to_string();
+        let directory_hint = project_key_to_path(&dir_name);
+        merge_project_session_summaries(&project_path, &mut indexes.project_summaries);
+
+        for file_entry in WalkDir::new(&project_path).into_iter().filter_map(|e| e.ok()) {
+            let file_path = file_entry.path();
+            if file_path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            if !file_path.is_file() {
+                continue;
+            }
+            let Some(session_id) = transcript_source_id(file_path) else {
+                continue;
+            };
+
+            let meta_cwd = indexes.live.get(&session_id).and_then(|m| m.cwd.clone());
+            let directory = meta_cwd.or_else(|| Some(directory_hint.clone()));
+
+            entries.push(FileScanEntry {
+                session_id,
+                stat_target: file_path.to_path_buf(),
+                directory,
+            });
+        }
+    }
+
+    entries
+}
+
+fn merge_project_session_summaries(
+    project_path: &Path,
+    project_summaries: &mut HashMap<String, String>,
+) {
+    let index_path = project_path.join("sessions-index.json");
+    let content = match fs::read_to_string(&index_path) {
+        Ok(content) => content,
+        Err(_) => return,
+    };
+    let v: Value = match serde_json::from_str(&content) {
+        Ok(v) => v,
+        Err(err) => {
+            debug!("failed to parse {}: {err}", index_path.display());
+            return;
+        }
+    };
+    let Some(entries) = v.get("entries").and_then(|entries| entries.as_array()) else {
+        return;
+    };
+    for entry in entries {
+        let Some(session_id) = entry.get("sessionId").and_then(|id| id.as_str()) else {
+            continue;
+        };
+        let Some(summary) = entry
+            .get("summary")
+            .and_then(|summary| summary.as_str())
+            .map(str::trim)
+            .filter(|summary| !summary.is_empty())
+        else {
+            continue;
+        };
+        project_summaries.insert(session_id.to_string(), summary.to_string());
+    }
+}
+
+fn collect_transcript_entries(claude_dir: &Path) -> Vec<FileScanEntry> {
+    let transcripts_dir = claude_dir.join("transcripts");
+    if !transcripts_dir.exists() {
+        return vec![];
+    }
+
+    let mut entries = Vec::new();
+
+    for entry in WalkDir::new(&transcripts_dir).into_iter().filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let Some(session_id) = transcript_source_id(path) else {
+            continue;
+        };
+
+        entries.push(FileScanEntry {
+            session_id,
+            stat_target: path.to_path_buf(),
+            directory: None,
+        });
+    }
+
+    entries
+}
+
+pub(super) fn parse_claude_session_file(
+    entry: FileScanEntry,
+    mtime_ms: i64,
+    indexes: &SessionIndexes,
+    include_events: bool,
+) -> anyhow::Result<Option<RawSession>> {
+    let mut parsed = match parse_conversation_jsonl(&entry.stat_target, mtime_ms, include_events) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            debug!("failed to parse {}: {e}", entry.stat_target.display());
+            return Ok(None);
+        }
+    };
+
+    if parsed.messages.is_empty() && parsed.usage_events.is_empty() && parsed.events.is_empty() {
+        return Ok(None);
+    }
+
+    let meta = indexes.live.get(&entry.session_id);
+    let fallback_cwd = meta.and_then(|m| m.cwd.as_deref());
+    for file in parsed.events.iter_mut().flat_map(|event| &mut event.files) {
+        if file.cwd.is_none() && file.kind != FileEvidenceKind::Command {
+            file.cwd = fallback_cwd.map(str::to_string);
+        }
+    }
+    let started_at = first_timestamp(
+        meta.and_then(|m| m.started_at),
+        &parsed.messages,
+        &parsed.usage_events,
+        &parsed.events,
+    )
+    .unwrap_or(0);
+    let directory =
+        meta.and_then(|m| m.cwd.clone()).or_else(|| parsed.cwd.clone()).or(entry.directory);
+    let entrypoint = meta.and_then(|m| m.entrypoint.clone());
+    let source_file_path = entry.stat_target.to_str().map(|s| s.to_string());
+    let duration_minutes = match (parsed.first_ts, parsed.last_ts) {
+        (Some(first), Some(last)) if last >= first => Some(((last - first) / 60_000) as u32),
+        _ => None,
+    };
+    let summary =
+        parsed.summary.or_else(|| indexes.project_summaries.get(&entry.session_id).cloned());
+    let (thread_role, parent_links) = claude_topology(
+        &entry.stat_target,
+        &entry.session_id,
+        parsed.session_id.as_deref(),
+        parsed.parent_agent_id.as_deref(),
+    );
+    Ok(Some(RawSession {
+        source_id: entry.session_id,
+        directory,
+        started_at,
+        updated_at: Some(mtime_ms),
+        source_updated_at: None,
+        entrypoint,
+        messages: parsed.messages,
+        usage_events: parsed.usage_events,
+        excluded_codex_usage: Vec::new(),
+        usage_parser_version: Some(USAGE_PARSER_VERSION),
+        events: parsed.events,
+        event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
+        source_file_path,
+        custom_title: parsed.custom_title,
+        summary,
+        duration_minutes,
+        thread_role,
+        parent_links,
+        metadata_parser_version: Some(METADATA_PARSER_VERSION),
+        refresh_session_metadata: false,
+        refresh_session_on_metadata_backfill: true,
+    }))
+}
+
+#[cfg(test)]
+pub(crate) fn parse_conformance_fixture(claude_dir: &Path) -> anyhow::Result<Option<RawSession>> {
+    let mut indexes = load_session_indexes(claude_dir);
+    let Some(entry) = collect_project_entries(claude_dir, &mut indexes).into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(mtime_ms) = file_scan::stat_mtime_ms(&entry.stat_target) else {
+        return Ok(None);
+    };
+    parse_claude_session_file(entry, mtime_ms, &indexes, true)
+}
+
+pub(super) fn project_key_to_path(key: &str) -> String {
+    let key = key.strip_prefix('-').unwrap_or(key);
+    let mut result = String::with_capacity(key.len() + 1);
+    result.push('/');
+    let mut chars = key.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '-' {
+            if chars.peek() == Some(&'-') {
+                chars.next();
+                result.push_str("/.");
+            } else {
+                result.push('/');
+            }
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
