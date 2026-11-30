@@ -60,14 +60,21 @@ def check_boundaries(binary, root, inherited):
         else:
             assert "dry-run" in result.stdout and "total 1 | imported 1 | skipped 0" in result.stdout, result
 
-    for state in ("missing", "schema24", "legacy-shell", "uninitialized", "future", "corrupt"):
+    for state in ("missing", "schema24", "legacy-shell", "legacy-partial", "current-partial", "uninitialized", "future", "corrupt"):
         for configured in (False, True):
             home, env, database, config = environment(f"semantic-{state}-{configured}")
             configuration = config / "recall" / "config.json"
             if configured:
                 configuration.parent.mkdir(parents=True)
                 configuration.write_text('{"semantic_enabled":false}\n')
-            if state != "missing":
+            if state in ("legacy-partial", "current-partial"):
+                seed_legacy(home, env, database)
+                with sqlite3.connect(database) as connection:
+                    connection.execute("DROP TABLE background_job_state")
+                    if state == "current-partial":
+                        connection.execute("ALTER TABLE usage_events ADD COLUMN effort TEXT")
+                        connection.execute("PRAGMA user_version = 24")
+            elif state != "missing":
                 database.parent.mkdir(parents=True, exist_ok=True)
                 if state != "corrupt":
                     version = {"schema24": 24, "legacy-shell": 23, "uninitialized": 0, "future": 999}[state]

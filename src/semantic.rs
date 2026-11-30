@@ -276,6 +276,7 @@ fn current_semantic_progress() -> Result<crate::types::SemanticProgress> {
     }
     let store = Store { conn };
     let progress = store.semantic_progress()?;
+    store.background_job_status(BACKGROUND_JOB)?;
     if version < crate::db::schema::SCHEMA_VERSION {
         drop(store);
         return Store::open_at(&path)?.semantic_progress();
