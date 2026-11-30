@@ -31,8 +31,10 @@ Make sure that messages contain both prompts and assistant text. Tool payloads
 stay in event attributes. Read and edit events retain file evidence.
 Senpi routes shell execution through `eval` by default. Recall retains the outer
 call/result and extracts each recorded nested bash command as a command event,
-with its native call ID, status, and shell file evidence. Usage must match recorded
-counts. Repeated sync must retain those totals.
+with its native call ID and status. If Senpi marks the captured arguments as
+truncated, Recall retains the command with `unsupported` evidence status and no
+file evidence. Otherwise, Recall extracts shell file evidence. Usage must match
+recorded counts. Repeated sync must retain those totals.
 Resume prints `senpi --session <id>`. Delete only the temporary installation,
 project, and index after validation.
 

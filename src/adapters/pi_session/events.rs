@@ -1,6 +1,6 @@
 use super::*;
 use crate::adapters::events::{EventContext, tool_call_event, tool_result_event};
-use crate::types::{EvidenceVisibility, FileEvidence, FileOperation};
+use crate::types::{CommandEvidenceStatus, EvidenceVisibility, FileEvidence, FileOperation};
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::adapters) fn extract_events(
@@ -197,7 +197,11 @@ pub(in crate::adapters) fn extract_events(
                     event.kind = "command".to_string();
                     event.target = Some(command.to_string());
                     let (files, status) =
-                        crate::adapters::events::shell_file_evidence(command, cwd);
+                        if call.get("argsTruncated").and_then(Value::as_bool) == Some(true) {
+                            (Vec::new(), CommandEvidenceStatus::Unsupported)
+                        } else {
+                            crate::adapters::events::shell_file_evidence(command, cwd)
+                        };
                     event.files = files;
                     event.command_evidence_status = Some(status);
                     event.tool_call_id = non_empty_str(call.get("callId")).map(str::to_string);
