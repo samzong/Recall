@@ -207,6 +207,49 @@ Delete only the temporary installation, project, and index after validation.
 The real-session fixture in `tests/fixtures/prime-agent/` came from macOS arm64
 Prime Agent 0.10.5 on 2026-11-30. Live UI layout and other platforms need separate validation.
 
+### Cherry Studio acceptance
+
+Verified with the unmodified Cherry Studio 2.2.6 macOS arm64 release and
+Recall 1.0.0-rc.2 on 2026-11-30. The app used a custom Anthropic-compatible
+provider, with no Cherry Studio account. Its Claude Agent read `acceptance.txt`,
+ran `pwd` with Bash, and used Edit to change `CHERRY_STUDIO_ACCEPTANCE_ALPHA`
+to `CHERRY_STUDIO_ACCEPTANCE_BETA`. The native transcript ID was
+`ce44bd17-4750-410d-8c42-8a832c0c13f2`; the Cherry UI session ID was different.
+An ordinary chat returned `CHERRY_STUDIO_PLAIN_CHAT_ONLY` and stayed outside
+the adapter inventory.
+
+For a repeatable check, use a temporary workspace and a separate Cherry Studio
+user data directory. On macOS, `HOME` and Electron's `--user-data-dir` alone do
+not isolate Electron's native home and log paths. Redirect `home`, `appData`,
+`userData`, and logs before application initialization when automating the app.
+Keep the release app outside `/Applications`. Configure a provider, enable it,
+create a Claude Agent, and ask it to perform the file task above. Use an
+ordinary chat for the second marker. Do not place credentials in the fixture.
+
+Set `CHERRY_STUDIO_DATA_DIR` to that Cherry Studio user data directory. Set
+`HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, and `XDG_STATE_HOME`
+to temporary locations for Recall, then run:
+
+```bash
+recall sync --source cherry-studio --project all
+recall session list --source cherry-studio --project all --format json
+recall search CHERRY_STUDIO_ACCEPTANCE_BETA --source cherry-studio --project all --format json
+recall session show --source cherry-studio --source-id <native-id> --include metadata,messages,usage,events --format json
+recall session export --source cherry-studio --source-id <native-id> --include metadata,messages,usage,events --reject-secrets
+recall usage --source cherry-studio --project all --json
+recall search CHERRY_STUDIO_PLAIN_CHAT_ONLY --source cherry-studio --project all --format json
+```
+
+Expect one Agent session, Read/Bash/Edit events, the final marker, three
+token-bearing usage events plus the initial zero-token provider error, and no
+ordinary-chat search result. The recorded Agent totals were
+5 fresh input, 389 output, 36,964 cache read, and 18,962 cache write tokens.
+Repeated sync must retain these totals. The sanitized fixture preserves all
+11 original user/assistant JSONL records and replaces only the workspace path;
+SDK diagnostic and request-shape records and attribution identifiers are
+omitted. Native resume, Linux, and Windows execution were not verified. Close the temporary app and remove
+only the temporary data after checking the results.
+
 ### Gajae-code acceptance
 
 Use an isolated `HOME` and gajae-code 0.22.3 (`gjc`). Install the package inside

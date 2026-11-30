@@ -61,6 +61,7 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | --------------- | :-------: | :--------: | :--------------: | :-------------: | :-------------: | :----: | :----: |
 | Claude Code     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | OpenClaude      |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
+| Cherry Studio   |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | CodeWhale       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | OpenCode        |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Codex           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
@@ -128,6 +129,28 @@ This path was verified with OpenClaude 0.37.0 and Recall 1.0.0-rc.2 on macOS on
 2026-11-30. For isolated checks, set `HOME` to a temporary directory and point
 `OPENCLAUDE_CONFIG_DIR` at a temporary OpenClaude configuration. Remove only that
 temporary directory after checking the results.
+
+### Cherry Studio agent sessions
+
+Cherry Studio support covers Claude Agent sessions under
+`Data/Agents/.claude/projects` in the Cherry Studio user data directory:
+
+- macOS: `~/Library/Application Support/CherryStudio`
+- Linux: `${XDG_CONFIG_HOME:-~/.config}/CherryStudio`
+- Windows: `%APPDATA%\CherryStudio`
+
+`CHERRY_STUDIO_DATA_DIR` selects a different Cherry Studio user data directory,
+including a relocated or portable installation. A missing override directory
+produces an empty scan. Plain chats and other agent runtimes are not indexed.
+Claude sessions stored in the native Claude Code directory use the existing
+`claude-code` source. Recall has no resume command for Cherry Studio.
+
+Run `recall sync --source cherry-studio --project all`, then
+`recall session list --source cherry-studio --project all`.
+Search, session show, export, and usage use the same `cherry-studio` source.
+Tool calls and results remain structured events. Usage reads stored token counts;
+the provider is `unknown` because Cherry Studio can route a model through a
+custom provider.
 
 ### CodeWhale sessions
 

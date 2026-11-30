@@ -1,5 +1,6 @@
 pub(crate) mod amp;
 pub(crate) mod antigravity;
+pub(crate) mod cherry_studio;
 pub(crate) mod claude_code;
 pub(crate) mod cline;
 pub(crate) mod codebuddy;
@@ -254,6 +255,7 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
     vec![
         Box::new(claude_code::ClaudeCodeAdapter),
         Box::new(openclaude::OpenClaudeAdapter),
+        Box::new(cherry_studio::CherryStudioAdapter),
         Box::new(codewhale::CodeWhaleAdapter),
         Box::new(opencode::OpenCodeAdapter),
         Box::new(codex::CodexAdapter),
@@ -313,6 +315,7 @@ pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
         "codex"
             | "claude-code"
             | "openclaude"
+            | "cherry-studio"
             | "codewhale"
             | "cursor"
             | "copilot-cli"
