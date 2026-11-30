@@ -40,6 +40,7 @@ pub(super) enum Format {
     PrimeAgent,
     Gjc,
     Kimchi,
+    Senpi,
 }
 
 impl Format {
@@ -50,6 +51,7 @@ impl Format {
             Self::PrimeAgent => "prime-agent",
             Self::Gjc => "gjc",
             Self::Kimchi => "kimchi",
+            Self::Senpi => "senpi",
         }
     }
 }
@@ -119,7 +121,7 @@ pub(super) fn parse_session_file(
                 Format::Pi => {
                     debug!("failed to parse Pi session {}: {err}", entry.stat_target.display())
                 }
-                Format::Omp | Format::PrimeAgent | Format::Gjc | Format::Kimchi => {
+                Format::Omp | Format::PrimeAgent | Format::Gjc | Format::Kimchi | Format::Senpi => {
                     warn!(
                         "failed to parse {} session {}: {err}",
                         format.source(),
@@ -299,7 +301,7 @@ fn parse_session(
                 }
             }
             "custom_message"
-                if !matches!(format, Format::PrimeAgent | Format::Gjc)
+                if !matches!(format, Format::PrimeAgent | Format::Gjc | Format::Senpi)
                     || entry.get("display").and_then(Value::as_bool) != Some(false) =>
             {
                 let timestamp = parse_entry_timestamp(&entry).unwrap_or(fallback_timestamp);
