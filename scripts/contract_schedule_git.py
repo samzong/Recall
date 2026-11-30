@@ -104,6 +104,13 @@ def check_macos_schedule(binary, environment, run):
 
     initial = loaded()
     assert initial.returncode in (0, 113), initial
+    if initial.returncode == 0:
+        job_path = next((line.strip().removeprefix("path = ") for line in initial.stdout.splitlines()
+                         if line.strip().startswith("path = ")), "")
+        assert not any(part.startswith("recall-launchd-") for part in Path(job_path).parts), (
+            f"A previous native schedule fixture remains loaded from {job_path}. "
+            f"Inspect it, then remove it with /bin/launchctl bootout {target} before retrying."
+        )
     if real_plist.exists() or real_plist.is_symlink() or initial.returncode == 0:
         print(f"SKIP: native schedule lifecycle; existing user job or plist: {target}; {real_plist}")
         return

@@ -52,7 +52,8 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | CLI, MCP, schema, boundary, and extension manifest contracts | `make check` (`scripts/check-contracts target/debug/recall --extensions`) | `ci.yml`: `check` (Ubuntu). Native macOS schedule checks run locally only. |
 | Contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither checks PR content or issue assignment. | `contribution-gate.yml`: `pull-request` (owners, members, and collaborators are exempt) |
 | Website static build when `website/` changes | `pnpm -C website build` | `pages.yml`: `build` (main push or manual dispatch, not PRs) |
-| Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`) and tag validation | `cargo build --release` builds the host target only. Tag validation runs in CI. | `release.yml` / `extension-release.yml`, with `build-binaries.yml` (tag push or manual dispatch, not ordinary PRs) |
+| Official extension version increases, unused release tags, locked builds, and manifest fields | `BASE_SHA=<base-sha> python3 scripts/extension-release check` | `extension-release.yml`: `check` (PRs that change `extensions/**`, this workflow, or `scripts/extension-release`) |
+| Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`) and tag validation | `cargo build --release` builds the host target only. Tag validation runs in CI. | `release.yml`, with `build-binaries.yml` (tag push or manual dispatch); `extension-release.yml`: `verify` / `build` (extension tag push or manual dispatch with a tag) |
 
 Not covered by any check:
 
@@ -60,6 +61,7 @@ Not covered by any check:
 - Real Windows execution of fake-Git timeout descendant cleanup and non-macOS schedule rejection (#312).
 - Post-kill `wait` under uninterruptible kernel I/O, such as a hard-mounted NFS stall (#312).
 - Later launchd intervals after the first kickstart, sleep/logout transitions, and moving the binary after schedule installation (#310).
+- The semantic worker spawn path retaining its separate process group. The process-group unit check simulates the OS mechanism only (#310).
 - Interactive TUI visual layout and browser rendering of shared HTML bundles.
 
 Human review owns intent, scope, product semantics, and compatibility decisions. Reviewers must also make sure that:

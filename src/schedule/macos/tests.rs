@@ -13,7 +13,7 @@ fn last_exit_code_distinguishes_pending_zero_and_failure() {
 }
 
 #[test]
-fn detached_worker_survives_sync_process_group_cleanup() {
+fn separate_process_group_survives_os_group_cleanup() {
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Stdio};
 
