@@ -54,9 +54,10 @@ pub(in crate::adapters) fn extract_events(
                 let operation = match (name, format) {
                     ("read", Format::Gjc) => None,
                     ("read", _) => Some(FileOperation::Read),
-                    ("edit" | "write", Format::Pi | Format::PrimeAgent | Format::Gjc) => {
-                        Some(FileOperation::Write)
-                    }
+                    (
+                        "edit" | "write",
+                        Format::Pi | Format::PrimeAgent | Format::Gjc | Format::Kimchi,
+                    ) => Some(FileOperation::Write),
                     _ => None,
                 };
                 if let Some(operation) = operation
@@ -89,7 +90,7 @@ pub(in crate::adapters) fn extract_events(
                         .map(str::to_string);
                     if let Some(command) = event.target.as_deref() {
                         let shell_cwd = match format {
-                            Format::Pi | Format::PrimeAgent => cwd,
+                            Format::Pi | Format::PrimeAgent | Format::Kimchi => cwd,
                             Format::Gjc => args
                                 .and_then(|args| non_empty_str(args.get("cwd")))
                                 .filter(|path| Path::new(path).is_absolute())
