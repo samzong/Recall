@@ -321,7 +321,9 @@ fn legacy_lineage_counts_only_new_tokens_and_tracks_parent_changes() {
     );
     let child_path = root.path().join("child/meta.json");
     let mut child_meta = storage::read_json(&child_path).unwrap();
-    for (input, output, cache) in [(300, 30, 60), (1700, 30, 300), (1700, 150, 100)] {
+    for (input, output, cache) in
+        [(300, 30, 60), (1700, 30, 300), (1700, 150, 100), (1700, 150, 800)]
+    {
         child_meta["stats"] = json!({
             "session_prompt_tokens":input,"session_completion_tokens":output,"session_cached_tokens":cache
         });

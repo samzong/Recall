@@ -51,5 +51,11 @@ pub(super) fn usage(meta: &Value, parent: Option<&Path>) -> anyhow::Result<Optio
         };
         stats[key] = Value::from(delta);
     }
+    if usage_json_i64(stats.get("session_cached_tokens"))
+        .zip(usage_json_i64(stats.get("session_prompt_tokens")))
+        .is_some_and(|(cache, input)| cache > input)
+    {
+        return Ok(meta.get("stats").cloned());
+    }
     Ok(Some(stats))
 }
