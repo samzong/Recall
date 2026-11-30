@@ -197,6 +197,10 @@ pub(super) fn code_block_language(kind: CodeBlockKind<'_>) -> Option<String> {
 
 pub(super) fn render_code_block_html(text: &str, language: Option<&str>) -> String {
     let code = dedent_code_block(text);
+    if language.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid")) && !code.trim().is_empty()
+    {
+        return render_mermaid_block_html(&code);
+    }
     let mut out = String::new();
     out.push_str("<pre class=\"code-block\"><code");
     if let Some(language) = language {
@@ -207,6 +211,22 @@ pub(super) fn render_code_block_html(text: &str, language: Option<&str>) -> Stri
     out.push('>');
     out.push_str(&escape_html(&code));
     out.push_str("</code></pre>");
+    out
+}
+
+fn render_mermaid_block_html(code: &str) -> String {
+    let mut out = String::new();
+    out.push_str("<figure class=\"mermaid-block\" data-mermaid-block>");
+    out.push_str("<div class=\"mermaid-toolbar\" data-mermaid-toolbar hidden>");
+    out.push_str("<span class=\"mermaid-badge\">Mermaid</span>");
+    out.push_str("<div class=\"mermaid-tabs\">");
+    out.push_str("<button type=\"button\" class=\"mermaid-tab is-active\" data-mermaid-view=\"diagram\" aria-pressed=\"true\">Diagram</button>");
+    out.push_str("<button type=\"button\" class=\"mermaid-tab\" data-mermaid-view=\"code\" aria-pressed=\"false\">Code</button>");
+    out.push_str("</div></div>");
+    out.push_str("<div class=\"mermaid-diagram\" data-mermaid-diagram role=\"img\" aria-label=\"Mermaid diagram\" hidden></div>");
+    out.push_str("<pre class=\"code-block mermaid-source\" data-mermaid-source><code class=\"language-mermaid\">");
+    out.push_str(&escape_html(code));
+    out.push_str("</code></pre></figure>");
     out
 }
 

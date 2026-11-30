@@ -23,7 +23,7 @@ pub(super) fn parse_antigravity_system_message(content: &str) -> Option<(&str, &
 pub(super) fn extract_antigravity_system_body(body: &str) -> String {
     let unwrapped = body.trim_end().strip_suffix("</SYSTEM_MESSAGE>").unwrap_or(body).trim();
     let extracted = extract_original_task(unwrapped);
-    super::extract_user_request(extracted)
+    super::transcript::extract_user_request(extracted)
 }
 
 pub(super) fn collect_send_message_reports(

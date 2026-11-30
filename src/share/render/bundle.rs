@@ -86,6 +86,7 @@ pub(crate) fn render_bundle_html(
     out.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">");
     out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
     out.push_str("<meta name=\"robots\" content=\"noindex,nofollow\">");
+    out.push_str("<meta name=\"referrer\" content=\"no-referrer\">");
     out.push_str("<meta name=\"recall-session-count\" content=\"");
     out.push_str(&sessions.len().to_string());
     out.push_str("\"><meta name=\"recall-bundle-sessions\" content=\"");
@@ -249,6 +250,9 @@ pub(crate) fn render_bundle_html(
     out.push_str("<span class=\"brand-dot\"></span><span>Published with <b>Recall</b></span>");
     out.push_str("</div></footer>");
     out.push_str(SESSION_PAGE_SCRIPT);
+    if out.contains(MERMAID_MARKER) {
+        out.push_str(MERMAID_ENHANCE_SCRIPT);
+    }
     out.push_str("</body></html>");
     Ok(out)
 }

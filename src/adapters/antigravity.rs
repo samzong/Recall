@@ -10,19 +10,17 @@ use tracing::{debug, warn};
 use walkdir::WalkDir;
 
 use crate::adapters::AdapterSyncContext;
-use crate::adapters::events::{
-    EventContext, shell_file_evidence, tool_call_event, tool_result_event,
-};
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::paths::{file_uri_to_path, resolve_home_dir};
-use crate::adapters::{RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
+use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
 use crate::db::store::IndexedSessionMeta;
-use crate::types::{FileEvidence, FileOperation, ParentLink, ParentRelation, Role, ThreadRole};
 
-const EVENT_PARSER_VERSION: u32 = 2;
-const METADATA_PARSER_VERSION: u32 = 1;
+const EVENT_PARSER_VERSION: u32 = 3;
+const METADATA_PARSER_VERSION: u32 = 2;
 
 const TRANSCRIPT_RELATIVE_PATH: &[&str] = &[".system_generated", "logs", "transcript.jsonl"];
+const TRANSCRIPT_FULL_RELATIVE_PATH: &[&str] =
+    &[".system_generated", "logs", "transcript_full.jsonl"];
 const CLI_DIR: &str = ".gemini/antigravity-cli";
 const ACP_DIR: &str = ".gemini/antigravity-acp";
 const DESKTOP_DIR: &str = ".gemini/antigravity";
@@ -169,6 +167,13 @@ fn scan_for_sync_impl(
     let scan_data = collect_antigravity_scan_data(root_dir)?;
     let db_paths = &scan_data.db_paths;
     let live_cascade_ids = &scan_data.live_cascade_ids;
+    let source_path_changed = |entry: &FileScanEntry| -> bool {
+        !context.is_usage_only()
+            && context
+                .session_path(&entry.session_id)
+                .and_then(|old| old.source_file_path.as_deref())
+                .is_some_and(|old_path| Some(old_path) != entry.stat_target.to_str())
+    };
     file_scan::run_file_scan_with_options_and_snapshot(
         context,
         since_ts,
@@ -188,15 +193,16 @@ fn scan_for_sync_impl(
                         .get(&entry.session_id)
                         .is_some_and(|old| old.directory.as_ref() != Some(directory))
                 });
-                snapshot.requiring_parse(directory_changed)
+                snapshot.requiring_parse(directory_changed || source_path_changed(entry))
             })
         },
         |entry, mtime| {
             let db_path = db_paths.get(&entry.session_id).map(PathBuf::as_path);
+            let path_changed = source_path_changed(&entry);
             let shell_meta = (context.is_usage_only() && !include_events)
                 .then(|| context.session_meta().get(&entry.session_id))
                 .flatten();
-            parse_antigravity_session_for_entry(
+            let mut parsed = parse_antigravity_session_for_entry(
                 entry,
                 db_path,
                 live_cascade_ids,
@@ -204,7 +210,11 @@ fn scan_for_sync_impl(
                 include_events,
                 shell_meta,
                 adapter.id(),
-            )
+            )?;
+            if path_changed && let Some(raw) = parsed.as_mut() {
+                raw.refresh_session_metadata = true;
+            }
+            Ok(parsed)
         },
     )
 }
@@ -215,21 +225,45 @@ fn wal_path(db_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+fn resolve_transcript_path(session_dir: &Path) -> Option<PathBuf> {
+    let full_path =
+        TRANSCRIPT_FULL_RELATIVE_PATH.iter().fold(session_dir.to_path_buf(), |acc, p| acc.join(p));
+    let compact_path =
+        TRANSCRIPT_RELATIVE_PATH.iter().fold(session_dir.to_path_buf(), |acc, p| acc.join(p));
+    if let Ok(meta) = fs::metadata(&full_path)
+        && meta.is_file()
+        && (meta.len() > 0 || !compact_path.is_file())
+    {
+        return Some(full_path);
+    }
+    compact_path.is_file().then_some(compact_path)
+}
+
+fn sibling_compact_transcript_path(stat_target: &Path) -> Option<PathBuf> {
+    (stat_target.file_name().and_then(|name| name.to_str()) == Some("transcript_full.jsonl"))
+        .then(|| stat_target.with_file_name("transcript.jsonl"))
+}
+
 fn antigravity_snapshot(
     entry: &FileScanEntry,
     db_path: Option<&Path>,
-) -> Option<file_scan::FileScanSnapshot<[Option<file_scan::FileMetadataSnapshot>; 3]>> {
+) -> Option<file_scan::FileScanSnapshot<[Option<file_scan::FileMetadataSnapshot>; 4]>> {
     let transcript = file_scan::file_metadata_snapshot(&entry.stat_target)?;
+    let compact_sibling = sibling_compact_transcript_path(&entry.stat_target)
+        .and_then(|path| file_scan::file_metadata_snapshot(&path));
     let db = db_path.and_then(file_scan::file_metadata_snapshot);
     let wal = db_path
         .and_then(|path| file_scan::file_metadata_snapshot(&wal_path(path)))
         .filter(|meta| meta.len() > 0);
-    let effective_mtime = [Some(&transcript), db.as_ref(), wal.as_ref()]
+    let effective_mtime = [Some(&transcript), compact_sibling.as_ref(), db.as_ref(), wal.as_ref()]
         .into_iter()
         .flatten()
         .filter_map(file_scan::FileMetadataSnapshot::mtime_ms)
         .max()?;
-    Some(file_scan::FileScanSnapshot::new(effective_mtime, [Some(transcript), db, wal]))
+    Some(file_scan::FileScanSnapshot::new(
+        effective_mtime,
+        [Some(transcript), compact_sibling, db, wal],
+    ))
 }
 
 struct AntigravityScanData {
@@ -319,11 +353,9 @@ fn collect_antigravity_scan_data(root_dir: &Path) -> anyhow::Result<AntigravityS
             continue;
         }
 
-        let transcript_path =
-            TRANSCRIPT_RELATIVE_PATH.iter().fold(path.to_path_buf(), |acc, part| acc.join(part));
-        if !transcript_path.is_file() {
+        let Some(transcript_path) = resolve_transcript_path(path) else {
             continue;
-        }
+        };
 
         entries.push(FileScanEntry {
             session_id: conversation_id.to_string(),
@@ -495,254 +527,12 @@ fn parse_antigravity_session_for_entry(
     Ok(Some(raw))
 }
 
-fn parse_antigravity_transcript(
-    path: &Path,
-    fallback_id: &str,
-    cwd: Option<&str>,
-    include_events: bool,
-    adapter_id: &str,
-) -> anyhow::Result<Option<RawSession>> {
-    let file = fs::File::open(path)?;
-    let reader = BufReader::new(file);
-    parse_antigravity_transcript_reader(
-        reader,
-        fallback_id,
-        path.to_str(),
-        cwd,
-        include_events,
-        adapter_id,
-    )
-}
-
-fn parse_antigravity_transcript_reader<R: BufRead>(
-    reader: R,
-    fallback_id: &str,
-    source_path: Option<&str>,
-    cwd: Option<&str>,
-    include_events: bool,
-    adapter_id: &str,
-) -> anyhow::Result<Option<RawSession>> {
-    let mut messages = Vec::new();
-    let mut events = Vec::new();
-    let mut subagent_parent_id: Option<String> = None;
-    let mut saw_user_input = false;
-
-    for (line_index, line) in reader.lines().enumerate() {
-        let line = line?;
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        let v: Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let source = v.get("source").and_then(|source| source.as_str()).unwrap_or("");
-        let event_type = v.get("type").and_then(|event_type| event_type.as_str()).unwrap_or("");
-        let timestamp = parse_created_at(&v);
-
-        if include_events {
-            let context = |event_seq, part_index| EventContext {
-                event_seq,
-                timestamp,
-                source_path: source_path.map(str::to_string),
-                source_event_id: Some(format!("line:{line_index}:part:{part_index}")),
-                message_seq: messages
-                    .len()
-                    .checked_sub(1)
-                    .and_then(|index| u32::try_from(index).ok()),
-                parser_version: EVENT_PARSER_VERSION,
-            };
-            if source == "MODEL" && event_type == "PLANNER_RESPONSE" {
-                for (index, call) in
-                    v.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate()
-                {
-                    let Some(name) = call
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .filter(|name| !name.trim().is_empty())
-                    else {
-                        continue;
-                    };
-                    let args = call.get("args");
-                    let mut event = tool_call_event(
-                        context(events.len() as u32, index),
-                        name.to_string(),
-                        args,
-                    );
-                    event.kind = "tool_call".to_string();
-                    event.target = None;
-                    let file = match name {
-                        "replace_file_content" => Some(("TargetFile", FileOperation::Write)),
-                        "view_file" => Some(("AbsolutePath", FileOperation::Read)),
-                        _ => None,
-                    };
-                    if let Some((field, operation)) = file {
-                        if let Some(path) = args
-                            .and_then(|args| args.get(field))
-                            .and_then(Value::as_str)
-                            .filter(|path| !path.trim().is_empty())
-                        {
-                            event.kind = if operation == FileOperation::Read {
-                                "file_read"
-                            } else {
-                                "file_write"
-                            }
-                            .to_string();
-                            event.target = Some(path.to_string());
-                            event.files.push(FileEvidence::call(
-                                path.to_string(),
-                                operation,
-                                cwd.map(str::to_string),
-                            ));
-                        }
-                    } else if name == "run_command" {
-                        event.kind = "command".to_string();
-                        event.target = args
-                            .and_then(|args| args.get("CommandLine"))
-                            .and_then(Value::as_str)
-                            .filter(|command| !command.trim().is_empty())
-                            .map(str::to_string);
-                        if let Some(command) = event.target.as_deref() {
-                            let command_cwd = args
-                                .and_then(|args| args.get("Cwd"))
-                                .and_then(Value::as_str)
-                                .filter(|cwd| !cwd.trim().is_empty());
-                            let (files, status) = shell_file_evidence(command, command_cwd);
-                            event.files = files;
-                            event.command_evidence_status = Some(status);
-                        }
-                    }
-                    event.attrs_json = Some(v.to_string());
-                    events.push(event);
-                }
-            } else if source == "MODEL" && event_type == "GENERIC" {
-                let mut event = tool_result_event(
-                    context(events.len() as u32, 0),
-                    Some(event_type.to_string()),
-                    v.get("content").and_then(Value::as_str).map(str::to_string),
-                );
-                event.kind = "native_record".to_string();
-                event.actor = "assistant".to_string();
-                event.attrs_json = Some(v.to_string());
-                events.push(event);
-            }
-        }
-        if event_type == "USER_INPUT" {
-            saw_user_input = true;
-        }
-        let system_message = if source == "SYSTEM" && event_type == "SYSTEM_MESSAGE" {
-            v.get("content").and_then(Value::as_str).and_then(parse_antigravity_system_message)
-        } else {
-            None
-        };
-        if let Some((sender, _)) = system_message
-            && subagent_parent_id.is_none()
-            && !saw_user_input
-            && sender != fallback_id
-            && uuid::Uuid::try_parse(sender).is_ok()
-        {
-            subagent_parent_id = Some(sender.to_string());
-        }
-        if v.get("status").and_then(Value::as_str) != Some("DONE") {
-            continue;
-        }
-        match (source, event_type) {
-            (_, "USER_INPUT") => {
-                let content =
-                    v.get("content").and_then(|content| content.as_str()).unwrap_or("").trim();
-                let content = extract_user_request(content);
-                if !content.is_empty() {
-                    messages.push(RawMessage { role: Role::User, content, timestamp });
-                }
-            }
-            ("SYSTEM", "SYSTEM_MESSAGE") => {
-                if let Some((sender, body)) = system_message
-                    && subagent_parent_id.as_deref() == Some(sender)
-                {
-                    let content = extract_antigravity_system_body(body);
-                    if !content.is_empty() {
-                        messages.push(RawMessage { role: Role::User, content, timestamp });
-                    }
-                }
-            }
-            ("MODEL", "PLANNER_RESPONSE") => {
-                let content =
-                    v.get("content").and_then(|content| content.as_str()).unwrap_or("").trim();
-                if !content.is_empty() {
-                    messages.push(RawMessage {
-                        role: Role::Assistant,
-                        content: content.to_string(),
-                        timestamp,
-                    });
-                }
-                if let Some(parent_id) = subagent_parent_id.as_deref() {
-                    collect_send_message_reports(&v, parent_id, content, timestamp, &mut messages);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if messages.is_empty() && events.is_empty() {
-        return Ok(None);
-    }
-
-    let started_at = crate::adapters::first_timestamp(None, &messages, &[], &events).unwrap_or(0);
-    let (thread_role, parent_links) = match subagent_parent_id {
-        Some(parent_id) => (
-            Some(ThreadRole::Subagent),
-            vec![ParentLink {
-                relation: ParentRelation::Spawn,
-                source: adapter_id.to_string(),
-                source_id: parent_id,
-            }],
-        ),
-        None => (Some(ThreadRole::Primary), Vec::new()),
-    };
-
-    let mut session = RawSession::search_only(
-        fallback_id.to_string(),
-        None,
-        started_at,
-        messages.last().and_then(|message| message.timestamp),
-        None,
-        messages,
-    );
-    session.thread_role = thread_role;
-    session.parent_links = parent_links;
-    session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
-    session.refresh_session_on_metadata_backfill = true;
-    if include_events {
-        session = session.with_events(events, EVENT_PARSER_VERSION);
-    }
-    Ok(Some(session))
-}
-
-fn extract_user_request(content: &str) -> String {
-    let Some(start) = content.find("<USER_REQUEST>") else {
-        return content.trim().to_string();
-    };
-    let request_start = start + "<USER_REQUEST>".len();
-    let Some(end) = content[request_start..].find("</USER_REQUEST>") else {
-        return content.trim().to_string();
-    };
-    content[request_start..request_start + end].trim().to_string()
-}
-
-fn parse_created_at(v: &Value) -> Option<i64> {
-    v.get("created_at")
-        .and_then(|timestamp| timestamp.as_str())
-        .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
-        .map(|dt| dt.timestamp_millis())
-}
-
 mod subagent;
 #[cfg(test)]
 mod tests;
+mod transcript;
 mod usage;
 
-use subagent::{
-    collect_send_message_reports, extract_antigravity_system_body, parse_antigravity_system_message,
-};
+use transcript::parse_antigravity_transcript;
+#[cfg(test)]
+use transcript::parse_antigravity_transcript_reader;

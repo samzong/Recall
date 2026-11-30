@@ -2,6 +2,8 @@ pub(crate) const HEADERS: &str = "/*\n  X-Robots-Tag: noindex, nofollow\n  X-Fra
 pub(crate) const ROBOTS: &str = "User-agent: *\nDisallow: /\n";
 pub(crate) const SESSION_PAGE_CSS: &str = include_str!("assets/session.css");
 pub(crate) const CHEVRON_SVG: &str = "<svg class=\"chev\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M6 4l4 4-4 4\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
+pub(crate) const MERMAID_MARKER: &str = "<figure class=\"mermaid-block\" data-mermaid-block>";
+pub(crate) const MERMAID_ENHANCE_SCRIPT: &str = include_str!("assets/mermaid.js");
 
 pub(crate) const SESSION_PAGE_SCRIPT: &str = r#"<script>
 (function(){
@@ -201,6 +203,7 @@ pub(crate) const SESSION_PAGE_SCRIPT: &str = r#"<script>
 
       updateHeaderMeta(panel);
       detailsCtrl.setScope(panel);
+      panel.dispatchEvent(new CustomEvent('recall:panelchange', { bubbles: true }));
 
       activeSections = Array.prototype.slice.call(panel.querySelectorAll('.turn.user'));
       activeTicks = activeToc ? Array.prototype.slice.call(activeToc.querySelectorAll('.tick')) : [];

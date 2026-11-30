@@ -1,4 +1,4 @@
-use crate::types::FileEvidenceKind;
+use crate::types::{FileEvidenceKind, FileOperation, ParentLink, ParentRelation, Role, ThreadRole};
 use std::io::Cursor;
 
 use super::*;
@@ -8,32 +8,8 @@ use crate::adapters::test_support::{
 use crate::types::Session;
 use rusqlite::params;
 
-fn temp_antigravity_root(label: &str) -> PathBuf {
-    let root =
-        std::env::temp_dir().join(format!("recall-agy-test-{}-{}", label, uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    root
-}
-
-fn write_transcript(root: &Path, conversation_id: &str, text: &str) -> PathBuf {
-    let transcript = TRANSCRIPT_RELATIVE_PATH
-        .iter()
-        .fold(root.join("brain").join(conversation_id), |acc, part| acc.join(part));
-    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-    fs::write(&transcript, text).unwrap();
-    transcript
-}
-
-fn make_existing_session(source_id: &str, updated_at: i64, message_count: u32) -> Session {
-    Session {
-        source: "antigravity-cli".to_string(),
-        source_id: source_id.to_string(),
-        title: "existing".to_string(),
-        updated_at: Some(updated_at),
-        message_count,
-        ..crate::types::test_support::session(&format!("internal-{source_id}"))
-    }
-}
+mod full_transcript;
+use full_transcript::*;
 
 #[test]
 fn parse_antigravity_transcript_extracts_user_and_assistant_text() {

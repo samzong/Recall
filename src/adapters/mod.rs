@@ -187,6 +187,10 @@ impl<'a> AdapterSyncContext<'a> {
         &self.session_meta
     }
 
+    pub(crate) fn session_path(&self, source_id: &str) -> Option<&SessionPath> {
+        self.session_paths.get(source_id)
+    }
+
     pub(crate) fn session_paths(&self) -> impl Iterator<Item = &SessionPath> {
         self.session_paths.values()
     }
