@@ -22,6 +22,7 @@ pub(crate) mod invocation_probe;
 pub(crate) mod json_util;
 pub(crate) mod junie;
 pub(crate) mod kilo;
+pub(crate) mod kimchi;
 pub(crate) mod kimi_code;
 pub(crate) mod kiro;
 pub(crate) mod mimo_code;
@@ -261,6 +262,7 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
         Box::new(omp::OmpAdapter),
         Box::new(prime_agent::PrimeAgentAdapter),
         Box::new(gjc::GjcAdapter),
+        Box::new(kimchi::KimchiAdapter),
         Box::new(rx_agent::RxAgentAdapter),
         Box::new(antigravity::AntigravityAdapter::Cli),
         Box::new(antigravity::AntigravityAdapter::Desktop),
@@ -342,6 +344,7 @@ pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
             | "omp"
             | "prime-agent"
             | "gjc"
+            | "kimchi"
             | "rx-agent"
             | "muse-code"
             | "codebuddy"

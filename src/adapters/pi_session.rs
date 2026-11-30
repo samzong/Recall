@@ -39,6 +39,7 @@ pub(super) enum Format {
     Omp,
     PrimeAgent,
     Gjc,
+    Kimchi,
 }
 
 impl Format {
@@ -48,6 +49,7 @@ impl Format {
             Self::Omp => "omp",
             Self::PrimeAgent => "prime-agent",
             Self::Gjc => "gjc",
+            Self::Kimchi => "kimchi",
         }
     }
 }
@@ -117,7 +119,7 @@ pub(super) fn parse_session_file(
                 Format::Pi => {
                     debug!("failed to parse Pi session {}: {err}", entry.stat_target.display())
                 }
-                Format::Omp | Format::PrimeAgent | Format::Gjc => {
+                Format::Omp | Format::PrimeAgent | Format::Gjc | Format::Kimchi => {
                     warn!(
                         "failed to parse {} session {}: {err}",
                         format.source(),

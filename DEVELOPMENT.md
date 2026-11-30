@@ -240,6 +240,36 @@ The fixture in `tests/fixtures/gjc/` came from a real macOS arm64 session on
 installation, project, and index after validation. Other platforms and
 interactive TUI layout need separate validation.
 
+### Kimchi acceptance
+
+Use an isolated `HOME` and Kimchi 1.43.2 from its official release archive.
+Extract the archive into a temporary directory. Do not run the installer against the host.
+Configure a custom provider in `$HOME/.config/kimchi/harness/models.json`.
+Set `baseUrl` to the provider endpoint and `api` to `openai-completions`.
+Set `apiKey` to `$VARIABLE_NAME`, with the dollar sign, and pass the key through that environment variable.
+Keep `KIMCHI_API_KEY` unset for this custom provider. That variable selects Kimchi gateway authentication and model discovery.
+
+From a disposable project, run `kimchi --no-auto-update --approve --yolo --provider <provider> --model <model> -p <prompt>`.
+Request a file read, a shell command, and a file edit. Ask it to print `KIMCHI_RECALL_DONE`.
+Use `--yolo` only in this isolated project. Inspect the edited file and the native session JSONL.
+
+With the same isolated `HOME`, repeat the Prime Agent acceptance commands with
+`--source kimchi` and search for `KIMCHI_RECALL_DONE`. Read the session ID from the native session header.
+Make sure that Recall returns the working directory, timestamps, user and assistant messages, linked tool events, and recorded token counts.
+Resume must print `kimchi --resume <id>`. Run the native command from the recorded working directory.
+Ask it to recall the edited value without tools. Delete only the temporary installation, project, and Recall index after validation.
+
+Version 1.43.2 writes sessions under `$HOME/.config/kimchi/harness/sessions/--<cwd>--/`.
+Its entrypoint sets `KIMCHI_CODING_AGENT_DIR` and `PI_CODING_AGENT_DIR` to the home-based harness directory.
+It ignores incoming values of those variables and `XDG_CONFIG_HOME` for session storage.
+Recall follows that observed home-based path. The upstream README also describes project `.kimchi/sessions/` under its older Ferment section.
+The normal print and resume runs did not create that directory. Recall does not scan that unverified project path.
+
+The fixture in `tests/fixtures/kimchi/` came from a real macOS arm64 session on 2026-11-30.
+It retains the session header, model selection, prompts, tool calls, results, and usage.
+It omits system prompts and harness diagnostics. Project paths use `/tmp/kimchi-project`.
+Native resume returned `KIMCHI_RECALL_INPUT=42`. Other platforms, interactive layout, and Ferment-specific storage remain unverified.
+
 ## CI
 
 CI runs `make check` — the same single command you run locally. `build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.
