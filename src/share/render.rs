@@ -16,7 +16,9 @@ use crate::session::related::RelatedRelation;
 use crate::types::{EvidenceVisibility, Message, Role, Session, SessionEventRecord};
 use crate::utils;
 
-use super::assets::{CHEVRON_SVG, SESSION_PAGE_CSS, SESSION_PAGE_SCRIPT};
+use super::assets::{
+    CHEVRON_SVG, MERMAID_ENHANCE_SCRIPT, MERMAID_MARKER, SESSION_PAGE_CSS, SESSION_PAGE_SCRIPT,
+};
 use super::meta::SessionDisplayMeta;
 
 pub(crate) const MAX_BUNDLE_SESSIONS: usize = 64;
@@ -121,6 +123,7 @@ fn render_session_html_inner(
     out.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">");
     out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
     out.push_str("<meta name=\"robots\" content=\"noindex,nofollow\">");
+    out.push_str("<meta name=\"referrer\" content=\"no-referrer\">");
     out.push_str("<link rel=\"icon\" href=\"data:,\">");
     if load_external_fonts {
         out.push_str("<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">");
@@ -168,6 +171,9 @@ fn render_session_html_inner(
     out.push_str("<span class=\"brand-dot\"></span><span>Published with <b>Recall</b></span>");
     out.push_str("</div></footer>");
     out.push_str(SESSION_PAGE_SCRIPT);
+    if out.contains(MERMAID_MARKER) {
+        out.push_str(MERMAID_ENHANCE_SCRIPT);
+    }
     out.push_str("</body></html>");
     out
 }

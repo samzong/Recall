@@ -253,11 +253,23 @@ fn html_renderer_omits_local_directory() {
 
 #[test]
 fn local_preview_has_no_render_blocking_network_resources() {
-    let html =
-        render_session_preview_html(&session("s1"), &[], &[], &SessionDisplayMeta::default());
+    let html = render_session_preview_html(
+        &session("s1"),
+        &[message(
+            Role::Assistant,
+            "```mermaid\nflowchart TD\n  A[\"Start\"] --> B[\"End\"]\n```",
+            0,
+        )],
+        &[],
+        &SessionDisplayMeta::default(),
+    );
 
     assert!(!html.contains("fonts.googleapis.com"));
     assert!(!html.contains("fonts.gstatic.com"));
+    assert!(!html.contains("<script src="));
+    assert!(!html.contains("<link rel=\"stylesheet\" href="));
+    assert!(html.contains("data-mermaid-block"));
+    assert!(html.contains("data-mermaid-diagram"));
 }
 
 #[test]
