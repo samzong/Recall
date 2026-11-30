@@ -5,6 +5,8 @@ import sqlite3
 import subprocess
 import sys
 
+from contract_schedule_git import check_schedule_git
+
 
 def check_boundaries(binary, root, inherited):
     def environment(name):
@@ -17,6 +19,8 @@ def check_boundaries(binary, root, inherited):
         data = support if sys.platform == "darwin" else home / "data"
         config = support if sys.platform == "darwin" else home / "config"
         return home, env, data / "recall" / "recall.db", config
+
+    check_schedule_git(binary, environment)
 
     def run(env, home, *arguments, success=True):
         result = subprocess.run([str(binary), *arguments], env=env, cwd=home,

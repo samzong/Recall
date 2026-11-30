@@ -1,6 +1,59 @@
 use super::*;
 
 #[test]
+fn last_exit_code_distinguishes_pending_zero_and_failure() {
+    for (job, expected) in [
+        ("state = waiting\n", None),
+        ("last exit code = (never exited)\n", Some("(never exited)")),
+        ("\tlast exit code = 0\n", Some("0")),
+        ("\tlast exit code = 78\n", Some("78")),
+    ] {
+        assert_eq!(last_exit_code(job), expected);
+    }
+}
+
+#[test]
+fn separate_process_group_survives_os_group_cleanup() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Stdio};
+
+    struct ReapedChild(Child);
+
+    impl Drop for ReapedChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let spawn = |group| {
+        ReapedChild(
+            Command::new("/bin/sleep")
+                .arg("30")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(group)
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let mut sync = spawn(0);
+    let mut same_group_worker = spawn(sync.0.id() as i32);
+    let mut detached_worker = spawn(0);
+    let status = Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{}", sync.0.id())])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!sync.0.wait().unwrap().success());
+    assert!(!same_group_worker.0.wait().unwrap().success());
+    assert!(detached_worker.0.try_wait().unwrap().is_none());
+    detached_worker.0.kill().unwrap();
+    assert!(!detached_worker.0.wait().unwrap().success());
+}
+
+#[test]
 fn job_environment_only_preserves_variables_allowed_for_each_job() {
     let home = Path::new("/Users/example");
     for (credentials, config) in [
