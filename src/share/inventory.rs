@@ -641,9 +641,7 @@ mod tests {
     }
 
     fn config_for(publish_dir: &Path) -> AppConfig {
-        let mut config = AppConfig::default();
-        config.share = Some(share_config(publish_dir));
-        config
+        AppConfig { share: Some(share_config(publish_dir)), ..Default::default() }
     }
 
     fn share_config(publish_dir: &Path) -> ShareConfig {

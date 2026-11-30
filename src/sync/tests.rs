@@ -900,8 +900,8 @@ fn skipped_observation_applies_path_exclusion_after_success() {
         include_session: false,
         failing_path: None,
     })];
-    let mut config = AppConfig::default();
-    config.excluded_paths = vec!["**/observed.jsonl".to_string()];
+    let config =
+        AppConfig { excluded_paths: vec!["**/observed.jsonl".to_string()], ..Default::default() };
     let mut job = SyncJob::new(
         SyncRunOptions {
             force: false,
@@ -1263,8 +1263,10 @@ fn excluded_source_file_path_blocks_fresh_and_force_sync() {
             source_file_path: Some("/tmp/private-sessions/session.jsonl"),
             optimized: true,
         })];
-        let mut config = AppConfig::default();
-        config.excluded_paths = vec!["**/private-sessions".to_string()];
+        let config = AppConfig {
+            excluded_paths: vec!["**/private-sessions".to_string()],
+            ..Default::default()
+        };
         let mut job = SyncJob::new(
             SyncRunOptions {
                 force,

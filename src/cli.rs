@@ -35,8 +35,6 @@ enum Commands {
         time: Option<String>,
         #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
         project: Option<String>,
-        #[arg(long, help = "[deprecated: use --project] Filter by repository identity")]
-        repo: Option<String>,
         #[arg(long, value_enum, default_value_t = crate::query::SearchFormat::Text)]
         format: crate::query::SearchFormat,
         #[arg(long, help = "Return keyword matches with message sequence anchors")]
@@ -119,8 +117,6 @@ enum Commands {
         time: Option<String>,
         #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
         project: Option<String>,
-        #[arg(long, help = "[deprecated: use --project] Filter by repository identity")]
-        repo: Option<String>,
         #[arg(long, value_enum, help = "Filter by topology thread role")]
         thread_role: Option<crate::db::search::ThreadRoleFilter>,
         #[arg(
@@ -344,7 +340,6 @@ pub(crate) fn run() -> Result<()> {
             source,
             time,
             project,
-            repo,
             format,
             messages,
             session_id,
@@ -356,7 +351,6 @@ pub(crate) fn run() -> Result<()> {
                     source.as_deref(),
                     time.as_deref(),
                     project.as_deref(),
-                    repo.as_deref(),
                     session_id.as_deref(),
                     limit.unwrap_or(10) as usize,
                     format,
@@ -367,7 +361,6 @@ pub(crate) fn run() -> Result<()> {
                     source.as_deref(),
                     time.as_deref(),
                     project.as_deref(),
-                    repo.as_deref(),
                     format,
                 )?
             }
@@ -377,7 +370,6 @@ pub(crate) fn run() -> Result<()> {
             source,
             time,
             project,
-            repo,
             thread_role,
             limit,
             include,
@@ -390,7 +382,6 @@ pub(crate) fn run() -> Result<()> {
             source.as_deref(),
             time.as_deref(),
             project.as_deref(),
-            repo.as_deref(),
             thread_role,
             limit,
             include.as_deref(),

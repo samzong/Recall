@@ -57,8 +57,7 @@ fn source_picker_space_toggles_while_filtering() {
 fn app_preserves_disabled_sources_outside_visible_subset() {
     crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
-    let mut config = AppConfig::default();
-    config.disabled_sources = vec!["cline".to_string()];
+    let config = AppConfig { disabled_sources: vec!["cline".to_string()], ..Default::default() };
 
     let app = App::new(&store, vec![source("codex", "Codex"), source("grok", "Grok")], config);
 

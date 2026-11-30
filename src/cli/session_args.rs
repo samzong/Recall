@@ -24,8 +24,6 @@ pub(crate) struct SessionListArgs {
     pub(crate) time: Option<String>,
     #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
     pub(crate) project: Option<String>,
-    #[arg(long, help = "[deprecated: use --project] Filter by repository identity")]
-    pub(crate) repo: Option<String>,
     #[arg(long, value_enum, help = "Filter by topology thread role")]
     pub(crate) thread_role: Option<ThreadRoleFilter>,
     #[arg(long, default_value_t = 50, help = "Maximum sessions to return")]

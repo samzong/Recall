@@ -49,13 +49,15 @@ fn local_preview_and_publish_dry_run_share_identical_timeline_semantics() {
     let local = create_session_preview(&session, &messages, &events, &[]).unwrap();
     let local_html = fs::read_to_string(local.path()).unwrap();
     let publish_dir = tempfile::tempdir().unwrap();
-    let mut config = AppConfig::default();
-    config.share = Some(ShareConfig {
-        provider: PROVIDER_CLOUDFLARE_PAGES.to_string(),
-        project_name: "recall-share-test".to_string(),
-        project_domain: "recall-share-test.pages.dev".to_string(),
-        publish_dir: publish_dir.path().to_string_lossy().to_string(),
-    });
+    let config = AppConfig {
+        share: Some(ShareConfig {
+            provider: PROVIDER_CLOUDFLARE_PAGES.to_string(),
+            project_name: "recall-share-test".to_string(),
+            project_domain: "recall-share-test.pages.dev".to_string(),
+            publish_dir: publish_dir.path().to_string_lossy().to_string(),
+        }),
+        ..Default::default()
+    };
     let (_, published_html) = build_bundle_publish_preview(
         &config,
         &[crate::share::BundledSessionInput {
@@ -135,13 +137,15 @@ fn dry_run_output_and_overwrite_diff_work_with_multi_session_bundle() {
     let output_dir = tempfile::tempdir().unwrap();
     let out_path = output_dir.path().join("nested/share.html");
 
-    let mut config = AppConfig::default();
-    config.share = Some(ShareConfig {
-        provider: PROVIDER_CLOUDFLARE_PAGES.to_string(),
-        project_name: "recall-share-test".to_string(),
-        project_domain: "recall-share-test.pages.dev".to_string(),
-        publish_dir: publish_dir.path().to_string_lossy().to_string(),
-    });
+    let config = AppConfig {
+        share: Some(ShareConfig {
+            provider: PROVIDER_CLOUDFLARE_PAGES.to_string(),
+            project_name: "recall-share-test".to_string(),
+            project_domain: "recall-share-test.pages.dev".to_string(),
+            publish_dir: publish_dir.path().to_string_lossy().to_string(),
+        }),
+        ..Default::default()
+    };
 
     let mut s1 = session("root-src");
     s1.id = "r1".into();

@@ -48,7 +48,7 @@ list`, `recall export` — resolve their scope in this order:
 An inferred non-global scope is reported on stderr, and every structured
 response carries `filters.effective_scope` with `kind`
 (`repository|directory|global`) and `value`. Pass `--project all` for the
-explicit global scope; `--repo` is deprecated in favour of `--project`.
+explicit global scope.
 
 A scoped sync never writes, refreshes, or deletes a session outside its scope.
 Two maintenance actions are therefore global-only and run on

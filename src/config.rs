@@ -59,8 +59,6 @@ impl SyncWindow {
 pub(crate) struct AppConfig {
     #[serde(default)]
     pub(crate) disabled_sources: Vec<String>,
-    #[serde(default, rename = "enabled_sources", skip_serializing_if = "Vec::is_empty")]
-    legacy_enabled_sources: Vec<String>,
     #[serde(default)]
     pub(crate) sync_window: SyncWindow,
     /// Glob patterns matched against each session's `directory` (cwd) field.
@@ -139,8 +137,6 @@ impl AppConfig {
     }
 
     pub(crate) fn normalize_sources(&mut self, known_sources: &[(String, String)]) {
-        self.legacy_enabled_sources.clear();
-
         self.disabled_sources.retain(|id| known_sources.iter().any(|(known, _)| known == id));
         self.disabled_sources.sort();
         self.disabled_sources.dedup();

@@ -11,7 +11,6 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
     let source_filter = args.source.as_deref();
     let time_filter = args.time.as_deref();
     let project_filter = args.project.as_deref();
-    let repo_filter = args.repo.as_deref();
     let (thread_role, limit, offset, all, sync, sort, format) =
         (args.thread_role, args.limit, args.offset, args.all, args.sync, args.sort, args.format);
     anyhow::ensure!(limit > 0, "--limit must be greater than 0");
@@ -21,7 +20,7 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
     let time_range = parse_time_range(time_filter)?;
 
     let store = Store::open()?;
-    let scope = store.resolve_scope(project_filter, repo_filter)?.announce();
+    let scope = store.resolve_scope(project_filter)?.announce();
 
     if sync {
         run_sync_job_inner(SyncRunOptions {
@@ -146,7 +145,6 @@ fn print_session_list_json(
             "query": args.query,
             "source": args.source,
             "project": args.project,
-            "repo": args.repo,
             "effective_scope": {
                 "kind": scope.kind(),
                 "value": scope.value()

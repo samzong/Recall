@@ -7,9 +7,7 @@ use rusqlite::OptionalExtension;
 use super::store::{ProjectDirectory, SessionPath, Store};
 use crate::db::search::{RepoFilter, TimeRange};
 use crate::project_scope::{ProjectScope, ScopeResolution, SelectorForm, classify_selector};
-use crate::repo_identity::{
-    RepoIdentity, git_toplevel, normalize_remote_url, normalize_slug, origin_identity,
-};
+use crate::repo_identity::{RepoIdentity, git_toplevel, origin_identity};
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionUsageMeta {
@@ -62,25 +60,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn resolve_repo_filter(&self, value: &str) -> Result<RepoFilter> {
-        let value = value.trim();
-        if value.is_empty() {
-            bail!("repo filter cannot be empty");
-        }
-
-        if let Some(identity) = normalize_remote_url(value) {
-            return Ok(RepoFilter::Remote(identity.remote));
-        }
-        if let Some(slug) = normalize_slug(value) {
-            return Ok(RepoFilter::Slug(slug));
-        }
-        self.repo_filter_for_indexed_name(value)
-    }
-
-    /// Sessions imported from JSONL may carry `repo_name` without `repo_slug`,
-    /// so a name indexed without any slug still resolves to a name filter; only
-    /// a name matching nothing is an error, instead of silently matching
-    /// nothing.
     fn repo_filter_for_indexed_name(&self, value: &str) -> Result<RepoFilter> {
         let mut stmt =
             self.conn.prepare("SELECT DISTINCT repo_slug FROM sessions WHERE repo_name = ?1")?;
@@ -104,31 +83,8 @@ impl Store {
             .unwrap_or_else(|| RepoFilter::Name(value.to_string())))
     }
 
-    /// Resolves what a user-facing command should operate on. Without an
-    /// explicit selector the scope is derived from the current directory, so
-    /// running inside a checkout means that project. `repo_filter` is the
-    /// deprecated `--repo` flag, kept until extensions have migrated.
-    pub(crate) fn resolve_scope(
-        &self,
-        project_filter: Option<&str>,
-        repo_filter: Option<&str>,
-    ) -> Result<ScopeResolution> {
-        let project = non_empty(project_filter);
-        let repo = non_empty(repo_filter);
-
-        if let Some(repo) = repo {
-            if project.is_some() {
-                bail!("--repo cannot be combined with --project; pass the identity to --project");
-            }
-            eprintln!("warning: --repo is deprecated; pass the identity to --project instead");
-            let scope = ProjectScope::Repository {
-                filter: self.resolve_repo_filter(repo)?,
-                local_root: None,
-            };
-            return Ok(ScopeResolution { scope, inferred: false });
-        }
-
-        match project {
+    pub(crate) fn resolve_scope(&self, project_filter: Option<&str>) -> Result<ScopeResolution> {
+        match non_empty(project_filter) {
             Some(project) => Ok(ScopeResolution {
                 scope: self.resolve_cli_project_selector(project)?,
                 inferred: false,

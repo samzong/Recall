@@ -371,7 +371,6 @@ fn export_cli_scope_record_precedes_sessions_and_survives_empty_results() {
                 Some("all"),
                 Some(project),
                 None,
-                None,
                 0,
                 Some("metadata,usage"),
                 crate::export::MessageMode::None,

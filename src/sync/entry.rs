@@ -25,7 +25,7 @@ pub(crate) fn run_cli(
             };
             let labels = adapters::source_labels();
             let sources = resolve_source_filter(source_filter, &labels)?;
-            let scope = store.resolve_scope(project_filter, None)?.announce();
+            let scope = store.resolve_scope(project_filter)?.announce();
             let available = adapters::all_adapters();
             let mut job = SyncJob::new(
                 SyncRunOptions {
@@ -50,7 +50,7 @@ pub(crate) fn run_cli(
     run_with_sync_lock(|| {
         let labels = adapters::source_labels();
         let sources = resolve_source_filter(source_filter, &labels)?;
-        let scope = Store::open()?.resolve_scope(project_filter, None)?.announce();
+        let scope = Store::open()?.resolve_scope(project_filter)?.announce();
         run_sync_job_with(
             SyncRunOptions {
                 force,
