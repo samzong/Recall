@@ -28,6 +28,7 @@ pub(crate) mod kimi_code;
 pub(crate) mod kiro;
 pub(crate) mod mimo_code;
 pub(crate) mod minimax_code;
+pub(crate) mod mistral_vibe;
 pub(crate) mod muse_code;
 pub(crate) mod omp;
 pub(crate) mod openclaude;
@@ -286,6 +287,7 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
         Box::new(crush::CrushAdapter),
         Box::new(mimo_code::MimoCodeAdapter),
         Box::new(minimax_code::MinimaxCodeAdapter),
+        Box::new(mistral_vibe::MistralVibeAdapter),
         Box::new(zcode::ZcodeAdapter),
         Box::new(goose::GooseAdapter),
         Box::new(droid::DroidAdapter),
@@ -328,6 +330,7 @@ pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
             | "crush"
             | "mimo-code"
             | "minimax-code"
+            | "mistral-vibe"
             | "zcode"
             | "goose"
             | "openhands"
