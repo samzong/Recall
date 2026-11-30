@@ -10,6 +10,8 @@ fn usage_reports_assign_normalized_duplicates_before_filtering_without_losing_ra
         ("codex-b-copy", "codex", 10, 6, 4, 5),
         ("claude-owner", "claude-code", 1, 3, 0, 1),
         ("claude-copy", "claude-code", 20, 3, 0, 1),
+        ("codewhale-owner", "codewhale", 1, 3, 0, 1),
+        ("codewhale-copy", "codewhale", 20, 3, 0, 1),
     ] {
         let mut event = crate::types::test_support::usage_event("assistant:shared");
         event.timestamp = timestamp;
@@ -32,11 +34,14 @@ fn usage_reports_assign_normalized_duplicates_before_filtering_without_losing_ra
     assert!(totals["codex-b-copy"].shared_with_other_session);
     assert_eq!(totals["claude-copy"].tokens.total_tokens, 0);
     assert!(totals["claude-copy"].shared_with_other_session);
+    assert_eq!(totals["codewhale-owner"].tokens.total_tokens, 3);
+    assert_eq!(totals["codewhale-copy"].tokens.total_tokens, 0);
+    assert!(totals["codewhale-copy"].shared_with_other_session);
     let report =
         build_usage_report(&store, &UsageFilters { sources: None, time_range: TimeRange::All })
             .unwrap();
-    assert_eq!(report.summary.events, 2);
-    assert_eq!(report.summary.tokens.total_tokens, 13);
+    assert_eq!(report.summary.events, 3);
+    assert_eq!(report.summary.tokens.total_tokens, 16);
     assert_eq!(
         report.summary.tokens.total_tokens,
         totals.values().map(|usage| usage.tokens.total_tokens).sum::<i64>()
@@ -47,7 +52,14 @@ fn usage_reports_assign_normalized_duplicates_before_filtering_without_losing_ra
         })
         .unwrap();
     assert_eq!(filtered, 0);
-    for id in ["codex-a-owner", "codex-b-copy", "claude-owner", "claude-copy"] {
+    for id in [
+        "codex-a-owner",
+        "codex-b-copy",
+        "claude-owner",
+        "claude-copy",
+        "codewhale-owner",
+        "codewhale-copy",
+    ] {
         assert_eq!(store.list_usage_events_for_session(id).unwrap().len(), 1);
     }
 }

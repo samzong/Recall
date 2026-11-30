@@ -267,7 +267,7 @@ pub(super) fn dedup_group_key_from_parts(
         "claude-code" if event_key.starts_with("assistant:") && !event_key.contains(":line:") => {
             event_key.to_string()
         }
-        "warp" => event_key.to_string(),
+        "warp" | "codewhale" => event_key.to_string(),
         "qoder"
             if event_key.starts_with("assistant:") && !event_key.starts_with("assistant:line:") =>
         {
