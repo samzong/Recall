@@ -312,6 +312,30 @@ fn legacy_lineage_counts_only_new_tokens_and_tracks_parent_changes() {
     assert_eq!(child.usage_events[0].input_tokens, 300);
     meta["stats"]["session_prompt_tokens"] = json!(1600);
     write_json(&parent, &meta);
+    let reset = scan(root.path(), true);
+    let child = reset.sessions.iter().find(|raw| raw.source_id == "child").unwrap();
+    let usage = &child.usage_events[0];
+    assert_eq!(
+        (usage.input_tokens, usage.cache_read_tokens, usage.output_tokens),
+        (1200, 300, 150)
+    );
+    let child_path = root.path().join("child/meta.json");
+    let mut child_meta = storage::read_json(&child_path).unwrap();
+    for (input, output, cache) in [(300, 30, 60), (1700, 30, 300), (1700, 150, 100)] {
+        child_meta["stats"] = json!({
+            "session_prompt_tokens":input,"session_completion_tokens":output,"session_cached_tokens":cache
+        });
+        write_json(&child_path, &child_meta);
+        let reset = scan(root.path(), true);
+        let child = reset.sessions.iter().find(|raw| raw.source_id == "child").unwrap();
+        let usage = &child.usage_events[0];
+        assert_eq!(
+            (usage.input_tokens, usage.cache_read_tokens, usage.output_tokens),
+            (input - cache, cache, output)
+        );
+    }
+    meta["stats"]["session_prompt_tokens"] = json!("invalid");
+    write_json(&parent, &meta);
     let invalid = scan(root.path(), true);
     let child = invalid.sessions.iter().find(|raw| raw.source_id == "child").unwrap();
     assert!(child.usage_events.is_empty());

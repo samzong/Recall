@@ -43,11 +43,12 @@ pub(super) fn usage(meta: &Value, parent: Option<&Path>) -> anyhow::Result<Optio
             None | Some(Value::Null) if key == "session_cached_tokens" => Some(0),
             value => usage_json_i64(value).filter(|n| *n >= 0),
         };
-        let delta = count(&stats)
-            .zip(count(&parent["stats"]))
-            .and_then(|(child, parent)| child.checked_sub(parent))
-            .filter(|n| *n >= 0);
-        let Some(delta) = delta else { return Ok(None) };
+        let Some((child, parent)) = count(&stats).zip(count(&parent["stats"])) else {
+            return Ok(None);
+        };
+        let Some(delta) = child.checked_sub(parent).filter(|n| *n >= 0) else {
+            return Ok(meta.get("stats").cloned());
+        };
         stats[key] = Value::from(delta);
     }
     Ok(Some(stats))
