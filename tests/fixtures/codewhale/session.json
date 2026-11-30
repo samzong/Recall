@@ -11,10 +11,6 @@
     "model": "claude-haiku-4-5-20251001",
     "model_provider": "anthropic",
     "model_provider_id": "anthropic",
-    "exec_route_binding": {
-      "endpoint": "d501c2fe2eb143ad40792cec0e4704dc0cf07959f21cee13aae01b5e66bdcfd2",
-      "authority": "9cfea658a5229a739c2bee85a2b7b32cf35dd11f302920f808be612b7933a1bf"
-    },
     "workspace": "/tmp/codewhale-acceptance",
     "mode": "exec",
     "cost": {
