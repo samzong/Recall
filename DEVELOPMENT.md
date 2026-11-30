@@ -250,6 +250,39 @@ SDK diagnostic and request-shape records and attribution identifiers are
 omitted. Native resume, Linux, and Windows execution were not verified. Close the temporary app and remove
 only the temporary data after checking the results.
 
+### Gajae-code acceptance
+
+Use an isolated `HOME` and gajae-code 0.22.3 (`gjc`). Install the package inside
+a temporary directory. Configure a BYOK provider in `$HOME/.gjc/agent/models.json`.
+Set `apiKeyEnv` to the name of an environment variable that contains the key.
+From a disposable project, run `gjc -p --model <provider/model>` and request a file
+read, a shell command, and a file edit. Ask it to print `GJC_RECALL_DONE`.
+Inspect the edited file and the JSONL under `$HOME/.gjc/agent/sessions/`.
+Version 0.22.3 uses `v2-` workspace directories. The session header records the
+working directory and session ID.
+
+With the same isolated `HOME`, repeat the Prime Agent commands above with
+`--source gjc` and search for `GJC_RECALL_DONE`. Make sure that messages exclude
+tool payloads, events retain linked tool calls and results, and usage matches
+the recorded counts. Read paths come from result metadata. Patch edits retain
+file evidence. Resume must print `gjc --resume <id>`. Run the native command
+from the recorded working directory and ask it to recall the edit.
+
+Directory discovery follows `GJC_CODING_AGENT_DIR`, its legacy alias
+`PI_CODING_AGENT_DIR`, then `$HOME/.gjc/agent`. `GJC_CONFIG_DIR` or its legacy
+alias `PI_CONFIG_DIR` changes the home-relative `.gjc` directory name. On macOS
+and Linux, the default agent profile uses `$XDG_DATA_HOME/gjc/sessions` when
+`$XDG_DATA_HOME/gjc` exists. Custom agent profiles use their own `sessions`
+directory. Version 0.22.3 provides `--session-dir`, but no session-directory
+environment variable or `settings.sessionDir` option. Recall discovers files
+under the resolved session root. Arbitrary roots selected only by
+`--session-dir` are not discovered.
+
+The fixture in `tests/fixtures/gjc/` came from a real macOS arm64 session on
+2026-11-30. Native resume returned the edited value. Delete only the temporary
+installation, project, and index after validation. Other platforms and
+interactive TUI layout need separate validation.
+
 ## CI
 
 CI runs `make check` — the same single command you run locally. `build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.

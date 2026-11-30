@@ -16,6 +16,7 @@ pub(crate) mod droid;
 pub(crate) mod events;
 pub(crate) mod file_scan;
 pub(crate) mod gemini;
+pub(crate) mod gjc;
 pub(crate) mod goose;
 pub(crate) mod grok;
 pub(crate) mod invocation_probe;
@@ -261,6 +262,7 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
         Box::new(pi::PiAdapter),
         Box::new(omp::OmpAdapter),
         Box::new(prime_agent::PrimeAgentAdapter),
+        Box::new(gjc::GjcAdapter),
         Box::new(rx_agent::RxAgentAdapter),
         Box::new(antigravity::AntigravityAdapter::Cli),
         Box::new(antigravity::AntigravityAdapter::Desktop),
@@ -342,6 +344,7 @@ pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
             | "pi"
             | "omp"
             | "prime-agent"
+            | "gjc"
             | "rx-agent"
             | "muse-code"
             | "codebuddy"

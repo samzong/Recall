@@ -1,22 +1,30 @@
-use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tracing::{debug, warn};
-use walkdir::WalkDir;
 
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
-use crate::adapters::usage::{disjoint_output_and_reasoning, usage_count};
 use crate::adapters::{
     AdapterSyncContext, RawMessage, RawSession, SyncScanResult, first_timestamp,
 };
 use crate::types::{ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role, ThreadRole};
 
 mod events;
+mod messages;
+mod paths;
 pub(super) use events::extract_events;
+#[cfg(test)]
+pub(super) use messages::extract_usage_event;
+pub(super) use messages::parse_message;
+use messages::{extract_bash_execution_content, extract_content};
+pub(super) use paths::collect_entries;
+#[cfg(test)]
+pub(super) use paths::decode_session_dir_name;
+use paths::extract_session_id_from_filename;
+pub(super) use paths::push_existing_unique_dir;
 
 #[cfg(test)]
 use crate::types::EvidenceVisibility;
@@ -30,6 +38,7 @@ pub(super) enum Format {
     Pi,
     Omp,
     PrimeAgent,
+    Gjc,
 }
 
 impl Format {
@@ -38,6 +47,7 @@ impl Format {
             Self::Pi => "pi",
             Self::Omp => "omp",
             Self::PrimeAgent => "prime-agent",
+            Self::Gjc => "gjc",
         }
     }
 }
@@ -66,21 +76,6 @@ struct ParsedSession {
     parent_session: Option<String>,
 }
 
-pub(super) fn push_existing_unique_dir(
-    dirs: &mut Vec<PathBuf>,
-    seen: &mut HashSet<String>,
-    dir: PathBuf,
-) {
-    if !dir.exists() {
-        return;
-    }
-
-    let key = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone()).to_string_lossy().to_string();
-    if seen.insert(key) {
-        dirs.push(dir);
-    }
-}
-
 pub(super) fn scan_for_sync(
     session_dirs: &[PathBuf],
     context: &AdapterSyncContext,
@@ -103,67 +98,9 @@ pub(super) fn scan_for_sync(
     )
 }
 
-pub(super) fn collect_entries(session_dirs: &[PathBuf], format: Format) -> Vec<FileScanEntry> {
-    let mut entries = Vec::new();
-    let mut seen_files = HashSet::new();
-
-    for session_dir in session_dirs {
-        if !session_dir.exists() {
-            continue;
-        }
-
-        for entry in WalkDir::new(session_dir).into_iter().filter_map(|entry| entry.ok()) {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
-                continue;
-            }
-            if !path.is_file() {
-                continue;
-            }
-
-            let key = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-            if !seen_files.insert(key.to_string_lossy().to_string()) {
-                continue;
-            }
-
-            let stem = match path.file_stem().and_then(|stem| stem.to_str()) {
-                Some(stem) if !stem.is_empty() => stem,
-                _ => continue,
-            };
-            let session_id =
-                extract_session_id_from_filename(stem).unwrap_or_else(|| stem.to_string());
-            let directory = path
-                .parent()
-                .and_then(|parent| parent.file_name())
-                .and_then(|name| name.to_str())
-                .and_then(|name| decode_session_dir_name(name, format));
-
-            entries.push(FileScanEntry { session_id, stat_target: path.to_path_buf(), directory });
-        }
-    }
-
-    entries
-}
-
-pub(super) fn extract_session_id_from_filename(stem: &str) -> Option<String> {
-    let candidate = stem.rsplit_once('_').map(|(_, tail)| tail).unwrap_or(stem);
-    uuid::Uuid::try_parse(candidate).ok().map(|_| candidate.to_string())
-}
-
 fn normalize_parent_id(parent: &str) -> Option<String> {
     let stem = Path::new(parent).file_stem().and_then(|stem| stem.to_str()).unwrap_or(parent);
     extract_session_id_from_filename(stem)
-}
-
-pub(super) fn decode_session_dir_name(name: &str, format: Format) -> Option<String> {
-    if format == Format::Omp && name == "-" {
-        return dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
-    }
-    let inner = name.strip_prefix("--")?.strip_suffix("--")?;
-    if inner.is_empty() {
-        return None;
-    }
-    Some(format!("/{}", inner.replace('-', "/")))
 }
 
 pub(super) fn parse_session_file(
@@ -180,7 +117,7 @@ pub(super) fn parse_session_file(
                 Format::Pi => {
                     debug!("failed to parse Pi session {}: {err}", entry.stat_target.display())
                 }
-                Format::Omp | Format::PrimeAgent => {
+                Format::Omp | Format::PrimeAgent | Format::Gjc => {
                     warn!(
                         "failed to parse {} session {}: {err}",
                         format.source(),
@@ -360,7 +297,7 @@ fn parse_session(
                 }
             }
             "custom_message"
-                if format != Format::PrimeAgent
+                if !matches!(format, Format::PrimeAgent | Format::Gjc)
                     || entry.get("display").and_then(Value::as_bool) != Some(false) =>
             {
                 let timestamp = parse_entry_timestamp(&entry).unwrap_or(fallback_timestamp);
@@ -401,173 +338,8 @@ fn parse_session(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn parse_message(
-    entry: &Value,
-    message: &Value,
-    line_index: u32,
-    timestamp: i64,
-    current_provider: Option<&str>,
-    current_model: Option<&str>,
-    current_effort: Option<&str>,
-    source_path: &str,
-    inherited_usage_cutoff: Option<i64>,
-    messages: &mut Vec<RawMessage>,
-    usage_events: &mut Vec<RawUsageEvent>,
-) {
-    match message.get("role").and_then(|value| value.as_str()).unwrap_or("") {
-        "user" | "custom" => {
-            let content = extract_content(message.get("content"));
-            if !content.trim().is_empty() {
-                messages.push(RawMessage { role: Role::User, content, timestamp: Some(timestamp) });
-            }
-        }
-        "assistant" => {
-            let content = extract_content(message.get("content"));
-            let message_seq =
-                if content.trim().is_empty() { None } else { Some(messages.len() as u32) };
-
-            if inherited_usage_cutoff.is_none_or(|cutoff| timestamp > cutoff)
-                && let Some(event) = extract_usage_event(
-                    entry,
-                    message,
-                    line_index,
-                    timestamp,
-                    message_seq,
-                    (current_provider, current_model, current_effort),
-                    source_path,
-                )
-            {
-                usage_events.push(event);
-            }
-
-            if !content.trim().is_empty() {
-                messages.push(RawMessage {
-                    role: Role::Assistant,
-                    content,
-                    timestamp: Some(timestamp),
-                });
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn extract_usage_event(
-    entry: &Value,
-    message: &Value,
-    event_seq: u32,
-    timestamp: i64,
-    message_seq: Option<u32>,
-    current_context: (Option<&str>, Option<&str>, Option<&str>),
-    source_path: &str,
-) -> Option<RawUsageEvent> {
-    let (current_provider, current_model, current_effort) = current_context;
-    let usage = message.get("usage")?;
-    let provider = non_empty_str(message.get("provider"))
-        .or(current_provider)
-        .unwrap_or("unknown")
-        .to_string();
-    let model =
-        non_empty_str(message.get("model")).or(current_model).unwrap_or("unknown").to_string();
-    let effort = [entry.get("thinkingLevel"), message.get("thinkingLevel")]
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .find_map(crate::adapters::usage::normalize_effort)
-        .or_else(|| current_effort.map(str::to_string));
-
-    let event_key = entry
-        .get("id")
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.trim().is_empty())
-        .map(|id| format!("message:{id}"))
-        .unwrap_or_else(|| format!("line:{event_seq}"));
-
-    let input_tokens = usage_count(usage, &["input", "inputTokens", "input_tokens"]);
-    let raw_output_tokens = usage_count(usage, &["output", "outputTokens", "output_tokens"]);
-    let cache_read_tokens = usage_count(
-        usage,
-        &[
-            "cacheRead",
-            "cache_read",
-            "cacheReadTokens",
-            "cache_read_tokens",
-            "cachedInputTokens",
-            "cached_input_tokens",
-        ],
-    );
-    let cache_write_tokens = usage_count(
-        usage,
-        &["cacheWrite", "cache_write", "cacheWriteTokens", "cache_write_tokens"],
-    );
-    let raw_reasoning_tokens = usage_count(
-        usage,
-        &[
-            "reasoning",
-            "reasoningTokens",
-            "reasoning_tokens",
-            "reasoningOutputTokens",
-            "reasoning_output_tokens",
-        ],
-    );
-    let other_tokens =
-        input_tokens.saturating_add(cache_read_tokens).saturating_add(cache_write_tokens);
-    let (output_tokens, reasoning_tokens) =
-        disjoint_output_and_reasoning(usage, raw_output_tokens, raw_reasoning_tokens, other_tokens);
-
-    Some(RawUsageEvent {
-        message_seq,
-        model,
-        provider,
-        effort,
-        input_tokens,
-        output_tokens,
-        cache_read_tokens,
-        cache_write_tokens,
-        reasoning_tokens,
-        source_path: Some(source_path.to_string()),
-        raw_usage_json: Some(usage.to_string()),
-        ..RawUsageEvent::observed(event_key, event_seq, timestamp, USAGE_PARSER_VERSION)
-    })
-}
-
 fn non_empty_str(value: Option<&Value>) -> Option<&str> {
     value.and_then(|value| value.as_str()).filter(|value| !value.trim().is_empty())
-}
-
-fn extract_content(content: Option<&Value>) -> String {
-    match content {
-        Some(Value::String(text)) => text.to_string(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter(|item| {
-                matches!(item.get("type").and_then(Value::as_str), Some("text" | "output_text"))
-            })
-            .filter_map(|item| item.get("text").and_then(Value::as_str))
-            .filter(|text| !text.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
-}
-
-fn extract_bash_execution_content(message: &Value) -> String {
-    let command = message
-        .get("command")
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.trim().is_empty());
-    let output = message
-        .get("output")
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.trim().is_empty());
-
-    match (command, output) {
-        (Some(command), Some(output)) => format!("[bash] {command}\n{output}"),
-        (Some(command), None) => format!("[bash] {command}"),
-        (None, Some(output)) => output.to_string(),
-        (None, None) => String::new(),
-    }
 }
 
 fn parse_entry_timestamp(entry: &Value) -> Option<i64> {
