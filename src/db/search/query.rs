@@ -1,5 +1,4 @@
 use super::SearchFilters;
-use crate::db::project_store::apply_project_scope;
 use crate::db::store::SESSION_COLUMNS;
 
 const FTS_TRIGRAM_MIN_CHARS: usize = 3;
@@ -34,23 +33,14 @@ pub(super) fn apply_filters(
     param_idx: &mut usize,
     filters: &SearchFilters,
 ) {
-    if let Some(ref sources) = filters.sources
-        && !sources.is_empty()
-    {
-        let placeholders: Vec<String> =
-            (0..sources.len()).map(|offset| format!("?{}", *param_idx + offset)).collect();
-        sql.push_str(&format!(" AND s.source IN ({})", placeholders.join(", ")));
-        for source in sources {
-            params.push(Box::new(source.clone()));
-        }
-        *param_idx += sources.len();
-    }
-    if let Some(min_ts) = filters.time_range.millis_ago() {
-        sql.push_str(&format!(" AND s.started_at >= ?{}", *param_idx));
-        params.push(Box::new(min_ts));
-        *param_idx += 1;
-    }
-    apply_project_scope(sql, params, param_idx, &filters.scope);
+    crate::db::project_store::apply_scope_filters(
+        sql,
+        params,
+        param_idx,
+        filters.sources.as_deref(),
+        filters.time_range,
+        &filters.scope,
+    );
     if let Some(thread_role) = filters.thread_role {
         sql.push_str(thread_role.sql_predicate());
     }

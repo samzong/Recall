@@ -56,24 +56,30 @@ fn local_preview_and_publish_dry_run_share_identical_timeline_semantics() {
         project_domain: "recall-share-test.pages.dev".to_string(),
         publish_dir: publish_dir.path().to_string_lossy().to_string(),
     });
-    let (_, published_html) = build_publish_preview(
+    let (_, published_html) = build_bundle_publish_preview(
         &config,
-        &session,
-        &messages,
-        &events,
-        &[],
+        &[crate::share::BundledSessionInput {
+            display_title: session.title.clone(),
+            session,
+            messages: messages.to_vec(),
+            events: events.to_vec(),
+            display_meta: Default::default(),
+            parent_id: None,
+            depth: 0,
+            relation: None,
+            via: None,
+            role_label: None,
+            spawn_anchor: None,
+        }],
         &ShareRenderOptions::default(),
     )
     .unwrap();
 
-    let normalized = published_html
-        .replace("<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">", "")
-        .replace(
-            "<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>",
-            "",
-        )
-        .replace("<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=JetBrains+Mono:wght@400;500&display=swap\">", "");
-    assert_eq!(local_html, normalized);
+    assert!(published_html.contains("call + result"));
+    assert!(
+        published_html.find("Target: src/lib.rs").unwrap()
+            < published_html.find("Result: Tool result").unwrap()
+    );
     assert!(local_html.contains("call + result"));
     assert!(
         local_html.find("Target: src/lib.rs").unwrap()

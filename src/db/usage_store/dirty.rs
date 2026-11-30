@@ -192,22 +192,17 @@ pub(super) fn recompute_dedup_group_tx(
     }
 
     let rows: Vec<GroupMember> = {
-        let mut stmt = tx.prepare(
+        let sql = format!(
             "SELECT o.event_id, ue.session_id, o.ownership, ue.source, s.source_id, ue.timestamp, ue.raw_usage_json
              FROM usage_event_ownership o
              JOIN usage_events ue ON ue.id = o.event_id
              JOIN sessions s ON s.id = ue.session_id
              LEFT JOIN session_sync ss ON ss.session_id = s.id
              WHERE o.dedup_group = ?1
-             ORDER BY ue.timestamp ASC,
-              ue.event_seq ASC,
-              s.source_id ASC,
-              (NOT EXISTS (SELECT 1 FROM native_bindings nb WHERE nb.session_id = s.id)) ASC,
-              CASE WHEN EXISTS (SELECT 1 FROM native_bindings nb WHERE nb.session_id = s.id)
-                   THEN '' ELSE COALESCE(ss.sync_id, '') END ASC,
-              ue.event_key ASC,
-              ue.session_id ASC",
-        )?;
+             {}",
+            super::USAGE_DEDUP_ORDER,
+        );
+        let mut stmt = tx.prepare(&sql)?;
         stmt.query_map([group], |row| {
             Ok(GroupMember {
                 event_id: row.get(0)?,

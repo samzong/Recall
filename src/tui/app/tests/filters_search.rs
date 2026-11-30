@@ -200,7 +200,7 @@ fn filter_commit_invalidates_in_flight_search_response() {
 
 #[test]
 fn stale_usage_response_does_not_replace_latest_filter_state() {
-    use crate::tui::usage_worker::{DashboardReports, UsagePayload, UsageResponse};
+    use crate::tui::usage_worker::{UsagePayload, UsageResponse};
     use crate::usage::UsageTarget;
 
     let mut app = app_with_sources();
@@ -214,11 +214,7 @@ fn stale_usage_response_does_not_replace_latest_filter_state() {
         sources: Some(vec!["codex".to_string()]),
         time_range: TimeRange::Month,
         target: UsageTarget::Scope(ProjectScope::Global),
-        payload: UsagePayload::Dashboard(Box::new(DashboardReports {
-            current_report: Err("stale current report".to_string()),
-            all_time_report: Err("stale all-time report".to_string()),
-            projects_report: Err("stale projects report".to_string()),
-        })),
+        payload: UsagePayload::Dashboard(Err("stale dashboard".to_string())),
     });
     app.apply_usage_response(UsageResponse {
         id: 1,
@@ -237,7 +233,7 @@ fn stale_usage_response_does_not_replace_latest_filter_state() {
 
 #[test]
 fn stale_usage_response_rejects_mismatched_target() {
-    use crate::tui::usage_worker::{DashboardReports, UsagePayload, UsageResponse};
+    use crate::tui::usage_worker::{UsagePayload, UsageResponse};
     use crate::usage::{ProjectPartitionKey, UsageTarget};
 
     let mut app = app_with_sources();
@@ -253,11 +249,7 @@ fn stale_usage_response_rejects_mismatched_target() {
         sources: None,
         time_range: TimeRange::All,
         target: UsageTarget::Scope(ProjectScope::Global),
-        payload: UsagePayload::Dashboard(Box::new(DashboardReports {
-            current_report: Err("wrong target".to_string()),
-            all_time_report: Err("wrong target".to_string()),
-            projects_report: Err("wrong target".to_string()),
-        })),
+        payload: UsagePayload::Dashboard(Err("wrong target".to_string())),
     });
 
     assert!(app.usage.in_flight);
@@ -301,10 +293,10 @@ fn usage_v_and_g_toggles_and_reset_keep_initial_scope_without_refresh() {
 fn projects_drilldown_and_esc_reanchors_by_selected_project_key() {
     use std::collections::BTreeMap;
 
-    use crate::tui::usage_worker::{DashboardReports, UsagePayload, UsageResponse};
+    use crate::tui::usage_worker::{UsagePayload, UsageResponse};
     use crate::usage::{
-        ProjectPartitionKey, ProjectUsageEntry, ProjectUsageReport, ProjectUsageSummary,
-        TokenTotals, UsageReport, UsageSummary, UsageTarget,
+        DashboardUsageBundle, ProjectPartitionKey, ProjectUsageEntry, ProjectUsageReport,
+        ProjectUsageSummary, TokenTotals, UsageReport, UsageSummary, UsageTarget,
     };
 
     fn entry(id: &str, tokens: i64) -> ProjectUsageEntry {
@@ -390,11 +382,11 @@ fn projects_drilldown_and_esc_reanchors_by_selected_project_key() {
         sources: None,
         time_range: TimeRange::All,
         target: UsageTarget::Partition { key: key_b.clone(), label: "b/two".to_string() },
-        payload: UsagePayload::Dashboard(Box::new(DashboardReports {
-            current_report: Ok(empty_usage_report()),
-            all_time_report: Ok(empty_usage_report()),
-            projects_report: Ok(projects_report(vec![entry("b/two", 500), entry("a/one", 200)])),
-        })),
+        payload: UsagePayload::Dashboard(Ok(Box::new(DashboardUsageBundle {
+            current_report: empty_usage_report(),
+            all_time_report: empty_usage_report(),
+            projects_report: projects_report(vec![entry("b/two", 500), entry("a/one", 200)]),
+        }))),
     });
     app.apply_usage_response(UsageResponse {
         id: req_id,

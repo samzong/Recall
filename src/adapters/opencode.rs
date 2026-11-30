@@ -204,8 +204,9 @@ fn load_session_rows(
     target: Option<&str>,
     options: ScanOptions,
 ) -> anyhow::Result<(Vec<SessionRow>, u32)> {
-    let native_v2 = options.native_topology && has_table(conn, "session_v2")?;
-    let legacy = has_table(conn, "session")?;
+    let native_v2 =
+        options.native_topology && crate::adapters::sqlite_has_table(conn, "session_v2")?;
+    let legacy = crate::adapters::sqlite_has_table(conn, "session")?;
     // Other adapters share this parser but do not share OpenCode's parent semantics.
     // A missing column is compatible; other schema/query errors still propagate.
     let has_parent_id = if options.native_topology && legacy {
@@ -270,14 +271,6 @@ fn load_session_rows(
     sessions.retain(|row| row.time_updated.unwrap_or(row.time_created) >= cutoff);
     let filtered = (before - sessions.len()) as u32;
     Ok((sessions, filtered))
-}
-
-fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-        [name],
-        |row| row.get(0),
-    )
 }
 
 fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {

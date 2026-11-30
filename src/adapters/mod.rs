@@ -388,6 +388,32 @@ pub(crate) fn open_readonly_sqlite(path: &Path) -> rusqlite::Result<rusqlite::Co
 #[cfg(test)]
 mod sqlite_busy_tests;
 
+pub(crate) fn sqlite_has_table(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [name],
+        |row| row.get(0),
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn open_url_command(url: String) -> ResumeCommand {
+    ResumeCommand { program: "open".to_string(), args: vec![url] }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn open_url_command(url: String) -> ResumeCommand {
+    ResumeCommand {
+        program: "cmd".to_string(),
+        args: vec!["/C".to_string(), "start".to_string(), String::new(), url],
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+pub(crate) fn open_url_command(url: String) -> ResumeCommand {
+    ResumeCommand { program: "xdg-open".to_string(), args: vec![url] }
+}
+
 pub(crate) fn prompt_start(program: &str, prompt: String) -> ResumeCommand {
     let prompt = if prompt.starts_with('-') { format!(" {prompt}") } else { prompt };
     ResumeCommand { program: program.to_string(), args: vec![prompt] }

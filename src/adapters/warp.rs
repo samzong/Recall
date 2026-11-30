@@ -137,14 +137,6 @@ impl std::fmt::Display for SessionWriteError {
 
 impl std::error::Error for SessionWriteError {}
 
-fn has_table(conn: &Connection, name: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        [name],
-        |row| row.get(0),
-    )?)
-}
-
 #[cfg(test)]
 fn scan_db(
     path: &Path,
@@ -171,7 +163,9 @@ fn scan_db_with_seen(
         crate::adapters::open_readonly_sqlite(path).context("opening Warp database read-only")?;
     conn.busy_timeout(Duration::from_secs(3))?;
     let snapshot = conn.unchecked_transaction()?;
-    if !has_table(&snapshot, "agent_conversations")? || !has_table(&snapshot, "agent_tasks")? {
+    if !crate::adapters::sqlite_has_table(&snapshot, "agent_conversations")?
+        || !crate::adapters::sqlite_has_table(&snapshot, "agent_tasks")?
+    {
         return Ok(());
     }
     let mut stmt = snapshot.prepare(

@@ -76,6 +76,17 @@ mod usage_number_tests {
     }
 }
 
+pub(crate) fn block_text(block: &Value) -> Option<&str> {
+    if let Some(text) = block.as_str().map(str::trim).filter(|text| !text.is_empty()) {
+        return Some(text);
+    }
+    let kind = block.get("type").and_then(Value::as_str).unwrap_or("text");
+    if kind != "text" {
+        return None;
+    }
+    block.get("text").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
+}
+
 pub(crate) fn usage_json_count(usage: &Value, keys: &[&str]) -> i64 {
     keys.iter().find_map(|key| usage_json_i64(usage.get(*key))).unwrap_or(0).max(0)
 }

@@ -59,10 +59,6 @@ pub struct ScanOutcome {
     pub entities: BTreeMap<String, usize>,
 }
 
-pub fn marker(entity: &str) -> String {
-    format!("[REDACTED:{entity}]")
-}
-
 pub fn gitleaks_entity(rule_id: &str) -> String {
     rule_id
         .chars()

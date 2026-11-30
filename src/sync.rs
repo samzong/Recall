@@ -492,6 +492,5 @@ pub(super) fn scan_adapter(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 mod tests;

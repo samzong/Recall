@@ -12,12 +12,9 @@ pub struct TimeSelection {
 
 #[derive(Clone, Debug)]
 pub struct TimeWindow {
-    pub since_ms: Option<i64>,
-    pub until_ms: Option<i64>,
     pub since_local: Option<DateTime<FixedOffset>>,
     pub until_local: Option<DateTime<FixedOffset>>,
     pub timezone: String,
-    pub offset: FixedOffset,
 }
 
 impl TimeWindow {
@@ -30,32 +27,21 @@ impl TimeWindow {
         {
             bail!("--until must be later than --since");
         }
-        Ok(Self {
-            since_ms: since_local.map(|value| value.timestamp_millis()),
-            until_ms: until_local.map(|value| value.timestamp_millis()),
-            since_local,
-            until_local,
-            timezone: timezone.to_string(),
-            offset,
-        })
+        Ok(Self { since_local, until_local, timezone: timezone.to_string() })
     }
 
     pub fn contains(&self, started_at: i64) -> bool {
-        if let Some(since) = self.since_ms
+        if let Some(since) = self.since_local.map(|value| value.timestamp_millis())
             && started_at < since
         {
             return false;
         }
-        if let Some(until) = self.until_ms
+        if let Some(until) = self.until_local.map(|value| value.timestamp_millis())
             && started_at >= until
         {
             return false;
         }
         true
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.since_ms.is_none() && self.until_ms.is_none()
     }
 
     pub fn selection(&self) -> TimeSelection {
@@ -176,10 +162,6 @@ pub fn scope_name(
     parts.join("_")
 }
 
-pub fn data_filename(scope: &str) -> String {
-    format!("{scope}.recall.jsonl")
-}
-
 pub fn validate_scope_name(scope: &str) -> Result<()> {
     if scope.is_empty() || scope.len() > 120 {
         bail!("scope name must be between 1 and 120 characters");
@@ -205,8 +187,8 @@ mod tests {
     #[test]
     fn selection_interval_is_half_open_on_started_at() {
         let window = window("2026-08-01", "2026-09-01", "UTC");
-        let since = window.since_ms.unwrap();
-        let until = window.until_ms.unwrap();
+        let since = window.since_local.unwrap().timestamp_millis();
+        let until = window.until_local.unwrap().timestamp_millis();
         assert!(window.contains(since));
         assert!(window.contains(until - 1));
         assert!(!window.contains(until));
@@ -217,7 +199,11 @@ mod tests {
     fn bare_dates_resolve_at_midnight_in_the_declared_timezone() {
         let utc = window("2026-08-01", "2026-09-01", "UTC");
         let shanghai = window("2026-08-01", "2026-09-01", "+08:00");
-        assert_eq!(utc.since_ms.unwrap() - shanghai.since_ms.unwrap(), 8 * 3600 * 1000);
+        assert_eq!(
+            utc.since_local.unwrap().timestamp_millis()
+                - shanghai.since_local.unwrap().timestamp_millis(),
+            8 * 3600 * 1000
+        );
         assert_eq!(shanghai.selection().timezone, "+08:00");
     }
 
@@ -252,8 +238,9 @@ mod tests {
             Some("2026-08"),
         );
         assert_eq!(scope, "author-samzong_project-samzong-recall_agent-codex_time-2026-08");
+        let workspace = crate::workspace::Workspace::new(std::path::Path::new("/tmp"), &scope);
         assert_eq!(
-            data_filename(&scope),
+            workspace.data_file().file_name().unwrap().to_str().unwrap(),
             "author-samzong_project-samzong-recall_agent-codex_time-2026-08.recall.jsonl"
         );
     }

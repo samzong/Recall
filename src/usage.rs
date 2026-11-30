@@ -19,7 +19,7 @@ use crate::sync::run_usage_sync_job;
 use crate::types::UsageEventRecord;
 
 pub(crate) use project::{
-    ProjectPartitionKey, ProjectUsageEntry, ProjectUsageReport, UsageTarget,
+    DashboardUsageBundle, ProjectPartitionKey, ProjectUsageEntry, ProjectUsageReport, UsageTarget,
     build_dashboard_bundle, build_project_usage_report, matches_target, session_partition_key,
 };
 #[cfg(test)]
@@ -210,14 +210,14 @@ pub(crate) struct UsageReport {
 }
 
 #[derive(Default)]
-struct Accumulator {
-    tokens: TokenTotals,
-    sessions: BTreeSet<String>,
-    events: usize,
+pub(super) struct Accumulator {
+    pub(super) tokens: TokenTotals,
+    pub(super) sessions: BTreeSet<String>,
+    pub(super) events: usize,
 }
 
 impl Accumulator {
-    fn add_slice(&mut self, slice: &UsageSlice) {
+    pub(super) fn add_slice(&mut self, slice: &UsageSlice) {
         self.tokens.add_slice(slice);
         self.sessions.insert(slice.session_id.clone());
         self.events += slice.events;

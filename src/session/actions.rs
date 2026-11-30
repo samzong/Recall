@@ -45,9 +45,10 @@ pub(super) fn cmd_session_share(
         (preview, url)
     } else {
         anyhow::ensure!(output.is_none(), "--output requires --dry-run");
-        let preview = crate::share::preview_bundle_with_options(&config, &inputs, &render_options)?;
+        let prepared = crate::share::prepare_bundle_publish(&config, &inputs, &render_options)?;
         eprintln!("Sharing session {}...", primary.id);
-        let result = crate::share::publish_bundle_with_options(&config, &inputs, &render_options)?;
+        let preview = prepared.preview.clone();
+        let result = crate::share::publish_prepared_bundle(prepared, inputs.len())?;
         (preview, result.url)
     };
 

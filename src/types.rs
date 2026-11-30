@@ -387,7 +387,6 @@ pub(crate) type RawSessionEvent = ImportEvent;
 pub(crate) struct UsageEventRecord {
     pub(crate) session_id: String,
     pub(crate) source: String,
-    #[allow(dead_code)] // persisted for future per-source usage breakdown
     pub(crate) source_id: String,
     pub(crate) event_key: String,
     pub(crate) timestamp: i64,

@@ -241,21 +241,38 @@ pub(crate) fn dry_run_bundle_to_output(
     })
 }
 
+pub(crate) struct PreparedBundlePublish {
+    pub(crate) preview: SharePreview,
+    html: String,
+}
+
+pub(crate) fn prepare_bundle_publish(
+    config: &AppConfig,
+    sessions: &[BundledSessionInput],
+    options: &ShareRenderOptions,
+) -> Result<PreparedBundlePublish> {
+    let (preview, html) = build_bundle_publish_preview(config, sessions, options)?;
+    Ok(PreparedBundlePublish { preview, html })
+}
+
+pub(crate) fn publish_prepared_bundle(
+    prepared: PreparedBundlePublish,
+    session_count: usize,
+) -> Result<PublishBundleResult> {
+    let PreparedBundlePublish { preview, html } = prepared;
+    init_publish_dir(&preview.publish_dir)?;
+    fs::write(&preview.file_path, html)
+        .with_context(|| format!("failed to write {}", preview.file_path.display()))?;
+    deploy_pages(&preview.publish_dir, &preview.project_name)?;
+    Ok(PublishBundleResult { url: preview.url, session_count, bundle_diff: preview.bundle_diff })
+}
+
 pub(crate) fn publish_bundle_with_options(
     config: &AppConfig,
     sessions: &[BundledSessionInput],
     options: &ShareRenderOptions,
 ) -> Result<PublishBundleResult> {
-    let (preview, html) = build_bundle_publish_preview(config, sessions, options)?;
-    init_publish_dir(&preview.publish_dir)?;
-    fs::write(&preview.file_path, html)
-        .with_context(|| format!("failed to write {}", preview.file_path.display()))?;
-    deploy_pages(&preview.publish_dir, &preview.project_name)?;
-    Ok(PublishBundleResult {
-        url: preview.url,
-        session_count: sessions.len(),
-        bundle_diff: preview.bundle_diff,
-    })
+    publish_prepared_bundle(prepare_bundle_publish(config, sessions, options)?, sessions.len())
 }
 
 pub(super) fn require_share_config(config: &AppConfig) -> Result<&ShareConfig> {
@@ -305,7 +322,7 @@ fn compute_bundle_diff(
     if added.is_empty() && removed.is_empty() { None } else { Some(BundleDiff { added, removed }) }
 }
 
-fn build_bundle_publish_preview(
+pub(super) fn build_bundle_publish_preview(
     config: &AppConfig,
     sessions: &[BundledSessionInput],
     options: &ShareRenderOptions,
@@ -340,56 +357,6 @@ fn build_bundle_publish_preview(
             url: share_page_url(&project_domain, &share_id),
             html_bytes: html.len(),
             bundle_diff,
-        },
-        html,
-    ))
-}
-
-#[cfg(test)]
-fn build_publish_preview(
-    config: &AppConfig,
-    session: &Session,
-    messages: &[Message],
-    events: &[SessionEventRecord],
-    usage_events: &[SessionUsageEventRecord],
-    options: &ShareRenderOptions,
-) -> Result<(SharePreview, String)> {
-    let share = require_share_config(config)?;
-    let project_domain = configured_project_domain(share)?;
-
-    let publish_dir = expand_path(&share.publish_dir);
-
-    let share_id = share_id_for_session(session);
-    let display_meta = collect_session_display_meta(session, usage_events);
-    let tldr = options.tldr_markdown.as_deref().map(str::trim).filter(|tldr| !tldr.is_empty());
-    let html = super::render::render_session_html_with_tldr(
-        session,
-        messages,
-        events,
-        &display_meta,
-        tldr,
-    );
-    if html.len() > MAX_PAGES_ASSET_BYTES {
-        bail!(
-            "session page is {} bytes, which exceeds Cloudflare Pages' {} byte (25 MiB) asset limit",
-            html.len(),
-            MAX_PAGES_ASSET_BYTES
-        );
-    }
-
-    let file_path = publish_dir.join(format!("{share_id}.html"));
-    Ok((
-        SharePreview {
-            secret_warnings: Vec::new(),
-            provider: share.provider.clone(),
-            project_name: share.project_name.clone(),
-            project_domain: project_domain.clone(),
-            publish_dir,
-            file_path,
-            share_id: share_id.clone(),
-            url: share_page_url(&project_domain, &share_id),
-            html_bytes: html.len(),
-            bundle_diff: None,
         },
         html,
     ))

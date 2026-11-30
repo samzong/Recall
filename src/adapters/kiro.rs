@@ -753,20 +753,13 @@ fn scan_sqlite_sessions() -> Vec<RawSession> {
 
     let mut sessions = Vec::new();
     let mut seen = HashSet::new();
-    if table_exists(&conn, "conversations_v2") {
+    if crate::adapters::sqlite_has_table(&conn, "conversations_v2").unwrap_or(false) {
         push_sqlite_v2(&conn, &mut sessions, &mut seen);
     }
-    if table_exists(&conn, "conversations") {
+    if crate::adapters::sqlite_has_table(&conn, "conversations").unwrap_or(false) {
         push_sqlite_v1(&conn, &mut sessions, &mut seen);
     }
     sessions
-}
-
-fn table_exists(conn: &Connection, name: &str) -> bool {
-    conn.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", [name], |row| {
-        row.get::<_, i64>(0)
-    })
-    .is_ok()
 }
 
 fn push_sqlite_v2(conn: &Connection, sessions: &mut Vec<RawSession>, seen: &mut HashSet<String>) {
