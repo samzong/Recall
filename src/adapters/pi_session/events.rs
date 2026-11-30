@@ -52,8 +52,9 @@ pub(in crate::adapters) fn extract_events(
                 event.kind = "tool_call".to_string();
                 event.target = None;
                 let operation = match (name, format) {
+                    ("read", Format::Gjc) => None,
                     ("read", _) => Some(FileOperation::Read),
-                    ("edit" | "write", Format::Pi | Format::PrimeAgent) => {
+                    ("edit" | "write", Format::Pi | Format::PrimeAgent | Format::Gjc) => {
                         Some(FileOperation::Write)
                     }
                     _ => None,
@@ -70,6 +71,17 @@ pub(in crate::adapters) fn extract_events(
                         operation,
                         cwd.map(str::to_string),
                     ));
+                } else if name == "edit" && format == Format::Gjc {
+                    if let Some(patch) = args.and_then(|args| non_empty_str(args.get("input"))) {
+                        event.files = crate::adapters::events::patch_file_evidence(patch);
+                        for file in &mut event.files {
+                            file.cwd = cwd.map(str::to_string);
+                        }
+                        if !event.files.is_empty() {
+                            event.kind = "file_write".to_string();
+                            event.target = event.files.first().map(|file| file.path.clone());
+                        }
+                    }
                 } else if name == "bash" {
                     event.kind = "command".to_string();
                     event.target = args
@@ -78,6 +90,10 @@ pub(in crate::adapters) fn extract_events(
                     if let Some(command) = event.target.as_deref() {
                         let shell_cwd = match format {
                             Format::Pi | Format::PrimeAgent => cwd,
+                            Format::Gjc => args
+                                .and_then(|args| non_empty_str(args.get("cwd")))
+                                .filter(|path| Path::new(path).is_absolute())
+                                .or(cwd),
                             Format::Omp => args
                                 .and_then(|args| args.get("cwd"))
                                 .and_then(Value::as_str)
@@ -140,6 +156,19 @@ pub(in crate::adapters) fn extract_events(
                     .get("isError")
                     .and_then(Value::as_bool)
                     .map(|is_error| if is_error { "error" } else { "success" }.to_string());
+            }
+            if format == Format::Gjc
+                && event.name.as_deref() == Some("read")
+                && let Some(source) = message.pointer("/details/meta/source")
+                && source.get("type").and_then(Value::as_str) == Some("path")
+                && let Some(path) = non_empty_str(source.get("value"))
+            {
+                event.target = Some(path.to_string());
+                event.files.push(FileEvidence::call(
+                    path.to_string(),
+                    FileOperation::Read,
+                    cwd.map(str::to_string),
+                ));
             }
             event.attrs_json = Some(entry.to_string());
             events.push(event);
