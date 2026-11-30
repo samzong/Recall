@@ -101,6 +101,11 @@ fn parse_session_for_source(
 ) -> anyhow::Result<Option<RawSession>> {
     let mut raw = parse_claude_session_file(entry, mtime_ms, indexes, include_events)?;
     if let Some(raw) = &mut raw {
+        if source != "claude-code" {
+            for event in &mut raw.usage_events {
+                event.provider = "unknown".to_string();
+            }
+        }
         for link in &mut raw.parent_links {
             link.source = source.to_string();
         }

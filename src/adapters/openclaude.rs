@@ -92,6 +92,7 @@ mod tests {
                 raw.events.iter().filter_map(|event| event.name.as_deref()).collect();
             assert_eq!(names, ["Read", "Bash", "Edit"]);
             assert_eq!(raw.usage_events.len(), 3);
+            assert!(raw.usage_events.iter().all(|event| event.provider == "unknown"));
             assert_eq!(raw.usage_events.iter().map(|event| event.input_tokens).sum::<i64>(), 3764);
             assert_eq!(raw.usage_events.iter().map(|event| event.output_tokens).sum::<i64>(), 13);
             let child = sessions.iter().find(|raw| raw.source_id == "agent-child").unwrap();
