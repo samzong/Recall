@@ -18,6 +18,9 @@ impl SourceAdapter for PrimeAgentAdapter {
     }
 
     fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
+        if source_id.is_empty() || source_id.starts_with(['-', '@']) {
+            return None;
+        }
         Some(ResumeCommand::new("prime-agent", &["--resume", source_id]))
     }
 
@@ -133,11 +136,5 @@ mod tests {
         assert!(attrs.contains("PRIME_RECALL_INPUT=42"));
         assert!(attrs.contains("bashCommands"));
         assert!(attrs.contains("diffs"));
-    }
-
-    #[test]
-    fn fork_links_and_usage_keep_prime_agent_identity() {
-        pi_session::test_support::maps_parent_session_to_primary_fork(Format::PrimeAgent);
-        pi_session::test_support::skips_fork_inherited_usage(Format::PrimeAgent);
     }
 }

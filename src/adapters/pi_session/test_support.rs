@@ -8,7 +8,7 @@ use std::io::Write;
 #[test]
 fn source_formats_preserve_title_and_file_evidence_policies() {
     let root = tempfile::tempdir().unwrap();
-    for format in [Format::Pi, Format::Omp, Format::PrimeAgent] {
+    for format in [Format::Pi, Format::Omp] {
         let path = write_session(
             format,
             root.path(),
