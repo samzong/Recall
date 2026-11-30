@@ -25,18 +25,22 @@ fn real_session_preserves_messages_usage_and_tool_events() {
         (acc.0 + event.input_tokens, acc.1 + event.output_tokens)
     });
     assert_eq!(totals, (53058, 431));
-    assert_eq!(session.events.len(), 6);
-    for pair in session.events.as_chunks::<2>().0 {
-        assert_eq!(pair[0].tool_call_id, pair[1].tool_call_id);
-        assert_eq!(pair[1].status.as_deref(), Some("success"));
+    assert_eq!(session.events.len(), 7);
+    for (call, result) in [(0, 1), (2, 3), (5, 6)] {
+        assert_eq!(session.events[call].tool_call_id, session.events[result].tool_call_id);
+        assert_eq!(session.events[result].status.as_deref(), Some("success"));
     }
     assert_eq!(session.events[0].kind, "file_read");
     assert_eq!(session.events[0].files[0].path, "/tmp/senpi-project/input.txt");
     assert_eq!(session.events[0].files[0].operation, FileOperation::Read);
     assert_eq!(session.events[2].name.as_deref(), Some("eval"));
     assert!(session.events[3].attrs_json.as_deref().unwrap().contains("SENPI_RECALL_SHELL"));
-    assert_eq!(session.events[4].kind, "file_write");
-    assert_eq!(session.events[4].files[0].operation, FileOperation::Write);
+    assert_eq!(session.events[4].kind, "command");
+    assert_eq!(session.events[4].target.as_deref(), Some("printf SENPI_RECALL_SHELL"));
+    assert_eq!(session.events[4].status.as_deref(), Some("success"));
+    assert_eq!(session.events[5].kind, "file_write");
+    assert_eq!(session.events[5].files[0].operation, FileOperation::Write);
+    assert_eq!(session.event_parser_version, Some(2));
 }
 
 #[test]

@@ -22,7 +22,7 @@ pub(in crate::adapters) fn extract_events(
             non_empty_str(entry.get("id")).unwrap_or("message")
         )),
         message_seq,
-        parser_version: EVENT_PARSER_VERSION,
+        parser_version: format.event_parser_version(),
     };
     match message.get("role").and_then(Value::as_str) {
         Some("assistant") => {
@@ -177,6 +177,38 @@ pub(in crate::adapters) fn extract_events(
             }
             event.attrs_json = Some(entry.to_string());
             events.push(event);
+            if format == Format::Senpi
+                && message.get("toolName").and_then(Value::as_str) == Some("eval")
+                && let Some(calls) = message.pointer("/details/toolCalls").and_then(Value::as_array)
+            {
+                for (index, call) in calls.iter().enumerate() {
+                    if call.get("name").and_then(Value::as_str) != Some("bash") {
+                        continue;
+                    }
+                    let Some(command) = call.pointer("/args/command").and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    let mut event = tool_call_event(
+                        context(events.len() as u32, index + 1),
+                        "bash".to_string(),
+                        call.get("args"),
+                    );
+                    event.kind = "command".to_string();
+                    event.target = Some(command.to_string());
+                    let (files, status) =
+                        crate::adapters::events::shell_file_evidence(command, cwd);
+                    event.files = files;
+                    event.command_evidence_status = Some(status);
+                    event.tool_call_id = non_empty_str(call.get("callId")).map(str::to_string);
+                    event.status = call
+                        .get("ok")
+                        .and_then(Value::as_bool)
+                        .map(|ok| if ok { "success" } else { "error" }.to_string());
+                    event.attrs_json = Some(entry.to_string());
+                    events.push(event);
+                }
+            }
         }
         _ => {}
     }

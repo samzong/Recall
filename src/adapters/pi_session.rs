@@ -44,6 +44,10 @@ pub(super) enum Format {
 }
 
 impl Format {
+    fn event_parser_version(self) -> u32 {
+        if self == Self::Senpi { 2 } else { EVENT_PARSER_VERSION }
+    }
+
     fn source(self) -> &'static str {
         match self {
             Self::Pi => "pi",
@@ -94,7 +98,7 @@ pub(super) fn scan_for_sync(
         file_scan::FileScanOptions {
             stream_sessions: true,
             usage_parser_version: Some(USAGE_PARSER_VERSION),
-            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
+            event_parser_version: include_events.then_some(format.event_parser_version()),
             metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
         },
         entries,
@@ -168,7 +172,7 @@ pub(super) fn parse_session_file(
         excluded_codex_usage: Vec::new(),
         usage_parser_version: Some(USAGE_PARSER_VERSION),
         events: parsed.events,
-        event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
+        event_parser_version: include_events.then_some(format.event_parser_version()),
         source_file_path,
         custom_title: parsed.custom_title,
         summary: None,

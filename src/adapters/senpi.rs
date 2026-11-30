@@ -80,7 +80,16 @@ fn session_root(
                 .find(|path| path.is_dir())
         })
         .unwrap_or_else(|| home.join(".senpi/agent"));
-    agent.join("sessions")
+    let project = cwd
+        .ancestors()
+        .take_while(|path| *path != home)
+        .map(|path| path.join(".senpi"))
+        .find(|path| path.is_dir());
+    project
+        .as_deref()
+        .and_then(|path| settings_session_dir(path, home, cwd))
+        .or_else(|| settings_session_dir(&agent, home, cwd))
+        .unwrap_or_else(|| agent.join("sessions"))
 }
 
 fn expand_path(path: &str, home: &std::path::Path, cwd: &std::path::Path) -> PathBuf {
@@ -96,6 +105,9 @@ fn expand_path(path: &str, home: &std::path::Path, cwd: &std::path::Path) -> Pat
     }
     cwd.join(path)
 }
+
+mod settings;
+use settings::settings_session_dir;
 
 #[cfg(test)]
 mod tests;

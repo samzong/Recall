@@ -29,18 +29,22 @@ recall session resume --source senpi --source-id <id> --print-command
 
 Make sure that messages contain both prompts and assistant text. Tool payloads
 stay in event attributes. Read and edit events retain file evidence.
-Senpi can wrap shell execution in `eval`; the result attributes retain its nested
-`toolCalls`. Usage must match recorded counts. Repeated sync must retain those totals.
+Senpi routes shell execution through `eval` by default. Recall retains the outer
+call/result and extracts each recorded nested bash command as a command event,
+with its native call ID, status, and shell file evidence. Usage must match recorded
+counts. Repeated sync must retain those totals.
 Resume prints `senpi --session <id>`. Delete only the temporary installation,
 project, and index after validation.
 
 Recall selects `SENPI_CODING_AGENT_SESSION_DIR` first. Otherwise,
 `SENPI_CODING_AGENT_DIR` selects the agent directory. Without that override,
 Recall selects the nearest ancestor `.senpi/agent`, then `$HOME/.senpi/agent`.
-Sessions live in the agent directory's `sessions` folder. Relative overrides
-resolve from the current directory; `~` expands to `HOME`.
-For storage selected through native `settings.sessionDir` or `--session-dir`,
-set the same `SENPI_CODING_AGENT_SESSION_DIR` for Recall.
+Before using the agent directory's `sessions` folder, Recall reads `sessionDir`
+from the nearest ancestor `.senpi` settings, then the selected agent settings.
+`settings.jsonc` takes precedence over `settings.json`; comments and trailing
+commas are accepted. Relative session paths resolve from the current directory;
+`~` expands to `HOME`. For storage selected through native `--session-dir`, set
+the same `SENPI_CODING_AGENT_SESSION_DIR` for Recall.
 Generic `PI_*` variables remain outside Senpi discovery to avoid indexing Pi stores twice.
 
 OmO is a branded distribution of the Senpi engine. Its flat-layout migration
