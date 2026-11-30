@@ -42,6 +42,36 @@ including agents acting for a contributor, follows these rules;
   Other workspace crates keep their own test layouts.
 - Website commands and checks are separate; see `website/AGENTS.md`.
 
+## Merge gate
+
+The `merge-gate` skill maintains this contract. Green checks cover the properties below. Human review covers the remaining decisions.
+
+| Property | Local | CI |
+| --- | --- | --- |
+| Dependency vulnerabilities, Rust formatting, workspace Clippy (`--all-targets --features bench -- -D warnings`), and workspace unit/integration tests | `make check` | `ci.yml`: `check` (Ubuntu) |
+| CLI, MCP, schema, boundary, and extension manifest contracts | `make check` (`scripts/check-contracts target/debug/recall --extensions`) | `ci.yml`: `check` (Ubuntu). Native macOS schedule checks run locally only. |
+| Contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither checks PR content or issue assignment. | `contribution-gate.yml`: `pull-request` (owners, members, and collaborators are exempt) |
+| Website static build when `website/` changes | `pnpm -C website build` | `pages.yml`: `build` (main push or manual dispatch, not PRs) |
+| Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`) and tag validation | `cargo build --release` builds the host target only. Tag validation runs in CI. | `release.yml` / `extension-release.yml`, with `build-binaries.yml` (tag push or manual dispatch, not ordinary PRs) |
+
+Not covered by any check:
+
+- macOS sequential TCC folder-permission prompts on protected directories and launchd access to external-volume binary or log paths (#311).
+- Real Windows execution of fake-Git timeout descendant cleanup and non-macOS schedule rejection (#312).
+- Post-kill `wait` under uninterruptible kernel I/O, such as a hard-mounted NFS stall (#312).
+- Later launchd intervals after the first kickstart, sleep/logout transitions, and moving the binary after schedule installation (#310).
+- Interactive TUI visual layout and browser rendering of shared HTML bundles.
+
+Human review owns intent, scope, product semantics, and compatibility decisions. Reviewers must also make sure that:
+
+- Diagnostics identify the probed resource or directory.
+- Recovery advice remains platform-neutral when callers cross platforms.
+- Documentation matches all affected callers.
+- Acceptance evidence binds each claim to exact artifact paths and PIDs (#313).
+
+Required status checks: none enforced as of 2026-11-30. Repository ruleset `main` (15013655) blocks default-branch deletion only.
+Ledger: Issues labeled `gate-miss` and `gate-false-block`.
+
 ## Boundaries
 
 - Core owns index writes, sync, import, storage, and migrations. Extensions
