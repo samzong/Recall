@@ -1,3 +1,4 @@
+import contextlib
 import json
 from pathlib import Path
 import sqlite3
@@ -31,7 +32,7 @@ def check_boundaries(binary, root, inherited):
         seed = home / "seed.jsonl"
         seed.write_text(json.dumps(record) + "\n")
         run(env, home, "import", str(seed))
-        with sqlite3.connect(database) as connection:
+        with contextlib.closing(sqlite3.connect(database)) as connection, connection:
             current_version, = connection.execute("PRAGMA user_version").fetchone()
             assert current_version == 24, current_version
             connection.execute("ALTER TABLE usage_events DROP COLUMN effort")
@@ -69,7 +70,7 @@ def check_boundaries(binary, root, inherited):
                 configuration.write_text('{"semantic_enabled":false}\n')
             if state in ("legacy-partial", "current-partial"):
                 seed_legacy(home, env, database)
-                with sqlite3.connect(database) as connection:
+                with contextlib.closing(sqlite3.connect(database)) as connection, connection:
                     connection.execute("DROP TABLE background_job_state")
                     if state == "current-partial":
                         connection.execute("ALTER TABLE usage_events ADD COLUMN effort TEXT")
