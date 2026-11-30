@@ -170,6 +170,43 @@ make run
 Before push, run `make check`. Make sure that sync reports the session count and
 the TUI filter includes `MT`. Run the usage command only if the adapter supports usage.
 
+### Prime Agent acceptance
+
+Use an isolated `HOME` and Prime Agent 0.10.5. Install Prime Agent
+inside a temporary directory. Configure a BYOK provider in
+`$HOME/.prime/agent/models.json`, with `apiKey` set to an environment variable
+name. Run `prime-agent -p` on a disposable project and request a file read,
+a shell command, and a file edit. Ask it to print `PRIME_RECALL_DONE` after completion.
+Inspect the resulting file and session JSONL.
+
+With the same `HOME`, run these commands from the Recall checkout:
+
+```bash
+target/debug/recall sync --source prime-agent --project all
+target/debug/recall session list --source prime-agent --project all --format json
+target/debug/recall search PRIME_RECALL_DONE --source prime-agent --project all
+target/debug/recall session show --source prime-agent --source-id "$session_id" --include metadata,messages,usage,events --format json
+target/debug/recall session export --source prime-agent --source-id "$session_id" --include metadata,messages,usage,events
+target/debug/recall usage --source prime-agent --project all --json
+target/debug/recall session resume --source prime-agent --source-id "$session_id" --print-command
+```
+
+Obtain `session_id` from the native session header. Make sure that Recall returns
+the working directory, one user prompt, the assistant response, linked REPL tool
+events, and the token counts recorded by Prime Agent. Hidden harness messages
+must not appear as user prompts. Resume prints `prime-agent --resume <id>`.
+REPL command summaries and file diffs remain in event attributes.
+
+Directory discovery follows Prime Agent precedence: `PRIME_AGENT_SESSION_DIR`,
+its legacy alias `PRIME_AGENT_CODING_AGENT_SESSION_DIR`, project
+`.prime/agent/settings.json`, global `settings.json`, then the agent directory's
+`sessions` folder. `PRIME_AGENT_CODING_AGENT_DIR` overrides the agent directory.
+Relative paths resolve from the current working directory. Arbitrary locations
+selected only with `--session-dir` need a matching environment override for Recall.
+Delete only the temporary installation, project, and index after validation.
+The real-session fixture in `tests/fixtures/prime-agent/` came from macOS arm64
+Prime Agent 0.10.5 on 2026-11-30. Live UI layout and other platforms need separate validation.
+
 ## CI
 
 CI runs `make check` — the same single command you run locally. `build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.

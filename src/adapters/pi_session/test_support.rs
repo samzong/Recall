@@ -28,7 +28,7 @@ fn source_formats_preserve_title_and_file_evidence_policies() {
         assert_eq!(parsed.events.len(), 3);
         let write = &parsed.events[0];
         match format {
-            Format::Pi => {
+            Format::Pi | Format::PrimeAgent => {
                 assert_eq!(write.kind, "file_write");
                 assert_eq!(write.files[0].path, "written.rs");
             }
@@ -39,11 +39,11 @@ fn source_formats_preserve_title_and_file_evidence_policies() {
         }
         assert_eq!(
             parsed.events[1].files[0].cwd.as_deref(),
-            Some(if format == Format::Pi { "/session" } else { "/explicit" })
+            Some(if format != Format::Omp { "/session" } else { "/explicit" })
         );
         assert_eq!(
             parsed.events[2].files[0].cwd.as_deref(),
-            (format == Format::Pi).then_some("/session")
+            (format != Format::Omp).then_some("/session")
         );
     }
 }
@@ -57,14 +57,14 @@ fn temp_root(label: &str) -> PathBuf {
 
 fn session_id(format: Format) -> &'static str {
     match format {
-        Format::Pi => "019e5af2-5528-7d10-888a-b299c21d0e2e",
+        Format::Pi | Format::PrimeAgent => "019e5af2-5528-7d10-888a-b299c21d0e2e",
         Format::Omp => "01a05dd7-7cbc-7005-818b-73de30e4dc42",
     }
 }
 
 fn file_timestamp(format: Format) -> &'static str {
     match format {
-        Format::Pi => "2026-05-24T17-04-51-496Z",
+        Format::Pi | Format::PrimeAgent => "2026-05-24T17-04-51-496Z",
         Format::Omp => "2026-09-01T16-39-58-396Z",
     }
 }

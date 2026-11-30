@@ -1,0 +1,149 @@
+use super::*;
+use crate::adapters::events::{EventContext, tool_call_event, tool_result_event};
+use crate::types::{EvidenceVisibility, FileEvidence, FileOperation};
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::adapters) fn extract_events(
+    entry: &Value,
+    message: &Value,
+    line_index: usize,
+    timestamp: i64,
+    (source_path, message_seq): (&str, Option<u32>),
+    cwd: Option<&str>,
+    format: Format,
+    events: &mut Vec<RawSessionEvent>,
+) {
+    let context = |event_seq, part_index| EventContext {
+        event_seq,
+        timestamp: Some(timestamp),
+        source_path: Some(source_path.to_string()),
+        source_event_id: Some(format!(
+            "{}:line:{line_index}:part:{part_index}",
+            non_empty_str(entry.get("id")).unwrap_or("message")
+        )),
+        message_seq,
+        parser_version: EVENT_PARSER_VERSION,
+    };
+    match message.get("role").and_then(Value::as_str) {
+        Some("assistant") => {
+            let Some(parts) = message.get("content").and_then(Value::as_array) else {
+                return;
+            };
+            for (part_index, part) in parts.iter().enumerate() {
+                if !matches!(
+                    part.get("type").and_then(Value::as_str),
+                    Some("toolCall" | "tool_call" | "function_call")
+                ) {
+                    continue;
+                }
+                let Some(name) = non_empty_str(part.get("name")) else {
+                    continue;
+                };
+                let raw_args = part.get("arguments").or_else(|| part.get("input"));
+                let decoded = raw_args
+                    .and_then(Value::as_str)
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok());
+                let args = decoded.as_ref().or(raw_args);
+                let mut event = tool_call_event(
+                    context(events.len() as u32, part_index),
+                    name.to_string(),
+                    args,
+                );
+                event.kind = "tool_call".to_string();
+                event.target = None;
+                let operation = match (name, format) {
+                    ("read", _) => Some(FileOperation::Read),
+                    ("edit" | "write", Format::Pi | Format::PrimeAgent) => {
+                        Some(FileOperation::Write)
+                    }
+                    _ => None,
+                };
+                if let Some(operation) = operation
+                    && let Some(path) = args.and_then(|args| non_empty_str(args.get("path")))
+                {
+                    event.kind =
+                        if operation == FileOperation::Read { "file_read" } else { "file_write" }
+                            .to_string();
+                    event.target = Some(path.to_string());
+                    event.files.push(FileEvidence::call(
+                        path.to_string(),
+                        operation,
+                        cwd.map(str::to_string),
+                    ));
+                } else if name == "bash" {
+                    event.kind = "command".to_string();
+                    event.target = args
+                        .and_then(|args| non_empty_str(args.get("command")))
+                        .map(str::to_string);
+                    if let Some(command) = event.target.as_deref() {
+                        let shell_cwd = match format {
+                            Format::Pi | Format::PrimeAgent => cwd,
+                            Format::Omp => args
+                                .and_then(|args| args.get("cwd"))
+                                .and_then(Value::as_str)
+                                .filter(|cwd| Path::new(cwd).is_absolute()),
+                        };
+                        let (files, status) =
+                            crate::adapters::events::shell_file_evidence(command, shell_cwd);
+                        event.files = files;
+                        event.command_evidence_status = Some(status);
+                    }
+                } else if name == "grep" {
+                    event.kind = "search".to_string();
+                    event.target = args
+                        .and_then(|args| non_empty_str(args.get("pattern")))
+                        .map(str::to_string);
+                }
+                event.tool_call_id = non_empty_str(part.get("id")).map(str::to_string);
+                event.attrs_json = Some(entry.to_string());
+                events.push(event);
+            }
+        }
+        Some("toolResult" | "bashExecution") => {
+            let bash = message.get("role").and_then(Value::as_str) == Some("bashExecution");
+            let mut event = tool_result_event(
+                context(events.len() as u32, 0),
+                if bash {
+                    Some("bash".to_string())
+                } else {
+                    non_empty_str(message.get("toolName")).map(str::to_string)
+                },
+                Some(if bash {
+                    extract_bash_execution_content(message)
+                } else {
+                    extract_content(message.get("content"))
+                }),
+            );
+            if bash {
+                event.target = non_empty_str(message.get("command")).map(str::to_string);
+                if let Some(command) = event.target.as_deref() {
+                    let (files, status) = crate::adapters::events::shell_file_evidence(
+                        command,
+                        (format != Format::Omp).then_some(cwd).flatten(),
+                    );
+                    event.files = files;
+                    event.command_evidence_status = Some(status);
+                }
+                event.status = if message.get("cancelled").and_then(Value::as_bool) == Some(true) {
+                    Some("cancelled".to_string())
+                } else {
+                    json_i64(message.get("exitCode"))
+                        .map(|code| if code == 0 { "success" } else { "error" }.to_string())
+                };
+                if message.get("excludeFromContext").and_then(Value::as_bool) == Some(true) {
+                    event.visibility = Some(EvidenceVisibility::Hidden);
+                    event.message_seq = None;
+                }
+            } else {
+                event.tool_call_id = non_empty_str(message.get("toolCallId")).map(str::to_string);
+                event.status = message
+                    .get("isError")
+                    .and_then(Value::as_bool)
+                    .map(|is_error| if is_error { "error" } else { "success" }.to_string());
+            }
+            event.attrs_json = Some(entry.to_string());
+            events.push(event);
+        }
+        _ => {}
+    }
+}
