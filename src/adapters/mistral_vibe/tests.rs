@@ -106,23 +106,32 @@ fn journal_replays_edits_removals_and_envelopes_after_the_snapshot() {
     let session = unified(root.path(), false);
     let path = session.join("journal/0000000000000044.jsonl");
     let replacement = json!({"type":"message","role":"assistant","id":"last", "content":[{"type":"text","text":"journal response"}],"createdAt":1796054392649_i64});
-    let records = [json!({"sequence":44,"type":"projection_delta","payload":{"delta":[
-        {"op":"set_history_entries","entries":[]},
-        {"op":"append_entry","entry":replacement},
-        {"op":"append_entry","entry":{"id":"deleted"}},
-        {"op":"remove_entry","id":"deleted"},
-        {"op":"replace_entry","id":"last","entry":replacement},
-        {"op":"set_envelope","state":{"history":{"entries":[]},"session":{"id":ID,"updatedAt":1796054392649_i64,"tokenUsage":{"inputTokens":120,"outputTokens":5,"cachedInputTokens":20}}}}
-    ]}})];
-    fs::write(&path, records.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
-    let result = scan(root.path(), true);
-    let raw = &result.sessions[0];
-    assert_eq!(raw.messages.len(), 1);
-    assert_eq!(raw.messages[0].content, "journal response");
-    assert!(raw.events.is_empty());
-    assert_eq!(raw.usage_events[0].input_tokens, 100);
-    assert_eq!(raw.usage_events[0].cache_read_tokens, 20);
-    assert_eq!(raw.usage_events[0].output_tokens, 5);
+    for record_type in ["projection_delta", "session_relocated"] {
+        let records = [json!({"sequence":44,"type":record_type,"payload":{"delta":[
+            {"op":"set_history_entries","entries":[]},
+            {"op":"append_entry","entry":replacement},
+            {"op":"append_entry","entry":{"id":"deleted"}},
+            {"op":"remove_entry","id":"deleted"},
+            {"op":"replace_entry","id":"last","entry":replacement},
+            {"op":"set_envelope","state":{"history":{"entries":[]},"session":{"id":ID,"updatedAt":1796054392649_i64,"tokenUsage":{"inputTokens":120,"outputTokens":5,"cachedInputTokens":20}}}}
+        ]}})];
+        fs::write(&path, records.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
+        let result = scan(root.path(), true);
+        let raw = &result.sessions[0];
+        assert_eq!(raw.messages.len(), 1);
+        assert_eq!(raw.messages[0].content, "journal response");
+        assert!(raw.events.is_empty());
+        assert_eq!(raw.usage_events[0].input_tokens, 100);
+        assert_eq!(raw.usage_events[0].cache_read_tokens, 20);
+        assert_eq!(raw.usage_events[0].output_tokens, 5);
+    }
+    for record_type in ["projection_delta", "session_relocated"] {
+        for state in [json!(5), json!({"history":5})] {
+            let record = json!({"sequence":44,"type":record_type,"payload":{"delta":[{"op":"set_envelope","state":state}]}});
+            fs::write(&path, format!("{record}\n")).unwrap();
+            assert!(scan(root.path(), true).sessions.is_empty());
+        }
+    }
     fs::write(&path, "{\"sequence\":45,\"type\":\"projection_delta\"}\n").unwrap();
     assert!(scan(root.path(), true).sessions.is_empty());
     fs::write(&path, "{\"sequence\":44,\"type\":\"projection_advanced\",\"payload\":{\"snapshot\":{\"history\":{\"entries\":[]}}}}\n").unwrap();
@@ -234,4 +243,76 @@ fn missing_or_corrupt_chunks_do_not_publish_partial_sessions() {
     assert!(scan(root.path(), true).sessions.is_empty());
     fs::remove_file(chunk).unwrap();
     assert!(scan(root.path(), true).sessions.is_empty());
+}
+
+#[test]
+fn legacy_lineage_counts_only_new_tokens_and_tracks_parent_changes() {
+    let root = tempfile::tempdir().unwrap();
+    for (id, parent, input, output, cache) in
+        [("parent", None, 1000, 100, 200), ("child", Some("parent"), 1500, 150, 300)]
+    {
+        let dir = root.path().join(id);
+        write_json(
+            &dir.join("meta.json"),
+            &json!({
+                "session_id":id, "parent_session_id":parent,
+                "stats":{"session_prompt_tokens":input,"session_completion_tokens":output,"session_cached_tokens":cache}
+            }),
+        );
+        fs::write(dir.join("messages.jsonl"), "{\"role\":\"user\",\"content\":\"lineage\"}\n")
+            .unwrap();
+    }
+    let first = scan(root.path(), true);
+    let child = first.sessions.iter().find(|raw| raw.source_id == "child").unwrap();
+    let usage = &child.usage_events[0];
+    assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.output_tokens), (400, 100, 50));
+    assert_eq!(
+        first
+            .sessions
+            .iter()
+            .flat_map(|raw| &raw.usage_events)
+            .map(|usage| usage.input_tokens + usage.cache_read_tokens + usage.output_tokens)
+            .sum::<i64>(),
+        1650
+    );
+    let store = crate::adapters::test_support::store();
+    for raw in &first.sessions {
+        let mut session =
+            crate::types::test_support::session(&format!("indexed-{}", raw.source_id));
+        session.source = "mistral-vibe".into();
+        session.source_id = raw.source_id.clone();
+        session.updated_at = raw.updated_at;
+        store.insert_session(&session).unwrap();
+        crate::adapters::test_support::seed_empty_usage_state(
+            &store,
+            "mistral-vibe",
+            &raw.source_id,
+            USAGE_PARSER_VERSION,
+            raw.updated_at,
+        );
+        crate::adapters::test_support::seed_empty_event_state(
+            &store,
+            "mistral-vibe",
+            &raw.source_id,
+            EVENT_PARSER_VERSION,
+            raw.updated_at,
+        );
+    }
+    let context = AdapterSyncContext::from_store_for_test(&store, "mistral-vibe").unwrap();
+    assert_eq!(scan_at(root.path(), &context, None, true).unwrap().stats.skipped_sessions, 2);
+    let parent = root.path().join("parent/meta.json");
+    let mut meta = storage::read_json(&parent).unwrap();
+    meta["stats"]["session_prompt_tokens"] = json!(1100);
+    write_json(&parent, &meta);
+    let stamp = std::time::SystemTime::UNIX_EPOCH
+        + std::time::Duration::from_millis(child.updated_at.unwrap() as u64 + 1000);
+    fs::File::options().write(true).open(&parent).unwrap().set_modified(stamp).unwrap();
+    let updated = scan_at(root.path(), &context, None, true).unwrap();
+    let child = updated.sessions.iter().find(|raw| raw.source_id == "child").unwrap();
+    assert_eq!(child.usage_events[0].input_tokens, 300);
+    meta["stats"]["session_prompt_tokens"] = json!(1600);
+    write_json(&parent, &meta);
+    let invalid = scan(root.path(), true);
+    let child = invalid.sessions.iter().find(|raw| raw.source_id == "child").unwrap();
+    assert!(child.usage_events.is_empty());
 }

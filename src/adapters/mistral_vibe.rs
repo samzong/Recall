@@ -11,6 +11,7 @@ use crate::adapters::{
     AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, paths,
 };
 
+mod legacy;
 mod parse;
 mod storage;
 #[cfg(test)]
@@ -47,10 +48,13 @@ impl SourceAdapter for MistralVibeAdapter {
     fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
         let Some(root) = sessions_root() else { return Ok(Vec::new()) };
         let mut sessions = Vec::new();
-        for entry in collect_entries(&root)? {
-            let Some(before) = snapshot(&entry) else { continue };
-            let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true)?;
-            if snapshot(&entry).as_ref() == Some(&before) {
+        let entries = collect_entries(&root)?;
+        let parents = legacy::parents(&entries);
+        for entry in entries {
+            let parent = parents.get(&entry.session_id).map(PathBuf::as_path);
+            let Some(before) = snapshot(&entry, parent) else { continue };
+            let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true, parent)?;
+            if snapshot(&entry, parent).as_ref() == Some(&before) {
                 sessions.extend(raw);
             }
         }
@@ -121,6 +125,8 @@ fn scan_at(
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
+    let entries = collect_entries(root)?;
+    let parents = legacy::parents(&entries);
     file_scan::run_file_scan_with_options_and_snapshot(
         context,
         since_ts,
@@ -130,13 +136,16 @@ fn scan_at(
             stream_sessions: true,
             ..Default::default()
         },
-        collect_entries(root)?,
-        snapshot,
-        |entry, mtime| parse_entry(entry, mtime, include_events),
+        entries,
+        |entry| snapshot(entry, parents.get(&entry.session_id).map(PathBuf::as_path)),
+        |entry, mtime| {
+            let parent = parents.get(&entry.session_id).map(PathBuf::as_path);
+            parse_entry(entry, mtime, include_events, parent)
+        },
     )
 }
 
-fn snapshot(entry: &FileScanEntry) -> Option<FileScanSnapshot<Fingerprint>> {
+fn snapshot(entry: &FileScanEntry, parent: Option<&Path>) -> Option<FileScanSnapshot<Fingerprint>> {
     let result = (|| -> anyhow::Result<_> {
         let root =
             entry.stat_target.parent().ok_or_else(|| anyhow::anyhow!("no session directory"))?;
@@ -145,6 +154,7 @@ fn snapshot(entry: &FileScanEntry) -> Option<FileScanSnapshot<Fingerprint>> {
             files.extend(storage::Plan::load(root)?.files());
         } else {
             files.push(root.join("messages.jsonl"));
+            files.extend(parent.map(Path::to_path_buf));
         }
         let mut fingerprint = Vec::new();
         let mut mtime = None;
@@ -172,8 +182,9 @@ fn parse_entry(
     entry: FileScanEntry,
     mtime: i64,
     include_events: bool,
+    parent: Option<&Path>,
 ) -> anyhow::Result<Option<RawSession>> {
-    match parse_session(&entry, mtime, include_events) {
+    match parse_session(&entry, mtime, include_events, parent) {
         Ok(raw) => Ok(raw),
         Err(error) => {
             warn!("failed to parse Mistral Vibe session {}: {error}", entry.stat_target.display());
@@ -186,6 +197,7 @@ fn parse_session(
     entry: &FileScanEntry,
     mtime: i64,
     include_events: bool,
+    parent: Option<&Path>,
 ) -> anyhow::Result<Option<RawSession>> {
     let root = entry.stat_target.parent().ok_or_else(|| anyhow::anyhow!("no session directory"))?;
     let meta = storage::read_json(&entry.stat_target)?;
@@ -196,24 +208,22 @@ fn parse_session(
     let mut parsed = parse::Transcript::default();
     let started = rfc3339_ms(meta.get("start_time")).unwrap_or(mtime);
     let directory = parse::text(meta.pointer("/environment/working_directory"));
-    let usage;
-    let usage_timestamp;
     let modern = root.join("CURRENT").exists();
-    if modern {
+    let (usage, usage_timestamp) = if modern {
         let state = storage::Plan::load(root)?.read_projection()?;
         anyhow::ensure!(
             state.pointer("/session/id").and_then(Value::as_str) == Some(&entry.session_id),
             "Vibe session identity mismatch"
         );
         parsed.modern(&state, directory.as_deref(), &entry.stat_target, include_events);
-        usage = state.pointer("/session/tokenUsage").cloned();
-        usage_timestamp =
-            state.pointer("/session/updatedAt").and_then(Value::as_i64).unwrap_or(started);
+        (
+            state.pointer("/session/tokenUsage").cloned(),
+            state.pointer("/session/updatedAt").and_then(Value::as_i64).unwrap_or(started),
+        )
     } else {
         parsed.legacy(&root.join("messages.jsonl"), directory.as_deref(), include_events)?;
-        usage = meta.get("stats").cloned();
-        usage_timestamp = rfc3339_ms(meta.get("end_time")).unwrap_or(started);
-    }
+        (legacy::usage(&meta, parent)?, rfc3339_ms(meta.get("end_time")).unwrap_or(started))
+    };
     let usage_events = usage
         .as_ref()
         .and_then(|usage| parse::usage(usage, modern, usage_timestamp, &entry.stat_target))

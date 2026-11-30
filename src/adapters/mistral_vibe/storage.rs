@@ -183,7 +183,7 @@ impl Plan {
                         .context("missing journal history")?
                         .clone();
                 }
-                Some("projection_delta") => {
+                Some("projection_delta" | "session_relocated") => {
                     for op in
                         record["payload"]["delta"].as_array().context("missing projection delta")?
                     {
@@ -193,7 +193,11 @@ impl Plan {
                 _ => {}
             }
         }
-        state["history"]["entries"] = Value::Array(entries);
+        state
+            .get_mut("history")
+            .and_then(Value::as_object_mut)
+            .context("missing projection history object")?
+            .insert("entries".into(), Value::Array(entries));
         Ok(state)
     }
 }
