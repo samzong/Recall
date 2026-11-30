@@ -1,14 +1,59 @@
 import contextlib
 import json
+import os
 from pathlib import Path
+import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
+import time
 
 from contract_schedule_git import check_schedule_git
 
 
 def check_boundaries(binary, root, inherited):
+    with isolated_worker_binary(binary, root) as binary:
+        check_isolated_boundaries(binary, root, inherited)
+
+
+@contextlib.contextmanager
+def isolated_worker_binary(binary, root):
+    if os.name != "posix":
+        yield binary
+        return
+    root.mkdir(parents=True)
+    isolated = root / "recall-contract-worker"
+    shutil.copy2(binary, isolated)
+
+    def workers():
+        result = subprocess.run(["ps", "-axo", "pid=,stat=,args="],
+                                capture_output=True, text=True, check=True, timeout=10)
+        found = []
+        for line in result.stdout.splitlines():
+            parts = line.strip().split(None, 2)
+            if len(parts) == 3 and not parts[1].startswith("Z") and parts[2] == f"{isolated} __background-worker":
+                found.append(int(parts[0]))
+        return found
+
+    try:
+        yield isolated
+    finally:
+        stopped = set()
+        deadline = time.monotonic() + 10
+        while active := workers():
+            assert time.monotonic() < deadline, ("Contract workers did not stop", active)
+            for pid in active:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    stopped.add(pid)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.05)
+        print(f"PASS: isolated contract workers stopped before cleanup: {sorted(stopped)}")
+
+
+def check_isolated_boundaries(binary, root, inherited):
     def environment(name):
         home = root / name
         home.mkdir(parents=True)
