@@ -525,6 +525,15 @@ pub(super) fn replace_usage_events(
     Ok(())
 }
 
+pub(super) const USAGE_DEDUP_ORDER: &str = "ORDER BY ue.timestamp ASC,
+              ue.event_seq ASC,
+              s.source_id ASC,
+              (NOT EXISTS (SELECT 1 FROM native_bindings nb WHERE nb.session_id = s.id)) ASC,
+              CASE WHEN EXISTS (SELECT 1 FROM native_bindings nb WHERE nb.session_id = s.id)
+                   THEN '' ELSE COALESCE(ss.sync_id, '') END ASC,
+              ue.event_key ASC,
+              ue.session_id ASC";
+
 pub(super) fn push_source_filter(
     sql: &mut String,
     params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,

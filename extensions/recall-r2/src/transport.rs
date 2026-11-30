@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use aws_config::profile::ProfileFileCredentialsProvider;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::retry::RetryConfig;
@@ -44,9 +42,6 @@ async fn run(client: &Client, target: &Target, operation: Operation) -> Result<V
             Ok(json!({"readable": true}))
         }
         Operation::List { prefix, cursor, page_size } => {
-            if !(1..=1000).contains(&page_size) {
-                return Err(Failure::invalid("page_size must be between 1 and 1000"));
-            }
             let full_prefix = target.full_key(&prefix, true)?;
             let page = client
                 .list_objects_v2()
@@ -87,7 +82,6 @@ async fn run(client: &Client, target: &Target, operation: Operation) -> Result<V
             Ok(json!({"objects": objects, "next_cursor": next_cursor}))
         }
         Operation::Get { key, output_path, max_bytes } => {
-            absolute_path(&output_path)?;
             let key = target.full_key(&key, false)?;
             let object = client
                 .get_object()
@@ -111,13 +105,7 @@ async fn run(client: &Client, target: &Target, operation: Operation) -> Result<V
             Ok(json!({"size": size}))
         }
         Operation::Put { key, input_path, size, sha256 } => {
-            absolute_path(&input_path)?;
             let key = target.full_key(&key, false)?;
-            if sha256.len() != 64
-                || !sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
-                return Err(Failure::invalid("sha256 must be 64 lowercase hexadecimal characters"));
-            }
             let content_length =
                 i64::try_from(size).map_err(|_| Failure::invalid("upload size is too large"))?;
             if !tokio::fs::metadata(&input_path).await.map_err(|_| Failure::io())?.is_file() {
@@ -184,13 +172,6 @@ async fn run(client: &Client, target: &Target, operation: Operation) -> Result<V
             Ok(json!({"size": size, "sha256": sha256}))
         }
     }
-}
-
-fn absolute_path(path: &Path) -> Result<()> {
-    if !path.is_absolute() {
-        return Err(Failure::invalid("transfer paths must be absolute"));
-    }
-    Ok(())
 }
 
 fn length(value: Option<i64>) -> Result<u64> {

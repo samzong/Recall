@@ -123,33 +123,9 @@ impl Store {
         );
 
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-        let mut param_idx = 1;
-
-        if let Some(source_ids) = sources
-            && !source_ids.is_empty()
-        {
-            sql.push_str(" AND ue.source IN (");
-            for (i, source_id) in source_ids.iter().enumerate() {
-                if i > 0 {
-                    sql.push_str(", ");
-                }
-                sql.push_str(&format!("?{param_idx}"));
-                params.push(Box::new(source_id.clone()));
-                param_idx += 1;
-            }
-            sql.push(')');
-        }
-
-        sql.push_str(
-            " ORDER BY ue.timestamp ASC,
-              ue.event_seq ASC,
-              s.source_id ASC,
-              (NOT EXISTS (SELECT 1 FROM native_bindings nb WHERE nb.session_id = s.id)) ASC,
-              CASE WHEN EXISTS (SELECT 1 FROM native_bindings nb WHERE nb.session_id = s.id)
-                   THEN '' ELSE COALESCE(ss.sync_id, '') END ASC,
-              ue.event_key ASC,
-              ue.session_id ASC",
-        );
+        super::push_source_filter(&mut sql, &mut params, 1, "ue.source", sources);
+        sql.push(' ');
+        sql.push_str(super::USAGE_DEDUP_ORDER);
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(|p| p.as_ref()).collect();

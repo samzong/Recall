@@ -20,7 +20,6 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use chrono::SecondsFormat;
-use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig, Tool};
 use rmcp::{
@@ -69,8 +68,6 @@ enum IndexState {
 struct RecallMcp {
     index: Arc<Mutex<IndexState>>,
     current_session: CurrentSessionContext,
-    #[allow(dead_code)]
-    tool_router: ToolRouter<Self>,
 }
 
 impl IndexState {
@@ -143,7 +140,6 @@ impl RecallMcp {
         Self {
             index: Arc::new(Mutex::new(IndexState::open(db))),
             current_session: CurrentSessionContext::from_env(),
-            tool_router: Self::tool_router(),
         }
     }
 
@@ -262,7 +258,6 @@ impl GetSessionBenchmark {
             server: RecallMcp {
                 index: Arc::new(Mutex::new(IndexState::Ready(store))),
                 current_session: CurrentSessionContext::default(),
-                tool_router: RecallMcp::tool_router(),
             },
             max_messages,
             tail,

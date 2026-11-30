@@ -162,7 +162,9 @@ fn scan_db(
         return Ok(unavailable_scan_result(context));
     };
     let snapshot = conn.unchecked_transaction()?;
-    if !has_table(&snapshot, "sessions") || !has_table(&snapshot, "messages") {
+    if !crate::adapters::sqlite_has_table(&snapshot, "sessions").unwrap_or(false)
+        || !crate::adapters::sqlite_has_table(&snapshot, "messages").unwrap_or(false)
+    {
         debug!("Goose sessions.db missing required tables, skipping");
         return Ok(unavailable_scan_result(context));
     }
@@ -446,7 +448,7 @@ fn load_usage_events(
     session: &SessionRow,
     db_path: &Path,
 ) -> anyhow::Result<Vec<RawUsageEvent>> {
-    if !has_table(conn, "usage_ledger") {
+    if !crate::adapters::sqlite_has_table(conn, "usage_ledger").unwrap_or(false) {
         return Ok(Vec::new());
     }
     let columns = table_columns(conn, "usage_ledger")?;
@@ -714,15 +716,6 @@ fn parse_session_timestamp(raw: &str) -> Option<i64> {
         }
     }
     None
-}
-
-fn has_table(conn: &Connection, name: &str) -> bool {
-    conn.query_row(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        [name],
-        |row| row.get::<_, i64>(0),
-    )
-    .is_ok()
 }
 
 fn table_columns(conn: &Connection, table: &str) -> anyhow::Result<HashSet<String>> {

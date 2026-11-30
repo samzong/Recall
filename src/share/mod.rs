@@ -9,8 +9,8 @@ pub(crate) use inventory::{ShareFormat, run_list, run_unpublish};
 pub(crate) use publish::{
     BundleDiff, SharePreview, create_bundle_preview, create_session_preview, default_project_name,
     default_publish_dir, dry_run_bundle_to_output, expand_path, init_cloudflare_pages,
-    open_preview_file, preflight_cloudflare_pages, preview_bundle_with_options,
-    publish_bundle_with_options,
+    open_preview_file, preflight_cloudflare_pages, prepare_bundle_publish,
+    preview_bundle_with_options, publish_bundle_with_options, publish_prepared_bundle,
 };
 pub(crate) use render::{BundledSessionInput, MAX_BUNDLE_SESSIONS, ShareRenderOptions};
 

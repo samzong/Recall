@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike};
@@ -10,7 +10,7 @@ use crate::db::store::Store;
 use crate::db::usage_store::UsageSlice;
 use crate::project_scope::ProjectScope;
 use crate::usage::{
-    ModelUsage, TokenTotals, UsageReport, UsageReportAccumulator, local_datetime,
+    Accumulator, ModelUsage, TokenTotals, UsageReport, UsageReportAccumulator, local_datetime,
     slice_total_tokens,
 };
 
@@ -174,21 +174,6 @@ fn week_monday(date: NaiveDate) -> NaiveDate {
     date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
 }
 
-#[derive(Default)]
-struct ModelAcc {
-    tokens: TokenTotals,
-    sessions: BTreeSet<String>,
-    events: usize,
-}
-
-impl ModelAcc {
-    fn add_slice(&mut self, slice: &UsageSlice) {
-        self.tokens.add_slice(slice);
-        self.sessions.insert(slice.session_id.clone());
-        self.events += slice.events;
-    }
-}
-
 struct ProjectEntryAcc {
     remote: Option<String>,
     slug: Option<String>,
@@ -198,7 +183,7 @@ struct ProjectEntryAcc {
     sessions: HashSet<String>,
     indexed_sessions: HashSet<String>,
     events: usize,
-    by_model: BTreeMap<(String, String, String), ModelAcc>,
+    by_model: BTreeMap<(String, String, String), Accumulator>,
     model_totals: BTreeMap<String, i64>,
     trend_tokens: Vec<i64>,
     trend_sessions: Vec<HashSet<String>>,

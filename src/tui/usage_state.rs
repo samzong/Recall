@@ -3,7 +3,7 @@ use std::time::Instant;
 use crate::db::search::TimeRange;
 use crate::project_scope::ProjectScope;
 use crate::skill_audit::{SkillAuditReport, SkillUsageEntry};
-use crate::tui::usage_worker::{DashboardReports, UsagePayload, UsageResponse};
+use crate::tui::usage_worker::{UsagePayload, UsageResponse};
 use crate::usage::{
     ProjectPartitionKey, ProjectUsageEntry, ProjectUsageReport, UsageReport, UsageTarget,
 };
@@ -182,36 +182,21 @@ impl UsageState {
         }
 
         match response.payload {
-            UsagePayload::Dashboard(reports) => {
-                let DashboardReports { current_report, all_time_report, projects_report } =
-                    *reports;
+            UsagePayload::Dashboard(bundle) => {
                 self.in_flight = false;
-                match current_report {
-                    Ok(report) => {
+                match bundle {
+                    Ok(bundle) => {
                         self.error = None;
-                        self.report = Some(report);
+                        self.projects_error = None;
+                        self.report = Some(bundle.current_report);
+                        self.year_report = Some(bundle.all_time_report);
+                        self.projects_report = Some(bundle.projects_report);
                     }
                     Err(error) => {
                         self.report = None;
-                        self.error = Some(format!("Usage unavailable: {error}"));
-                    }
-                }
-                match all_time_report {
-                    Ok(report) => {
-                        self.year_report = Some(report);
-                    }
-                    Err(error) => {
                         self.year_report = None;
-                        self.error.get_or_insert_with(|| format!("Usage unavailable: {error}"));
-                    }
-                }
-                match projects_report {
-                    Ok(report) => {
-                        self.projects_error = None;
-                        self.projects_report = Some(report);
-                    }
-                    Err(error) => {
                         self.projects_report = None;
+                        self.error = Some(format!("Usage unavailable: {error}"));
                         self.projects_error = Some(format!("Project usage unavailable: {error}"));
                     }
                 }

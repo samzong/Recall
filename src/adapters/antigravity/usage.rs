@@ -55,13 +55,14 @@ pub(super) fn parse_antigravity_db(
     conn.busy_timeout(Duration::from_secs(3))?;
     let tx = conn.unchecked_transaction()?;
 
-    let (created_at_ms, workspace_dir) = if table_exists(&tx, "trajectory_metadata_blob")? {
-        read_trajectory_meta(&tx)?
-    } else {
-        (None, None)
-    };
+    let (created_at_ms, workspace_dir) =
+        if crate::adapters::sqlite_has_table(&tx, "trajectory_metadata_blob")? {
+            read_trajectory_meta(&tx)?
+        } else {
+            (None, None)
+        };
 
-    if !table_exists(&tx, "gen_metadata")? {
+    if !crate::adapters::sqlite_has_table(&tx, "gen_metadata")? {
         anyhow::bail!("Antigravity usage database has no gen_metadata table");
     }
 
@@ -194,12 +195,13 @@ pub(super) fn parse_antigravity_db(
         return Ok(ParsedAntigravityDb { usage_events: Vec::new(), created_at_ms, workspace_dir });
     }
 
-    let step_timestamps =
-        if candidates.iter().any(|row| row.inline_ts.is_none()) && table_exists(&tx, "steps")? {
-            read_step_timestamps(&tx)?
-        } else {
-            StepTimestamps { by_response_id: HashMap::new(), by_step_idx: HashMap::new() }
-        };
+    let step_timestamps = if candidates.iter().any(|row| row.inline_ts.is_none())
+        && crate::adapters::sqlite_has_table(&tx, "steps")?
+    {
+        read_step_timestamps(&tx)?
+    } else {
+        StepTimestamps { by_response_id: HashMap::new(), by_step_idx: HashMap::new() }
+    };
 
     let source_path = db_path.to_str().map(str::to_string);
     let mut usage_events = Vec::with_capacity(candidates.len());
@@ -251,14 +253,6 @@ pub(super) fn parse_antigravity_db(
     }
 
     Ok(ParsedAntigravityDb { usage_events, created_at_ms, workspace_dir })
-}
-
-fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        [table],
-        |row| row.get(0),
-    )
 }
 
 fn read_trajectory_meta(conn: &Connection) -> rusqlite::Result<(Option<i64>, Option<String>)> {

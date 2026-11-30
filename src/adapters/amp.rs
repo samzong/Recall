@@ -429,22 +429,15 @@ fn parse_role(role: &str) -> Option<Role> {
 fn extract_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(text)) => text.trim().to_string(),
-        Some(Value::Array(blocks)) => {
-            blocks.iter().filter_map(block_text).collect::<Vec<_>>().join("\n").trim().to_string()
-        }
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(crate::adapters::json_util::block_text)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string(),
         _ => String::new(),
     }
-}
-
-fn block_text(block: &Value) -> Option<&str> {
-    if let Some(text) = block.as_str().map(str::trim).filter(|text| !text.is_empty()) {
-        return Some(text);
-    }
-    let kind = block.get("type").and_then(Value::as_str).unwrap_or("text");
-    if kind != "text" {
-        return None;
-    }
-    block.get("text").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
 }
 
 fn env_cwd(env: Option<&Value>) -> Option<String> {

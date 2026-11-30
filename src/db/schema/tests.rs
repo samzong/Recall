@@ -1,6 +1,32 @@
 use super::*;
 use crate::db::store::Store;
 
+fn seed_v12_schema(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "ALTER TABLE messages ADD COLUMN trigram_indexed INTEGER
+             CHECK (trigram_indexed IN (0, 1));
+         CREATE VIRTUAL TABLE messages_fts_trigram USING fts5(
+             content,
+             content=messages,
+             content_rowid=id,
+             tokenize='trigram remove_diacritics 1'
+         );
+         CREATE TRIGGER messages_trigram_ai AFTER INSERT ON messages
+         WHEN new.trigram_indexed = 1
+           OR new.trigram_indexed IS NULL BEGIN
+             INSERT INTO messages_fts_trigram(rowid, content) VALUES (new.id, new.content);
+         END;
+         CREATE TRIGGER messages_trigram_ad AFTER DELETE ON messages
+         WHEN old.trigram_indexed = 1
+           OR old.trigram_indexed IS NULL BEGIN
+             INSERT INTO messages_fts_trigram(messages_fts_trigram, rowid, content)
+             VALUES('delete', old.id, old.content);
+         END;
+         PRAGMA user_version = 12;",
+    )?;
+    Ok(())
+}
+
 #[test]
 fn future_schema_is_rejected_without_changing_the_database() {
     register_sqlite_vec();
@@ -49,7 +75,7 @@ fn remote_identity_migration_preserves_v16_data_and_a_restorable_backup() {
         migrate_v9,
         migrate_v10,
         migrate_v11,
-        migrate_v12,
+        seed_v12_schema,
         migrate_v13,
         migrate_v14,
         migrate_v15,
@@ -208,7 +234,7 @@ fn migrate_v13_adds_structured_event_columns_to_existing_v12_db() {
     migrate_v9(&conn).unwrap();
     migrate_v10(&conn).unwrap();
     migrate_v11(&conn).unwrap();
-    migrate_v12(&conn).unwrap();
+    seed_v12_schema(&conn).unwrap();
     conn.execute_batch(
         "INSERT INTO sessions (id, source, source_id, title, started_at)
          VALUES ('s1', 'codex', 'source-1', 'existing', 1000);

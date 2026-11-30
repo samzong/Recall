@@ -11,10 +11,6 @@ impl Progress {
         Self { tty: stderr().is_terminal(), quiet, open: std::cell::Cell::new(false) }
     }
 
-    pub fn silent() -> Self {
-        Self { tty: false, quiet: true, open: std::cell::Cell::new(false) }
-    }
-
     pub fn step(&self, message: &str) {
         if self.quiet {
             return;

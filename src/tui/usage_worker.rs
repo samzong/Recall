@@ -4,7 +4,7 @@ use std::thread;
 use crate::db::search::TimeRange;
 use crate::db::store::Store;
 use crate::skill_audit::{self, SkillAuditFilters, SkillAuditReport};
-use crate::usage::{self, ProjectUsageReport, UsageReport, UsageTarget};
+use crate::usage::{self, DashboardUsageBundle, UsageTarget};
 
 #[derive(Debug)]
 pub(crate) struct UsageRequest {
@@ -14,14 +14,8 @@ pub(crate) struct UsageRequest {
     pub(crate) target: UsageTarget,
 }
 
-pub(crate) struct DashboardReports {
-    pub(crate) current_report: Result<UsageReport, String>,
-    pub(crate) all_time_report: Result<UsageReport, String>,
-    pub(crate) projects_report: Result<ProjectUsageReport, String>,
-}
-
 pub(crate) enum UsagePayload {
-    Dashboard(Box<DashboardReports>),
+    Dashboard(Result<Box<DashboardUsageBundle>, String>),
     Skills(Result<SkillAuditReport, String>),
 }
 
@@ -128,11 +122,7 @@ fn send_unavailable(
             sources: request.sources.clone(),
             time_range: request.time_range,
             target: request.target.clone(),
-            payload: UsagePayload::Dashboard(Box::new(DashboardReports {
-                current_report: Err(error.clone()),
-                all_time_report: Err(error.clone()),
-                projects_report: Err(error.clone()),
-            })),
+            payload: UsagePayload::Dashboard(Err(error.clone())),
         };
         if response_tx.send(dashboard).is_err() {
             return;
@@ -156,27 +146,16 @@ fn build_dashboard_response(store: &Store, request: &UsageRequest) -> UsageRespo
         request.sources.as_deref(),
         request.time_range,
         &request.target,
-    );
-    let (current_report, all_time_report, projects_report) = match bundle {
-        Ok(bundle) => {
-            (Ok(bundle.current_report), Ok(bundle.all_time_report), Ok(bundle.projects_report))
-        }
-        Err(error) => {
-            let message = error.to_string();
-            (Err(message.clone()), Err(message.clone()), Err(message))
-        }
-    };
+    )
+    .map(Box::new)
+    .map_err(|error| error.to_string());
 
     UsageResponse {
         id: request.id,
         sources: request.sources.clone(),
         time_range: request.time_range,
         target: request.target.clone(),
-        payload: UsagePayload::Dashboard(Box::new(DashboardReports {
-            current_report,
-            all_time_report,
-            projects_report,
-        })),
+        payload: UsagePayload::Dashboard(bundle),
     }
 }
 

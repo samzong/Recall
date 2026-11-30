@@ -1277,11 +1277,6 @@ fn conn_db_mtime(conn: &Connection) -> Option<i64> {
     conn.path().filter(|path| !path.is_empty()).and_then(|path| db_mtime_with_wal(Path::new(path)))
 }
 
-#[allow(dead_code)]
-fn global_db_mtime() -> Option<i64> {
-    resolve_global_state_db_path().and_then(|path| db_mtime_with_wal(&path))
-}
-
 fn build_agent_cwd_map(db_path: Option<&Path>) -> HashMap<String, String> {
     let Some(db_path) = db_path else {
         return HashMap::new();

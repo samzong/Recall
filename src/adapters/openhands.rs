@@ -514,23 +514,16 @@ fn extract_text(value: Option<&Value>) -> Option<String> {
             if text.is_empty() { None } else { Some(text.to_string()) }
         }
         Some(Value::Array(blocks)) => {
-            let text = blocks.iter().filter_map(block_text).collect::<Vec<_>>().join("\n");
+            let text = blocks
+                .iter()
+                .filter_map(crate::adapters::json_util::block_text)
+                .collect::<Vec<_>>()
+                .join("\n");
             let text = text.trim();
             if text.is_empty() { None } else { Some(text.to_string()) }
         }
         _ => None,
     }
-}
-
-fn block_text(block: &Value) -> Option<&str> {
-    if let Some(text) = block.as_str().map(str::trim).filter(|text| !text.is_empty()) {
-        return Some(text);
-    }
-    let kind = block.get("type").and_then(Value::as_str).unwrap_or("text");
-    if kind != "text" {
-        return None;
-    }
-    block.get("text").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
 }
 
 fn action_event(
