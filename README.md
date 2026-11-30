@@ -60,6 +60,7 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | Adapter         | Discovery | Full-index | Incremental-sync | Semantic-search | Export | Resume | Usage |
 | --------------- | :-------: | :--------: | :--------------: | :-------------: | :-------------: | :----: | :----: |
 | Claude Code     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
+| OpenClaude      |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | OpenCode        |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Codex           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Pi              |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
@@ -101,6 +102,31 @@ Qoder CLI usage requires exposed, nonzero token counts. Cache-inclusive input is
 rx-agent sessions use `$RX_HOME/sessions` (default `~/.rx/sessions`). Recall reads version 1 logs and preserves the complete history across compaction checkpoints.
 
 Grok usage reads `turn_completed.usage` records from `updates.jsonl` and reconciles interrupted turns with `unified.jsonl`. When neither source exists for a turn, Recall falls back to `_meta.totalTokens`. Recall excludes Grok `subagent` and `subagent_resume` sessions. Interrupted turns that rotated out of `unified.jsonl` before re-parse fall back to `_meta.totalTokens` when present and otherwise emit no usage.
+
+### OpenClaude sessions
+
+Recall reads OpenClaude JSONL sessions from `~/.openclaude/projects`.
+`OPENCLAUDE_CONFIG_DIR` selects a different configuration directory.
+Recall also accepts `OPENCLAUDE_PROJECTS_DIR` as an explicit projects directory;
+this override takes precedence over `OPENCLAUDE_CONFIG_DIR`.
+A missing override directory produces an empty scan.
+
+Run `recall sync --source openclaude --project all`, then
+`recall search OPENCLAUDE_ACCEPTANCE_BETA --source openclaude --project all`
+after asking OpenClaude to read a file, run a shell command, edit the file, and
+reply with that marker. Use `recall session list --source openclaude --project all`
+to find the source ID, then inspect it with `recall session show --source openclaude
+--source-id <id> --include metadata,messages,usage,events --format json`.
+`recall session resume --source openclaude --source-id <id> --print-command`
+prints `openclaude --resume <id>`.
+Usage reports reflect token counts stored in the JSONL, which can be lower than
+OpenClaude's live CLI totals. Read, shell, and edit payloads remain structured
+events and do not become searchable message text.
+
+This path was verified with OpenClaude 0.37.0 and Recall 1.0.0-rc.2 on macOS on
+2026-11-30. For isolated checks, set `HOME` to a temporary directory and point
+`OPENCLAUDE_CONFIG_DIR` at a temporary OpenClaude configuration. Remove only that
+temporary directory after checking the results.
 
 ## Acknowledgements
 

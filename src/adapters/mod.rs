@@ -26,6 +26,7 @@ pub(crate) mod mimo_code;
 pub(crate) mod minimax_code;
 pub(crate) mod muse_code;
 pub(crate) mod omp;
+pub(crate) mod openclaude;
 pub(crate) mod opencode;
 pub(crate) mod openhands;
 pub(crate) mod paths;
@@ -426,6 +427,7 @@ pub(crate) fn prompt_start(program: &str, prompt: String) -> ResumeCommand {
 pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
     vec![
         Box::new(claude_code::ClaudeCodeAdapter),
+        Box::new(openclaude::OpenClaudeAdapter),
         Box::new(opencode::OpenCodeAdapter),
         Box::new(codex::CodexAdapter),
         Box::new(pi::PiAdapter),
@@ -481,6 +483,7 @@ pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
         source_id,
         "codex"
             | "claude-code"
+            | "openclaude"
             | "cursor"
             | "copilot-cli"
             | "opencode"
