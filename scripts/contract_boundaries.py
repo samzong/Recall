@@ -1,3 +1,4 @@
+import contextlib
 import json
 from pathlib import Path
 import sqlite3
@@ -27,11 +28,24 @@ def check_boundaries(binary, root, inherited):
         "source": "rx-agent", "source_id": "import-contract", "title": "Import boundary",
         "started_at": 1792922400000, "message_count": 1},
         "messages": [{"seq": 0, "role": "user", "content": "Import boundary"}]}
-    for state in ("missing", "legacy", "existing"):
+    def seed_legacy(home, env, database):
+        seed = home / "seed.jsonl"
+        seed.write_text(json.dumps(record) + "\n")
+        run(env, home, "import", str(seed))
+        with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+            current_version, = connection.execute("PRAGMA user_version").fetchone()
+            assert current_version == 24, current_version
+            connection.execute("ALTER TABLE usage_events DROP COLUMN effort")
+            connection.execute("PRAGMA user_version = 23")
+        return current_version
+
+    for state in ("missing", "legacy", "legacy-shell", "existing"):
         home, env, database, _ = environment(f"import-{state}")
         source = home / "import.jsonl"
         source.write_text(json.dumps(record) + "\n")
         if state == "legacy":
+            seed_legacy(home, env, database)
+        elif state == "legacy-shell":
             database.parent.mkdir(parents=True)
             with sqlite3.connect(database) as connection:
                 connection.execute("PRAGMA user_version = 23")
@@ -40,25 +54,33 @@ def check_boundaries(binary, root, inherited):
             seed.write_text(json.dumps(dict(record, session=dict(record["session"], source_id="existing-seed"))) + "\n")
             run(env, home, "import", str(seed))
         before = database.read_bytes() if database.exists() else None
-        result = run(env, home, "import", str(source), "--dry-run", success=state != "legacy")
+        result = run(env, home, "import", str(source), "--dry-run", success=not state.startswith("legacy"))
         assert (database.read_bytes() if database.exists() else None) == before, (state, "import changed index")
-        if state == "legacy":
+        if state.startswith("legacy"):
             assert "requires_index_upgrade" in result.stderr, result
         else:
             assert "dry-run" in result.stdout and "total 1 | imported 1 | skipped 0" in result.stdout, result
 
-    for state in ("missing", "schema24", "corrupt"):
+    for state in ("missing", "schema24", "legacy-shell", "legacy-partial", "current-partial", "uninitialized", "future", "corrupt"):
         for configured in (False, True):
             home, env, database, config = environment(f"semantic-{state}-{configured}")
             configuration = config / "recall" / "config.json"
             if configured:
                 configuration.parent.mkdir(parents=True)
                 configuration.write_text('{"semantic_enabled":false}\n')
-            if state != "missing":
-                database.parent.mkdir(parents=True, exist_ok=True)
-                if state == "schema24":
-                    with sqlite3.connect(database) as connection:
+            if state in ("legacy-partial", "current-partial"):
+                seed_legacy(home, env, database)
+                with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute("DROP TABLE background_job_state")
+                    if state == "current-partial":
+                        connection.execute("ALTER TABLE usage_events ADD COLUMN effort TEXT")
                         connection.execute("PRAGMA user_version = 24")
+            elif state != "missing":
+                database.parent.mkdir(parents=True, exist_ok=True)
+                if state != "corrupt":
+                    version = {"schema24": 24, "legacy-shell": 23, "uninitialized": 0, "future": 999}[state]
+                    with sqlite3.connect(database) as connection:
+                        connection.execute(f"PRAGMA user_version = {version}")
                 else:
                     database.write_bytes(b"corrupt recall contract index\x00\xff")
             before = database.read_bytes() if database.exists() else None
@@ -71,6 +93,20 @@ def check_boundaries(binary, root, inherited):
                     assert "0 done, 0 pending, 0 failed" in result.stdout, result
                 else:
                     assert not result.stdout and result.stderr, result
+
+    for command in ("status", "enable"):
+        home, env, database, _ = environment(f"semantic-legacy-{command}")
+        current_version = seed_legacy(home, env, database)
+        result = run(env, home, "semantic", command)
+        assert ("Index queue:" if command == "status" else "Semantic search enabled.") in result.stdout, result
+        with sqlite3.connect(database) as connection:
+            version, = connection.execute("PRAGMA user_version").fetchone()
+            assert version == current_version, (command, "semantic did not upgrade index", version)
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(usage_events)")}
+            assert "effort" in columns, (command, "semantic skipped migration")
+            count, = connection.execute("SELECT COUNT(*) FROM sessions WHERE source_id = 'import-contract'").fetchone()
+            assert count == 1, (command, "semantic lost session")
+        print(f"PASS: semantic {command} upgraded initialized schema 23 to {current_version}; session preserved")
 
     home, env, _, _ = environment("git-hook")
     repositories = [home / name for name in ("session-repo", "hook-repo")]

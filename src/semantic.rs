@@ -261,5 +261,25 @@ fn current_semantic_progress() -> Result<crate::types::SemanticProgress> {
     if !path.try_exists()? {
         return Ok(crate::types::SemanticProgress::default());
     }
-    Store::open_read_only_at(&path)?.semantic_progress()
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    crate::db::schema::ensure_supported_version(&conn)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    anyhow::ensure!(version > 0, "index is not an initialized Recall database");
+    conn.prepare(
+        "SELECT id, source, source_id, title, directory, started_at, updated_at, message_count, entrypoint FROM sessions LIMIT 0",
+    )?;
+    conn.prepare("SELECT id, session_id, role, content, timestamp, seq FROM messages LIMIT 0")?;
+    if version >= 2 {
+        conn.prepare("SELECT id, session_id, source, source_id FROM usage_events LIMIT 0")?;
+    }
+    let store = Store { conn };
+    let progress = store.semantic_progress()?;
+    store.background_job_status(BACKGROUND_JOB)?;
+    if version < crate::db::schema::SCHEMA_VERSION {
+        drop(store);
+        return Store::open_at(&path)?.semantic_progress();
+    }
+    Ok(progress)
 }
