@@ -56,7 +56,6 @@ pub(crate) fn run_cli(
     source_filter: Option<&str>,
     time_filter: Option<&str>,
     project_filter: Option<&str>,
-    repo_filter: Option<&str>,
     thread_role: Option<ThreadRoleFilter>,
     limit: usize,
     include_filter: Option<&str>,
@@ -69,7 +68,6 @@ pub(crate) fn run_cli(
         source_filter,
         time_filter,
         project_filter,
-        repo_filter,
         thread_role,
         limit,
         include_filter,
@@ -86,7 +84,6 @@ pub(crate) fn run_cli_with_policy(
     source_filter: Option<&str>,
     time_filter: Option<&str>,
     project_filter: Option<&str>,
-    repo_filter: Option<&str>,
     thread_role: Option<ThreadRoleFilter>,
     limit: usize,
     include_filter: Option<&str>,
@@ -96,7 +93,7 @@ pub(crate) fn run_cli_with_policy(
 ) -> Result<()> {
     let time_range = parse_time_range(time_filter)?;
     let sources = adapters::source_labels();
-    let scope = store.resolve_scope(project_filter, repo_filter)?.announce();
+    let scope = store.resolve_scope(project_filter)?.announce();
     let options = ExportOptions {
         session_ids: Vec::new(),
         sources: resolve_source_filter(source_filter, &sources)?,

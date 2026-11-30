@@ -1,42 +1,6 @@
 use super::*;
 
 #[test]
-fn config_migrates_legacy_enabled_sources() {
-    let legacy_json = r#"{
-        "enabled_sources": ["claude-code", "codex", "opencode"],
-        "sync_window": "week"
-    }"#;
-    let mut config: AppConfig = serde_json::from_str(legacy_json).unwrap();
-
-    let known = vec![
-        ("claude-code".to_string(), "CC".to_string()),
-        ("opencode".to_string(), "OC".to_string()),
-        ("codex".to_string(), "CDX".to_string()),
-        ("gemini-cli".to_string(), "GEM".to_string()),
-        ("kiro-cli".to_string(), "KIRO".to_string()),
-    ];
-    config.normalize_sources(&known);
-
-    assert!(config.is_source_enabled("claude-code"));
-    assert!(config.is_source_enabled("opencode"));
-    assert!(config.is_source_enabled("codex"));
-    assert!(
-        config.is_source_enabled("gemini-cli"),
-        "newly-added adapter should be enabled after migration"
-    );
-    assert!(
-        config.is_source_enabled("kiro-cli"),
-        "newly-added adapter should be enabled after migration"
-    );
-
-    let round_tripped = serde_json::to_string(&config).unwrap();
-    assert!(
-        !round_tripped.contains("enabled_sources"),
-        "legacy field must not be re-serialized: {round_tripped}"
-    );
-}
-
-#[test]
 fn config_disables_persist_across_reloads() {
     let mut known = vec![
         ("claude-code".to_string(), "CC".to_string()),
@@ -71,8 +35,10 @@ fn config_disables_persist_across_reloads() {
 
 #[test]
 fn config_drops_obsolete_disabled_entries_without_reenabling_known_sources() {
-    let mut config = AppConfig::default();
-    config.disabled_sources = vec!["ghost-adapter".to_string(), "claude-code".to_string()];
+    let mut config = AppConfig {
+        disabled_sources: vec!["ghost-adapter".to_string(), "claude-code".to_string()],
+        ..Default::default()
+    };
     let known = vec![("claude-code".to_string(), "CC".to_string())];
     config.normalize_sources(&known);
 

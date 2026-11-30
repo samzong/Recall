@@ -150,8 +150,8 @@ Core support in v0.1:
 the current directory. For global results, extensions must pass `--project all` because
 the caller's working directory would otherwise narrow the result set.
 `--project` also accepts a repository identity (`owner/repo` or a remote URL).
-The separate `--repo` flag is deprecated. Structured responses carry
-`filters.effective_scope`. For a full sync, pass `recall sync --project all`.
+Structured responses carry `filters.effective_scope`. For a full sync, pass
+`recall sync --project all`.
 
 See [Scope and export selection](extension-scope.md) for core-owned scope,
 multi-source filters, usage deduplication, and exports without message bodies.

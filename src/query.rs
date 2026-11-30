@@ -14,13 +14,11 @@ pub(crate) enum SearchFormat {
     Json,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_message_search(
     query: &str,
     source: Option<&str>,
     time: Option<&str>,
     project: Option<&str>,
-    repo: Option<&str>,
     session_id: Option<&str>,
     limit: usize,
     format: SearchFormat,
@@ -29,10 +27,10 @@ pub(crate) fn run_message_search(
     if let Some(id) = session_id {
         anyhow::ensure!(store.get_session_by_id(id)?.is_some(), "session not found: {id}");
     }
-    let scope = if session_id.is_some() && project.is_none() && repo.is_none() {
+    let scope = if session_id.is_some() && project.is_none() {
         crate::project_scope::ProjectScope::Global
     } else {
-        store.resolve_scope(project, repo)?.announce()
+        store.resolve_scope(project)?.announce()
     };
     let filters = SearchFilters {
         sources: resolve_source_filter(source, &adapters::source_labels())?,
@@ -74,7 +72,6 @@ pub(crate) fn run_search(
     source_filter: Option<&str>,
     time_filter: Option<&str>,
     project_filter: Option<&str>,
-    repo_filter: Option<&str>,
     format: SearchFormat,
 ) -> Result<()> {
     if matches!(format, SearchFormat::Json) {
@@ -83,7 +80,6 @@ pub(crate) fn run_search(
             source: source_filter.map(str::to_string),
             time: time_filter.map(str::to_string),
             project: project_filter.map(str::to_string),
-            repo: repo_filter.map(str::to_string),
             thread_role: None,
             limit: 20,
             offset: 0,
@@ -99,7 +95,7 @@ pub(crate) fn run_search(
     let engine = SearchEngine::new(&store.conn);
     let sources = adapters::source_labels();
     let resolved_source = resolve_source_filter(source_filter, &sources)?;
-    let scope = store.resolve_scope(project_filter, repo_filter)?.announce();
+    let scope = store.resolve_scope(project_filter)?.announce();
     let embedding = query_embedding(&store, query, |message| eprintln!("{message}"))?;
 
     let filters = SearchFilters {

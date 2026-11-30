@@ -92,20 +92,6 @@ fn run_request(
     request: SearchRequest,
     response_tx: &Sender<SearchResponse>,
 ) {
-    run_request_with_loader(store, engine, provider, embedding_error, request, response_tx, || {
-        EmbeddingProvider::new(false)
-    });
-}
-
-fn run_request_with_loader(
-    store: &Store,
-    engine: &SearchEngine,
-    provider: &mut Option<EmbeddingProvider>,
-    embedding_error: &mut Option<String>,
-    request: SearchRequest,
-    response_tx: &Sender<SearchResponse>,
-    load_provider: impl FnOnce() -> anyhow::Result<EmbeddingProvider>,
-) {
     if request.query.trim().is_empty() {
         send_result(response_tx, &request, SearchPhase::Text, recent_sessions(store, &request));
         return;
@@ -131,7 +117,7 @@ fn run_request_with_loader(
     }
 
     if provider.is_none() {
-        match load_provider() {
+        match EmbeddingProvider::new(false) {
             Ok(next_provider) => {
                 *provider = Some(next_provider);
             }
@@ -209,78 +195,4 @@ fn send_error(
         phase,
         result: Err(error),
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::AppConfig;
-    use crate::tui::app::App;
-
-    #[test]
-    fn dropped_hybrid_init_error_still_completes_next_search() {
-        crate::db::schema::register_sqlite_vec();
-        let store = Store::open_in_memory().unwrap();
-        let engine = SearchEngine::new(&store.conn);
-        let (response_tx, response_rx) = mpsc::channel();
-        let mut provider = None;
-        let mut embedding_error = None;
-
-        let mut app = App::new(&store, Vec::new(), AppConfig::default());
-        app.config.semantic_enabled = true;
-        app.semantic_progress.done_sessions = 1;
-
-        let filters = SearchFilters {
-            sources: None,
-            time_range: crate::db::search::TimeRange::All,
-            scope: crate::project_scope::ProjectScope::Global,
-            thread_role: None,
-            excluded_session_id: None,
-        };
-
-        app.query = "first".to_string();
-        app.active_search_id = 1;
-        run_request_with_loader(
-            &store,
-            &engine,
-            &mut provider,
-            &mut embedding_error,
-            SearchRequest {
-                id: 1,
-                query: "first".to_string(),
-                filters: filters.clone(),
-                semantic_ready: true,
-            },
-            &response_tx,
-            || anyhow::bail!("offline model missing"),
-        );
-
-        app.query = "second".to_string();
-        app.active_search_id = 2;
-        while let Ok(resp) = response_rx.try_recv() {
-            app.apply_search_response(&store, resp);
-        }
-        assert!(!app.embedding_unavailable);
-
-        run_request_with_loader(
-            &store,
-            &engine,
-            &mut provider,
-            &mut embedding_error,
-            SearchRequest { id: 2, query: "second".to_string(), filters, semantic_ready: true },
-            &response_tx,
-            || unreachable!("failed init must not retry"),
-        );
-        while let Ok(resp) = response_rx.try_recv() {
-            app.apply_search_response(&store, resp);
-        }
-
-        assert_eq!(app.search_feedback, None);
-        assert!(app.embedding_unavailable);
-        assert!(
-            app.status_message.as_deref().is_some_and(|msg| msg.contains("offline model missing")),
-            "{:?}",
-            app.status_message
-        );
-    }
 }

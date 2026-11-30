@@ -5,6 +5,7 @@ mod parsers;
 mod persistence;
 mod remote_and_exclusions;
 mod search;
+mod search_scope;
 mod semantic_races;
 mod semantic_toggle;
 mod usage_index;
