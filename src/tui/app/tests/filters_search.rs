@@ -147,7 +147,6 @@ fn text_search_response_keeps_semantic_refinement_pending() {
     );
 
     assert_eq!(app.results[0].session.source_id, "fts-result");
-    assert!(app.search_in_flight);
     assert_eq!(app.search_feedback.as_deref(), Some("Refining semantic results..."));
 }
 
@@ -182,7 +181,6 @@ fn filter_commit_invalidates_in_flight_search_response() {
     app.results = vec![search_result_with_times("current-result", 100, None)];
     app.search_request_id = 1;
     app.active_search_id = 1;
-    app.search_in_flight = true;
 
     app.handle_filters_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), &store);
     app.handle_filters_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &store);

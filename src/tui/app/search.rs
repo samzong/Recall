@@ -46,10 +46,8 @@ impl App {
 
         if worker.search(request) {
             self.active_search_id = request_id;
-            self.search_in_flight = true;
             self.search_feedback = Some("Searching...".to_string());
         } else {
-            self.search_in_flight = false;
             self.search_feedback = None;
             self.status_message = Some("Search worker unavailable".to_string());
         }
@@ -73,10 +71,8 @@ impl App {
                     && !response.query.is_empty()
                     && self.semantic_ready()
                 {
-                    self.search_in_flight = true;
                     self.search_feedback = Some("Refining semantic results...".to_string());
                 } else {
-                    self.search_in_flight = false;
                     self.search_feedback = None;
                 }
             }
@@ -87,7 +83,6 @@ impl App {
                 } else {
                     self.embedding_unavailable = true;
                 }
-                self.search_in_flight = false;
                 self.search_feedback = None;
                 self.status_message = Some(error);
             }
@@ -101,7 +96,6 @@ impl App {
 
     pub(super) fn invalidate_active_search(&mut self) {
         self.active_search_id = self.next_search_request_id();
-        self.search_in_flight = false;
     }
 
     fn search_filters(&self) -> SearchFilters {
@@ -190,7 +184,6 @@ mod race_tests {
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         let request_id = app.next_search_request_id();
         app.active_search_id = request_id;
-        app.search_in_flight = true;
         app.search_feedback = Some("Searching...".into());
         app.load_recent(&store);
         app.apply_search_response(
@@ -203,7 +196,6 @@ mod race_tests {
             },
         );
         assert_eq!(app.status_message, None);
-        assert!(!app.search_in_flight);
         assert_eq!(app.search_feedback, None);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
