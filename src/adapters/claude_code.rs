@@ -26,7 +26,7 @@ use crate::types::{
 
 pub(crate) struct ClaudeCodeAdapter;
 
-pub(super) const USAGE_PARSER_VERSION: u32 = 7;
+pub(super) const USAGE_PARSER_VERSION: u32 = 8;
 const EVENT_PARSER_VERSION: u32 = 8;
 const METADATA_PARSER_VERSION: u32 = 4;
 

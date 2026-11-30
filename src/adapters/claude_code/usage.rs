@@ -23,7 +23,8 @@ pub(super) fn extract_claude_usage_event(
         .filter_map(Value::as_str)
         .find_map(crate::adapters::usage::normalize_effort);
 
-    let request_id = row.get("requestId").and_then(|v| v.as_str());
+    let request_id =
+        row.get("requestId").or_else(|| row.get("requestRef")).and_then(|v| v.as_str());
     let message_id = message.get("id").and_then(|v| v.as_str());
     let event_key = match (request_id, message_id) {
         (Some(request_id), Some(message_id)) => format!("assistant:{request_id}:{message_id}"),
