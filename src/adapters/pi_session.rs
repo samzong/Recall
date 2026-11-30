@@ -40,9 +40,14 @@ pub(super) enum Format {
     PrimeAgent,
     Gjc,
     Kimchi,
+    Senpi,
 }
 
 impl Format {
+    fn event_parser_version(self) -> u32 {
+        if self == Self::Senpi { 2 } else { EVENT_PARSER_VERSION }
+    }
+
     fn source(self) -> &'static str {
         match self {
             Self::Pi => "pi",
@@ -50,6 +55,7 @@ impl Format {
             Self::PrimeAgent => "prime-agent",
             Self::Gjc => "gjc",
             Self::Kimchi => "kimchi",
+            Self::Senpi => "senpi",
         }
     }
 }
@@ -92,7 +98,7 @@ pub(super) fn scan_for_sync(
         file_scan::FileScanOptions {
             stream_sessions: true,
             usage_parser_version: Some(USAGE_PARSER_VERSION),
-            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
+            event_parser_version: include_events.then_some(format.event_parser_version()),
             metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
         },
         entries,
@@ -119,7 +125,7 @@ pub(super) fn parse_session_file(
                 Format::Pi => {
                     debug!("failed to parse Pi session {}: {err}", entry.stat_target.display())
                 }
-                Format::Omp | Format::PrimeAgent | Format::Gjc | Format::Kimchi => {
+                Format::Omp | Format::PrimeAgent | Format::Gjc | Format::Kimchi | Format::Senpi => {
                     warn!(
                         "failed to parse {} session {}: {err}",
                         format.source(),
@@ -166,7 +172,7 @@ pub(super) fn parse_session_file(
         excluded_codex_usage: Vec::new(),
         usage_parser_version: Some(USAGE_PARSER_VERSION),
         events: parsed.events,
-        event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
+        event_parser_version: include_events.then_some(format.event_parser_version()),
         source_file_path,
         custom_title: parsed.custom_title,
         summary: None,
@@ -299,7 +305,7 @@ fn parse_session(
                 }
             }
             "custom_message"
-                if !matches!(format, Format::PrimeAgent | Format::Gjc)
+                if !matches!(format, Format::PrimeAgent | Format::Gjc | Format::Senpi)
                     || entry.get("display").and_then(Value::as_bool) != Some(false) =>
             {
                 let timestamp = parse_entry_timestamp(&entry).unwrap_or(fallback_timestamp);
