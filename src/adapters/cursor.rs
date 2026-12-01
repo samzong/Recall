@@ -16,8 +16,8 @@ use crate::adapters::events;
 use crate::adapters::json_util::{json_i64, usage_json_count, usage_json_i64};
 use crate::adapters::paths::resolve_home_dir;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, SyncScanStats,
-    first_timestamp, last_timestamp,
+    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
+    SyncScanStats, first_timestamp, last_timestamp,
 };
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -78,7 +78,7 @@ impl SourceAdapter for CursorAdapter {
     ) -> anyhow::Result<Option<SyncScanResult>> {
         let transcript_paths = collect_agent_transcript_paths();
         let mut transcript_meta = transcript_metadata();
-        let mut result = scan_global_db(|conn| {
+        let global_scan = scan_global_db(|conn| {
             scan_for_sync_conn(
                 conn,
                 context,
@@ -87,14 +87,19 @@ impl SourceAdapter for CursorAdapter {
                 &transcript_paths,
                 &mut transcript_meta,
             )
-        })
-        .unwrap_or_default();
+        });
+        let global_unavailable = global_scan.is_err();
+        let mut result = global_scan.unwrap_or_default().unwrap_or_default();
         let mut covered = result
             .sessions
             .iter()
             .map(|session| session.source_id.clone())
             .chain(result.observations.iter().map(|item| item.source_id.clone()))
             .collect::<HashSet<_>>();
+        if global_unavailable {
+            covered.extend(context.session_meta().keys().cloned());
+            result.stats.candidates += context.session_meta().len() as u32;
+        }
         let store_result = cli_store::scan_for_sync(
             context,
             since_ts,
@@ -119,6 +124,37 @@ impl SourceAdapter for CursorAdapter {
             &transcript_meta,
         )?);
         Ok(Some(result))
+    }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        if !force {
+            return Ok(self
+                .scan_for_sync(context, since_ts, include_events)?
+                .map(|scan| SyncScanOutput { scan, reconcile: None }));
+        }
+        let parts = context.clone_parts();
+        let mut forced = AdapterSyncContext::new(
+            context.source().to_string(),
+            parts.session_meta,
+            parts.session_paths,
+            parts.imported_ids,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )
+        .with_usage_only(context.is_usage_only());
+        if let Some(target) = context.target_source_id() {
+            forced = forced.restricted_to(target);
+        }
+        Ok(self
+            .scan_for_sync(&forced, None, include_events)?
+            .map(|scan| SyncScanOutput { scan, reconcile: None }))
     }
 }
 
@@ -313,7 +349,7 @@ fn scan_cursor_sessions(
                 }
             }
             Ok(sessions)
-        })
+        })?
         .unwrap_or_default(),
     );
     covered.extend(sessions.iter().map(|session| session.source_id.clone()));
@@ -1256,15 +1292,13 @@ fn resolve_workspace_storage_dir() -> Option<PathBuf> {
     if dir.exists() { Some(dir) } else { None }
 }
 
-fn scan_global_db<T>(scan: impl FnOnce(&Connection) -> anyhow::Result<T>) -> Option<T> {
-    match open_global_db().and_then(|conn| conn.map(|conn| scan(&conn)).transpose()) {
-        Ok(result) => result,
-        Err(err) => {
-            let path = global_state_db_candidate().unwrap_or_default();
-            tracing::warn!("cannot scan Cursor global state {}: {err}", path.display());
-            None
-        }
-    }
+fn scan_global_db<T>(
+    scan: impl FnOnce(&Connection) -> anyhow::Result<T>,
+) -> anyhow::Result<Option<T>> {
+    open_global_db().and_then(|conn| conn.map(|conn| scan(&conn)).transpose()).inspect_err(|err| {
+        let path = global_state_db_candidate().unwrap_or_default();
+        tracing::warn!("cannot scan Cursor global state {}: {err}", path.display());
+    })
 }
 
 fn open_global_db() -> anyhow::Result<Option<Connection>> {
