@@ -1,7 +1,5 @@
 use super::*;
-use crate::adapters::test_support::{
-    seed_empty_event_state, seed_empty_metadata_state, seed_empty_usage_state, store as setup_store,
-};
+use crate::adapters::test_support::{seed_empty_usage_state, store as setup_store};
 use crate::types::Session;
 
 #[test]
@@ -184,8 +182,6 @@ fn amp_rejects_malformed_usage_and_backfills_on_usage_only() {
 
     for (id, path) in [("T-backfill", &valid_path), ("T-invalid", &invalid_path)] {
         let mtime = file_scan::stat_mtime_ms(path);
-        seed_empty_event_state(&store, SOURCE, id, EVENT_PARSER_VERSION, mtime);
-        seed_empty_metadata_state(&store, SOURCE, id, METADATA_PARSER_VERSION);
         seed_empty_usage_state(&store, SOURCE, id, usage::USAGE_PARSER_VERSION, mtime);
     }
     let _ = valid_mtime;

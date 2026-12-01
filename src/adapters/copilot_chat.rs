@@ -124,7 +124,8 @@ fn scan_chat_entries_for_sync(
                 current_entries.push(entry);
                 continue;
             };
-            let needs_migration = context.session_meta().contains_key(&entry.session_id)
+            let needs_migration = !context.is_usage_only()
+                && context.session_meta().contains_key(&entry.session_id)
                 && !parser_state_is_current_for_mtime(
                     Some(METADATA_PARSER_VERSION),
                     context.metadata_state().get(&entry.session_id).copied(),

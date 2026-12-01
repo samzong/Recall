@@ -59,10 +59,11 @@ impl SourceAdapter for AmpAdapter {
         since_ts: Option<i64>,
         include_events: bool,
     ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(scan_threads(
+        Ok(Some(scan_threads_with_events(
             &thread_roots(),
             if include_events || context.is_usage_only() { None } else { since_ts },
             Some(context),
+            include_events,
         )?))
     }
 }
@@ -119,6 +120,15 @@ fn scan_threads(
     since_ts: Option<i64>,
     context: Option<&AdapterSyncContext>,
 ) -> anyhow::Result<SyncScanResult> {
+    scan_threads_with_events(roots, since_ts, context, false)
+}
+
+fn scan_threads_with_events(
+    roots: &[PathBuf],
+    since_ts: Option<i64>,
+    context: Option<&AdapterSyncContext>,
+    include_events: bool,
+) -> anyhow::Result<SyncScanResult> {
     let empty_context = AdapterSyncContext::new(
         SOURCE.to_string(),
         Default::default(),
@@ -155,13 +165,14 @@ fn scan_threads(
             continue;
         }
         let session_id = entry.session_id.clone();
+        let track_events = include_events || !context.is_usage_only();
         let candidate = file_scan::run_file_scan_with_options_and_snapshot(
             context,
             None,
             FileScanOptions {
                 usage_parser_version: Some(usage::USAGE_PARSER_VERSION),
-                event_parser_version: Some(EVENT_PARSER_VERSION),
-                metadata_parser_version: Some(METADATA_PARSER_VERSION),
+                event_parser_version: track_events.then_some(EVENT_PARSER_VERSION),
+                metadata_parser_version: track_events.then_some(METADATA_PARSER_VERSION),
                 ..Default::default()
             },
             [entry],

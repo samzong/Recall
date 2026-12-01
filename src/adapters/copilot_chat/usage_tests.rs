@@ -1,5 +1,5 @@
 use super::*;
-use crate::adapters::test_support::store as setup_store;
+use crate::adapters::test_support::{seed_empty_usage_state, store as setup_store};
 use crate::types::Session;
 
 #[test]
@@ -123,9 +123,24 @@ fn workspace_copy_and_newer_mtime_win_and_usage_only_backfills() {
         .unwrap()
         .with_usage_only(true);
     let backfill =
-        scan_chat_entries_for_sync(entries, &context, Some(i64::MAX), false, false).unwrap();
+        scan_chat_entries_for_sync(entries.clone(), &context, Some(i64::MAX), false, false)
+            .unwrap();
     assert_eq!(backfill.scan.sessions.len(), 1);
     assert_eq!(backfill.scan.sessions[0].usage_events.len(), 1);
+
+    seed_empty_usage_state(
+        &store,
+        "copilot-chat",
+        "dup",
+        USAGE_PARSER_VERSION,
+        file_scan::stat_mtime_ms(&ws2_file),
+    );
+    let done_ctx = AdapterSyncContext::from_store_for_test(&store, "copilot-chat")
+        .unwrap()
+        .with_usage_only(true);
+    let skipped = scan_chat_entries_for_sync(entries, &done_ctx, None, false, false).unwrap();
+    assert_eq!(skipped.scan.stats.parsed, 0);
+    assert_eq!(skipped.scan.stats.skipped_sessions, 1);
 }
 
 #[test]
