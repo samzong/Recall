@@ -12,6 +12,8 @@ use crate::adapters::{
 };
 
 mod legacy;
+#[cfg(test)]
+mod lineage_tests;
 mod parse;
 mod storage;
 #[cfg(test)]
@@ -19,7 +21,7 @@ mod tests;
 
 pub(crate) struct MistralVibeAdapter;
 
-const USAGE_PARSER_VERSION: u32 = 1;
+const USAGE_PARSER_VERSION: u32 = 2;
 const EVENT_PARSER_VERSION: u32 = 1;
 
 type Fingerprint = Vec<(PathBuf, file_scan::FileMetadataSnapshot)>;
@@ -51,10 +53,10 @@ impl SourceAdapter for MistralVibeAdapter {
         let entries = collect_entries(&root)?;
         let parents = legacy::parents(&entries);
         for entry in entries {
-            let parent = parents.get(&entry.session_id).map(PathBuf::as_path);
-            let Some(before) = snapshot(&entry, parent) else { continue };
+            let parent = parents.get(&entry.session_id).map(|(_, path)| path.as_path());
+            let Some(before) = snapshot(&entry, parent, 0) else { continue };
             let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true, parent)?;
-            if snapshot(&entry, parent).as_ref() == Some(&before) {
+            if snapshot(&entry, parent, 0).as_ref() == Some(&before) {
                 sessions.extend(raw);
             }
         }
@@ -137,15 +139,35 @@ fn scan_at(
             ..Default::default()
         },
         entries,
-        |entry| snapshot(entry, parents.get(&entry.session_id).map(PathBuf::as_path)),
+        |entry| {
+            let linked = parents.get(&entry.session_id);
+            let late_parent = context.session_meta().contains_key(&entry.session_id)
+                && linked
+                    .is_some_and(|(parent_id, _)| !context.session_meta().contains_key(parent_id));
+            let extra_ms = i64::from(context.is_usage_only() && late_parent);
+            snapshot(entry, linked.map(|(_, path)| path.as_path()), extra_ms)
+                .map(|snap| snap.requiring_parse(late_parent))
+        },
         |entry, mtime| {
-            let parent = parents.get(&entry.session_id).map(PathBuf::as_path);
-            parse_entry(entry, mtime, include_events, parent)
+            let linked = parents.get(&entry.session_id);
+            let late_parent = context.session_meta().contains_key(&entry.session_id)
+                && linked
+                    .is_some_and(|(parent_id, _)| !context.session_meta().contains_key(parent_id));
+            let mut raw =
+                parse_entry(entry, mtime, include_events, linked.map(|(_, p)| p.as_path()))?;
+            if late_parent && let Some(session) = raw.as_mut() {
+                session.refresh_session_metadata = true;
+            }
+            Ok(raw)
         },
     )
 }
 
-fn snapshot(entry: &FileScanEntry, parent: Option<&Path>) -> Option<FileScanSnapshot<Fingerprint>> {
+fn snapshot(
+    entry: &FileScanEntry,
+    parent: Option<&Path>,
+    extra_ms: i64,
+) -> Option<FileScanSnapshot<Fingerprint>> {
     let result = (|| -> anyhow::Result<_> {
         let root =
             entry.stat_target.parent().ok_or_else(|| anyhow::anyhow!("no session directory"))?;
@@ -164,7 +186,7 @@ fn snapshot(entry: &FileScanEntry, parent: Option<&Path>) -> Option<FileScanSnap
             mtime = mtime.max(stat.mtime_ms());
             fingerprint.push((path, stat));
         }
-        Ok(FileScanSnapshot::new(mtime.unwrap_or(0), fingerprint))
+        Ok(FileScanSnapshot::new(mtime.unwrap_or(0).saturating_add(extra_ms), fingerprint))
     })();
     match result {
         Ok(snapshot) => Some(snapshot),
