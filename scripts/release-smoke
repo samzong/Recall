@@ -398,9 +398,9 @@ def smoke_local(binary: Path) -> int:
             buckets = sum(tokens[k] for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"))
             assert buckets == tokens["total_tokens"], tokens
             ext_dir = (
-                real_home / "Library" / "Application Support" / "recall" / "extensions"
+                real_home / "Library" / "Application Support" / "recall" / "extensions" / "bin"
                 if sys.platform == "darwin"
-                else Path(os.environ.get("XDG_DATA_HOME", real_home / ".local" / "share")) / "recall" / "extensions"
+                else Path(os.environ.get("XDG_DATA_HOME") or real_home / ".local" / "share") / "recall" / "extensions" / "bin"
             )
             ext_checked = []
             if ext_dir.is_dir():
