@@ -417,3 +417,21 @@ fn mcp_deserializers_accept_dual_forms_preserve_schemas_and_block_corrupted_retr
         assert!(err.contains("Do NOT retry"));
     }
 }
+
+#[test]
+fn tool_errors_bound_utf8_json_and_keep_diagnostic_fields() {
+    for input in ["x".repeat(12_000), "界😀\\\"\n\0".repeat(3_000)] {
+        let error = empty_detail(Some(format!("{SESSION_NOT_FOUND} {input}")));
+        let result = json_result(Result::<Value, _>::Err(error));
+        let encoded = serde_json::to_value(result).unwrap();
+        assert_eq!(encoded["isError"], true);
+        let payload = &encoded["structuredContent"];
+        let json = serde_json::to_string(payload).unwrap();
+        assert!(json.len() <= MCP_INLINE_MAX_BYTES);
+        assert_eq!(encoded["content"][0]["text"], json);
+        assert!(payload["message"].as_str().unwrap().starts_with(SESSION_NOT_FOUND));
+        assert!(payload["message"].as_str().unwrap().ends_with('…'));
+        assert_eq!(payload["returned_messages"], 0);
+        assert_eq!(payload["messages"], "");
+    }
+}

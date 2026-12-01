@@ -157,10 +157,12 @@ pub(super) fn get_ready(
         if args.tail {
             return Err("tail cannot be combined with message selection or cursor".to_string());
         }
-        let max_chars = args.max_chars.unwrap_or(6000);
-        if !(1..=6000).contains(&max_chars) {
-            return Err("max_chars must be between 1 and 6000".to_string());
-        }
+        let max_chars = crate::db::message_store::message_page_max_chars(
+            args.cursor.as_deref(),
+            args.max_chars,
+            6000,
+        )
+        .map_err(|error| error.to_string())?;
         if args.include_events {
             preloaded_events = Some(
                 store
@@ -183,7 +185,7 @@ pub(super) fn get_ready(
                     window: &window,
                     role: None,
                     max_messages: clamp_limit(args.max_messages, GET_MAX_MESSAGES_DEFAULT, 50),
-                    max_chars: max_chars as usize,
+                    max_chars,
                     max_rendered_bytes: Some(msg_budget),
                     cursor: args.cursor.as_deref(),
                 },
@@ -297,6 +299,7 @@ fn paged_message_byte_budget(
         "next_seq": u32::MAX,
         "next_id": i64::MAX,
         "byte_offset": usize::MAX,
+        "max_chars": 6000,
     })
     .to_string();
     let mut dummy = SessionDetail {

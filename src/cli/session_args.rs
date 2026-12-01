@@ -26,7 +26,7 @@ pub(crate) struct SessionListArgs {
     pub(crate) project: Option<String>,
     #[arg(long, value_enum, help = "Filter by topology thread role")]
     pub(crate) thread_role: Option<ThreadRoleFilter>,
-    #[arg(long, default_value_t = 50, help = "Maximum sessions to return")]
+    #[arg(long, default_value_t = 50, value_parser = parse_session_limit, help = "Maximum sessions to return")]
     pub(crate) limit: usize,
     #[arg(long, default_value_t = 0, help = "Skip sessions for pagination")]
     pub(crate) offset: usize,
@@ -38,6 +38,14 @@ pub(crate) struct SessionListArgs {
     pub(crate) sort: Option<SessionSort>,
     #[arg(long, value_enum, default_value_t = SessionListFormat::Table)]
     pub(crate) format: SessionListFormat,
+}
+
+fn parse_session_limit(value: &str) -> Result<usize, String> {
+    let limit = value.parse::<usize>().map_err(|error| error.to_string())?;
+    if limit == 0 {
+        return Err("--limit must be greater than 0".into());
+    }
+    Ok(limit)
 }
 
 #[derive(Subcommand)]

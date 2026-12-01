@@ -85,6 +85,33 @@ struct MessageCursor {
     next_seq: u32,
     next_id: i64,
     byte_offset: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_chars: Option<usize>,
+}
+
+pub(crate) fn message_page_max_chars(
+    cursor: Option<&str>,
+    explicit: Option<u32>,
+    maximum: usize,
+) -> Result<usize> {
+    let saved = cursor
+        .map(|value| {
+            ensure!(value.len() <= 4096, "invalid message cursor");
+            serde_json::from_str::<MessageCursor>(value)
+                .map(|cursor| cursor.max_chars)
+                .map_err(|_| anyhow::anyhow!("invalid message cursor"))
+        })
+        .transpose()?
+        .flatten();
+    let max_chars = if let Some(explicit) = explicit {
+        explicit as usize
+    } else {
+        let saved = saved.unwrap_or(6000);
+        ensure!((1..=32_000).contains(&saved), "max-chars must be between 1 and 32000");
+        saved.min(maximum)
+    };
+    ensure!((1..=maximum).contains(&max_chars), "max-chars must be between 1 and {maximum}");
+    Ok(max_chars)
 }
 
 pub(crate) struct MessageRead<'a> {
@@ -212,8 +239,10 @@ impl Store {
                 next_seq: from_seq,
                 next_id: 0,
                 byte_offset: 0,
+                max_chars: None,
             }
         };
+        cursor.max_chars = Some(read.max_chars);
         let mut messages = Vec::new();
         let first_message_byte_offset = cursor.byte_offset;
         let mut remaining = read.max_chars;

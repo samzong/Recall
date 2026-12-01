@@ -180,6 +180,7 @@ pub(super) struct SyncJob {
     pub(super) repo_cache: RepoIdentityCache,
     pub(super) stats: SyncStats,
     pub(super) adapter_runs: Vec<AdapterRun>,
+    pub(super) scan_errors: usize,
     pub(super) progress: SyncProgress,
     pub(super) started: std::time::Instant,
 }
@@ -214,6 +215,7 @@ impl SyncJob {
             repo_cache: RepoIdentityCache::default(),
             stats: SyncStats::default(),
             adapter_runs: Vec::new(),
+            scan_errors: 0,
             progress: SyncProgress::disabled(),
             started: std::time::Instant::now(),
         };
@@ -433,6 +435,7 @@ impl SyncJob {
             Ok(scan) => scan,
             Err(error) if self.options.target_session.is_some() => return Err(error),
             Err(error) => {
+                self.scan_errors += 1;
                 if self.options.emit {
                     eprintln!("Error scanning {label}: {error}");
                 }

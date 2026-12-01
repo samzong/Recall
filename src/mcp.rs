@@ -346,7 +346,7 @@ fn lock_index(index: &Mutex<IndexState>) -> std::sync::MutexGuard<'_, IndexState
 fn json_result(result: std::result::Result<impl Serialize, impl Serialize>) -> CallToolResult {
     match result {
         Ok(value) => CallToolResult::structured(to_json(value)),
-        Err(value) => CallToolResult::structured_error(to_json(value)),
+        Err(value) => CallToolResult::structured_error(bound_error(to_json(value))),
     }
 }
 
@@ -558,7 +558,7 @@ fn get_event_evidence(
         args.event_ref.as_deref().ok_or_else(|| "event_ref is required".to_string())?,
         args.evidence_part.unwrap_or_default(),
         args.cursor.as_deref(),
-        args.max_bytes.unwrap_or(MCP_INLINE_MAX_BYTES as u32) as usize,
+        args.max_bytes.map(|value| value as usize),
     )
     .map_err(|error| error.to_string())
 }
