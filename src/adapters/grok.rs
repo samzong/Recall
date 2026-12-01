@@ -20,8 +20,8 @@ use crate::types::{
 };
 
 const USAGE_PARSER_VERSION: u32 = 4;
-const METADATA_PARSER_VERSION: u32 = 3;
-const EVENT_PARSER_VERSION: u32 = 2;
+const METADATA_PARSER_VERSION: u32 = 4;
+const EVENT_PARSER_VERSION: u32 = 3;
 
 pub(crate) struct GrokAdapter;
 
@@ -134,6 +134,7 @@ struct UnifiedInferenceEvent {
 
 #[derive(Default)]
 struct UnifiedLogIndex {
+    unavailable: bool,
     source_path: Option<PathBuf>,
     file_snapshot: Option<file_scan::FileMetadataSnapshot>,
     sessions: HashMap<String, Vec<UnifiedInferenceEvent>>,
@@ -301,19 +302,20 @@ fn load_unified_log_index(sessions_dir: &Path) -> anyhow::Result<UnifiedLogIndex
 }
 
 fn load_unified_log_index_from_path(path: &Path) -> anyhow::Result<UnifiedLogIndex> {
-    let Some(file_snapshot) = file_scan::file_metadata_snapshot(path) else {
-        return Ok(UnifiedLogIndex::default());
-    };
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Ok(UnifiedLogIndex::default());
         }
-        Err(err) => return Err(err.into()),
+        Err(err) => {
+            tracing::warn!("cannot read Grok unified log {}: {err}", path.display());
+            return Ok(UnifiedLogIndex { unavailable: true, ..Default::default() });
+        }
     };
     let mut index = UnifiedLogIndex {
+        unavailable: false,
         source_path: Some(path.to_path_buf()),
-        file_snapshot: Some(file_snapshot),
+        file_snapshot: file_scan::file_metadata_snapshot(path),
         sessions: HashMap::new(),
     };
     let mut current_models: HashMap<String, String> = HashMap::new();
@@ -322,9 +324,14 @@ fn load_unified_log_index_from_path(path: &Path) -> anyhow::Result<UnifiedLogInd
         let line = match line {
             Ok(line) => line,
             Err(err) => {
-                tracing::warn!("skipping Grok unified log line {}: {err}", line_index + 1);
+                tracing::warn!(
+                    "skipping Grok unified log {} line {}: {err}",
+                    path.display(),
+                    line_index + 1
+                );
                 if err.kind() != std::io::ErrorKind::InvalidData {
-                    return Err(err.into());
+                    index.unavailable = true;
+                    break;
                 }
                 continue;
             }
@@ -336,7 +343,11 @@ fn load_unified_log_index_from_path(path: &Path) -> anyhow::Result<UnifiedLogInd
         let doc: Value = match serde_json::from_str(line) {
             Ok(doc) => doc,
             Err(err) => {
-                tracing::warn!("skipping Grok unified log line {}: {err}", line_index + 1);
+                tracing::warn!(
+                    "skipping Grok unified log {} line {}: {err}",
+                    path.display(),
+                    line_index + 1
+                );
                 continue;
             }
         };
@@ -384,6 +395,9 @@ fn load_unified_log_index_from_path(path: &Path) -> anyhow::Result<UnifiedLogInd
             }
             _ => {}
         }
+    }
+    if index.unavailable {
+        index.sessions.clear();
     }
     Ok(index)
 }
@@ -602,25 +616,23 @@ fn is_grok_session_id(id: &str) -> bool {
 }
 
 fn decode_grok_workspace_dir(encoded: &str) -> Option<String> {
-    let mut out = String::with_capacity(encoded.len());
     let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = &encoded[index + 1..index + 3];
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                out.push(byte as char);
-                index += 3;
-                continue;
-            }
+        if bytes[index] == b'%'
+            && let Some(hex) = bytes.get(index + 1..index + 3)
+            && let Ok(hex) = std::str::from_utf8(hex)
+            && let Ok(byte) = u8::from_str_radix(hex, 16)
+        {
+            out.push(byte);
+            index += 3;
+            continue;
         }
-        out.push(bytes[index] as char);
+        out.push(bytes[index]);
         index += 1;
     }
-    if out.is_empty() {
-        return None;
-    }
-    Some(out)
+    String::from_utf8(out).ok().filter(|path| !path.is_empty())
 }
 
 #[cfg(test)]
@@ -643,6 +655,27 @@ fn parse_grok_session_for_entry(
 }
 
 fn parse_grok_session_for_entry_with_unified(
+    entry: &FileScanEntry,
+    mtime_ms: i64,
+    include_events: bool,
+    unified_index: Option<&UnifiedLogIndex>,
+    context: Option<&AdapterSyncContext>,
+) -> anyhow::Result<Option<RawSession>> {
+    match parse_grok_session_for_entry_impl(entry, mtime_ms, include_events, unified_index, context)
+    {
+        Ok(session) => Ok(session),
+        Err(err) => {
+            tracing::warn!(
+                "skipping Grok session {} at {}: {err}",
+                entry.session_id,
+                entry.stat_target.display()
+            );
+            Ok(None)
+        }
+    }
+}
+
+fn parse_grok_session_for_entry_impl(
     entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
@@ -699,6 +732,7 @@ fn parse_grok_session_for_entry_with_unified(
         .chain(session_events.iter().filter_map(|event| event.timestamp))
         .chain(prompts.iter().filter_map(|prompt| prompt.timestamp))
         .max();
+    let preserve_unavailable_usage = active_unified.is_some_and(|index| index.unavailable);
     let preserve_rotated_usage = unified_events.is_empty()
         && context.is_some_and(|ctx| {
             ctx.session_meta().contains_key(&entry.session_id)
@@ -775,7 +809,7 @@ fn parse_grok_session_for_entry_with_unified(
         None,
         messages,
     );
-    if !preserve_rotated_usage {
+    if !preserve_rotated_usage && !preserve_unavailable_usage {
         session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
     }
 
@@ -1997,8 +2031,10 @@ mod tests {
             None,
             true,
             false,
-        );
-        assert!(result.is_err());
+        )
+        .unwrap();
+        assert!(result.scan.sessions.is_empty());
+        assert_eq!(result.scan.stats.skipped_sessions, 0);
         assert!(store.session_meta("grok", session_id).unwrap().is_some());
         let _ = fs::remove_dir_all(&root);
     }

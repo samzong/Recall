@@ -16,7 +16,7 @@ use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
 use crate::db::store::IndexedSessionMeta;
 
 const EVENT_PARSER_VERSION: u32 = 3;
-const METADATA_PARSER_VERSION: u32 = 2;
+const METADATA_PARSER_VERSION: u32 = 3;
 
 const TRANSCRIPT_RELATIVE_PATH: &[&str] = &[".system_generated", "logs", "transcript.jsonl"];
 const TRANSCRIPT_FULL_RELATIVE_PATH: &[&str] =
@@ -298,7 +298,13 @@ fn collect_antigravity_scan_data(root_dir: &Path) -> anyhow::Result<AntigravityS
             warn!("failed to read Antigravity workspaces {}: {err}", summaries_path.display());
         }
     }
-    workspace_by_conversation.extend(load_history_workspace_map(&root_dir.join("history.jsonl"))?);
+    let history_path = root_dir.join("history.jsonl");
+    match load_history_workspace_map(&history_path) {
+        Ok(map) => workspace_by_conversation.extend(map),
+        Err(err) => {
+            warn!("failed to read Antigravity workspaces {}: {err}", history_path.display());
+        }
+    }
 
     let conversations_dir = root_dir.join("conversations");
     let mut db_paths = HashMap::new();
@@ -405,8 +411,21 @@ fn load_history_workspace_map(path: &Path) -> anyhow::Result<HashMap<String, Str
 
     let reader = BufReader::new(file);
     let mut map = HashMap::new();
-    for line in reader.lines() {
-        let line = line?;
+    for (line_index, line) in reader.lines().enumerate() {
+        let line = match line {
+            Ok(line) => line,
+            Err(err) => {
+                warn!(
+                    "cannot read Antigravity history {} line {}: {err}",
+                    path.display(),
+                    line_index + 1
+                );
+                if err.kind() == std::io::ErrorKind::InvalidData {
+                    continue;
+                }
+                break;
+            }
+        };
         let line = line.trim();
         if line.is_empty() {
             continue;

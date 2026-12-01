@@ -9,7 +9,7 @@ use tracing::debug;
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
 use crate::adapters::json_util::json_i64;
-use crate::adapters::paths::resolve_home_dir;
+use crate::adapters::paths::{file_uri_to_path, resolve_home_dir};
 use crate::adapters::{RawMessage, RawSession, ResumeCommand, SyncScanResult};
 use crate::types::{ParentLink, ParentRelation, Role, ThreadRole};
 
@@ -394,11 +394,7 @@ fn extract_tagged_block<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
 }
 
 fn directory_from_file_uri(uri: &str) -> Option<String> {
-    let path = uri.strip_prefix("file://")?;
-    if path.is_empty() {
-        return None;
-    }
-    Some(path.to_string())
+    file_uri_to_path(uri).filter(|path| !path.is_empty())
 }
 
 struct ProtoField<'a> {
