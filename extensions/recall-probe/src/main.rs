@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const MIN_RECALL: &str = "0.2.10";
+const MIN_RECALL: &str = "0.4.0";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
