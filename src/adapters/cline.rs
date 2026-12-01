@@ -1,6 +1,16 @@
 mod cli_store;
+#[cfg(test)]
+mod cli_store_tests;
+mod legacy;
+#[cfg(test)]
+mod tests;
+mod usage;
+#[cfg(test)]
+mod usage_tests;
 
-use std::collections::HashSet;
+pub(crate) use usage::{TaskDialect, USAGE_PARSER_VERSION};
+
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +22,9 @@ use crate::adapters::events::{self, EventContext};
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util;
 use crate::adapters::paths;
-use crate::adapters::{RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
+use crate::adapters::{
+    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
+};
 use crate::types::{FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, Role};
 
 pub(super) const EVENT_PARSER_VERSION: u32 = 1;
@@ -26,8 +38,13 @@ impl SourceAdapter for ClineAdapter {
     fn id(&self) -> &str {
         "cline"
     }
+
     fn label(&self) -> &str {
         "CL"
+    }
+
+    fn usage_parser_version(&self) -> Option<u32> {
+        Some(USAGE_PARSER_VERSION)
     }
 
     fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
@@ -35,7 +52,7 @@ impl SourceAdapter for ClineAdapter {
     }
 
     fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        append_cli_store_sessions(scan_task_dirs(&resolve_tasks_dirs())?)
+        append_cli_store_sessions(scan_task_dirs(&resolve_tasks_dirs(), TaskDialect::Cline)?)
     }
 
     fn scan_for_sync(
@@ -44,10 +61,15 @@ impl SourceAdapter for ClineAdapter {
         since_ts: Option<i64>,
         include_events: bool,
     ) -> anyhow::Result<Option<SyncScanResult>> {
-        let mut result =
-            scan_task_dirs_for_sync(&resolve_tasks_dirs(), context, since_ts, include_events)?;
-        let covered = ids_covered_by_plugin(context, &result.sessions);
-        merge_scan_results(
+        let mut result = scan_task_dirs_for_sync(
+            &resolve_tasks_dirs(),
+            context,
+            since_ts,
+            include_events,
+            TaskDialect::Cline,
+        )?;
+        let covered = legacy::ids_covered_by_plugin(context, &result.sessions);
+        legacy::merge_scan_results(
             &mut result,
             cli_store::scan_for_sync(context, since_ts, &covered, include_events)?,
         );
@@ -55,15 +77,18 @@ impl SourceAdapter for ClineAdapter {
     }
 }
 
-pub(crate) fn scan_task_dirs(tasks_dirs: &[PathBuf]) -> anyhow::Result<Vec<RawSession>> {
+pub(crate) fn scan_task_dirs(
+    tasks_dirs: &[PathBuf],
+    dialect: TaskDialect,
+) -> anyhow::Result<Vec<RawSession>> {
     let mut sessions = Vec::new();
-    for entry in collect_all_entries(tasks_dirs) {
-        let Some(snapshot) = task_snapshot(&entry) else {
+    for entry in legacy::collect_all_entries(tasks_dirs) {
+        let Some(snapshot) = legacy::task_snapshot(&entry) else {
             continue;
         };
         let observed = entry.clone();
-        let raw = parse_cline_task(entry, snapshot.effective_mtime_ms())?;
-        if task_snapshot(&observed).as_ref() != Some(&snapshot) {
+        let raw = parse_cline_task(entry, snapshot.effective_mtime_ms(), dialect)?;
+        if legacy::task_snapshot(&observed).as_ref() != Some(&snapshot) {
             continue;
         }
         if let Some(raw) = raw {
@@ -78,19 +103,22 @@ pub(crate) fn scan_task_dirs_for_sync(
     context: &AdapterSyncContext,
     since_ts: Option<i64>,
     include_events: bool,
+    dialect: TaskDialect,
 ) -> anyhow::Result<SyncScanResult> {
-    let entries = collect_all_entries(tasks_dirs);
+    let entries = legacy::collect_all_entries(tasks_dirs);
+    let effective_since = if include_events || context.is_usage_only() { None } else { since_ts };
     file_scan::run_file_scan_with_options_and_snapshot(
         context,
-        since_ts,
+        effective_since,
         file_scan::FileScanOptions {
+            usage_parser_version: Some(USAGE_PARSER_VERSION),
             event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
             metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
             ..Default::default()
         },
         entries,
-        task_snapshot,
-        parse_cline_task,
+        legacy::task_snapshot,
+        |entry, mtime_ms| parse_cline_task(entry, mtime_ms, dialect),
     )
 }
 
@@ -102,104 +130,60 @@ fn resolve_tasks_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn collect_all_entries(tasks_dirs: &[PathBuf]) -> Vec<FileScanEntry> {
-    tasks_dirs.iter().flat_map(|dir| collect_cline_entries(dir)).collect()
-}
-
-fn collect_cline_entries(tasks_dir: &Path) -> Vec<FileScanEntry> {
-    let mut entries = Vec::new();
-
-    let dir_entries = match fs::read_dir(tasks_dir) {
-        Ok(e) => e,
-        Err(e) => {
-            debug!("cannot read Cline tasks dir: {e}");
-            return vec![];
-        }
-    };
-
-    for entry in dir_entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let dir_name = match path.file_name().and_then(|n| n.to_str()) {
-            Some(n) => n.to_string(),
-            None => continue,
-        };
-        let ui_path = path.join("ui_messages.json");
-        let api_path = path.join("api_conversation_history.json");
-        let messages_path = if ui_path.is_file() {
-            ui_path
-        } else if api_path.is_file() {
-            api_path
-        } else {
-            continue;
-        };
-        entries.push(FileScanEntry {
-            session_id: dir_name,
-            stat_target: messages_path,
-            directory: None,
-        });
-    }
-
-    entries
-}
-
-fn task_snapshot(
-    entry: &FileScanEntry,
-) -> Option<file_scan::FileScanSnapshot<Vec<Option<file_scan::FileMetadataSnapshot>>>> {
-    let dir = entry.stat_target.parent()?;
-    let files = [
-        "ui_messages.json",
-        "api_conversation_history.json",
-        "history_item.json",
-        "history.json",
-        "task_metadata.json",
-    ]
-    .into_iter()
-    .map(|name| file_scan::file_metadata_snapshot(&dir.join(name)))
-    .collect::<Vec<_>>();
-    let mtime =
-        files.iter().flatten().filter_map(file_scan::FileMetadataSnapshot::mtime_ms).max()?;
-    Some(file_scan::FileScanSnapshot::new(mtime, files))
-}
-
-fn parse_cline_task(entry: FileScanEntry, mtime_ms: i64) -> anyhow::Result<Option<RawSession>> {
+fn parse_cline_task(
+    entry: FileScanEntry,
+    mtime_ms: i64,
+    dialect: TaskDialect,
+) -> anyhow::Result<Option<RawSession>> {
     let Some(task_dir) = entry.stat_target.parent() else {
         return Ok(None);
     };
     let ui_path = task_dir.join("ui_messages.json");
     let api_path = task_dir.join("api_conversation_history.json");
-    let ui_records =
-        if ui_path.is_file() { load_ui_records(&ui_path) } else { Ok((Vec::new(), Vec::new())) };
-    let (messages, mut events) = match ui_records {
-        Ok(m) => m,
-        Err(e) => {
-            debug!("failed to parse Cline ui_messages {}: {e}", entry.stat_target.display());
-            return Ok(None);
+    let ui_values: Option<Vec<Value>> = if ui_path.is_file() {
+        match fs::read_to_string(&ui_path).map_err(anyhow::Error::from).and_then(|content| {
+            serde_json::from_str::<Vec<Value>>(&content).map_err(anyhow::Error::from)
+        }) {
+            Ok(values) => Some(values),
+            Err(e) => {
+                debug!("failed to parse Cline ui_messages {}: {e}", entry.stat_target.display());
+                return Ok(None);
+            }
         }
+    } else {
+        None
     };
 
+    let (messages, mut events, ui_message_seqs) = match ui_values.as_deref() {
+        Some(values) => parse_ui_records(values, &ui_path),
+        None => (Vec::new(), Vec::new(), HashMap::new()),
+    };
+
+    let mut api_text = None;
     if api_path.is_file() {
-        let parsed = fs::read_to_string(&api_path).map_err(anyhow::Error::from).and_then(|text| {
-            serde_json::from_str::<Vec<Value>>(&text).map_err(anyhow::Error::from)
-        });
-        let records = match parsed {
+        let text = match fs::read_to_string(&api_path) {
+            Ok(text) => text,
+            Err(error) => {
+                debug!("failed to read Cline API history {}: {error}", api_path.display());
+                return Ok(None);
+            }
+        };
+        let records = match serde_json::from_str::<Vec<Value>>(&text) {
             Ok(records) => records,
             Err(error) => {
                 debug!("failed to parse Cline API history {}: {error}", api_path.display());
                 return Ok(None);
             }
         };
-        let cwd = read_history_workspace(&task_dir.join("history_item.json"))
-            .or_else(|| read_history_workspace(&task_dir.join("history.json")));
+        let cwd = legacy::read_history_workspace(&task_dir.join("history_item.json"))
+            .or_else(|| legacy::read_history_workspace(&task_dir.join("history.json")));
         for (index, record) in records.iter().enumerate() {
             let start = events.len();
             cli_store::append_tool_events(record, index, &api_path, None, &mut events);
             if events.len() == start
                 && matches!(record.get("role").and_then(Value::as_str), Some("assistant" | "user"))
             {
-                append_legacy_api_events(record, index, &api_path, &mut events);
+                legacy::append_legacy_api_events(record, index, &api_path, &mut events);
             }
             for event in &mut events[start..] {
                 for file in &mut event.files {
@@ -209,13 +193,33 @@ fn parse_cline_task(entry: FileScanEntry, mtime_ms: i64) -> anyhow::Result<Optio
                 }
             }
         }
+        api_text = Some(text);
     }
-    if messages.is_empty() && events.is_empty() {
+
+    let raw_started = legacy::task_started_at(&entry, &messages);
+    let usage_events = usage::extract_task_usage(usage::TaskUsageInput {
+        ui_records: ui_values.as_deref(),
+        api_text: api_text.as_deref(),
+        task_dir,
+        dialect,
+        started_at: raw_started,
+        mtime_ms,
+        ui_path: &ui_path,
+        message_seqs: &ui_message_seqs,
+    });
+
+    if messages.is_empty() && events.is_empty() && usage_events.is_empty() {
         return Ok(None);
     }
 
-    let started_at = task_started_at(&entry, &messages);
-    let directory = extract_directory(&entry.stat_target);
+    let started_at = first_timestamp(
+        (raw_started > 0).then_some(raw_started),
+        &messages,
+        &usage_events,
+        &events,
+    )
+    .unwrap_or(0);
+    let directory = legacy::extract_directory(&entry.stat_target);
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
 
     let mut raw = RawSession::search_only(
@@ -226,261 +230,13 @@ fn parse_cline_task(entry: FileScanEntry, mtime_ms: i64) -> anyhow::Result<Optio
         None,
         messages,
     );
-    raw = raw.with_events(events, EVENT_PARSER_VERSION);
+    raw = raw
+        .with_events(events, EVENT_PARSER_VERSION)
+        .with_usage(usage_events, USAGE_PARSER_VERSION);
     raw.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     raw.refresh_session_on_metadata_backfill = true;
     raw.source_file_path = source_file_path;
     Ok(Some(raw))
-}
-
-fn append_legacy_api_events(
-    record: &Value,
-    index: usize,
-    path: &Path,
-    events: &mut Vec<RawSessionEvent>,
-) {
-    const TOOLS: &[&str] = &[
-        "ask_followup_question",
-        "attempt_completion",
-        "execute_command",
-        "replace_in_file",
-        "read_file",
-        "write_to_file",
-        "search_files",
-        "list_files",
-        "list_code_definition_names",
-        "browser_action",
-        "use_mcp_tool",
-        "access_mcp_resource",
-        "load_mcp_documentation",
-        "new_task",
-        "plan_mode_respond",
-        "act_mode_respond",
-        "focus_chain",
-        "web_fetch",
-        "web_search",
-        "condense",
-        "summarize_task",
-        "report_bug",
-        "new_rule",
-        "apply_patch",
-        "generate_explanation",
-        "use_skill",
-        "use_subagents",
-        "apply_diff",
-        "insert_content",
-        "switch_mode",
-        "fetch_instructions",
-        "codebase_search",
-        "update_todo_list",
-        "run_slash_command",
-        "generate_image",
-    ];
-    const PARAMS: &[&str] = &[
-        "command",
-        "requires_approval",
-        "path",
-        "absolutePath",
-        "content",
-        "diff",
-        "regex",
-        "file_pattern",
-        "recursive",
-        "action",
-        "url",
-        "coordinate",
-        "text",
-        "query",
-        "allowed_domains",
-        "blocked_domains",
-        "prompt",
-        "server_name",
-        "tool_name",
-        "arguments",
-        "uri",
-        "question",
-        "options",
-        "response",
-        "result",
-        "context",
-        "title",
-        "what_happened",
-        "steps_to_reproduce",
-        "api_request_output",
-        "additional_context",
-        "needs_more_exploration",
-        "task_progress",
-        "timeout",
-        "input",
-        "from_ref",
-        "to_ref",
-        "skill_name",
-        "prompt_1",
-        "prompt_2",
-        "prompt_3",
-        "prompt_4",
-        "prompt_5",
-        "line_count",
-        "mode_slug",
-        "reason",
-        "line",
-        "mode",
-        "message",
-        "cwd",
-        "follow_up",
-        "task",
-        "size",
-        "args",
-        "start_line",
-        "end_line",
-        "todos",
-        "image",
-        "files",
-    ];
-    let content = record.get("content").unwrap_or(&Value::Null);
-    let parts =
-        content.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(content));
-    for (part_index, part) in parts.iter().enumerate() {
-        let text = part.as_str().or_else(|| {
-            (part.get("type").and_then(Value::as_str) == Some("text"))
-                .then(|| part.get("text").and_then(Value::as_str))
-                .flatten()
-        });
-        let Some(text) = text else {
-            continue;
-        };
-        if record.get("role").and_then(Value::as_str) == Some("user") {
-            if let Some((header, _)) =
-                text.strip_prefix('[').and_then(|text| text.split_once("] Result:"))
-                && let Some(name) =
-                    header.split_whitespace().next().filter(|name| TOOLS.contains(name))
-            {
-                let mut event = events::tool_result_event(
-                    EventContext {
-                        event_seq: events.len() as u32,
-                        timestamp: json_util::json_i64(record.get("ts")),
-                        source_path: path.to_str().map(str::to_string),
-                        source_event_id: Some(format!(
-                            "{}:{index}:text:{part_index}",
-                            record.get("id").and_then(Value::as_str).unwrap_or("message")
-                        )),
-                        message_seq: None,
-                        parser_version: EVENT_PARSER_VERSION,
-                    },
-                    Some(name.to_string()),
-                    Some(text.to_string()),
-                );
-                event.attrs_json = Some(record.to_string());
-                events.push(event);
-            }
-            continue;
-        }
-        let mut cursor = 0;
-        while cursor < text.len() {
-            let Some((start, name)) = TOOLS
-                .iter()
-                .filter_map(|name| {
-                    text[cursor..].find(&format!("<{name}>")).map(|offset| (cursor + offset, *name))
-                })
-                .min_by_key(|(start, _)| *start)
-            else {
-                break;
-            };
-            cursor = start + name.len() + 2;
-            let close = format!("</{name}>");
-            let mut input = serde_json::Map::new();
-            while cursor < text.len() {
-                if text[cursor..].starts_with(&close) {
-                    cursor += close.len();
-                    break;
-                }
-                if let Some(param) =
-                    PARAMS.iter().find(|param| text[cursor..].starts_with(&format!("<{param}>")))
-                {
-                    cursor += param.len() + 2;
-                    let close_param = format!("</{param}>");
-                    let Some(end) = text[cursor..].find(&close_param) else {
-                        cursor = text.len();
-                        break;
-                    };
-                    input.insert(
-                        (*param).to_string(),
-                        Value::String(text[cursor..cursor + end].trim().to_string()),
-                    );
-                    cursor += end + close_param.len();
-                } else {
-                    cursor += text[cursor..].chars().next().unwrap().len_utf8();
-                }
-            }
-            if matches!(name, "read_file" | "apply_diff")
-                && let Some(args) = input.get("args").and_then(Value::as_str)
-            {
-                let mut files = Vec::new();
-                let mut remaining = args;
-                while let Some((_, after_open)) = remaining.split_once("<file>") {
-                    let Some((file, after_close)) = after_open.split_once("</file>") else {
-                        break;
-                    };
-                    if let Some((_, after_path)) = file.split_once("<path>")
-                        && let Some((path, _)) = after_path.split_once("</path>")
-                    {
-                        let mut decoded = String::new();
-                        let mut rest = path.trim();
-                        while let Some((prefix, entity)) = rest.split_once('&') {
-                            decoded.push_str(prefix);
-                            let Some((entity, after)) = entity.split_once(';') else {
-                                decoded.push('&');
-                                decoded.push_str(entity);
-                                rest = "";
-                                break;
-                            };
-                            let character = match entity {
-                                "amp" => Some('&'),
-                                "lt" => Some('<'),
-                                "gt" => Some('>'),
-                                "quot" => Some('"'),
-                                "apos" => Some('\''),
-                                entity if entity.starts_with("#x") => {
-                                    u32::from_str_radix(&entity[2..], 16)
-                                        .ok()
-                                        .and_then(char::from_u32)
-                                }
-                                entity if entity.starts_with('#') => {
-                                    entity[1..].parse::<u32>().ok().and_then(char::from_u32)
-                                }
-                                _ => None,
-                            };
-                            if let Some(character) = character {
-                                decoded.push(character);
-                            } else {
-                                decoded.push('&');
-                                decoded.push_str(entity);
-                                decoded.push(';');
-                            }
-                            rest = after;
-                        }
-                        decoded.push_str(rest);
-                        files.push(serde_json::json!({ "path":decoded }));
-                    }
-                    remaining = after_close;
-                }
-                input.insert("files".to_string(), Value::Array(files));
-            }
-            let message = serde_json::json!({
-                "id":record.get("id"), "ts":record.get("ts"), "role":"assistant",
-                "content":[{"type":"tool_use","name":name,"input":input}]
-            });
-            let before = events.len();
-            cli_store::append_tool_events(&message, index, path, None, events);
-            for event in &mut events[before..] {
-                event.source_event_id = Some(format!(
-                    "{}:{index}:text:{part_index}:byte:{start}",
-                    record.get("id").and_then(Value::as_str).unwrap_or("message")
-                ));
-                event.attrs_json = Some(record.to_string());
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -488,19 +244,31 @@ fn load_ui_messages(path: &Path) -> anyhow::Result<Vec<RawMessage>> {
     load_ui_records(path).map(|(messages, _)| messages)
 }
 
+#[cfg(test)]
 fn load_ui_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessionEvent>)> {
     let content = fs::read_to_string(path)?;
-    let messages: Vec<Value> = serde_json::from_str(&content)?;
+    let values: Vec<Value> = serde_json::from_str(&content)?;
+    let (messages, events, _) = parse_ui_records(&values, path);
+    Ok((messages, events))
+}
 
+fn parse_ui_records(
+    messages: &[Value],
+    path: &Path,
+) -> (Vec<RawMessage>, Vec<RawSessionEvent>, HashMap<usize, u32>) {
     let mut result = Vec::new();
     let mut user_input_seen = false;
     let mut events = Vec::new();
+    let mut message_seqs = HashMap::new();
     let cwd = path.parent().and_then(|parent| {
-        read_history_workspace(&parent.join("history_item.json"))
-            .or_else(|| read_history_workspace(&parent.join("history.json")))
+        legacy::read_history_workspace(&parent.join("history_item.json"))
+            .or_else(|| legacy::read_history_workspace(&parent.join("history.json")))
     });
 
-    for (index, msg) in messages.into_iter().enumerate() {
+    for (index, msg) in messages.iter().enumerate() {
+        if let Some(seq) = result.len().checked_sub(1).map(|seq| seq as u32) {
+            message_seqs.insert(index, seq);
+        }
         let event_start = events.len();
         let record_type = msg.get("type").and_then(Value::as_str).unwrap_or("");
         let category = msg.get(record_type).and_then(Value::as_str).unwrap_or("");
@@ -621,14 +389,14 @@ fn load_ui_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessi
                 let say_type = msg.get("say").and_then(|v| v.as_str()).unwrap_or("");
                 match say_type {
                     "task" => {
-                        if let Some(text) = extract_text(&msg) {
+                        if let Some(text) = extract_text(msg) {
                             let timestamp = msg.get("ts").and_then(|v| v.as_i64());
                             result.push(RawMessage { role: Role::User, content: text, timestamp });
                             user_input_seen = true;
                         }
                     }
                     "text" => {
-                        if let Some(text) = extract_text(&msg) {
+                        if let Some(text) = extract_text(msg) {
                             if text.trim().is_empty() {
                                 continue;
                             }
@@ -643,7 +411,7 @@ fn load_ui_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessi
                         }
                     }
                     "user_feedback" => {
-                        if let Some(text) = extract_text(&msg) {
+                        if let Some(text) = extract_text(msg) {
                             let timestamp = msg.get("ts").and_then(|v| v.as_i64());
                             result.push(RawMessage { role: Role::User, content: text, timestamp });
                         }
@@ -653,7 +421,7 @@ fn load_ui_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessi
                     | "completion_result"
                     | "plan_completion_result"
                     | "task_progress" => {
-                        if let Some(text) = extract_text(&msg) {
+                        if let Some(text) = extract_text(msg) {
                             if text.trim().is_empty() {
                                 continue;
                             }
@@ -669,7 +437,7 @@ fn load_ui_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessi
                 }
             }
             "ask" => {
-                if let Some(text) = extract_text(&msg) {
+                if let Some(text) = extract_text(msg) {
                     let timestamp = msg.get("ts").and_then(|v| v.as_i64());
                     result.push(RawMessage { role: Role::Assistant, content: text, timestamp });
                 }
@@ -686,567 +454,15 @@ fn load_ui_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessi
         }
     }
 
-    Ok((result, events))
+    (result, events, message_seqs)
 }
 
 fn extract_text(msg: &Value) -> Option<String> {
     msg.get("text").and_then(|v| v.as_str()).map(|s| s.to_string())
 }
 
-fn task_started_at(entry: &FileScanEntry, messages: &[RawMessage]) -> i64 {
-    if let Ok(ts) = entry.session_id.parse::<i64>() {
-        return ts;
-    }
-    let Some(task_dir) = entry.stat_target.parent() else {
-        return messages.first().and_then(|message| message.timestamp).unwrap_or(0);
-    };
-    read_history_i64(&task_dir.join("history_item.json"), "ts")
-        .or_else(|| read_history_i64(&task_dir.join("history.json"), "ts"))
-        .or_else(|| messages.first().and_then(|message| message.timestamp))
-        .unwrap_or(0)
-}
-
-fn read_history_i64(path: &Path, field: &str) -> Option<i64> {
-    let content = fs::read_to_string(path).ok()?;
-    let meta: Value = serde_json::from_str(&content).ok()?;
-    json_util::json_i64(meta.get(field))
-}
-
-fn extract_directory(messages_path: &Path) -> Option<String> {
-    let task_dir = messages_path.parent()?;
-    if let Some(workspace) = read_history_workspace(&task_dir.join("history_item.json"))
-        .or_else(|| read_history_workspace(&task_dir.join("history.json")))
-    {
-        return Some(workspace);
-    }
-    extract_directory_from_metadata(&task_dir.join("task_metadata.json"))
-}
-
-fn read_history_workspace(path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
-    let meta: Value = serde_json::from_str(&content).ok()?;
-    meta.get("workspace")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-}
-
-fn extract_directory_from_metadata(metadata_path: &Path) -> Option<String> {
-    let content = fs::read_to_string(metadata_path).ok()?;
-    let meta: Value = serde_json::from_str(&content).ok()?;
-    let files = meta.get("files_in_context").and_then(|v| v.as_array())?;
-    if let Some(first_file) = files.first()
-        && let Some(path_str) = first_file.get("path").and_then(|v| v.as_str())
-        && let Some(parent) = Path::new(path_str).parent()
-    {
-        return Some(parent.to_string_lossy().to_string());
-    }
-    None
-}
-
 fn append_cli_store_sessions(mut sessions: Vec<RawSession>) -> anyhow::Result<Vec<RawSession>> {
     let covered = sessions.iter().map(|session| session.source_id.clone()).collect();
     sessions.extend(cli_store::scan_uncovered(&covered)?);
     Ok(sessions)
-}
-
-fn ids_covered_by_plugin(context: &AdapterSyncContext, emitted: &[RawSession]) -> HashSet<String> {
-    let mut ids = emitted.iter().map(|session| session.source_id.clone()).collect::<HashSet<_>>();
-    for path in context.session_paths() {
-        if !is_cli_source_path(path.source_file_path.as_deref()) {
-            ids.insert(path.source_id.clone());
-        }
-    }
-    ids
-}
-
-fn is_cli_source_path(path: Option<&str>) -> bool {
-    path.is_some_and(|value| {
-        value.ends_with(".messages.json") && !value.ends_with("ui_messages.json")
-    })
-}
-
-fn merge_scan_results(into: &mut SyncScanResult, extra: SyncScanResult) {
-    into.sessions.extend(extra.sessions);
-    into.observations.extend(extra.observations);
-    into.stats.skipped_sessions += extra.stats.skipped_sessions;
-    into.stats.filtered_sessions += extra.stats.filtered_sessions;
-    into.stats.candidates += extra.stats.candidates;
-    into.stats.rejected_before_parse += extra.stats.rejected_before_parse;
-    into.stats.parsed += extra.stats.parsed;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::adapters::test_support::{
-        seed_empty_event_state, seed_empty_metadata_state, store as setup_store,
-    };
-    use crate::types::Session;
-
-    fn temp_root(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "recall-cline-test-{}-{}",
-            label,
-            uuid::Uuid::new_v4()
-        ));
-        fs::create_dir_all(&root).unwrap();
-        root
-    }
-
-    fn write_task(root: &Path, task_id: &str, messages: &str) -> PathBuf {
-        let task_dir = root.join(task_id);
-        fs::create_dir_all(&task_dir).unwrap();
-        let path = task_dir.join("ui_messages.json");
-        fs::write(&path, messages).unwrap();
-        path
-    }
-
-    fn make_existing_session(source_id: &str, updated_at: i64, message_count: u32) -> Session {
-        Session {
-            source: "cline".to_string(),
-            source_id: source_id.to_string(),
-            title: "existing".to_string(),
-            updated_at: Some(updated_at),
-            message_count,
-            ..crate::types::test_support::session(&format!("internal-{source_id}"))
-        }
-    }
-
-    #[test]
-    fn load_ui_messages_parses_text_and_feedback() {
-        let root = temp_root("parse");
-        let messages_json = r#"[
-            {"ts": 1000, "type": "say", "say": "text", "text": "hello world"},
-            {"ts": 2000, "type": "say", "say": "text", "text": "hi there"},
-            {"ts": 3000, "type": "say", "say": "user_feedback", "text": "fix it"},
-            {"ts": 4000, "type": "say", "say": "tool", "text": "{\"tool\":\"readFile\",\"path\":\"foo.txt\"}"}
-        ]"#;
-        let path = write_task(&root, "1000", messages_json);
-
-        let (msgs, events) = load_ui_records(&path).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].kind, "approval");
-        assert_eq!(events[0].files[0].path, "foo.txt");
-        assert_eq!(events[0].message_seq, Some(2));
-        assert_eq!(events[0].status, None);
-        assert!(events[0].attrs_json.as_ref().unwrap().contains("readFile"));
-        assert_eq!(msgs.len(), 3);
-        assert!(matches!(msgs[0].role, Role::User));
-        assert_eq!(msgs[0].content, "hello world");
-        assert!(matches!(msgs[1].role, Role::Assistant));
-        assert_eq!(msgs[1].content, "hi there");
-        assert!(matches!(msgs[2].role, Role::User));
-        assert_eq!(msgs[2].content, "fix it");
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn load_ui_messages_question_type() {
-        let root = temp_root("question");
-        let messages_json = r#"[
-            {"ts": 1000, "type": "say", "say": "task", "text": "do something"},
-            {"ts": 2000, "type": "say", "say": "text", "text": "ok, let me check"},
-            {"ts": 3000, "type": "question", "question": "Which option would you like to choose?"},
-            {"ts": 4000, "type": "say", "say": "text", "text": "Continuing with your selection"}
-        ]"#;
-        let path = write_task(&root, "3000", messages_json);
-
-        let msgs = load_ui_messages(&path).unwrap();
-        assert_eq!(msgs.len(), 4);
-        assert!(matches!(msgs[0].role, Role::User));
-        assert_eq!(msgs[0].content, "do something");
-        assert!(matches!(msgs[1].role, Role::Assistant));
-        assert_eq!(msgs[1].content, "ok, let me check");
-        assert!(matches!(msgs[2].role, Role::Assistant));
-        assert_eq!(msgs[2].content, "Which option would you like to choose?");
-        assert!(matches!(msgs[3].role, Role::Assistant));
-        assert_eq!(msgs[3].content, "Continuing with your selection");
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn tool_approvals_preserve_evidence_outside_discussion() {
-        let root = temp_root("tools");
-        let messages_json = r#"[
-            {"ts": 1000, "type": "say", "say": "task", "text": "test tools"},
-            {"ts": 2000, "type": "say", "say": "tool", "text": "{\"tool\":\"readFile\",\"path\":\"src/main.rs\"}"},
-            {"ts": 3000, "type": "say", "say": "tool", "text": "{\"tool\":\"editedExistingFile\",\"path\":\"src/main.rs\"}"},
-            {"ts": 4000, "type": "say", "say": "tool", "text": "{\"tool\":\"listFilesTopLevel\",\"path\":\"src\"}"},
-            {"ts": 5000, "type": "say", "say": "tool", "text": "{\"tool\":\"searchFiles\",\"path\":\"vllm\",\"regex\":\"gelu\",\"filePattern\":\"*.py\"}"},
-            {"ts": 6000, "type": "ask", "ask": "command", "text": "rm -rf build", "partial": true},
-            {"ts": 7000, "type": "say", "say": "command_output", "text": "permission denied"},
-            {"ts": 8000, "type": "ask", "ask": "tool", "text": "{incomplete", "partial": true},
-            {"ts": 9000, "type": "say", "say": "text", "text": "Approval is needed because this changes your project."}
-        ]"#;
-        let path = write_task(&root, "1000", messages_json);
-
-        let msgs = load_ui_messages(&path).unwrap();
-        assert_eq!(msgs.len(), 2);
-        assert_eq!(msgs[0].content, "test tools");
-        assert_eq!(msgs[1].content, "Approval is needed because this changes your project.");
-        let (_, events) = load_ui_records(&path).unwrap();
-        assert_eq!(events.len(), 7);
-        assert_eq!(events[4].kind, "approval");
-        assert_eq!(events[5].kind, "observation");
-        assert_eq!(events[6].kind, "approval");
-        assert!(events.iter().all(|event| event.message_seq == Some(0) && event.status.is_none()));
-        assert_eq!(
-            serde_json::from_str::<Value>(events[6].attrs_json.as_deref().unwrap()).unwrap()["text"],
-            "{incomplete"
-        );
-        assert_eq!(events[1].kind, "approval");
-        assert_eq!(events[1].files[0].operation, FileOperation::Write);
-        assert_eq!(events[1].status, None);
-        assert!(events[2].files.is_empty());
-        assert!(events[3].files.is_empty());
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn load_ui_messages_task_type_is_user() {
-        let root = temp_root("tasktype");
-        let messages_json = r#"[
-            {"ts": 1000, "type": "say", "say": "task", "text": "fix the bug"},
-            {"ts": 2000, "type": "say", "say": "checkpoint_created"},
-            {"ts": 3000, "type": "say", "say": "api_req_started", "text": "{\"request\":\"<task>fix the bug</task>\"}"},
-            {"ts": 4000, "type": "say", "say": "reasoning", "text": "The user wants to fix the bug"},
-            {"ts": 5000, "type": "say", "say": "text", "text": "I found the issue"}
-        ]"#;
-        let path = write_task(&root, "3000", messages_json);
-
-        let msgs = load_ui_messages(&path).unwrap();
-        assert_eq!(msgs.len(), 3);
-        // First message should be User from "task" type
-        assert!(matches!(msgs[0].role, Role::User));
-        assert_eq!(msgs[0].content, "fix the bug");
-        // Reasoning should be Assistant
-        assert!(matches!(msgs[1].role, Role::Assistant));
-        // Text after task should be Assistant
-        assert!(matches!(msgs[2].role, Role::Assistant));
-        assert_eq!(msgs[2].content, "I found the issue");
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn collect_cline_entries_skips_dirs_without_ui_messages() {
-        let root = temp_root("collect");
-        let good = root.join("1765706891317");
-        fs::create_dir_all(&good).unwrap();
-        fs::write(good.join("ui_messages.json"), "[]").unwrap();
-
-        let empty = root.join("019e6d8d-588b-7fd2-a326-c525469ed120");
-        fs::create_dir_all(&empty).unwrap();
-
-        fs::write(empty.join("api_conversation_history.json"), r#"[{"role":"assistant","content":[{"type":"tool_use","id":"only","name":"write_to_file","input":{"path":"only.rs"}}]}]"#).unwrap();
-        let entries = collect_cline_entries(&root);
-        assert_eq!(entries.len(), 2);
-        let sessions = scan_task_dirs(std::slice::from_ref(&root)).unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert!(sessions[0].messages.is_empty());
-        assert_eq!(sessions[0].events[0].files[0].path, "only.rs");
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn collect_cline_entries_accepts_uuid_task_ids() {
-        let root = temp_root("uuid-collect");
-        let uuid = "019e6d8d-588b-7fd2-a326-c525469ed120";
-        let task = root.join(uuid);
-        fs::create_dir_all(&task).unwrap();
-        fs::write(task.join("ui_messages.json"), "[]").unwrap();
-
-        let entries = collect_cline_entries(&root);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].session_id, uuid);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn parse_cline_task_sets_started_at_from_dir_name() {
-        let root = temp_root("startedat");
-        let messages_json = r#"[
-            {"ts": 1000, "type": "say", "say": "text", "text": "hello"}
-        ]"#;
-        let path = write_task(&root, "1765706891317", messages_json);
-        let api_path = path.parent().unwrap().join("api_conversation_history.json");
-        fs::write(&api_path, serde_json::json!([
-            {"role":"assistant","id":"native-message","condenseParent":"summary-1","content":[
-                {"type":"tool_use","id":"call-1","name":"write_to_file","input":{"path":"a.rs","content":"next"}},
-                {"type":"tool_use","id":"call-2","name":"read_file","input":{"files":[{"path":"a.rs"},{"path":"b.rs"}]}}
-            ]},
-            {"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","is_error":true,"content":"denied"}]},
-            {"role":"assistant","content":"<write_to_file><path>legacy.rs</path><content><read_file><path>not-a-call</path></read_file></content></write_to_file><read_file><args><file><path>a&amp;b.rs</path></file><file><path>c.rs</path></file></args></read_file>"},
-            {"role":"user","content":[{"type":"text","text":"[write_to_file for 'legacy.rs'] Result:"},{"type":"text","text":"operation denied"}]}
-        ]).to_string()).unwrap();
-        let mtime = file_scan::stat_mtime_ms(&path).unwrap();
-
-        let entry = FileScanEntry {
-            session_id: "1765706891317".to_string(),
-            stat_target: path.clone(),
-            directory: None,
-        };
-        let raw = parse_cline_task(entry, mtime).unwrap().unwrap();
-
-        assert_eq!(raw.source_id, "1765706891317");
-        assert_eq!(raw.started_at, 1765706891317);
-        assert_eq!(raw.updated_at, Some(mtime));
-        assert_eq!(raw.source_file_path.as_deref(), path.to_str());
-        assert_eq!(raw.messages.len(), 1);
-
-        assert_eq!(raw.events.len(), 6);
-        assert!(raw.events.iter().all(|event| event.message_seq.is_none()));
-        assert_eq!(raw.events[0].tool_call_id.as_deref(), Some("call-1"));
-        assert_eq!(raw.events[0].source_path.as_deref(), api_path.to_str());
-        assert!(raw.events[0].attrs_json.as_ref().unwrap().contains("condenseParent"));
-        assert_eq!(raw.events[1].files.len(), 2);
-        assert_eq!(raw.events[2].status.as_deref(), Some("error"));
-        assert!(raw.events[2].files.is_empty());
-        assert_eq!(raw.events[3].files[0].path, "legacy.rs");
-        assert_eq!(
-            raw.events[4].files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),
-            ["a&b.rs", "c.rs"]
-        );
-        assert!(raw.events[3].tool_call_id.is_none());
-        assert_eq!(raw.events[5].kind, "tool_result");
-        assert_eq!(raw.events[5].status, None);
-        assert!(raw.events[5].attrs_json.as_ref().unwrap().contains("operation denied"));
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn parse_cline_task_sets_started_at_from_history_item_for_uuid() {
-        let root = temp_root("uuid-startedat");
-        let uuid = "019e6d8d-588b-7fd2-a326-c525469ed120";
-        let messages_json = r#"[{"ts":1000,"type":"say","say":"text","text":"hello"}]"#;
-        let path = write_task(&root, uuid, messages_json);
-        fs::write(
-            path.parent().unwrap().join("history_item.json"),
-            r#"{"ts":1765706891317,"workspace":"/work/roo"}"#,
-        )
-        .unwrap();
-        let mtime = file_scan::stat_mtime_ms(&path).unwrap();
-
-        let entry =
-            FileScanEntry { session_id: uuid.to_string(), stat_target: path, directory: None };
-        let raw = parse_cline_task(entry, mtime).unwrap().unwrap();
-        assert_eq!(raw.source_id, uuid);
-        assert_eq!(raw.started_at, 1765706891317);
-        assert_eq!(raw.directory.as_deref(), Some("/work/roo"));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn parse_cline_task_returns_none_for_invalid_json() {
-        let root = temp_root("invalid");
-        let task_dir = root.join("1000");
-        fs::create_dir_all(&task_dir).unwrap();
-        let path = task_dir.join("ui_messages.json");
-        fs::write(&path, "not valid json").unwrap();
-        let mtime = file_scan::stat_mtime_ms(&path).unwrap();
-
-        let entry = FileScanEntry {
-            session_id: "1000".to_string(),
-            stat_target: path.clone(),
-            directory: None,
-        };
-        let raw = parse_cline_task(entry, mtime).unwrap();
-        assert!(raw.is_none());
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn scan_for_sync_skips_unchanged_session() {
-        let root = temp_root("skip");
-        let messages_json = r#"[
-            {"ts": 1000, "type": "say", "say": "text", "text": "hello"}
-        ]"#;
-        let path = write_task(&root, "1765706891317", messages_json);
-        let mtime = file_scan::stat_mtime_ms(&path).unwrap();
-
-        let store = setup_store();
-        store.insert_session(&make_existing_session("1765706891317", mtime, 1)).unwrap();
-
-        let result = scan_task_dirs_for_sync(
-            std::slice::from_ref(&root),
-            &AdapterSyncContext::from_store_for_test(&store, "cline").unwrap(),
-            None,
-            false,
-        )
-        .unwrap();
-        assert_eq!(result.sessions.len(), 0);
-        assert_eq!(result.stats.skipped_sessions, 1);
-        let backfill = scan_task_dirs_for_sync(
-            std::slice::from_ref(&root),
-            &AdapterSyncContext::from_store_for_test(&store, "cline").unwrap(),
-            None,
-            true,
-        )
-        .unwrap();
-        assert_eq!(backfill.sessions.len(), 1);
-        assert_eq!(backfill.sessions[0].event_parser_version, Some(EVENT_PARSER_VERSION));
-        seed_empty_event_state(&store, "cline", "1765706891317", EVENT_PARSER_VERSION, Some(mtime));
-        let refresh = scan_task_dirs_for_sync(
-            std::slice::from_ref(&root),
-            &AdapterSyncContext::from_store_for_test(&store, "cline").unwrap(),
-            None,
-            true,
-        )
-        .unwrap();
-        assert_eq!(refresh.sessions.len(), 1);
-        assert!(refresh.sessions[0].refresh_session_on_metadata_backfill);
-        seed_empty_metadata_state(&store, "cline", "1765706891317", METADATA_PARSER_VERSION);
-        let current = scan_task_dirs_for_sync(
-            std::slice::from_ref(&root),
-            &AdapterSyncContext::from_store_for_test(&store, "cline").unwrap(),
-            None,
-            true,
-        )
-        .unwrap();
-        assert_eq!(current.stats.skipped_sessions, 1);
-        let api = path.parent().unwrap().join("api_conversation_history.json");
-        fs::write(&api, r#"[{"role":"assistant","content":[{"type":"tool_use","id":"new-call","name":"write_to_file","input":{"path":"new.rs"}}]}]"#).unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&api)
-            .unwrap()
-            .set_modified(
-                std::time::UNIX_EPOCH + std::time::Duration::from_millis((mtime + 1000) as u64),
-            )
-            .unwrap();
-        let changed = scan_task_dirs_for_sync(
-            std::slice::from_ref(&root),
-            &AdapterSyncContext::from_store_for_test(&store, "cline").unwrap(),
-            None,
-            false,
-        )
-        .unwrap();
-        assert_eq!(changed.sessions[0].events[0].files[0].path, "new.rs");
-        assert_eq!(changed.sessions[0].updated_at, Some(mtime + 1000));
-        assert_eq!(file_scan::stat_mtime_ms(&path), Some(mtime));
-        let unstable = file_scan::run_file_scan_with_options_and_snapshot(
-            &AdapterSyncContext::empty_for_test("cline"),
-            None,
-            Default::default(),
-            collect_all_entries(std::slice::from_ref(&root)),
-            task_snapshot,
-            |entry, mtime| {
-                let raw = parse_cline_task(entry, mtime)?;
-                fs::write(&api, "[]")?;
-                Ok(raw)
-            },
-        )
-        .unwrap();
-        assert!(unstable.sessions.is_empty());
-        assert_eq!(unstable.stats.unstable_sessions, 1);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn collect_all_entries_reads_every_host_dir() {
-        let first = temp_root("host-a");
-        let second = temp_root("host-b");
-        write_task(&first, "1765706891317", "[]");
-        write_task(&second, "1765706891318", "[]");
-
-        let entries = collect_all_entries(&[first.clone(), second.clone()]);
-        let mut ids: Vec<_> = entries.into_iter().map(|entry| entry.session_id).collect();
-        ids.sort();
-        assert_eq!(ids, vec!["1765706891317", "1765706891318"]);
-
-        let _ = fs::remove_dir_all(&first);
-        let _ = fs::remove_dir_all(&second);
-    }
-
-    #[test]
-    fn extract_directory_prefers_history_item_workspace() {
-        let root = temp_root("history-workspace");
-        let path = write_task(
-            &root,
-            "1765706891317",
-            r#"[{"ts":1,"type":"say","say":"text","text":"hi"}]"#,
-        );
-        fs::write(
-            path.parent().unwrap().join("history_item.json"),
-            r#"{"workspace":"/Users/x/git/samzong/Recall"}"#,
-        )
-        .unwrap();
-        fs::write(
-            path.parent().unwrap().join("task_metadata.json"),
-            r#"{"files_in_context":[{"path":"/tmp/other/file.rs"}]}"#,
-        )
-        .unwrap();
-
-        assert_eq!(extract_directory(&path).as_deref(), Some("/Users/x/git/samzong/Recall"));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn extract_directory_falls_back_to_task_metadata() {
-        let root = temp_root("metadata-workspace");
-        let path = write_task(
-            &root,
-            "1765706891317",
-            r#"[{"ts":1,"type":"say","say":"text","text":"hi"}]"#,
-        );
-        fs::write(
-            path.parent().unwrap().join("task_metadata.json"),
-            r#"{"files_in_context":[{"path":"/repo/src/main.rs"}]}"#,
-        )
-        .unwrap();
-
-        assert_eq!(extract_directory(&path).as_deref(), Some("/repo/src"));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn scan_task_dirs_sets_roo_source_id_and_workspace() {
-        let root = temp_root("roo-scan");
-        let path = write_task(
-            &root,
-            "1765706891317",
-            r#"[{"ts":1000,"type":"say","say":"task","text":"fix it"}]"#,
-        );
-        fs::write(
-            path.parent().unwrap().join("history_item.json"),
-            r#"{"workspace":"/work/roo-project"}"#,
-        )
-        .unwrap();
-
-        let store = setup_store();
-        let result = scan_task_dirs_for_sync(
-            std::slice::from_ref(&root),
-            &AdapterSyncContext::from_store_for_test(&store, "roo").unwrap(),
-            None,
-            false,
-        )
-        .unwrap();
-        assert_eq!(result.sessions.len(), 1);
-        assert_eq!(result.sessions[0].source_id, "1765706891317");
-        assert_eq!(result.sessions[0].directory.as_deref(), Some("/work/roo-project"));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn is_cli_source_path_distinguishes_plugin_and_cli() {
-        assert!(!is_cli_source_path(Some(
-            "/host/User/globalStorage/saoudrizwan.claude-dev/tasks/1/ui_messages.json"
-        )));
-        assert!(is_cli_source_path(Some(
-            "/Users/x/.cline/data/sessions/1788285868712_2wszo/1788285868712_2wszo.messages.json"
-        )));
-        assert!(!is_cli_source_path(None));
-    }
 }

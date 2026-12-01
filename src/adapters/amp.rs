@@ -1,3 +1,8 @@
+mod parse;
+mod usage;
+
+use parse::{env_cwd, extract_text, parse_role};
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +41,10 @@ impl SourceAdapter for AmpAdapter {
         "AM"
     }
 
+    fn usage_parser_version(&self) -> Option<u32> {
+        Some(usage::USAGE_PARSER_VERSION)
+    }
+
     fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
         Some(ResumeCommand::new("amp", &["threads", "continue", source_id]))
     }
@@ -50,10 +59,11 @@ impl SourceAdapter for AmpAdapter {
         since_ts: Option<i64>,
         include_events: bool,
     ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(scan_threads(
+        Ok(Some(scan_threads_with_events(
             &thread_roots(),
-            if include_events { None } else { since_ts },
+            if include_events || context.is_usage_only() { None } else { since_ts },
             Some(context),
+            include_events,
         )?))
     }
 }
@@ -110,6 +120,15 @@ fn scan_threads(
     since_ts: Option<i64>,
     context: Option<&AdapterSyncContext>,
 ) -> anyhow::Result<SyncScanResult> {
+    scan_threads_with_events(roots, since_ts, context, false)
+}
+
+fn scan_threads_with_events(
+    roots: &[PathBuf],
+    since_ts: Option<i64>,
+    context: Option<&AdapterSyncContext>,
+    include_events: bool,
+) -> anyhow::Result<SyncScanResult> {
     let empty_context = AdapterSyncContext::new(
         SOURCE.to_string(),
         Default::default(),
@@ -136,7 +155,7 @@ fn scan_threads(
                     .filter(|stem| stem.starts_with("T-"))
                     .map(str::to_string)
             })
-            .or_else(|| parse_thread_file(&path).ok().flatten().map(|raw| raw.source_id))?;
+            .or_else(|| parse_thread_file(&path, None).ok().flatten().map(|raw| raw.source_id))?;
         Some(FileScanEntry { session_id, stat_target: path, directory: None })
     });
     let mut seen_ids = HashSet::new();
@@ -146,12 +165,14 @@ fn scan_threads(
             continue;
         }
         let session_id = entry.session_id.clone();
+        let track_events = include_events || !context.is_usage_only();
         let candidate = file_scan::run_file_scan_with_options_and_snapshot(
             context,
             None,
             FileScanOptions {
-                event_parser_version: Some(EVENT_PARSER_VERSION),
-                metadata_parser_version: Some(METADATA_PARSER_VERSION),
+                usage_parser_version: Some(usage::USAGE_PARSER_VERSION),
+                event_parser_version: track_events.then_some(EVENT_PARSER_VERSION),
+                metadata_parser_version: track_events.then_some(METADATA_PARSER_VERSION),
                 ..Default::default()
             },
             [entry],
@@ -165,7 +186,7 @@ fn scan_threads(
                         .requiring_parse(changed_path),
                 )
             },
-            |entry, _| match parse_thread_file(&entry.stat_target) {
+            |entry, mtime_ms| match parse_thread_file(&entry.stat_target, Some(mtime_ms)) {
                 Ok(raw) => Ok(raw),
                 Err(error) => {
                     warn!("failed to parse Amp thread {}: {error}", entry.stat_target.display());
@@ -231,7 +252,10 @@ fn is_amp_thread_file(path: &Path) -> bool {
         || name.starts_with("T-")
 }
 
-fn parse_thread_file(path: &Path) -> anyhow::Result<Option<RawSession>> {
+fn parse_thread_file(
+    path: &Path,
+    fallback_mtime: Option<i64>,
+) -> anyhow::Result<Option<RawSession>> {
     let raw = fs::read_to_string(path)?;
     let value: Value = match serde_json::from_str(&raw) {
         Ok(value) => value,
@@ -240,10 +264,14 @@ fn parse_thread_file(path: &Path) -> anyhow::Result<Option<RawSession>> {
             return Ok(None);
         }
     };
-    Ok(parse_thread_value(&value, path))
+    Ok(parse_thread_value(&value, path, fallback_mtime))
 }
 
-fn parse_thread_value(value: &Value, path: &Path) -> Option<RawSession> {
+fn parse_thread_value(
+    value: &Value,
+    path: &Path,
+    fallback_mtime: Option<i64>,
+) -> Option<RawSession> {
     let doc = value.get("thread").filter(|thread| thread.is_object()).unwrap_or(value);
     let source_id = doc
         .get("id")
@@ -259,20 +287,32 @@ fn parse_thread_value(value: &Value, path: &Path) -> Option<RawSession> {
         })?;
     let messages_value = doc.get("messages").or_else(|| value.get("messages"));
     let directory = env_cwd(doc.get("env")).or_else(|| env_cwd(value.get("env")));
-    let (messages, events) = parse_messages(messages_value, path);
-    if messages.is_empty() && events.is_empty() {
+    let (messages, events, msg_seqs, msg_id_seqs) = parse_messages(messages_value, path);
+    let created = json_i64(doc.get("created")).or_else(|| rfc3339_ms(doc.get("created")));
+    let (usage_events, max_usage_ts) = usage::extract_usage_events(usage::UsageExtractInput {
+        doc,
+        root: value,
+        messages_value,
+        msg_seqs: &msg_seqs,
+        msg_id_seqs: &msg_id_seqs,
+        created,
+        fallback_mtime,
+        path,
+    });
+    if messages.is_empty() && events.is_empty() && usage_events.is_empty() {
         return None;
     }
-    let created = json_i64(doc.get("created")).or_else(|| rfc3339_ms(doc.get("created")));
-    let started_at = first_timestamp(created, &messages, &[], &events).unwrap_or(0);
+    let started_at = first_timestamp(created, &messages, &usage_events, &events).unwrap_or(0);
     let updated_at = messages
         .iter()
         .filter_map(|message| message.timestamp)
         .chain(events.iter().filter_map(|event| event.timestamp))
+        .chain(max_usage_ts)
         .max();
     let mut session =
         RawSession::search_only(source_id, directory, started_at, updated_at, None, messages)
-            .with_events(events, EVENT_PARSER_VERSION);
+            .with_events(events, EVENT_PARSER_VERSION)
+            .with_usage(usage_events, usage::USAGE_PARSER_VERSION);
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.source_file_path = path.to_str().map(str::to_string);
     session.custom_title = doc
@@ -284,10 +324,15 @@ fn parse_thread_value(value: &Value, path: &Path) -> Option<RawSession> {
     Some(session)
 }
 
-fn parse_messages(value: Option<&Value>, path: &Path) -> (Vec<RawMessage>, Vec<RawSessionEvent>) {
+type ParsedMessages =
+    (Vec<RawMessage>, Vec<RawSessionEvent>, HashMap<usize, u32>, HashMap<String, u32>);
+
+fn parse_messages(value: Option<&Value>, path: &Path) -> ParsedMessages {
     let mut messages = Vec::new();
     let mut events = Vec::new();
     let mut calls = HashMap::<String, String>::new();
+    let mut msg_seqs = HashMap::new();
+    let mut msg_id_seqs = HashMap::new();
     for (message_index, item) in value.and_then(Value::as_array).into_iter().flatten().enumerate() {
         let Some(role) = parse_role(item.get("role").and_then(Value::as_str).unwrap_or("")) else {
             continue;
@@ -412,66 +457,23 @@ fn parse_messages(value: Option<&Value>, path: &Path) -> (Vec<RawMessage>, Vec<R
         }
         let content = extract_text(item.get("content"));
         if !content.is_empty() {
+            let seq = messages.len() as u32;
             messages.push(RawMessage { role, content, timestamp });
+            msg_seqs.insert(message_index, seq);
+            if let Some(id_str) = match item.get("messageId") {
+                Some(Value::String(s)) => Some(s.trim().to_string()),
+                Some(Value::Number(n)) => n.as_i64().map(|v| v.to_string()),
+                _ => None,
+            } && !id_str.is_empty()
+            {
+                msg_id_seqs.insert(id_str, seq);
+            }
         }
     }
-    (messages, events)
-}
-
-fn parse_role(role: &str) -> Option<Role> {
-    match role {
-        "human" | "user" => Some(Role::User),
-        "agent" | "assistant" => Some(Role::Assistant),
-        _ => None,
-    }
-}
-
-fn extract_text(content: Option<&Value>) -> String {
-    match content {
-        Some(Value::String(text)) => text.trim().to_string(),
-        Some(Value::Array(blocks)) => blocks
-            .iter()
-            .filter_map(crate::adapters::json_util::block_text)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .trim()
-            .to_string(),
-        _ => String::new(),
-    }
-}
-
-fn env_cwd(env: Option<&Value>) -> Option<String> {
-    let env = env?;
-    if let Some(cwd) =
-        string_path(env.get("cwd")).or_else(|| file_uri_value_to_path(env.get("workingDirectory")))
-    {
-        return Some(cwd);
-    }
-    if let Some(cwd) = env_cwd(env.get("initial")) {
-        return Some(cwd);
-    }
-    let trees = env.get("trees").and_then(Value::as_array)?;
-    for tree in trees {
-        if let Some(cwd) =
-            string_path(tree.get("cwd")).or_else(|| file_uri_value_to_path(tree.get("uri")))
-        {
-            return Some(cwd);
-        }
-    }
-    None
-}
-
-fn file_uri_value_to_path(value: Option<&Value>) -> Option<String> {
-    value.and_then(Value::as_str).and_then(file_uri_to_path)
-}
-
-fn string_path(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+    (messages, events, msg_seqs, msg_id_seqs)
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usage_tests;
