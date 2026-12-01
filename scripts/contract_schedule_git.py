@@ -92,6 +92,14 @@ def check_schedule_git(binary, environment):
 
 
 def check_macos_schedule(binary, environment, run):
+    import fcntl
+
+    with open(f"/tmp/recall-launchd-contract-{os.getuid()}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        check_macos_schedule_locked(binary, environment, run)
+
+
+def check_macos_schedule_locked(binary, environment, run):
     import pwd
 
     label = "io.github.samzong.recall.sync"

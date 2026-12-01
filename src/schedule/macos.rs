@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 impl Job {
     fn label(self) -> &'static str {
@@ -80,8 +81,23 @@ impl Agent {
     }
 
     fn bootout(&self) -> Result<()> {
-        if self.loaded_job()?.is_some() {
-            checked(Command::new("/bin/launchctl").args(["bootout", &self.target()]))?;
+        if self.loaded_job()?.is_none() {
+            return Ok(());
+        }
+        let target = self.target();
+        let output = Command::new("/bin/launchctl").args(["bootout", &target]).output()?;
+        if !output.status.success() && output.status.code() != Some(113) {
+            return command_error(&format!("launchctl bootout {target}"), &output);
+        }
+        let timeout = Duration::from_secs(30);
+        let deadline = Instant::now() + timeout;
+        while self.loaded_job()?.is_some() {
+            anyhow::ensure!(
+                Instant::now() < deadline,
+                "LaunchAgent {target} is still loaded after {}s waiting for bootout",
+                timeout.as_secs()
+            );
+            std::thread::sleep(Duration::from_millis(100));
         }
         Ok(())
     }
