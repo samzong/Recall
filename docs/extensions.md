@@ -1,6 +1,6 @@
 # Recall Extensions Design
 
-Status: v0.1 implemented design and long-lived architecture reference.
+Status: Implemented design for Recall 1.0.0-rc.3 and CLI protocol 2.
 
 ## Goal
 
@@ -112,7 +112,7 @@ recall session show --id <id> --format json --include metadata,messages,usage,ev
 recall export --project /repo --include metadata,messages,usage,events
 ```
 
-Core support in v0.1:
+Core query surface in CLI protocol 2:
 
 - `recall info --format json` exposes `protocol_version`, database schema
   version, and export record schema version;
@@ -196,7 +196,7 @@ per query. Semantic search may also need a resident embedding model. If that
 need becomes real, core should add a long-lived serve mode that speaks the same
 JSON protocol.
 
-This is a later concern, not a v0.1 requirement.
+A long-lived serve mode is outside the current extension contract.
 
 ## Extension Model
 
@@ -222,17 +222,19 @@ stdout returns JSON:
 
 ```json
 {
-  "name": "reflect",
-  "version": "0.1.0",
-  "protocol": 1,
-  "min_recall": "0.2.10"
+  "name": "probe",
+  "version": "0.1.1",
+  "protocol": 2,
+  "min_recall": "0.4.0"
 }
 ```
 
 Manifest fields are identity and compatibility metadata. Descriptions are
 catalog display metadata, not manifest contract.
-The command name is the extension name: `recall reflect` dispatches to
-`recall-reflect`.
+The example uses the current `recall-probe` package. Its package version is
+independent of the core version and CLI protocol.
+The command name is the extension name: `recall probe` dispatches to
+`recall-probe`.
 Remote providers declare `"transport_version": 1`, independently of CLI
 `protocol`. Non-provider extensions can omit it. If a provider lacks this field,
 core rejects remote use and names the upgrade command. For R2 versions before
@@ -275,7 +277,7 @@ extensions/recall-opendal/
 extensions/recall-calibrate/
 ```
 
-Each extension owns its Cargo package version. The v0.1 `recall-probe` tests
+Each extension owns its Cargo package version. The `recall-probe` package tests
 crate layout, binary naming, manifest output, managed install, and dispatch.
 
 ### Versioning
@@ -313,12 +315,12 @@ See [extension distribution](extensions/distribution.md#install-upgrade-remove).
 
 ### Third-Party Extensions
 
-Third-party extension execution is not part of the v0.1 managed install
+Third-party extension execution is not part of the current managed install
 surface. Third-party code can still use Recall's stable CLI protocol directly,
 but Recall does not install, list, or dispatch third-party extensions.
 
-Do not add an open registry yet. The official catalog is enough for v0.1 binary
-management. Third-party distribution can be designed later if there is real
+Do not add an open registry yet. The official catalog supplies managed extension
+binaries. Third-party distribution can be designed later if there is real
 demand.
 
 ## File History Compatibility Requirements
