@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{EvidenceVisibility, Message, Session, SessionEventRecord};
@@ -34,7 +35,14 @@ pub(crate) fn scan_session(
                         )
                 })
                 .flat_map(|event| {
-                    [event.target.as_deref(), event.summary.as_deref()].into_iter().flatten()
+                    [
+                        event.name.as_deref(),
+                        event.status.as_deref(),
+                        event.target.as_deref(),
+                        event.summary.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
                 }),
         )
         .chain(tldr)
@@ -64,6 +72,11 @@ pub(crate) fn scan_output(session_id: &str, text: &str) -> Vec<SecretWarning> {
             count,
         })
         .collect()
+}
+
+pub(super) fn scan_rendered_output(session_id: &str, html: &str) -> Vec<SecretWarning> {
+    let decoded = decode_entities(html);
+    scan_output(session_id, decoded.as_deref().unwrap_or(html))
 }
 
 pub(crate) fn scan_json_output(session_id: &str, value: &serde_json::Value) -> Vec<SecretWarning> {
@@ -198,6 +211,54 @@ pub(crate) fn refuse(warnings: &[SecretWarning], override_flag: Option<&str>) ->
 }
 
 fn scan_text(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
+    let mut raw_counts = BTreeMap::new();
+    scan_literal(text, &mut raw_counts);
+    if let Some(decoded) = decode_entities(text) {
+        let mut decoded_counts = BTreeMap::new();
+        scan_literal(&decoded, &mut decoded_counts);
+        for (rule, count) in decoded_counts {
+            let raw_count = raw_counts.entry(rule).or_default();
+            *raw_count = (*raw_count).max(count);
+        }
+    }
+    for (rule, count) in raw_counts {
+        *counts.entry(rule).or_default() += count;
+    }
+}
+
+fn decode_entities(text: &str) -> Option<String> {
+    let mut decoded = String::new();
+    let mut start = 0;
+    for (offset, _) in text.match_indices('&') {
+        if offset < start {
+            continue;
+        }
+        let candidate = &text[offset..];
+        let Some(end) = candidate.bytes().take(33).position(|byte| byte == b';') else {
+            continue;
+        };
+        let entity = &candidate[..=end];
+        let mut parser = Parser::new(entity);
+        let Some(Event::Start(Tag::Paragraph)) = parser.next() else { continue };
+        let Some(Event::Text(value)) = parser.next() else { continue };
+        if value.as_ref() == entity
+            || !matches!(parser.next(), Some(Event::End(TagEnd::Paragraph)))
+            || parser.next().is_some()
+        {
+            continue;
+        }
+        decoded.push_str(&text[start..offset]);
+        decoded.push_str(&value);
+        start = offset + entity.len();
+    }
+    if start == 0 {
+        return None;
+    }
+    decoded.push_str(&text[start..]);
+    Some(decoded)
+}
+
+fn scan_literal(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
     for (prefix, rule, minimum, exact, alphabet) in [
         ("ghp_", "github_token", 36, false, 0),
         ("github_pat_", "github_token", 22, false, 1),
@@ -263,33 +324,44 @@ fn scan_text(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
             }
         }
     }
-    for prefix in ["https://", "http://"] {
-        for (offset, _) in text.match_indices(prefix) {
-            let authority = text[offset + prefix.len()..]
-                .split(['/', '?', '#', ' ', '\n', '\r', '\t', '"', '\''])
-                .next()
-                .unwrap_or_default();
-            let Some((credentials, host)) = authority.rsplit_once('@') else { continue };
-            let Some((user, password)) = credentials.split_once(':') else { continue };
-            let user_lower = user.to_ascii_lowercase();
-            let password_lower = password.to_ascii_lowercase();
-            if !user.is_empty()
-                && !host.is_empty()
-                && !password.is_empty()
-                && !matches!(
-                    (user_lower.as_str(), password_lower.as_str()),
-                    ("user", "pass") | ("username", "password")
-                )
-                && !["<", ">", "*", "${", "{{", "%3c", "%3e"]
-                    .iter()
-                    .any(|part| credentials.to_ascii_lowercase().contains(part))
-                && !matches!(
-                    password_lower.as_str(),
-                    "token" | "password" | "secret" | "changeme" | "example"
-                )
-            {
-                *counts.entry("url_basic_auth").or_default() += 1;
-            }
+    for (offset, _) in text.match_indices("://") {
+        let is_http = [(4, "http"), (5, "https")].iter().any(|(length, scheme)| {
+            offset
+                .checked_sub(*length)
+                .and_then(|start| text.get(start..offset))
+                .is_some_and(|value| value.eq_ignore_ascii_case(scheme))
+        });
+        if !is_http {
+            continue;
+        }
+        let authority = text[offset + 3..]
+            .split(['/', '?', '#', ' ', '\n', '\r', '\t', '"', '\''])
+            .next()
+            .unwrap_or_default();
+        let Some((credentials, host)) = authority.rsplit_once('@') else { continue };
+        let Some((user, password)) = credentials.split_once(':') else { continue };
+        if !user.is_empty()
+            && !host.is_empty()
+            && !password.is_empty()
+            && ![("user", "pass"), ("username", "password")]
+                .iter()
+                .any(|(u, p)| user.eq_ignore_ascii_case(u) && password.eq_ignore_ascii_case(p))
+            && ![
+                "<", ">", "*", "${", "{{", "%3c", "%3e", "&lt;", "&gt;", "&#60;", "&#62;",
+                "&#x3c;", "&#x3e;",
+            ]
+            .iter()
+            .any(|part| {
+                credentials
+                    .as_bytes()
+                    .windows(part.len())
+                    .any(|value| value.eq_ignore_ascii_case(part.as_bytes()))
+            })
+            && !["token", "password", "secret", "changeme", "example"]
+                .iter()
+                .any(|value| password.eq_ignore_ascii_case(value))
+        {
+            *counts.entry("url_basic_auth").or_default() += 1;
         }
     }
 }
@@ -373,5 +445,55 @@ mod tests {
             scan_text(text, &mut placeholders);
         }
         assert!(placeholders.is_empty());
+    }
+    #[test]
+    fn encoded_credentials_are_refused_in_text_and_json() {
+        for separator in ["&#95;", "&#x5f;", "&#X5F;", "&UnderBar;"] {
+            let encoded = format!("ghp{separator}{}", "A".repeat(36));
+            for warnings in [
+                scan_output("s1", &encoded),
+                scan_json_output("s1", &serde_json::json!({"content": encoded})),
+                scan_json_output(
+                    "s1",
+                    &serde_json::json!({"raw": serde_json::json!({"content": encoded}).to_string()}),
+                ),
+            ] {
+                assert_eq!(warnings.len(), 1);
+                assert_eq!(warnings[0].rule_id, "github_token");
+                assert_eq!(warnings[0].count, 1);
+                assert!(refuse(&warnings, None).is_err());
+            }
+        }
+        let mixed = format!("ghp_{} ghp&#95;{}", "A".repeat(36), "B".repeat(36));
+        assert_eq!(scan_output("s1", &mixed)[0].count, 2);
+    }
+
+    #[test]
+    fn basic_auth_scheme_case_and_unicode_preserve_placeholder_policy() {
+        for scheme in ["http", "HTTP", "hTtP", "https", "HTTPS", "hTtPs"] {
+            for prefix in ["", "中", "中文", "🚀", "前缀🚀 "] {
+                let warnings = scan_output(
+                    "s1",
+                    &format!("{prefix}{scheme}://alice:a-long-random-password@example.com"),
+                );
+                assert_eq!(warnings.len(), 1);
+                assert_eq!(warnings[0].rule_id, "url_basic_auth");
+                for credentials in [
+                    "user:pass",
+                    "USERNAME:PASSWORD",
+                    "alice:<token>",
+                    "alice:%3Ctoken%3E",
+                    "alice:***",
+                    "alice:${TOKEN}",
+                    "alice:{{TOKEN}}",
+                    "alice:SECRET",
+                ] {
+                    assert!(
+                        scan_output("s1", &format!("{prefix}{scheme}://{credentials}@example.com"))
+                            .is_empty()
+                    );
+                }
+            }
+        }
     }
 }

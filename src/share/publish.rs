@@ -178,9 +178,9 @@ pub(crate) fn dry_run_bundle_to_output(
     options: &ShareRenderOptions,
     output: &Path,
 ) -> Result<SharePreview> {
-    let secret_warnings = check_bundle_secrets(sessions, options)?;
     let tldr = options.tldr_markdown.as_deref().map(str::trim).filter(|tldr| !tldr.is_empty());
     let html = render_bundle_html(sessions, tldr, true)?;
+    let secret_warnings = check_bundle_secrets(sessions, options, &html)?;
     if html.len() > MAX_PAGES_ASSET_BYTES {
         bail!(
             "session page is {} bytes ({} sessions), which exceeds Cloudflare Pages' {} byte (25 MiB) asset limit",
@@ -327,14 +327,14 @@ pub(super) fn build_bundle_publish_preview(
     sessions: &[BundledSessionInput],
     options: &ShareRenderOptions,
 ) -> Result<(SharePreview, String)> {
-    let secret_warnings = check_bundle_secrets(sessions, options)?;
+    let tldr = options.tldr_markdown.as_deref().map(str::trim).filter(|tldr| !tldr.is_empty());
+    let html = render_bundle_html(sessions, tldr, true)?;
+    let secret_warnings = check_bundle_secrets(sessions, options, &html)?;
     let share = require_share_config(config)?;
     let project_domain = configured_project_domain(share)?;
     let publish_dir = expand_path(&share.publish_dir);
     let primary = &sessions[0].session;
     let share_id = share_id_for_session(primary);
-    let tldr = options.tldr_markdown.as_deref().map(str::trim).filter(|tldr| !tldr.is_empty());
-    let html = render_bundle_html(sessions, tldr, true)?;
     if html.len() > MAX_PAGES_ASSET_BYTES {
         bail!(
             "session page is {} bytes ({} sessions), which exceeds Cloudflare Pages' {} byte (25 MiB) asset limit",
@@ -453,20 +453,49 @@ mod tests;
 fn check_bundle_secrets(
     sessions: &[BundledSessionInput],
     options: &ShareRenderOptions,
+    html: &str,
 ) -> Result<Vec<super::secrets::SecretWarning>> {
     anyhow::ensure!(!sessions.is_empty(), "cannot share an empty session bundle");
-    let warnings = sessions
+    let mut warnings = sessions
         .iter()
         .enumerate()
         .flat_map(|(index, item)| {
-            super::secrets::scan_session(
+            let mut warnings = super::secrets::scan_session(
                 &item.session,
                 &item.messages,
                 &item.events,
                 if index == 0 { options.tldr_markdown.as_deref() } else { None },
-            )
+            );
+            for text in [
+                Some(item.session.source.as_str()),
+                Some(item.session.source_id.as_str()),
+                Some(item.display_title.as_str()),
+                item.role_label.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .chain(item.display_meta.models.iter().map(String::as_str))
+            .chain(item.display_meta.thinking_depths.iter().map(String::as_str))
+            {
+                for warning in super::secrets::scan_output(&item.session.id, text) {
+                    if let Some(existing) =
+                        warnings.iter_mut().find(|existing| existing.rule_id == warning.rule_id)
+                    {
+                        existing.count += warning.count;
+                    } else {
+                        warnings.push(warning);
+                    }
+                }
+            }
+            warnings
         })
         .collect::<Vec<_>>();
+    let artifact_warnings = super::secrets::scan_rendered_output(&sessions[0].session.id, html);
+    for warning in artifact_warnings {
+        if !warnings.iter().any(|existing| existing.rule_id == warning.rule_id) {
+            warnings.push(warning);
+        }
+    }
     if !options.allow_secrets {
         super::secrets::refuse(&warnings, Some("--allow-secrets"))?;
     } else if !warnings.is_empty() {
