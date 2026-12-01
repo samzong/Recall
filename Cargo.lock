@@ -3807,7 +3807,7 @@ dependencies = [
 
 [[package]]
 name = "recall-calibrate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3818,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "recall-opendal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3834,7 +3834,7 @@ dependencies = [
 
 [[package]]
 name = "recall-powercontext"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3848,11 +3848,11 @@ dependencies = [
 
 [[package]]
 name = "recall-probe"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "recall-publish"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3866,7 +3866,7 @@ dependencies = [
 
 [[package]]
 name = "recall-r2"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
@@ -3882,7 +3882,7 @@ dependencies = [
 
 [[package]]
 name = "recall-reflect"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
