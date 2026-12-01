@@ -1,0 +1,591 @@
+{
+  "commands": {
+    "": {
+      "aliases": {
+        "extension": [
+          "ext"
+        ]
+      },
+      "options": [
+        "--help",
+        "--version",
+        "-V",
+        "-h"
+      ],
+      "subcommands": [
+        "completions",
+        "export",
+        "extension",
+        "import",
+        "info",
+        "mcp",
+        "remote",
+        "search",
+        "semantic",
+        "session",
+        "share",
+        "skill",
+        "sync",
+        "usage"
+      ]
+    },
+    "completions": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "export": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "--include",
+        "--limit",
+        "--messages",
+        "--project",
+        "--reject-secrets",
+        "--source",
+        "--thread-role",
+        "--time",
+        "--with-scope",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "extension": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "install",
+        "list",
+        "remove",
+        "upgrade"
+      ]
+    },
+    "extension install": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "extension list": {
+      "aliases": {},
+      "options": [
+        "--available",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "extension remove": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "extension upgrade": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "import": {
+      "aliases": {},
+      "options": [
+        "--dry-run",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "info": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "mcp": {
+      "aliases": {},
+      "options": [
+        "--db",
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "capabilities",
+        "install",
+        "uninstall"
+      ]
+    },
+    "mcp capabilities": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "mcp install": {
+      "aliases": {},
+      "options": [
+        "--agent",
+        "--bin",
+        "--dry-run",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "mcp uninstall": {
+      "aliases": {},
+      "options": [
+        "--agent",
+        "--dry-run",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "remote": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "connect",
+        "disconnect",
+        "status",
+        "sync"
+      ]
+    },
+    "remote connect": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "--host-name",
+        "--project",
+        "--provider",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "remote disconnect": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "remote status": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "remote sync": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "schedule"
+      ]
+    },
+    "remote sync schedule": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "install",
+        "status",
+        "uninstall"
+      ]
+    },
+    "remote sync schedule install": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "--interval",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "remote sync schedule status": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "remote sync schedule uninstall": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "search": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "--limit",
+        "--messages",
+        "--project",
+        "--session-id",
+        "--source",
+        "--time",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "semantic": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "disable",
+        "enable",
+        "status"
+      ]
+    },
+    "semantic disable": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "semantic enable": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "semantic status": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "export",
+        "handoff",
+        "list",
+        "open",
+        "resume",
+        "share",
+        "show"
+      ]
+    },
+    "session export": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "--id",
+        "--ids-file",
+        "--include",
+        "--output",
+        "--reject-secrets",
+        "--source",
+        "--source-id",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session handoff": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "--id",
+        "--print-prompt",
+        "--source",
+        "--source-id",
+        "--to",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session list": {
+      "aliases": {},
+      "options": [
+        "--all",
+        "--format",
+        "--help",
+        "--limit",
+        "--offset",
+        "--project",
+        "--query",
+        "--sort",
+        "--source",
+        "--sync",
+        "--thread-role",
+        "--time",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session open": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "--id",
+        "--print-command",
+        "--source",
+        "--source-id",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session resume": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "--id",
+        "--print-command",
+        "--source",
+        "--source-id",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session share": {
+      "aliases": {},
+      "options": [
+        "--allow-secrets",
+        "--copy-url",
+        "--dry-run",
+        "--exclude-id",
+        "--format",
+        "--help",
+        "--id",
+        "--include-related",
+        "--open",
+        "--output",
+        "--source",
+        "--source-id",
+        "--tldr-file",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session show": {
+      "aliases": {},
+      "options": [
+        "--after",
+        "--around-seq",
+        "--before",
+        "--cursor",
+        "--format",
+        "--from-seq",
+        "--help",
+        "--id",
+        "--include",
+        "--max-chars",
+        "--messages",
+        "--role",
+        "--source",
+        "--source-id",
+        "--to-seq",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "share": {
+      "aliases": {
+        "unpublish": [
+          "rm"
+        ]
+      },
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "init",
+        "list",
+        "unpublish"
+      ]
+    },
+    "share init": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "--project-name",
+        "--publish-dir",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "share list": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "share unpublish": {
+      "aliases": {},
+      "options": [
+        "--dry-run",
+        "--format",
+        "--help",
+        "--yes",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "skill": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "install"
+      ]
+    },
+    "skill install": {
+      "aliases": {},
+      "options": [
+        "--agent",
+        "--dry-run",
+        "--help",
+        "--scope",
+        "--yes",
+        "-h",
+        "-y"
+      ],
+      "subcommands": []
+    },
+    "sync": {
+      "aliases": {},
+      "options": [
+        "--backfill-events",
+        "--dry-run",
+        "--force",
+        "--format",
+        "--help",
+        "--project",
+        "--session",
+        "--source",
+        "--verbose",
+        "-h",
+        "-v"
+      ],
+      "subcommands": [
+        "schedule"
+      ]
+    },
+    "sync schedule": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": [
+        "install",
+        "status",
+        "uninstall"
+      ]
+    },
+    "sync schedule install": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "--interval",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "sync schedule status": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "sync schedule uninstall": {
+      "aliases": {},
+      "options": [
+        "--help",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "usage": {
+      "aliases": {},
+      "options": [
+        "--card",
+        "--help",
+        "--json",
+        "--period",
+        "--project",
+        "--projects",
+        "--source",
+        "--time",
+        "-h"
+      ],
+      "subcommands": []
+    }
+  },
+  "config_keys": [
+    "disabled_sources",
+    "excluded_paths",
+    "semantic_enabled",
+    "share",
+    "sync_window"
+  ],
+  "schema": 1,
+  "share_config_keys": [
+    "project_domain",
+    "project_name",
+    "provider",
+    "publish_dir"
+  ]
+}

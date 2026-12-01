@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+import argparse
+import errno
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import tomllib
+import zipfile
+
+sys.dont_write_bytecode = True
+from contract_v1_surface import ISOLATED_ADAPTER_ENV_VARS
+
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURE_ID = "019a0000-0000-7000-8000-000000000001"
+PRIMARY_TAG_RE = re.compile(
+    r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d*))?$"
+)
+EXPECTED_MCP_TOOLS = {
+    "search_sessions",
+    "search_messages",
+    "list_recent_sessions",
+    "get_session",
+    "file_history",
+}
+
+
+def parse_semver(tag: str):
+    match = PRIMARY_TAG_RE.fullmatch(tag)
+    if not match:
+        return None
+    major, minor, patch, stage, num = match.groups()
+    stage_rank = {None: 3, "rc": 2, "beta": 1, "alpha": 0}[stage]
+    return (int(major), int(minor), int(patch), stage_rank, int(num or 0), stage)
+
+
+def resolve_upgrade_tag(repo: str, target_tag: str) -> str:
+    target = parse_semver(target_tag)
+    if target is None:
+        raise SystemExit(f"invalid target SemVer tag: {target_tag}")
+    raw = subprocess.check_output(
+        ["gh", "api", "--paginate", f"repos/{repo}/releases"], text=True, timeout=60
+    )
+    releases = []
+    decoder = json.JSONDecoder()
+    idx, length = 0, len(raw)
+    while idx < length:
+        while idx < length and raw[idx].isspace():
+            idx += 1
+        if idx >= length:
+            break
+        obj, idx = decoder.raw_decode(raw, idx)
+        if isinstance(obj, list):
+            releases.extend(obj)
+
+    candidates = []
+    for rel in releases:
+        if rel.get("draft"):
+            continue
+        tag_name = rel.get("tag_name", "")
+        parsed = parse_semver(tag_name)
+        if parsed is None or parsed[:5] >= target[:5]:
+            continue
+        assets = {asset.get("name") for asset in rel.get("assets", [])}
+        if "recall-linux-x86_64.tar.gz" not in assets:
+            continue
+        candidates.append((parsed, tag_name))
+
+    for group in (
+        [c for c in candidates if c[0][0] == target[0] and c[0][5] is None],
+        [c for c in candidates if c[0][0] == target[0]],
+        [c for c in candidates if c[0][5] is None],
+    ):
+        if group:
+            return max(group, key=lambda item: item[0][:5])[1]
+    return ""
+
+
+def stop_temp_workers(prefix: Path) -> None:
+    if os.name != "posix":
+        return
+    prefix_str = str(prefix)
+
+    def active_pids() -> list[int]:
+        res = subprocess.run(
+            ["ps", "-axo", "pid=,stat=,args="], capture_output=True, text=True, check=True, timeout=10
+        )
+        found = []
+        for line in res.stdout.splitlines():
+            parts = line.strip().split(None, 2)
+            if (
+                len(parts) == 3
+                and not parts[1].startswith("Z")
+                and parts[2].startswith(prefix_str)
+                and parts[2].endswith(" __background-worker")
+            ):
+                found.append(int(parts[0]))
+        return found
+
+    deadline = time.monotonic() + 5
+    while pids := active_pids():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"smoke background workers did not stop: {pids}")
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+
+
+def extract_binary(archive_path: Path, dest_dir: Path) -> Path:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    name = archive_path.name.lower()
+    mode = stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH
+    if name.endswith((".tar.gz", ".tgz")):
+        with tarfile.open(archive_path, "r:gz") as tf:
+            for member in tf.getmembers():
+                if member.isfile() and Path(member.name).name in ("recall", "recall.exe"):
+                    out_path = dest_dir / Path(member.name).name
+                    source = tf.extractfile(member)
+                    if source is not None:
+                        with source:
+                            out_path.write_bytes(source.read())
+                        out_path.chmod(mode)
+                        return out_path
+        raise FileNotFoundError(f"recall binary not found in {archive_path}")
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for info in zf.infolist():
+                if not info.is_dir() and Path(info.filename).name in ("recall.exe", "recall"):
+                    out_path = dest_dir / Path(info.filename).name
+                    out_path.write_bytes(zf.read(info))
+                    if os.name == "posix":
+                        out_path.chmod(mode)
+                    return out_path
+        raise FileNotFoundError(f"recall binary not found in {archive_path}")
+    raise ValueError(f"unsupported archive format: {archive_path}")
+
+
+def sanitized_env() -> dict[str, str]:
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ISOLATED_ADAPTER_ENV_VARS
+        and k not in ("GH_TOKEN", "GITHUB_TOKEN")
+        and not k.startswith("GIT_")
+    }
+
+
+def isolated_env(home: Path) -> dict[str, str]:
+    env = sanitized_env()
+    env.update(
+        {
+            "HOME": str(home),
+            "XDG_DATA_HOME": str(home / "data"),
+            "XDG_CONFIG_HOME": str(home / "config"),
+            "XDG_CACHE_HOME": str(home / "cache"),
+            "XDG_STATE_HOME": str(home / "state"),
+            "RX_HOME": str(home / "rx"),
+        }
+    )
+    return env
+
+
+def run_cli(binary: Path, env: dict[str, str], cwd: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        [str(binary), *arguments], env=env, cwd=cwd, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, (arguments, result.returncode, result.stdout, result.stderr)
+    return result
+
+
+def seed_rx_fixture(home: Path, env: dict[str, str]) -> Path:
+    project_dir = home / "rx-project"
+    project_dir.mkdir(parents=True, exist_ok=True)
+    sessions = Path(env["RX_HOME"]) / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    raw = (ROOT / "tests" / "fixtures" / "rx-agent" / f"{FIXTURE_ID}.jsonl").read_text(encoding="utf-8")
+    (sessions / f"{FIXTURE_ID}.jsonl").write_text(
+        raw.replace('"/fixture/rx-project"', json.dumps(str(project_dir)), 1), encoding="utf-8"
+    )
+    return project_dir
+
+
+def smoke_mcp_stdio(binary: Path, env: dict[str, str], cwd: Path, session_id: str) -> None:
+    proc = subprocess.Popen(
+        [str(binary), "mcp"],
+        env=env,
+        cwd=cwd,
+        text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    lines: queue.Queue[str] = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
+
+    def send(method: str, params: dict, request_id: int | None = None):
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params, **({"id": request_id} if request_id is not None else {})}) + "\n")
+        proc.stdin.flush()
+        if request_id is not None:
+            while True:
+                resp = json.loads(lines.get(timeout=30))
+                if resp.get("id") == request_id:
+                    assert "error" not in resp, resp
+                    return resp["result"]
+
+    try:
+        init_res = send(
+            "initialize",
+            {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "release-smoke", "version": "1"}},
+            1,
+        )
+        assert init_res["capabilities"]["tools"] is not None, init_res
+        send("notifications/initialized", {})
+        tools = {tool["name"] for tool in send("tools/list", {}, 2)["tools"]}
+        assert EXPECTED_MCP_TOOLS <= tools, tools
+        got = send("tools/call", {"name": "get_session", "arguments": {"session_id": session_id}}, 3)
+        assert not got.get("isError", False) and "rx-agent" in json.dumps(got), got
+    finally:
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        proc.stdout.close()
+        proc.stderr.close()
+
+
+def verify_functional_smoke(binary: Path, home: Path, env: dict[str, str], project_dir: Path | None) -> None:
+    if project_dir is not None:
+        run_cli(binary, env, home, "sync", "--source", "rx-agent", "--project", str(project_dir))
+    info = json.loads(run_cli(binary, env, home, "info", "--format", "json").stdout)
+    assert info["protocol_version"] == 2 and info["schemas"]["export_record"] == 7, info
+    assert info["schemas"]["database"] >= 24, info
+    assert next(s for s in info["sources"] if s["id"] == "rx-agent")["sessions"] == 1, info
+    listed = json.loads(
+        run_cli(binary, env, home, "session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout
+    )
+    assert len(listed["sessions"]) == 1, listed
+    session_id = listed["sessions"][0]["id"]
+    hits = json.loads(
+        run_cli(binary, env, home, "search", "adapter", "--source", "rx-agent", "--project", "all", "--format", "json").stdout
+    )
+    assert hits["sessions"][0]["id"] == session_id, hits
+    usage = json.loads(run_cli(binary, env, home, "usage", "--json").stdout)
+    assert usage["summary"]["events"] == 3 and usage["summary"]["tokens"]["total_tokens"] == 240, usage
+    records = [
+        json.loads(line)
+        for line in run_cli(binary, env, home, "export", "--source", "rx-agent", "--project", "all").stdout.splitlines()
+    ]
+    assert len(records) == 1 and len(records[0]["messages"]) == 4 and len(records[0]["usage_events"]) == 3, records
+    smoke_mcp_stdio(binary, env, home, session_id)
+
+
+def verify_x86_64_macho(binary: Path) -> bool:
+    header = binary.read_bytes()[:8]
+    assert len(header) == 8, f"truncated binary: {binary}"
+    magic, cputype = struct.unpack("<II", header)
+    assert magic == 0xFEEDFACF and cputype == 0x01000007, (hex(magic), hex(cputype))
+    try:
+        subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10)
+        return True
+    except OSError as error:
+        if error.errno in (getattr(errno, "EBADEXEC", 86), errno.ENOEXEC, 86):
+            print("PASS: verified x86_64 Mach-O header (Rosetta unavailable on arm64 host)")
+            return False
+        raise
+
+
+def smoke_archive(archive_path: Path, target: str | None, expected_version: str | None, upgrade_from: Path | None) -> int:
+    if expected_version is None:
+        expected_version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    scratch = Path("/Volumes/git/scratch")
+    with tempfile.TemporaryDirectory(prefix="recall-smoke-archive-", dir=scratch if scratch.is_dir() else None) as temp_dir:
+        temp = Path(temp_dir)
+        try:
+            binary = extract_binary(archive_path, temp / "new-bin")
+            if sys.platform == "darwin" and target == "x86_64-apple-darwin" and not verify_x86_64_macho(binary):
+                return 0
+            version_out = run_cli(binary, sanitized_env(), temp, "--version").stdout.strip()
+            assert version_out == f"recall {expected_version}", (version_out, expected_version)
+            caps = json.loads(run_cli(binary, sanitized_env(), temp, "mcp", "capabilities", "--format", "json").stdout)
+            assert EXPECTED_MCP_TOOLS <= {tool["name"] for tool in caps["tools"]}, caps
+
+            if sys.platform == "win32":
+                if os.environ.get("GITHUB_ACTIONS") != "true":
+                    print(f"PASS: packaged Windows binary version and MCP capabilities ({expected_version})")
+                    return 0
+                appdata_recall = Path(os.environ["APPDATA"]) / "recall"
+                if appdata_recall.exists():
+                    print(f"PASS: packaged Windows binary version and MCP capabilities ({expected_version}); skipped stateful smoke because {appdata_recall} exists")
+                    return 0
+                home = temp / "win-home"
+                home.mkdir()
+                env = isolated_env(home)
+                try:
+                    verify_functional_smoke(binary, home, env, seed_rx_fixture(home, env))
+                finally:
+                    if appdata_recall.exists():
+                        shutil.rmtree(appdata_recall, ignore_errors=True)
+                print(f"PASS: packaged Windows archive smoke ({expected_version})")
+                return 0
+
+            fresh_home = temp / "fresh-home"
+            fresh_home.mkdir()
+            fresh_env = isolated_env(fresh_home)
+            verify_functional_smoke(binary, fresh_home, fresh_env, seed_rx_fixture(fresh_home, fresh_env))
+
+            if upgrade_from is not None:
+                old_binary = extract_binary(upgrade_from, temp / "old-bin")
+                up_home = temp / "upgrade-home"
+                up_home.mkdir()
+                up_env = isolated_env(up_home)
+                up_project = seed_rx_fixture(up_home, up_env)
+                run_cli(old_binary, up_env, up_home, "sync", "--source", "rx-agent", "--project", str(up_project))
+                assert len(list(up_home.rglob("recall.db"))) == 1
+                semantic_out = run_cli(binary, up_env, up_home, "semantic", "status").stdout
+                assert "Semantic search:" in semantic_out, semantic_out
+                verify_functional_smoke(binary, up_home, up_env, None)
+                print(f"PASS: packaged archive fresh smoke and cross-version upgrade from {upgrade_from.name} -> {expected_version}")
+            else:
+                print(f"PASS: packaged archive smoke ({expected_version})")
+            return 0
+        finally:
+            stop_temp_workers(temp)
+
+
+def copy_newest_sample(src_dir: Path, dst_dir: Path, patterns: tuple[str, ...], max_bytes: int = 2 * 1024 * 1024) -> int:
+    if not src_dir.is_dir():
+        return 0
+    candidates = []
+    for pattern in patterns:
+        for path in src_dir.rglob(pattern):
+            if path.is_file():
+                try:
+                    st = path.stat()
+                except OSError:
+                    continue
+                if 0 < st.st_size <= max_bytes:
+                    candidates.append((st.st_mtime, path))
+    if not candidates:
+        return 0
+    _, newest = max(candidates, key=lambda item: item[0])
+    target = dst_dir / newest.relative_to(src_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(newest, target)
+    return 1
+
+
+def smoke_local(binary: Path) -> int:
+    binary = binary.resolve()
+    if sys.platform == "win32":
+        version_out = run_cli(binary, sanitized_env(), binary.parent, "--version").stdout.strip()
+        print(f"PASS: local release smoke ({version_out}; stateful sync skipped on Windows)")
+        return 0
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "check-contracts"), str(binary)], check=True)
+    real_home = Path.home()
+    scratch = Path("/Volumes/git/scratch")
+    with tempfile.TemporaryDirectory(prefix="recall-smoke-local-", dir=scratch if scratch.is_dir() else None) as temp_dir:
+        home = Path(temp_dir)
+        try:
+            smoke_bin_dir = home / "smoke-bin"
+            smoke_bin_dir.mkdir(parents=True, exist_ok=True)
+            smoke_bin = smoke_bin_dir / binary.name
+            shutil.copy2(binary, smoke_bin)
+            env = isolated_env(home)
+            env["RX_HOME"] = str(home / ".rx")
+            copied = (
+                copy_newest_sample(real_home / ".rx" / "sessions", home / ".rx" / "sessions", ("*.jsonl",))
+                + copy_newest_sample(real_home / ".codex" / "sessions", home / ".codex" / "sessions", ("*.jsonl", "*.jsonl.zst"))
+                + copy_newest_sample(real_home / ".claude" / "projects", home / ".claude" / "projects", ("*.jsonl",))
+            )
+            if copied == 0:
+                seed_rx_fixture(home, env)
+                sample_kind = "fixture fallback (no local rx/codex/claude sample <= 2 MiB)"
+            else:
+                sample_kind = f"{copied} isolated real session sample(s)"
+            run_cli(smoke_bin, env, home, "sync", "--project", "all")
+            version_out = run_cli(smoke_bin, env, home, "--version").stdout.strip()
+            info = json.loads(run_cli(smoke_bin, env, home, "info", "--format", "json").stdout)
+            usage = json.loads(run_cli(smoke_bin, env, home, "usage", "--json").stdout)
+            tokens = usage["summary"]["tokens"]
+            buckets = sum(tokens[k] for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"))
+            assert buckets == tokens["total_tokens"], tokens
+            ext_dir = (
+                real_home / "Library" / "Application Support" / "recall" / "extensions"
+                if sys.platform == "darwin"
+                else Path(os.environ.get("XDG_DATA_HOME", real_home / ".local" / "share")) / "recall" / "extensions"
+            )
+            ext_checked = []
+            if ext_dir.is_dir():
+                for exe in sorted(ext_dir.glob("recall-*")):
+                    if exe.is_file() and os.access(exe, os.X_OK):
+                        manifest = json.loads(
+                            subprocess.check_output([str(exe), "--recall-extension-manifest"], env=env, cwd=home, text=True, timeout=30)
+                        )
+                        ext_checked.append(f"{manifest['name']}@{manifest['version']}(p{manifest['protocol']})")
+            print(
+                f"PASS: local release smoke ({version_out}, db={info['schemas']['database']}, "
+                f"{sample_kind}, total_tokens={tokens['total_tokens']}, extensions={ext_checked or 'none'})"
+            )
+            return 0
+        finally:
+            stop_temp_workers(home)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    res = sub.add_parser("resolve-upgrade-tag")
+    res.add_argument("--repo", required=True)
+    res.add_argument("--target-tag", required=True)
+    arch = sub.add_parser("archive")
+    arch.add_argument("archive_path", type=Path)
+    arch.add_argument("--target")
+    arch.add_argument("--expected-version")
+    arch.add_argument("--upgrade-from", type=Path)
+    loc = sub.add_parser("local")
+    loc.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    if args.cmd == "resolve-upgrade-tag":
+        tag = resolve_upgrade_tag(args.repo, args.target_tag)
+        if tag:
+            print(tag)
+        return 0
+    if args.cmd == "archive":
+        return smoke_archive(args.archive_path.resolve(), args.target, args.expected_version, args.upgrade_from.resolve() if args.upgrade_from else None)
+    return smoke_local(args.binary)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

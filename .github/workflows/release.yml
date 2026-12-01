@@ -59,6 +59,17 @@ jobs:
               exit 1
             fi
           fi
+          awk -v version="$version" '
+            index($0, "## [" version "]") == 1 { capture = 1; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            rm -f release-notes.md
+            echo "::error::CHANGELOG.md is missing a non-empty section for $version"
+            exit 1
+          fi
+          rm -f release-notes.md
           is_prerelease="false"
           if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc)\.[1-9][0-9]*$ ]]; then
             is_prerelease="true"
@@ -110,6 +121,22 @@ jobs:
             fi
           done
 
+      - name: Smoke test release archive and upgrade path
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          version="${tag#v}"
+          baseline_tag="$(GH_TOKEN="${{ github.token }}" python3 scripts/release-smoke resolve-upgrade-tag --repo "${{ github.repository }}" --target-tag "$tag")"
+          if [[ -n "$baseline_tag" ]]; then
+            echo "Testing upgrade path from $baseline_tag to $tag"
+            upgrade_dir="$(mktemp -d)"
+            GH_TOKEN="${{ github.token }}" gh release download "$baseline_tag" --repo "${{ github.repository }}" --pattern "recall-linux-x86_64.tar.gz" --dir "$upgrade_dir"
+            python3 scripts/release-smoke archive recall-linux-x86_64.tar.gz --expected-version "$version" --upgrade-from "$upgrade_dir/recall-linux-x86_64.tar.gz"
+            rm -rf "$upgrade_dir"
+          else
+            python3 scripts/release-smoke archive recall-linux-x86_64.tar.gz --expected-version "$version"
+          fi
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,17 +152,19 @@ jobs:
           ' CHANGELOG.md > release-notes.md
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "release $tag exists; attaching binaries to it"
+            rm -f release-notes.md
             gh release upload "$tag" --clobber recall-*.tar.gz recall-*.zip
             exit 0
           fi
-          if grep -q '[^[:space:]]' release-notes.md; then
-            notes_args=(--notes-file release-notes.md)
-          else
-            notes_args=(--generate-notes)
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            rm -f release-notes.md
+            echo "::error::CHANGELOG.md is missing a non-empty section for $version"
+            exit 1
           fi
-          release_args=(--verify-tag --title "$tag" "${notes_args[@]}")
+          release_args=(--verify-tag --title "$tag" --notes-file release-notes.md)
           if [[ "$IS_PRERELEASE" == "true" ]]; then
             release_args+=(--prerelease)
           fi
           gh release create "$tag" "${release_args[@]}" \
             recall-*.tar.gz recall-*.zip
+          rm -f release-notes.md

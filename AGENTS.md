@@ -9,9 +9,10 @@ Read the nested `AGENTS.md` before changing `src/adapters/`, `src/db/`,
 
 ## Contributing
 
-Repository owners, members, and collaborators are exempt. Everyone else,
-including agents acting for a contributor, follows these rules;
-`.github/workflows/contribution-gate.yml` checks them on every pull request.
+Routine contributor rules exempt repository owners, members, and collaborators.
+Everyone else, including agents acting for a contributor, follows those routine rules.
+Breaking-change rules apply to every author, including owners and agents.
+`.github/workflows/contribution-gate.yml` runs on every pull request.
 
 - Work only on an open issue assigned to you. Check `assignees` in
   `gh issue view <issue>`; to claim an unassigned issue, comment `/assign`
@@ -28,6 +29,26 @@ including agents acting for a contributor, follows these rules;
   count.
 - When the check fails, fix the cause, then edit the description or push to
   run it again.
+
+### Breaking changes
+
+A breaking change is any incompatible change to a public Recall contract after `1.0.0`.
+Breaking changes require a `MAJOR` version bump under SemVer 2.0.0.
+Treat a change as breaking when it alters any surface below:
+
+- Removing or renaming a CLI subcommand or flag, changing exit code semantics, or changing default command behavior.
+- Removing, renaming, or changing the meaning of a published stdout JSON or JSONL field.
+- Removing or renaming an MCP tool, removing a tool input field, or adding a required tool input field.
+- Breaking an extension protocol, a remote synchronization object format, or a documented `config.json` key.
+- Dropping automatic lossless SQLite upgrades from an earlier `1.x` schema version.
+
+Before opening a breaking pull request, follow these rules:
+
+- Open or reference a GitHub issue created before the pull request to discuss the incompatibility and migration path.
+- Obtain explicit approval from the repository owner before implementing or merging a breaking change.
+- Mark the Conventional Commit subject with `!` and add a `## Breaking changes` section to the pull request description.
+- Wait for the repository owner to apply the `breaking-change-approved` label.
+- Agents must never create or apply the `breaking-change-approved` label and must never merge a breaking pull request.
 
 ## Build and verify
 
@@ -49,11 +70,11 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Property | Local | CI |
 | --- | --- | --- |
 | Dependency vulnerabilities, Rust formatting, workspace Clippy (`--all-targets --features bench -- -D warnings`), and workspace unit/integration tests | `make check` | `ci.yml`: `check` (Ubuntu) |
-| CLI, MCP, schema, boundary, and extension manifest contracts | `make check` (`scripts/check-contracts target/debug/recall --extensions`) | `ci.yml`: `check` (Ubuntu). Native macOS schedule checks run locally only. |
-| Contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither checks PR content or issue assignment. | `contribution-gate.yml`: `pull-request` (owners, members, and collaborators are exempt) |
+| CLI, MCP, schema, boundary, `1.0` surface, and extension manifest contracts | `make check` (`scripts/check-contracts target/debug/recall --extensions` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu). Native macOS schedule checks run locally only. |
+| Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
 | Website static build when `website/` changes | `pnpm -C website build` | `pages.yml`: `build` (main push or manual dispatch, not PRs) |
 | Official extension version increases, unused release tags, locked builds, and manifest fields | `BASE_SHA=<base-sha> python3 scripts/extension-release check` | `extension-release.yml`: `check` (PRs that change `extensions/**`, this workflow, or `scripts/extension-release`) |
-| Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`) and tag validation | `cargo build --release` builds the host target only. Tag validation runs in CI. | `release.yml`, with `build-binaries.yml` (tag push or manual dispatch); `extension-release.yml`: `verify` / `build` (extension tag push or manual dispatch with a tag) |
+| Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
 Not covered by any check:
 
@@ -84,6 +105,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - Machine-output commands emit only the requested data on stdout; progress and
   warnings go to stderr. Published fields cannot be removed, renamed, or change
   meaning without a `protocol_version` bump. SQLite schema is not public API.
+- `scripts/contract_v1_surface.json` locks the `1.0` CLI and `config.json` surface for additive compatibility.
 - Keep Rust internals `pub(crate)` unless a current in-repo caller needs wider
   visibility. The normal library entrypoints are `init()` and `run()`.
   `publish = false` stays: workspace packages ship as application binaries.
@@ -102,8 +124,18 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - Core uses cargo-release. The release owner chooses the version bump;
   `make release-patch` is a dry run, and `EXECUTE=1` bumps, commits, tags, and
   pushes. The git-cliff hook prepends the changelog; preserve existing entries.
-- `.github/workflows/release.yml` owns tag validation and publication. Release
-  artifacts must come from the same commit that passed the gate.
+- Compatible fixes and new adapters can ship as `1.x.y` after pre-release checks pass.
+- If a release changes `SCHEMA_VERSION`, remote synchronization object formats, `config.json` structure, extension protocols, or release workflows, publish `-rc.N` first.
+- Promote a tested `-rc.N` candidate to `1.x.y` without functional changes.
+- Before tagging, run `make check` and `python3 scripts/release-smoke local target/release/recall` in an isolated scratch directory.
+- Do not run an unreleased binary against the live user `recall.db`.
+- Before tagging, make sure that `CHANGELOG.md` contains a non-empty section for the target version.
+- `.github/workflows/release.yml` owns tag validation, cross-target `scripts/release-smoke archive` execution, cross-version upgrade checks, and publication.
+- Release artifacts must come from the same commit that passed the gate.
+- After tagging, make sure that `release.yml` succeeds at the tagged commit and attaches all four platform archives.
+- For prereleases, make sure that GitHub marks the release `Pre-release` without moving `Latest` or `samzong/homebrew-tap`.
+- For stable releases, make sure that GitHub updates `Latest` and `samzong/homebrew-tap`, then run `python3 scripts/check-contracts` on a downloaded release binary.
+- Run the `merge-gate` scan before the next release cycle to audit post-release defects.
 - Extensions release independently; version bumps declare release intent.
   See `extensions/AGENTS.md`. The generated
   `website/public/extensions/catalog.json` must not be hand-edited.

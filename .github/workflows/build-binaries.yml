@@ -70,10 +70,22 @@ jobs:
           tar czf ../../../${{ matrix.artifact }}.tar.gz recall
           cd ../../..
 
+      - name: Smoke test archive (unix)
+        if: inputs.upload && runner.os != 'Windows'
+        run: python3 scripts/release-smoke archive "${{ matrix.artifact }}.tar.gz" --target "${{ matrix.target }}"
+
       - name: Package (windows)
         if: inputs.upload && runner.os == 'Windows'
         shell: pwsh
         run: Compress-Archive -Path target/${{ matrix.target }}/release/recall.exe -DestinationPath ${{ matrix.artifact }}.zip
+
+      - name: Smoke test archive (windows)
+        if: inputs.upload && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $py = if (Get-Command python3 -ErrorAction SilentlyContinue) { "python3" } else { "python" }
+          & $py scripts/release-smoke archive "${{ matrix.artifact }}.zip" --target "${{ matrix.target }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v5
         if: inputs.upload
