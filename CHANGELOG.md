@@ -1,6 +1,48 @@
 # Changelog
 
 
+## [1.0.0-rc.3](https://github.com/samzong/Recall/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** remove deprecated --repo flag and legacy source config ([#417](https://github.com/samzong/Recall/issues/417))
+
+
+### Features
+
+* **usage:** index effort and report context buckets in calibrate ([#410](https://github.com/samzong/Recall/issues/410))
+* **adapters:** index openclaude sessions ([#421](https://github.com/samzong/Recall/issues/421))
+* **adapters:** add Prime Agent sessions ([#422](https://github.com/samzong/Recall/issues/422))
+* **adapters:** index codewhale sessions ([#432](https://github.com/samzong/Recall/issues/432))
+* **adapters:** add gajae-code sessions ([#433](https://github.com/samzong/Recall/issues/433))
+* **adapters:** index cherry studio agent sessions ([#434](https://github.com/samzong/Recall/issues/434))
+* **adapters:** add Kimchi sessions ([#435](https://github.com/samzong/Recall/issues/435))
+* **adapters:** add senpi sessions ([#436](https://github.com/samzong/Recall/issues/436))
+* **adapters:** add mistral vibe sessions ([#420](https://github.com/samzong/Recall/issues/420))
+* **adapters:** add observed token usage for chat and task adapters ([#440](https://github.com/samzong/Recall/issues/440))
+
+
+### Fixes
+
+* **cli:** preserve indexes and enforce boundary contracts ([#411](https://github.com/samzong/Recall/issues/411))
+* **semantic:** restore automatic upgrades of older indexes ([#412](https://github.com/samzong/Recall/issues/412))
+* **tui:** clear stuck semantic status when embeddings fail ([#414](https://github.com/samzong/Recall/issues/414))
+* preserve full antigravity logs and preview mermaid ([#418](https://github.com/samzong/Recall/issues/418))
+* **adapters:** preserve vibe legacy child usage and document gate limits ([#439](https://github.com/samzong/Recall/issues/439))
+
+
+### Refactors
+
+* remove dead helpers, duplicate checks, and dual-truth state ([#415](https://github.com/samzong/Recall/issues/415))
+
+
+### Documentation
+
+* **readme:** list prime agent in supported sources ([#437](https://github.com/samzong/Recall/issues/437))
+* **readme:** list gjc, kimchi, and senpi in supported sources ([#438](https://github.com/samzong/Recall/issues/438))
+
+
 ## [1.0.0-rc.2](https://github.com/samzong/Recall/compare/v1.0.0-rc.1...v1.0.0-rc.2) (2026-11-28)
 
 
