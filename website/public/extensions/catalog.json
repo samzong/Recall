@@ -149,6 +149,28 @@
               "url": "https://github.com/samzong/Recall/releases/download/recall-probe-v0.1.0/recall-probe-v0.1.0-x86_64-unknown-linux-gnu.tar.gz"
             }
           }
+        },
+        "0.1.1": {
+          "min_recall": "0.4.0",
+          "protocol": 2,
+          "targets": {
+            "aarch64-apple-darwin": {
+              "sha256": "cc9901336e9a53e88cf691d8978f5bccb94353d03afac4aae58a19b90b6bafb2",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-probe-v0.1.1/recall-probe-v0.1.1-aarch64-apple-darwin.tar.gz"
+            },
+            "x86_64-apple-darwin": {
+              "sha256": "d778e212cccbb1e0fb70b54eaa2a780654fd5e449798677b8e53b42d14cc6fef",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-probe-v0.1.1/recall-probe-v0.1.1-x86_64-apple-darwin.tar.gz"
+            },
+            "x86_64-pc-windows-msvc": {
+              "sha256": "4b3941ee564442d3859f36cd58dd58bc8ff3de12e4531cb2bf2dc11a4206dc32",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-probe-v0.1.1/recall-probe-v0.1.1-x86_64-pc-windows-msvc.zip"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "sha256": "488ddf324a22e30bf2524ed5d75e4c9e18700fc9c3130523c6f4bac67ca9c29f",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-probe-v0.1.1/recall-probe-v0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+            }
+          }
         }
       }
     },
