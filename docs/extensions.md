@@ -225,7 +225,8 @@ stdout returns JSON:
   "name": "probe",
   "version": "0.1.1",
   "protocol": 2,
-  "min_recall": "0.4.0"
+  "min_recall": "0.4.0",
+  "commands": ["probe"]
 }
 ```
 
@@ -254,8 +255,8 @@ and a local binary. Users install after catalog publication. A core allowlist
 couples providers to core releases and still accepts copies with matching names. Catalog records define availability, not a sandbox or tamper defense.
 Each transport version increase must raise `min_recall` to the first supporting
 core release because catalog selection uses this minimum.
-Extensions that still advertise `min_recall` 0.2.10 may emit a legacy
-`commands` field for host compatibility; it is not part of the current
+Some extensions, including `recall-probe` 0.1.1, return a legacy `commands`
+field for older hosts. Core ignores this field. It is not part of the current
 manifest contract.
 
 Do not add `capabilities` or `permissions` fields for native binaries. Recall
