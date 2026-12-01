@@ -76,11 +76,11 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | Antigravity CLI |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Antigravity desktop |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | Gemini          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Kiro            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |       |
+| Kiro            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   —    |
 | Copilot     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Copilot Chat |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| Cursor          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| Cline           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
+| Cursor          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
+| Cline           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Roo             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | DeepSeek Harness |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | Grok            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
@@ -95,7 +95,7 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | Goose           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Droid           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Amp             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| OpenHands       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |      |
+| OpenHands       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   —    |
 | Devin           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Muse Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | CodeBuddy       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
@@ -103,6 +103,8 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | JetBrains Junie |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Zed             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | Warp            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
+
+Cursor and Cline resume support covers local CLI sessions only. Editor sessions do not support resume through Recall.
 
 Qoder CLI usage requires exposed, nonzero token counts. Cache-inclusive input is split into fresh input, cache read, and cache write. Hidden token counts are not estimated.
 
@@ -138,8 +140,8 @@ Usage reports reflect token counts stored in the JSONL, which can be lower than
 OpenClaude's live CLI totals. Read, shell, and edit payloads remain structured
 events and do not become searchable message text.
 
-This path was verified with OpenClaude 0.37.0 and Recall 1.0.0-rc.2 on macOS on
-2026-11-30. For isolated checks, set `HOME` to a temporary directory and point
+Recall 1.0.0-rc.3 includes this adapter. Native acceptance used OpenClaude 0.37.0
+on macOS on 2026-11-30. For isolated checks, set `HOME` to a temporary directory and point
 `OPENCLAUDE_CONFIG_DIR` at a temporary OpenClaude configuration. Remove only that
 temporary directory after checking the results.
 
@@ -188,8 +190,8 @@ request usage recorded in the session, with cache tokens counted once.
 CodeWhale can record zero usage for an OpenAI-compatible provider; Recall does
 not estimate those missing counts from text or session totals.
 
-This path was verified with CodeWhale 0.10.4 and Recall 1.0.0-rc.2 on macOS on
-2026-11-30, including a native resume. For isolated checks, set `HOME` to a
+Recall 1.0.0-rc.3 includes this adapter. Native acceptance used CodeWhale 0.10.4
+on macOS on 2026-11-30, including a native resume. For isolated checks, set `HOME` to a
 temporary directory and `CODEWHALE_HOME` to a temporary application directory.
 The test fixture is a sanitized recording of the read, shell, and edit session;
 workspace paths are replaced and unrelated system and pricing data are removed.

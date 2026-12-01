@@ -1,11 +1,4 @@
 #!/bin/sh
-# Writes the changelog entry for the version being released. cargo-release runs
-# this as its pre-release hook, so the entry lands in the release commit and is
-# part of the tag describing it.
-#
-# The entry is inserted under the title rather than regenerating the file:
-# everything already in CHANGELOG.md is kept verbatim, including hand-written
-# upgrade notes and the back-filled history.
 set -eu
 
 version="${1:?usage: regenerate-changelog <version>}"
@@ -25,7 +18,12 @@ case "$title" in
 	;;
 esac
 
-entry="$(git-cliff --unreleased --tag "v${version}")"
+set -- --unreleased --tag "v${version}"
+case "$version" in
+*-*) ;;
+*) set -- "$@" --tag-pattern '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ;;
+esac
+entry="$(git-cliff "$@")"
 if [ "${DRY_RUN:-false}" = "true" ]; then
 	echo "regenerate-changelog: CHANGELOG.md validated for v${version} (dry run)"
 	exit 0
