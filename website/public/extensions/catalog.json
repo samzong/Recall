@@ -296,7 +296,7 @@
       }
     },
     "reflect": {
-      "description": "",
+      "description": "Analyze Recall session timelines for workflow friction and calibration signals",
       "versions": {
         "0.1.0": {
           "min_recall": "0.2.10",
@@ -339,6 +339,28 @@
             "x86_64-unknown-linux-gnu": {
               "sha256": "7878f059a3498f72448dd0a062c5428c975cffbcde8728fc927ce08cf4147c1f",
               "url": "https://github.com/samzong/Recall/releases/download/recall-reflect-v0.2.0/recall-reflect-v0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+            }
+          }
+        },
+        "0.2.1": {
+          "min_recall": "1.0.0-rc.1",
+          "protocol": 2,
+          "targets": {
+            "aarch64-apple-darwin": {
+              "sha256": "a8a3bae0dcc51325e364f263b787bb1d954cb13783267494d4695d972f3d450f",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-reflect-v0.2.1/recall-reflect-v0.2.1-aarch64-apple-darwin.tar.gz"
+            },
+            "x86_64-apple-darwin": {
+              "sha256": "4372d736bf812189d1312969a27d22ceadba4566c3170afb38a44400cbb99b9e",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-reflect-v0.2.1/recall-reflect-v0.2.1-x86_64-apple-darwin.tar.gz"
+            },
+            "x86_64-pc-windows-msvc": {
+              "sha256": "5a4fc76613d6bdc866e69c2a31d32940fb7e641bf2e2c8e58342742810b36ce5",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-reflect-v0.2.1/recall-reflect-v0.2.1-x86_64-pc-windows-msvc.zip"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "sha256": "be184bb1d67ed621e61a1ff9e070874eb49d8eadffc3a2049943a9ca3d2c25b4",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-reflect-v0.2.1/recall-reflect-v0.2.1-x86_64-unknown-linux-gnu.tar.gz"
             }
           }
         }
