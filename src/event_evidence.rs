@@ -28,6 +28,8 @@ struct EvidenceCursor {
     content_digest: String,
     part: EvidencePart,
     byte_offset: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_bytes: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -49,8 +51,16 @@ pub(crate) fn read(
     reference: &str,
     part: EvidencePart,
     cursor: Option<&str>,
-    max_bytes: usize,
+    max_bytes: Option<usize>,
 ) -> Result<EvidencePage> {
+    let cursor = cursor
+        .map(|value| {
+            ensure!(value.len() <= 2048, "invalid evidence cursor");
+            serde_json::from_str::<EvidenceCursor>(value).map_err(anyhow::Error::from)
+        })
+        .transpose()?;
+    let max_bytes =
+        max_bytes.or_else(|| cursor.as_ref().and_then(|cursor| cursor.max_bytes)).unwrap_or(8800);
     ensure!((1024..=65536).contains(&max_bytes), "max_bytes must be between 1024 and 65536");
     ensure!(reference.len() <= 4096, "invalid event_ref");
     let reference: EventReference = serde_json::from_str(reference)?;
@@ -179,8 +189,6 @@ pub(crate) fn read(
     let content_digest = format!("{:x}", Sha256::digest(data.as_bytes()));
     let mut offset = 0;
     if let Some(cursor) = cursor {
-        ensure!(cursor.len() <= 2048, "invalid evidence cursor");
-        let cursor: EvidenceCursor = serde_json::from_str(cursor)?;
         ensure!(cursor.version == 1 && cursor.part == part, "invalid evidence cursor");
         ensure!(
             cursor.event_ref == reference && cursor.content_digest == content_digest,
@@ -210,6 +218,7 @@ pub(crate) fn read(
             content_digest: content_digest.clone(),
             part,
             byte_offset,
+            max_bytes: Some(max_bytes),
         })
     };
     if data.len() - offset <= max_bytes {

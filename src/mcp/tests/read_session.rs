@@ -343,18 +343,16 @@ fn get_session_cursor_reads_the_rest_of_a_long_message() {
     loop {
         let page = get_session(&index, &args).unwrap();
         assert_eq!(page.first_message_byte_offset, Some(text.len()));
-        text.push_str(page.messages.strip_prefix("[83][assistant] ").unwrap());
+        let fragment = page.messages.strip_prefix("[83][assistant] ").unwrap();
+        assert!(fragment.chars().count() <= 731);
+        text.push_str(fragment);
         let Some(cursor) = page.next_cursor else {
             assert!(!page.truncated);
             break;
         };
         assert!(page.truncated);
-        args = GetSessionArgs {
-            session_id: "s1".into(),
-            cursor: Some(cursor),
-            max_chars: Some(731),
-            ..Default::default()
-        };
+        args =
+            GetSessionArgs { session_id: "s1".into(), cursor: Some(cursor), ..Default::default() };
     }
     assert_eq!(text, original);
 }

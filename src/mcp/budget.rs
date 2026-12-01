@@ -13,6 +13,28 @@ pub(super) fn enforce_inline_budget(
     Ok(())
 }
 
+pub(super) fn bound_error(mut value: serde_json::Value) -> serde_json::Value {
+    if enforce_inline_budget(&value, MCP_INLINE_MAX_BYTES).is_ok() {
+        return value;
+    }
+    let message = value
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("Response metadata exceeds the inline byte budget.")
+        .to_string();
+    value["message"] = serde_json::Value::String(String::new());
+    let overhead = serde_json::to_vec(&value).map_or(MCP_INLINE_MAX_BYTES, |bytes| bytes.len());
+    value["message"] = serde_json::Value::String(truncate_json_bytes(
+        &message,
+        MCP_INLINE_MAX_BYTES.saturating_sub(overhead),
+    ));
+    if enforce_inline_budget(&value, MCP_INLINE_MAX_BYTES).is_ok() {
+        value
+    } else {
+        serde_json::json!({"message": truncate_json_bytes(&message, MCP_INLINE_MAX_BYTES - 14)})
+    }
+}
+
 pub(super) fn sanitize_lossy_text(input: &str) -> String {
     if !input.contains('\x1b') && !input.contains('\r') {
         return input.to_string();

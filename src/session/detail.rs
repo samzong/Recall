@@ -63,7 +63,9 @@ pub(super) fn cmd_session_show(
                 window: &window,
                 role,
                 max_messages: 1000,
-                max_chars: max_chars.unwrap_or(6000) as usize,
+                max_chars: crate::db::message_store::message_page_max_chars(
+                    cursor, max_chars, 32_000,
+                )?,
                 max_rendered_bytes: None,
                 cursor,
             },

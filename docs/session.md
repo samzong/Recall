@@ -257,8 +257,11 @@ fill a page before the anchor; use zero neighbors to read only the anchor.
 Paged JSON/JSONL adds `truncated`, `next_cursor`, and
 `first_message_byte_offset` (UTF-8 offset in the first returned message).
 Text mode prints the continuation argument on stderr. Continue with the same
-session reference and `--cursor`, without selection or role flags. Reindexing
-the session invalidates the cursor even if its content is unchanged. Sequence
+session reference and `--cursor`, without selection or role flags. The cursor
+retains the character budget. An explicit `--max-chars` replaces that budget
+for the next page and its cursor. Older cursors without a saved budget use
+the default budget. Reindexing the session invalidates the cursor even if its
+content is unchanged. Sequence
 anchors refer to the current index, not permanent source identities.
 
 Without around, cursor, or a character budget, CLI show retains its existing
@@ -268,8 +271,12 @@ MCP exposes the same message search as `search_messages`. Pass `around_seq`,
 `before`, and `after` to `get_session`, or use `from_seq` / `to_seq`. Selected
 MCP reads return at most 50 messages and 6,000 content characters within an
 8,800-byte UTF-8 response budget. Set `max_chars` to lower the character
-budget. `next_cursor` continues the selected window. Default discovery and
-message-search calls also fit within 8,800 UTF-8 bytes. Selectors and cursor
+budget. `next_cursor` continues the selected window and retains `max_chars`.
+For event evidence, it retains `max_bytes`. Explicit valid budgets override
+saved budgets. MCP caps an inherited CLI character budget at 6,000.
+Older cursors without saved budgets use the defaults.
+Default discovery and message-search calls also fit within 8,800 UTF-8 bytes.
+Selectors and cursor
 cannot be combined with `tail`. Legacy `get_session` head/tail calls retain
 their existing text format and limits.
 

@@ -259,6 +259,12 @@ impl SyncJob {
     }
 
     pub(super) fn report_progress(&self) -> Result<()> {
+        if self.options.emit && self.scan_errors > 0 {
+            println!(
+                "Source scans failed: {}. Results cover readable sources only.",
+                self.scan_errors
+            );
+        }
         if let Some(report) = &self.event_backfill {
             if self.options.emit {
                 println!(
@@ -353,6 +359,8 @@ impl SyncJob {
             let elapsed = format_elapsed(self.started.elapsed().as_millis());
             if self.options.force {
                 println!("Reprocessed {touched} sessions, {total_messages} messages in {elapsed}");
+            } else if touched == 0 && self.scan_errors > 0 {
+                println!("No changes indexed ({elapsed}).");
             } else if touched == 0 {
                 println!("Up to date ({elapsed}).");
             } else if reprocessed_sessions > 0 {

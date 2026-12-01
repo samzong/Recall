@@ -52,6 +52,7 @@ fn event_evidence_pages_native_payload_and_binds_related_revisions() {
         assert_eq!(page["byte_offset"].as_u64().unwrap() as usize, body.len());
         body.push_str(page["data"].as_str().unwrap());
         args.cursor = page["next_cursor"].as_str().map(str::to_string);
+        args.max_bytes = None;
         if first_cursor.is_none() {
             first_cursor = args.cursor.clone();
         }
