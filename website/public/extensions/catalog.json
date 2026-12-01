@@ -24,6 +24,28 @@
               "url": "https://github.com/samzong/Recall/releases/download/recall-calibrate-v0.1.0/recall-calibrate-v0.1.0-x86_64-unknown-linux-gnu.tar.gz"
             }
           }
+        },
+        "0.2.0": {
+          "min_recall": "1.0.0-rc.1",
+          "protocol": 2,
+          "targets": {
+            "aarch64-apple-darwin": {
+              "sha256": "5ac97c172ebda8a09003e8abd5ca0fe2c1d351977adcfdaecbf84470c97828bd",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-calibrate-v0.2.0/recall-calibrate-v0.2.0-aarch64-apple-darwin.tar.gz"
+            },
+            "x86_64-apple-darwin": {
+              "sha256": "cce6cd0c5fa670a7908de24ab78d3b5b68f35721a1f3f90db23ea8be3865ef88",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-calibrate-v0.2.0/recall-calibrate-v0.2.0-x86_64-apple-darwin.tar.gz"
+            },
+            "x86_64-pc-windows-msvc": {
+              "sha256": "7fd9b9aee7f12f74c60d664f8137770a70f832bf165f18af51c3fb780a023853",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-calibrate-v0.2.0/recall-calibrate-v0.2.0-x86_64-pc-windows-msvc.zip"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "sha256": "0a3b64aa481db904d1d52d4520061429ce19d6cb8241d76b5c1e2187a8bda5b2",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-calibrate-v0.2.0/recall-calibrate-v0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+            }
+          }
         }
       }
     },
