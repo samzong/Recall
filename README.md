@@ -78,10 +78,10 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | Gemini          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Kiro            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |       |
 | Copilot     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Copilot Chat |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |      |
+| Copilot Chat |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | Cursor          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| Cline           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |       |
-| Roo             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |       |
+| Cline           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
+| Roo             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | DeepSeek Harness |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
 | Grok            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Kimi Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
@@ -94,7 +94,7 @@ One index across every AI coding CLI. Sync once, search everywhere, resume right
 | ZCode           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Goose           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Droid           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Amp             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |      |
+| Amp             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | OpenHands       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |      |
 | Devin           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
 | Muse Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
@@ -111,6 +111,12 @@ Mistral Vibe sessions use `$VIBE_HOME/logs/session` (default `~/.vibe/logs/sessi
 rx-agent sessions use `$RX_HOME/sessions` (default `~/.rx/sessions`). Recall reads version 1 logs and preserves the complete history across compaction checkpoints.
 
 Grok usage reads `turn_completed.usage` records from `updates.jsonl` and reconciles interrupted turns with `unified.jsonl`. When neither source exists for a turn, Recall falls back to `_meta.totalTokens`. Recall excludes Grok `subagent` and `subagent_resume` sessions. Interrupted turns that rotated out of `unified.jsonl` before re-parse fall back to `_meta.totalTokens` when present and otherwise emit no usage.
+
+Copilot Chat usage reads reported prompt, output, and thinking token counts from replayed chat requests when VS Code writes those fields. Older or minimal chat logs without reported counts emit no usage.
+
+Cline usage reads disjoint token counts from `ui_messages.json` for VS Code tasks and subtracts cache reads and writes from gross input tokens in Cline CLI `.messages.json` metrics. Roo usage reads `api_req_started` rows in `ui_messages.json` and subtracts cache counts only for OpenAI protocols or rows recorded at or after `2025-11-02T00:00:00Z`.
+
+Amp usage reconciles `usageLedger.events` records with assistant `usage` objects on thread messages without counting the same turn twice. Counts stay as reported without estimation when neither record exists.
 
 ### OpenClaude sessions
 

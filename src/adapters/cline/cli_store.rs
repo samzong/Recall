@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,10 +10,10 @@ use crate::adapters::events::{self, EventContext};
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util;
 use crate::adapters::paths;
-use crate::adapters::{RawMessage, RawSession, ResumeCommand, SyncScanResult};
+use crate::adapters::{RawMessage, RawSession, ResumeCommand, SyncScanResult, first_timestamp};
 use crate::types::{FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, Role};
 
-use super::{EVENT_PARSER_VERSION, METADATA_PARSER_VERSION};
+use super::{EVENT_PARSER_VERSION, METADATA_PARSER_VERSION, USAGE_PARSER_VERSION};
 
 pub(super) fn resume_command(source_id: &str) -> Option<ResumeCommand> {
     let sessions_dir = resolve_sessions_dir().ok().flatten()?;
@@ -42,14 +42,15 @@ pub(super) fn scan_for_sync(
         });
     };
     let entries = collect_session_entries(&sessions_dir, covered);
+    let effective_since = if include_events || context.is_usage_only() { None } else { since_ts };
     file_scan::run_file_scan_with_options_and_snapshot(
         context,
-        since_ts,
+        effective_since,
         file_scan::FileScanOptions {
             stream_sessions: true,
+            usage_parser_version: Some(USAGE_PARSER_VERSION),
             event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
             metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
-            ..Default::default()
         },
         entries,
         session_snapshot,
@@ -57,7 +58,7 @@ pub(super) fn scan_for_sync(
     )
 }
 
-fn scan_session_dirs(
+pub(super) fn scan_session_dirs(
     sessions_dir: &Path,
     covered: &HashSet<String>,
 ) -> anyhow::Result<Vec<RawSession>> {
@@ -118,7 +119,10 @@ fn env_dir(name: &str) -> Option<PathBuf> {
     Some(PathBuf::from(trimmed))
 }
 
-fn collect_session_entries(sessions_dir: &Path, covered: &HashSet<String>) -> Vec<FileScanEntry> {
+pub(super) fn collect_session_entries(
+    sessions_dir: &Path,
+    covered: &HashSet<String>,
+) -> Vec<FileScanEntry> {
     let mut entries = Vec::new();
     let read = match fs::read_dir(sessions_dir) {
         Ok(read) => read,
@@ -155,7 +159,7 @@ fn find_messages_path(sessions_dir: &Path, session_id: &str) -> Option<PathBuf> 
     path.is_file().then_some(path)
 }
 
-fn session_snapshot(
+pub(super) fn session_snapshot(
     entry: &FileScanEntry,
 ) -> Option<file_scan::FileScanSnapshot<Vec<Option<file_scan::FileMetadataSnapshot>>>> {
     let primary = file_scan::file_metadata_snapshot(&entry.stat_target)?;
@@ -168,35 +172,44 @@ fn session_snapshot(
     Some(file_scan::FileScanSnapshot::new(effective_mtime, vec![Some(primary), sidecar]))
 }
 
-fn parse_session_entry(entry: FileScanEntry, mtime_ms: i64) -> anyhow::Result<Option<RawSession>> {
+pub(super) fn parse_session_entry(
+    entry: FileScanEntry,
+    mtime_ms: i64,
+) -> anyhow::Result<Option<RawSession>> {
     parse_session(&entry.stat_target, &entry.session_id, mtime_ms)
 }
 
-fn parse_session(
+pub(super) fn parse_session(
     messages_path: &Path,
     session_id: &str,
     mtime_ms: i64,
 ) -> anyhow::Result<Option<RawSession>> {
-    let (messages, mut events) = match load_records(messages_path) {
-        Ok(messages) => messages,
+    let (root, messages, mut events, message_seqs) = match load_records(messages_path) {
+        Ok(parsed) => parsed,
         Err(err) => {
             debug!("failed to parse Cline CLI messages {}: {err}", messages_path.display());
             return Ok(None);
         }
     };
-    if messages.is_empty() && events.is_empty() {
-        return Ok(None);
-    }
-
     let manifest = messages_path
         .parent()
         .map(|dir| dir.join(format!("{session_id}.json")))
         .and_then(|path| read_json(&path));
-    let started_at = manifest
-        .as_ref()
-        .and_then(|value| json_util::rfc3339_ms(value.get("started_at")))
-        .or_else(|| messages.first().and_then(|message| message.timestamp))
-        .unwrap_or(0);
+    let usage_events = super::usage::extract_cli_usage(
+        &root,
+        manifest.as_ref(),
+        messages_path,
+        &message_seqs,
+        mtime_ms,
+    );
+    if messages.is_empty() && events.is_empty() && usage_events.is_empty() {
+        return Ok(None);
+    }
+
+    let manifest_started =
+        manifest.as_ref().and_then(|value| json_util::rfc3339_ms(value.get("started_at")));
+    let started_at =
+        first_timestamp(manifest_started, &messages, &usage_events, &events).unwrap_or(0);
     let directory = manifest.as_ref().and_then(directory_from_manifest);
     let custom_title = manifest.as_ref().and_then(title_from_manifest);
 
@@ -221,7 +234,9 @@ fn parse_session(
         Some("cli".to_string()),
         messages,
     );
-    raw = raw.with_events(events, EVENT_PARSER_VERSION);
+    raw = raw
+        .with_events(events, EVENT_PARSER_VERSION)
+        .with_usage(usage_events, USAGE_PARSER_VERSION);
     raw.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     raw.refresh_session_on_metadata_backfill = true;
     raw.source_file_path = messages_path.to_str().map(str::to_string);
@@ -229,14 +244,17 @@ fn parse_session(
     Ok(Some(raw))
 }
 
-fn load_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessionEvent>)> {
+type LoadedCliRecords = (Value, Vec<RawMessage>, Vec<RawSessionEvent>, HashMap<usize, u32>);
+
+fn load_records(path: &Path) -> anyhow::Result<LoadedCliRecords> {
     let root = read_json(path).ok_or_else(|| anyhow::anyhow!("unreadable messages file"))?;
     let Some(messages) = root.get("messages").and_then(Value::as_array) else {
-        return Ok((vec![], vec![]));
+        return Ok((root, vec![], vec![], HashMap::new()));
     };
 
     let mut result = Vec::new();
     let mut events = Vec::new();
+    let mut message_seqs = HashMap::new();
     for (index, message) in messages.iter().enumerate() {
         append_tool_events(
             message,
@@ -254,9 +272,11 @@ fn load_records(path: &Path) -> anyhow::Result<(Vec<RawMessage>, Vec<RawSessionE
             continue;
         };
         let timestamp = json_util::json_i64(message.get("ts"));
+        let seq = result.len() as u32;
         result.push(RawMessage { role, content, timestamp });
+        message_seqs.insert(index, seq);
     }
-    Ok((result, events))
+    Ok((root, result, events, message_seqs))
 }
 
 pub(super) fn append_tool_events(
@@ -457,194 +477,4 @@ fn title_from_manifest(manifest: &Value) -> Option<String> {
 fn read_json(path: &Path) -> Option<Value> {
     let content = fs::read_to_string(path).ok()?;
     serde_json::from_str(&content).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_root(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "recall-cline-cli-test-{}-{}",
-            label,
-            uuid::Uuid::new_v4()
-        ));
-        fs::create_dir_all(&root).unwrap();
-        root
-    }
-
-    fn write_session(root: &Path, session_id: &str, messages: &str, manifest: &str) -> PathBuf {
-        let session_dir = root.join(session_id);
-        fs::create_dir_all(&session_dir).unwrap();
-        let messages_path = session_dir.join(format!("{session_id}.messages.json"));
-        fs::write(&messages_path, messages).unwrap();
-        fs::write(session_dir.join(format!("{session_id}.json")), manifest).unwrap();
-        messages_path
-    }
-
-    fn sample_messages(user: &str, assistant: &str) -> String {
-        serde_json::json!({
-            "version": 1,
-            "updated_at": "2026-09-01T18:05:34.196Z",
-            "sessionId": "ignored",
-            "messages": [
-                {
-                    "id": "msg_user",
-                    "role": "user",
-                    "content": [{"type": "text", "text": user}],
-                    "ts": 1_788_285_882_068_i64
-                },
-                {
-                    "id": "msg_assistant",
-                    "role": "assistant",
-                    "content": [
-                        {"type": "thinking", "thinking": "plan first"},
-                        {"type": "text", "text": assistant},
-                        {
-                            "type": "tool_use",
-                            "id": "call_1",
-                            "name": "read_files",
-                            "input": {"files": [{"path": "/tmp/x"}]}
-                        },
-                        {"type": "tool_result", "tool_use_id": "call_1", "content": "skip"}
-                    ],
-                    "ts": 1_788_285_884_886_i64
-                }
-            ]
-        })
-        .to_string()
-    }
-
-    fn sample_manifest(session_id: &str, workspace: &str, title: &str) -> String {
-        serde_json::json!({
-            "version": 1,
-            "session_id": session_id,
-            "source": "cli",
-            "started_at": "2026-09-01T18:04:28.712Z",
-            "ended_at": "2026-09-01T18:08:12.610Z",
-            "cwd": "/tmp/other",
-            "workspace_root": workspace,
-            "prompt": title,
-            "metadata": { "title": title }
-        })
-        .to_string()
-    }
-
-    #[test]
-    fn parse_session_extracts_text_and_skips_tools() {
-        let root = temp_root("parse");
-        let session_id = "1788285868712_2wszo";
-        let path = write_session(
-            &root,
-            session_id,
-            &sample_messages("<user_input mode=\"act\">hello, analyze</user_input>", "done"),
-            &sample_manifest(session_id, "/work/recall", "hello, analyze"),
-        );
-        let mtime = file_scan::stat_mtime_ms(&path).unwrap();
-        let raw = parse_session(&path, session_id, mtime).unwrap().unwrap();
-        assert_eq!(raw.source_id, session_id);
-        assert_eq!(raw.messages.len(), 2);
-        assert_eq!(raw.messages[0].role, Role::User);
-        assert_eq!(raw.messages[0].content, "hello, analyze");
-        assert_eq!(raw.messages[1].role, Role::Assistant);
-        assert_eq!(raw.messages[1].content, "done");
-        assert_eq!(raw.directory.as_deref(), Some("/work/recall"));
-        assert_eq!(raw.entrypoint.as_deref(), Some("cli"));
-        assert_eq!(raw.started_at, 1_788_285_868_712);
-        assert_eq!(raw.updated_at, Some(mtime));
-        assert_eq!(raw.source_file_path.as_deref(), path.to_str());
-        assert_eq!(raw.custom_title.as_deref(), Some("hello, analyze"));
-        assert_eq!(raw.events.len(), 1);
-        assert_eq!(raw.events[0].tool_call_id.as_deref(), Some("call_1"));
-        assert_eq!(raw.events[0].message_seq, Some(0));
-        assert_eq!(raw.events[0].files[0].path, "/tmp/x");
-        assert_eq!(raw.events[0].files[0].operation, FileOperation::Read);
-        assert_eq!(raw.events[0].files[0].cwd.as_deref(), Some("/tmp/other"));
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn parse_session_skips_assistant_without_text() {
-        let root = temp_root("empty-assistant");
-        let session_id = "1788285542858_9c8cv";
-        let messages = serde_json::json!({
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": "pong"}],
-                    "ts": 10
-                },
-                {
-                    "role": "assistant",
-                    "content": [
-                        {"type":"tool_use","id":"write-1","name":"editor","input":{"path":"src/main.rs","new_text":"updated"}},
-                        {"type":"tool_use","id":"read-1","name":"read_files","input":{"files":[{"path":"a.rs"},{"path":"b.rs"},{"path":"  "}]}}
-                    ],
-                    "ts": 11
-                },
-                {"id":"result-message","role":"user","ts":12,"content":[
-                    {"type":"tool_result","tool_use_id":"write-1","is_error":true,"content":"permission denied"},
-                    {"type":"tool_result","tool_use_id":"read-1","content":"x".repeat(5000)}
-                ]}
-            ]
-        })
-        .to_string();
-        let path = write_session(&root, session_id, &messages, "{}");
-        let raw = parse_session(&path, session_id, 20).unwrap().unwrap();
-        assert_eq!(raw.messages.len(), 1);
-        assert_eq!(raw.messages[0].content, "pong");
-        assert_eq!(raw.started_at, 10);
-        assert_eq!(raw.events.len(), 4);
-        assert!(raw.events.iter().all(|event| event.message_seq == Some(0)));
-        assert_eq!(raw.events[0].files[0].operation, FileOperation::Write);
-        assert_eq!(
-            raw.events[1].files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),
-            ["a.rs", "b.rs"]
-        );
-        assert_eq!(raw.events[2].status.as_deref(), Some("error"));
-        assert_eq!(raw.events[2].tool_call_id.as_deref(), Some("write-1"));
-        assert!(raw.events[2].files.is_empty());
-        assert_eq!(raw.events[3].status, None);
-        let attrs: Value =
-            serde_json::from_str(raw.events[3].attrs_json.as_ref().unwrap()).unwrap();
-        assert_eq!(attrs["content"][1]["content"].as_str().unwrap().len(), 5000);
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn collect_session_entries_skips_covered_ids() {
-        let root = temp_root("collect");
-        write_session(
-            &root,
-            "keep_1",
-            &sample_messages("keep", "ok"),
-            &sample_manifest("keep_1", "/tmp/keep", "keep"),
-        );
-        write_session(
-            &root,
-            "skip_1",
-            &sample_messages("skip", "no"),
-            &sample_manifest("skip_1", "/tmp/skip", "skip"),
-        );
-        let covered = HashSet::from(["skip_1".to_string()]);
-        let entries = collect_session_entries(&root, &covered);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].session_id, "keep_1");
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn scan_session_dirs_reads_uncovered_sessions() {
-        let root = temp_root("scan");
-        write_session(
-            &root,
-            "1788285868712_2wszo",
-            &sample_messages("hello", "world"),
-            &sample_manifest("1788285868712_2wszo", "/repo", "hello"),
-        );
-        let sessions = scan_session_dirs(&root, &HashSet::new()).unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].messages[0].content, "hello");
-        let _ = fs::remove_dir_all(root);
-    }
 }

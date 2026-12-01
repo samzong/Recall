@@ -40,7 +40,7 @@ fn vscode_threads3_and_threads_children_are_roots() {
 #[test]
 fn parse_prefers_object_id_over_filename_thread_json() {
     let path = fixtures_dir().join("thread.json");
-    let session = parse_thread_file(&path).unwrap().unwrap();
+    let session = parse_thread_file(&path, None).unwrap().unwrap();
     assert_eq!(session.source_id, "T-0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001");
     assert_eq!(session.custom_title.as_deref(), Some("Amp thread title"));
     assert_eq!(session.directory.as_deref(), Some("/tmp/amp-project"));
@@ -56,7 +56,7 @@ fn parse_prefers_object_id_over_filename_thread_json() {
 #[test]
 fn parse_reads_thread_messages_wrapper() {
     let path = fixtures_dir().join("wrapped-thread.json");
-    let session = parse_thread_file(&path).unwrap().unwrap();
+    let session = parse_thread_file(&path, None).unwrap().unwrap();
     assert_eq!(session.source_id, "T-0199cccc-dddd-7eee-8fff-000011112222");
     assert_eq!(session.messages[0].content, "wrapped user");
     assert_eq!(session.messages[1].content, "wrapped assistant");
@@ -79,7 +79,7 @@ fn parse_reads_thread_messages_wrapper() {
                 ]}
             ]}
     });
-    let session = parse_thread_value(&value, &path).unwrap();
+    let session = parse_thread_value(&value, &path, None).unwrap();
     assert_eq!(session.messages.len(), 1);
     assert_eq!(session.events.len(), 7);
     assert_eq!(session.events[0].files[0].operation, FileOperation::Read);
@@ -122,7 +122,7 @@ fn parse_reads_thread_messages_wrapper() {
         ]},
         {"role": "user", "content": [{"type": "tool_result", "toolUseID": "bash", "run": {"status": "done", "result": {"output": "Error: failed", "exitCode": 1}}}]}
     ]);
-    let session = parse_thread_value(&value, &path).unwrap();
+    let session = parse_thread_value(&value, &path, None).unwrap();
     assert!(session.messages.is_empty());
     assert_eq!(session.directory.as_deref(), Some("/wrong/first"));
     assert_eq!(session.events[0].files[0].cwd.as_deref(), Some("/actual/base"));
@@ -206,7 +206,9 @@ fn incremental_rereads_when_mtime_stale_and_size_grown() {
 
 #[test]
 fn w3d_amp_warm_scan_skips_and_target_only_reads_one_thread() {
-    use crate::adapters::test_support::{seed_empty_event_state, seed_empty_metadata_state, store};
+    use crate::adapters::test_support::{
+        seed_empty_event_state, seed_empty_metadata_state, seed_empty_usage_state, store,
+    };
     let root = tempfile::tempdir().unwrap();
     for id in ["T-one", "T-two"] {
         fs::write(root.path().join(format!("{id}.json")), serde_json::json!({
@@ -245,6 +247,13 @@ fn w3d_amp_warm_scan_skips_and_target_only_reads_one_thread() {
             raw.source_updated_at,
         );
         seed_empty_metadata_state(&store, SOURCE, &raw.source_id, METADATA_PARSER_VERSION);
+        seed_empty_usage_state(
+            &store,
+            SOURCE,
+            &raw.source_id,
+            usage::USAGE_PARSER_VERSION,
+            raw.source_updated_at,
+        );
     }
     let context = AdapterSyncContext::from_store_for_test(&store, SOURCE).unwrap();
     let warm = scan_threads(&roots, None, Some(&context)).unwrap();

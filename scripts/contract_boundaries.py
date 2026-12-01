@@ -186,7 +186,7 @@ def check_isolated_boundaries(binary, root, inherited):
     session = listed["sessions"][0]
     assert session["source_id"] == source_id and session["repo_remote"] == "github.com/contract/session-repo", session
 
-    for source in ("codebuddy", "cursor"):
+    for source in ("codebuddy", "cursor", "copilot-chat", "cline", "roo", "amp"):
         home, env, _, config = environment(f"usage-{source}")
         maximum = 2**63 - 1
         cases = [("valid", 11, 11), ("fractional", 1.5, 0), ("negative", -1, 0),
@@ -202,7 +202,7 @@ def check_isolated_boundaries(binary, root, inherited):
                                "providerData": {"model": "contract", "usage": {"inputTokens": maximum, "outputTokens": 1,
                                "inputTokensDetails": [{"cached_tokens": maximum}, {"cached_tokens": maximum}]}}}
             (transcripts / "overflow.jsonl").write_text((json.dumps(overflow_record) + "\n") * 2)
-        else:
+        elif source == "cursor":
             native = config / "Cursor" / "User" / "globalStorage" / "state.vscdb"
             native.parent.mkdir(parents=True)
             with sqlite3.connect(native) as connection:
@@ -217,6 +217,60 @@ def check_isolated_boundaries(binary, root, inherited):
                     "promptTokenBreakdown": {"totalUsedTokens": maximum, "categories": [
                         {"id": "conversation", "estimatedTokens": maximum},
                         {"id": "conversation", "estimatedTokens": maximum}]}})))
+        elif source == "copilot-chat":
+            chats = config / "Code" / "User" / "globalStorage" / "emptyWindowChatSessions"
+            chats.mkdir(parents=True)
+            for name, value, _ in cases:
+                (chats / f"{name}.json").write_text(json.dumps({
+                    "responderUsername": "GitHub Copilot",
+                    "requests": [{"requestId": "r1", "modelId": "copilot/gpt-4.1", "promptTokens": value,
+                                  "message": {"text": "hi"}, "response": [{"value": "Native usage contract"}]}]}))
+            (chats / "overflow.json").write_text(json.dumps({
+                "responderUsername": "GitHub Copilot",
+                "requests": [{"requestId": "r1", "modelId": "copilot/gpt-4.1", "promptTokens": 0,
+                              "message": {"text": "hi"}, "response": [{"value": "Native usage contract"}],
+                              "result": {"metadata": {"toolCallRounds": [
+                                  {"thinking": {"tokens": maximum}}, {"thinking": {"tokens": maximum}}]}}}]}))
+        elif source == "cline":
+            sessions_dir = home / ".cline" / "data" / "sessions"
+            for name, value, _ in cases:
+                sdir = sessions_dir / name
+                sdir.mkdir(parents=True)
+                (sdir / f"{name}.messages.json").write_text(json.dumps({"messages": [{
+                    "id": "m1", "role": "assistant", "ts": 1792922400000,
+                    "content": [{"type": "text", "text": "Native usage contract"}],
+                    "metrics": {"inputTokens": value}}]}))
+            odir = sessions_dir / "overflow"
+            odir.mkdir(parents=True)
+            (odir / "overflow.messages.json").write_text(json.dumps({"messages": [{
+                "id": "m1", "role": "assistant", "ts": 1792922400000,
+                "content": [{"type": "text", "text": "Native usage contract"}],
+                "metrics": {"inputTokens": maximum, "cacheReadTokens": maximum}}]}))
+        elif source == "roo":
+            tasks = config / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline" / "tasks"
+            for name, value, _ in cases:
+                tdir = tasks / name
+                tdir.mkdir(parents=True)
+                (tdir / "ui_messages.json").write_text(json.dumps([
+                    {"type": "say", "say": "text", "ts": 1792922399000, "text": "Native usage contract"},
+                    {"type": "say", "say": "api_req_started", "ts": 1792922400000, "text": json.dumps({"tokensIn": value})}]))
+            odir = tasks / "overflow"
+            odir.mkdir(parents=True)
+            (odir / "ui_messages.json").write_text(json.dumps([
+                {"type": "say", "say": "text", "ts": 1792922399000, "text": "Native usage contract"},
+                {"type": "say", "say": "api_req_started", "ts": 1792922400000,
+                 "text": json.dumps({"tokensIn": maximum, "cacheReads": maximum})}]))
+        else:
+            threads = Path(env["XDG_DATA_HOME"]) / "amp" / "threads"
+            threads.mkdir(parents=True)
+            for name, value, _ in cases:
+                (threads / f"{name}.json").write_text(json.dumps({
+                    "id": name, "messages": [{"role": "assistant", "messageId": 1,
+                    "content": [{"type": "text", "text": "Native usage contract"}], "usage": {"inputTokens": value}}]}))
+            (threads / "overflow.json").write_text(json.dumps({
+                "id": "overflow", "messages": [{"role": "assistant", "messageId": 1,
+                "content": [{"type": "text", "text": "Native usage contract"}],
+                "usage": {"inputTokens": 0, "cacheReadInputTokens": maximum}}]}))
         run(env, home, "sync", "--source", source, "--project", "all")
         records = [json.loads(line) for line in run(env, home, "export", "--source", source, "--project", "all").stdout.splitlines()]
         events = {record["session"]["source_id"]: record["usage_events"] for record in records}
@@ -227,6 +281,9 @@ def check_isolated_boundaries(binary, root, inherited):
                 if expected:
                     assert usage[0]["input_tokens"] == expected, (source, name + suffix, usage)
         overflow, = events["overflow"]
-        assert overflow["cache_read_tokens"] == maximum and overflow["input_tokens"] == 0, overflow
+        if source == "copilot-chat":
+            assert overflow["reasoning_tokens"] == maximum and overflow["input_tokens"] == 0, overflow
+        else:
+            assert overflow["cache_read_tokens"] == maximum and overflow["input_tokens"] == 0, overflow
         report = json.loads(run(env, home, "usage", "--source", source, "--json").stdout)
         assert report["summary"]["tokens"]["total_tokens"] == maximum, (source, report)
