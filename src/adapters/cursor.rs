@@ -16,8 +16,8 @@ use crate::adapters::events;
 use crate::adapters::json_util::{json_i64, usage_json_count, usage_json_i64};
 use crate::adapters::paths::resolve_home_dir;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, SyncScanStats,
-    first_timestamp, last_timestamp,
+    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
+    SyncScanStats, first_timestamp, last_timestamp,
 };
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -25,7 +25,7 @@ use crate::types::{
 
 pub(crate) struct CursorAdapter;
 
-const METADATA_PARSER_VERSION: u32 = 3;
+const METADATA_PARSER_VERSION: u32 = 4;
 const USAGE_PARSER_VERSION: u32 = 4;
 const EVENT_PARSER_VERSION: u32 = 6;
 
@@ -78,24 +78,28 @@ impl SourceAdapter for CursorAdapter {
     ) -> anyhow::Result<Option<SyncScanResult>> {
         let transcript_paths = collect_agent_transcript_paths();
         let mut transcript_meta = transcript_metadata();
-        let mut result = if let Some(conn) = open_global_db()? {
+        let global_scan = scan_global_db(|conn| {
             scan_for_sync_conn(
-                &conn,
+                conn,
                 context,
                 since_ts,
                 include_events,
                 &transcript_paths,
                 &mut transcript_meta,
-            )?
-        } else {
-            SyncScanResult::default()
-        };
+            )
+        });
+        let global_unavailable = global_scan.is_err();
+        let mut result = global_scan.unwrap_or_default().unwrap_or_default();
         let mut covered = result
             .sessions
             .iter()
             .map(|session| session.source_id.clone())
             .chain(result.observations.iter().map(|item| item.source_id.clone()))
             .collect::<HashSet<_>>();
+        if global_unavailable {
+            covered.extend(context.session_meta().keys().cloned());
+            result.stats.candidates += context.session_meta().len() as u32;
+        }
         let store_result = cli_store::scan_for_sync(
             context,
             since_ts,
@@ -120,6 +124,37 @@ impl SourceAdapter for CursorAdapter {
             &transcript_meta,
         )?);
         Ok(Some(result))
+    }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        if !force {
+            return Ok(self
+                .scan_for_sync(context, since_ts, include_events)?
+                .map(|scan| SyncScanOutput { scan, reconcile: None }));
+        }
+        let parts = context.clone_parts();
+        let mut forced = AdapterSyncContext::new(
+            context.source().to_string(),
+            parts.session_meta,
+            parts.session_paths,
+            parts.imported_ids,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )
+        .with_usage_only(context.is_usage_only());
+        if let Some(target) = context.target_source_id() {
+            forced = forced.restricted_to(target);
+        }
+        Ok(self
+            .scan_for_sync(&forced, None, include_events)?
+            .map(|scan| SyncScanOutput { scan, reconcile: None }))
     }
 }
 
@@ -295,24 +330,29 @@ fn scan_cursor_sessions(
     let mut transcript_meta = transcript_metadata();
     let mut sessions = Vec::new();
     let mut covered = HashSet::new();
-    if let Some(conn) = open_global_db()? {
-        let lookup = ComposerLookup::load(&conn);
-        for composer_id in discover_composer_ids(&conn)? {
-            let meta = load_composer_meta(&conn, &composer_id, &lookup);
-            transcript_meta.insert(composer_id.clone(), meta.clone());
-            if since_ts.is_some_and(|cutoff| {
-                meta.last_updated_at.or(meta.created_at).is_some_and(|ts| ts < cutoff)
-            }) {
-                continue;
+    sessions.extend(
+        scan_global_db(|conn| {
+            let mut sessions = Vec::new();
+            let lookup = ComposerLookup::load(conn);
+            for composer_id in discover_composer_ids(conn)? {
+                let meta = load_composer_meta(conn, &composer_id, &lookup);
+                transcript_meta.insert(composer_id.clone(), meta.clone());
+                if since_ts.is_some_and(|cutoff| {
+                    meta.last_updated_at.or(meta.created_at).is_some_and(|ts| ts < cutoff)
+                }) {
+                    continue;
+                }
+                if let Some(raw) =
+                    build_raw_session(conn, &composer_id, &meta, &transcript_paths, include_events)?
+                {
+                    sessions.push(raw);
+                }
             }
-            if let Some(raw) =
-                build_raw_session(&conn, &composer_id, &meta, &transcript_paths, include_events)?
-            {
-                covered.insert(composer_id);
-                sessions.push(raw);
-            }
-        }
-    }
+            Ok(sessions)
+        })?
+        .unwrap_or_default(),
+    );
+    covered.extend(sessions.iter().map(|session| session.source_id.clone()));
     sessions.extend(cli_store::scan_uncovered(&covered, USAGE_PARSER_VERSION, include_events)?);
     covered.extend(sessions.iter().map(|session| session.source_id.clone()));
     for transcript in transcript_paths.values().filter(|entry| !covered.contains(&entry.session_id))
@@ -1250,6 +1290,15 @@ fn resolve_global_state_db_path() -> Option<PathBuf> {
 fn resolve_workspace_storage_dir() -> Option<PathBuf> {
     let dir = dirs::config_dir()?.join("Cursor/User/workspaceStorage");
     if dir.exists() { Some(dir) } else { None }
+}
+
+fn scan_global_db<T>(
+    scan: impl FnOnce(&Connection) -> anyhow::Result<T>,
+) -> anyhow::Result<Option<T>> {
+    open_global_db().and_then(|conn| conn.map(|conn| scan(&conn)).transpose()).inspect_err(|err| {
+        let path = global_state_db_candidate().unwrap_or_default();
+        tracing::warn!("cannot scan Cursor global state {}: {err}", path.display());
+    })
 }
 
 fn open_global_db() -> anyhow::Result<Option<Connection>> {
