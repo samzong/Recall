@@ -175,7 +175,7 @@
       }
     },
     "publish": {
-      "description": "",
+      "description": "Scrub secrets and PII from Recall exports and publish datasets",
       "versions": {
         "0.1.0": {
           "min_recall": "0.6.0",
@@ -196,6 +196,28 @@
             "x86_64-unknown-linux-gnu": {
               "sha256": "a5764ecfa8984ee9422f0a4dcff7cb68a918c3b9b29f83f6a10f23a6c2ac25e6",
               "url": "https://github.com/samzong/Recall/releases/download/recall-publish-v0.1.0/recall-publish-v0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+            }
+          }
+        },
+        "0.1.1": {
+          "min_recall": "1.0.0-rc.1",
+          "protocol": 2,
+          "targets": {
+            "aarch64-apple-darwin": {
+              "sha256": "b10f9b2e021a16539416a06ff758d73179c990d99569a4f9a66642de2792c599",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-publish-v0.1.1/recall-publish-v0.1.1-aarch64-apple-darwin.tar.gz"
+            },
+            "x86_64-apple-darwin": {
+              "sha256": "56fac58de18caa9a8f7f3011c5ccf69eb9562341c996728279313f19288aa5bc",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-publish-v0.1.1/recall-publish-v0.1.1-x86_64-apple-darwin.tar.gz"
+            },
+            "x86_64-pc-windows-msvc": {
+              "sha256": "eafe0a80cf6eabc5b1a4de0b79b20f5b25e7960718c154740982c2c25641d7dc",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-publish-v0.1.1/recall-publish-v0.1.1-x86_64-pc-windows-msvc.zip"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "sha256": "a260dda8250c5c573c3e5df029f175bc475ee9dd4c99582aa9e6bd74406514d1",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-publish-v0.1.1/recall-publish-v0.1.1-x86_64-unknown-linux-gnu.tar.gz"
             }
           }
         }
