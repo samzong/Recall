@@ -7,6 +7,7 @@ usage() {
 }
 
 repo="${GH_REPO:?GH_REPO must be owner/name}"
+owner="${repo%%/*}"
 
 assign() {
 	local issue="$1" login="$2" state assignees
@@ -23,68 +24,206 @@ assign() {
 	gh issue edit "$issue" --repo "$repo" --add-assignee "$login"
 }
 
-check_pr() {
-	local pr="$1" failures=() pull author
+fetch_surface_at_ref() {
+	local ref="$1" encoded
+	encoded=$(gh api "repos/$repo/contents/scripts/contract_v1_surface.json?ref=$ref" --jq '.content' 2>/dev/null || true)
+	if [ -z "$encoded" ]; then
+		return 1
+	fi
+	printf '%s' "$encoded" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))'
+}
 
-	pull=$(gh api "repos/$repo/pulls/$pr")
-	author=$(jq -r '.user.login' <<<"$pull")
+surface_shrank() {
+	local files_json="$1" base_sha="$2" head_sha="$3" status tmp_dir rc=0
+	status=$(jq -r '
+		[.[] | select(.filename == "scripts/contract_v1_surface.json" or .previous_filename == "scripts/contract_v1_surface.json")]
+		| if length == 0 then "none"
+		  elif any(.[]; .status == "removed" or .status == "renamed" or .previous_filename == "scripts/contract_v1_surface.json") then "removed"
+		  else (.[0].status // "none") end
+	' <<<"$files_json")
+	if [ "$status" = "none" ] || [ "$status" = "added" ]; then
+		return 1
+	fi
+	if [ "$status" = "removed" ]; then
+		return 0
+	fi
+	tmp_dir=$(mktemp -d)
+	if ! fetch_surface_at_ref "$base_sha" >"$tmp_dir/base.json"; then
+		rm -rf "$tmp_dir"
+		return 0
+	fi
+	if ! fetch_surface_at_ref "$head_sha" >"$tmp_dir/head.json"; then
+		rm -rf "$tmp_dir"
+		return 0
+	fi
+	jq -e -s '
+		.[0] as $base | .[1] as $head |
+		def arr_subset($b; $h): (($b - $h) | length) == 0;
+		(
+			arr_subset($base.config_keys // []; $head.config_keys // [])
+			and arr_subset($base.share_config_keys // []; $head.share_config_keys // [])
+			and (
+				($base.commands // {}) | to_entries | all(
+					.key as $cmd
+					| .value as $exp
+					| ($head.commands // {})[$cmd] as $act
+					| ($act != null)
+						and arr_subset($exp.subcommands // []; $act.subcommands // [])
+						and arr_subset($exp.options // []; $act.options // [])
+						and (
+							($exp.aliases // {}) | to_entries | all(
+								.key as $sub
+								| .value as $ea
+								| arr_subset($ea; ($act.aliases // {})[$sub] // [])
+							)
+						)
+				)
+			)
+		) | not
+	' "$tmp_dir/base.json" "$tmp_dir/head.json" >/dev/null || rc=$?
+	rm -rf "$tmp_dir"
+	if [ "$rc" -eq 0 ] || [ "$rc" -ge 2 ]; then
+		return 0
+	fi
+	return 1
+}
 
-	if [ "$(jq -r '.user.type' <<<"$pull")" = "Bot" ]; then
-		failures+=("Pull requests opened by bot accounts are not accepted; a human must open the pull request.")
-	elif jq -e '.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")' <<<"$pull" >/dev/null; then
-		echo "Author $author is a maintainer; contribution rules do not apply."
-		return
+check_breaking_pr() {
+	local pull="$1" commits_json="$2" files_json="$3"
+	local base_sha head_sha pr_created_at is_breaking="false"
+	base_sha=$(jq -r '.base.sha' <<<"$pull")
+	head_sha=$(jq -r '.head.sha' <<<"$pull")
+	pr_created_at=$(jq -r '.created_at' <<<"$pull")
+
+	if jq -e '
+		(.title | test("^[a-z]+(\\([^)]+\\))?!:"))
+		or any(.labels[]?; .name == "breaking-change")
+	' <<<"$pull" >/dev/null; then
+		is_breaking="true"
+	elif jq -e '
+		any(.[]; .commit.message | split("\n")
+			| ((.[0] // "" | rtrimstr("\r") | test("^[a-z]+(\\([^)]+\\))?!:"))
+				or any(.[]; rtrimstr("\r") | test("^BREAKING[ -]CHANGE:"))))
+	' <<<"$commits_json" >/dev/null; then
+		is_breaking="true"
+	elif surface_shrank "$files_json" "$base_sha" "$head_sha"; then
+		is_breaking="true"
 	fi
 
-	local linked
-	linked=$(gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -F pr="$pr" -f query='
-		query($owner: String!, $name: String!, $pr: Int!) {
-			repository(owner: $owner, name: $name) {
-				pullRequest(number: $pr) {
-					closingIssuesReferences(first: 20) {
-						nodes { number repository { nameWithOwner } assignees(first: 20) { nodes { login } } }
-					}
-				}
-			}
-		}' --jq "[.data.repository.pullRequest.closingIssuesReferences.nodes[]
-			| select(.repository.nameWithOwner == \"$repo\")]")
-	if [ "$(jq 'length' <<<"$linked")" -eq 0 ]; then
-		failures+=("Link the issue this pull request resolves with \`Closes #<issue>\` in the description.")
-	elif ! jq -e --arg a "$author" 'any(.[]; any(.assignees.nodes[]; .login == $a))' <<<"$linked" >/dev/null; then
-		failures+=("A linked issue must be assigned to $author. Comment \`/assign\` on an unassigned issue first.")
+	if [ "$is_breaking" != "true" ]; then
+		return 0
 	fi
 
-	if [ "$(jq '.commits' <<<"$pull")" -gt 250 ]; then
-		failures+=("Pull requests with more than 250 commits cannot be checked; squash or split them.")
-	fi
-
-	local commit_failures
-	commit_failures=$(gh api --paginate "repos/$repo/pulls/$pr/commits" | jq -rs --arg a "$author" '
-		add[]
-		| .sha[0:7] as $sha
-		| "Signed-off-by: \(.commit.author.name) <\(.commit.author.email)>" as $own
-		| [.commit.message | split("\n")[] | rtrimstr("\r") | select(startswith("Signed-off-by:"))] as $signoffs
-		| if .author == null then
-			"Commit \($sha): author email \(.commit.author.email) is not linked to a GitHub account."
-		  elif .author.type == "Bot" then
-			"Commit \($sha): authored by bot account \(.author.login)."
-		  elif .author.login != $a then
-			"Commit \($sha): authored by \(.author.login), not the pull request author \($a)."
-		  elif ($signoffs | length) == 0 then
-			"Commit \($sha): missing `\($own)`; commit with `git commit -s`."
-		  elif any($signoffs[]; . != $own) then
-			"Commit \($sha): every Signed-off-by must be the commit author, `\($own)`."
-		  else empty end')
-	while IFS= read -r line; do
-		[ -n "$line" ] && failures+=("$line")
-	done <<<"$commit_failures"
-
-	if ! jq -r '.body // ""' <<<"$pull" | awk '
-		!level && /^#+[[:space:]]*[Tt]est [Ee]vidence[[:space:]:#]*$/ { match($0, /^#+/); level = RLENGTH; next }
+	if ! jq -r '.body // ""' <<<"$pull" | tr -d '\r' | awk '
+		!level && /^#+[[:space:]]*[Bb]reaking [Cc]hanges[[:space:]:#]*$/ { match($0, /^#+/); level = RLENGTH; next }
 		level && match($0, /^#+[[:space:]]/) { if (RLENGTH - 1 <= level) exit; next }
 		level && /[^[:space:]]/ { found = 1; exit }
 		END { exit !found }'; then
-		failures+=("Add a \`## Test evidence\` section describing what you ran against real data and what you observed.")
+		failures+=("Breaking changes require a non-empty \`## Breaking changes\` section describing affected contracts and migration steps.")
+	fi
+
+	local has_prior_issue="false" issue_num issue_json
+	while IFS= read -r issue_num; do
+		[ -z "$issue_num" ] && continue
+		issue_json=$(gh api "repos/$repo/issues/$issue_num" 2>/dev/null || true)
+		if [ -n "$issue_json" ] && jq -e --arg pr_created "$pr_created_at" \
+			'.pull_request == null and (.created_at < $pr_created)' <<<"$issue_json" >/dev/null; then
+			has_prior_issue="true"
+			break
+		fi
+	done < <(jq -r --arg repo "$repo" '
+		($repo | gsub("([.^$*+?()\\[\\]{}|\\\\])"; "\\\\" + .)) as $repo_re
+		| [.body // "" | scan("(?:^|[^A-Za-z0-9_/-])#([1-9][0-9]*)|https?://github\\.com/" + $repo_re + "/issues/([1-9][0-9]*)") | (.[0] // .[1])]
+		| unique[:15] | .[]
+	' <<<"$pull")
+	if [ "$has_prior_issue" != "true" ]; then
+		failures+=("Breaking changes require a reference to an existing GitHub issue created before this pull request.")
+	fi
+
+	local events_json
+	events_json=$(gh api --paginate "repos/$repo/issues/$pr/events" | jq -s 'add // []')
+	if ! jq -e 'any(.labels[]?; .name == "breaking-change-approved")' <<<"$pull" >/dev/null || \
+		! jq -e --arg owner "$owner" '
+			([.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == "breaking-change-approved")] | last) as $last
+			| $last != null and $last.event == "labeled" and $last.actor.login == $owner and $last.actor.type == "User"
+		' <<<"$events_json" >/dev/null; then
+		failures+=("Breaking changes require explicit owner confirmation via the \`breaking-change-approved\` label applied by $owner.")
+	fi
+}
+
+check_pr() {
+	local pr="$1" failures=() pull author commit_count commits_json files_json
+
+	pull=$(gh api "repos/$repo/pulls/$pr")
+	author=$(jq -r '.user.login' <<<"$pull")
+	commit_count=$(jq -r '.commits' <<<"$pull")
+
+	if [ "$(jq -r '.user.type' <<<"$pull")" = "Bot" ]; then
+		failures+=("Pull requests opened by bot accounts are not accepted; a human must open the pull request.")
+	fi
+
+	if [ "$commit_count" -gt 250 ]; then
+		failures+=("Pull requests with more than 250 commits cannot be checked; squash or split them.")
+		commits_json="[]"
+	else
+		commits_json=$(gh api --paginate "repos/$repo/pulls/$pr/commits" | jq -s 'add // []')
+	fi
+	files_json=$(gh api --paginate "repos/$repo/pulls/$pr/files" | jq -s 'add // []')
+
+	check_breaking_pr "$pull" "$commits_json" "$files_json"
+
+	if [ "${#failures[@]}" -eq 0 ] && jq -e '.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")' <<<"$pull" >/dev/null; then
+		echo "Author $author is a maintainer; routine contribution rules do not apply."
+		return
+	fi
+
+	if ! jq -e '.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")' <<<"$pull" >/dev/null; then
+		local linked
+		linked=$(gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -F pr="$pr" -f query='
+			query($owner: String!, $name: String!, $pr: Int!) {
+				repository(owner: $owner, name: $name) {
+					pullRequest(number: $pr) {
+						closingIssuesReferences(first: 20) {
+							nodes { number repository { nameWithOwner } assignees(first: 20) { nodes { login } } }
+						}
+					}
+				}
+			}' --jq "[.data.repository.pullRequest.closingIssuesReferences.nodes[]
+				| select(.repository.nameWithOwner == \"$repo\")]")
+		if [ "$(jq 'length' <<<"$linked")" -eq 0 ]; then
+			failures+=("Link the issue this pull request resolves with \`Closes #<issue>\` in the description.")
+		elif ! jq -e --arg a "$author" 'any(.[]; any(.assignees.nodes[]; .login == $a))' <<<"$linked" >/dev/null; then
+			failures+=("A linked issue must be assigned to $author. Comment \`/assign\` on an unassigned issue first.")
+		fi
+
+		local commit_failures
+		commit_failures=$(jq -r --arg a "$author" '
+			.[]
+			| .sha[0:7] as $sha
+			| "Signed-off-by: \(.commit.author.name) <\(.commit.author.email)>" as $own
+			| [.commit.message | split("\n")[] | rtrimstr("\r") | select(startswith("Signed-off-by:"))] as $signoffs
+			| if .author == null then
+				"Commit \($sha): author email \(.commit.author.email) is not linked to a GitHub account."
+			  elif .author.type == "Bot" then
+				"Commit \($sha): authored by bot account \(.author.login)."
+			  elif .author.login != $a then
+				"Commit \($sha): authored by \(.author.login), not the pull request author \($a)."
+			  elif ($signoffs | length) == 0 then
+				"Commit \($sha): missing `\($own)`; commit with `git commit -s`."
+			  elif any($signoffs[]; . != $own) then
+				"Commit \($sha): every Signed-off-by must be the commit author, `\($own)`."
+			  else empty end' <<<"$commits_json")
+		while IFS= read -r line; do
+			[ -n "$line" ] && failures+=("$line")
+		done <<<"$commit_failures"
+
+		if ! jq -r '.body // ""' <<<"$pull" | tr -d '\r' | awk '
+			!level && /^#+[[:space:]]*[Tt]est [Ee]vidence[[:space:]:#]*$/ { match($0, /^#+/); level = RLENGTH; next }
+			level && match($0, /^#+[[:space:]]/) { if (RLENGTH - 1 <= level) exit; next }
+			level && /[^[:space:]]/ { found = 1; exit }
+			END { exit !found }'; then
+			failures+=("Add a \`## Test evidence\` section describing what you ran against real data and what you observed.")
+		fi
 	fi
 
 	if [ "${#failures[@]}" -eq 0 ]; then

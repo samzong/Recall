@@ -22,3 +22,12 @@ Semantic status does not create a missing index. Corrupt, uninitialized, or unsu
 To test a downloaded core binary, run `python3 scripts/check-contracts /path/to/recall` from the repository.
 The script removes its temporary index and fixture after the run.
 The v1.0.0-rc.1 preparation run passed on macOS arm64. CI runs the same check on Linux.
+
+## Release and surface compatibility checks
+
+`scripts/contract_v1_surface.py` locks the `1.0` CLI command tree, flags, aliases, and `config.json` keys in `scripts/contract_v1_surface.json`.
+`scripts/check-contracts` runs this compatibility test during `make check` to detect breaking removals or renames while allowing additive extensions.
+
+`scripts/release-smoke` exercises packaged release archives and isolated local smoke runs.
+Before tagging, run `python3 scripts/release-smoke local target/release/recall` to test isolated sync and usage without opening the live user index.
+During release builds, `build-binaries.yml` and `release.yml` run `scripts/release-smoke archive` on packaged artifacts and test an in-place SQLite upgrade from the previous release baseline.

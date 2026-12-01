@@ -15,6 +15,7 @@ import tomllib
 
 sys.dont_write_bytecode = True
 from contract_boundaries import check_boundaries
+from contract_v1_surface import check_v1_surface
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -332,6 +333,7 @@ def main():
         assert not rejected.stdout and "newer than supported" in rejected.stderr, rejected
         mcp(binary, env, home, session_id, future=True)
         assert database.read_bytes() == before
+        check_v1_surface(binary, home / "v1-surface", env)
         check_boundaries(binary, home / "boundaries", env)
         if args.extensions:
             for manifest_path in sorted((ROOT / "extensions").glob("recall-*/Cargo.toml")):
