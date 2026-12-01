@@ -122,6 +122,28 @@
               "url": "https://github.com/samzong/Recall/releases/download/recall-powercontext-v0.1.2/recall-powercontext-v0.1.2-x86_64-unknown-linux-gnu.tar.gz"
             }
           }
+        },
+        "0.1.3": {
+          "min_recall": "1.0.0-rc.1",
+          "protocol": 2,
+          "targets": {
+            "aarch64-apple-darwin": {
+              "sha256": "4fdea839fd265927a89521ea0047912bae9228fb47bb12ecf54fba6dc5f27870",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-powercontext-v0.1.3/recall-powercontext-v0.1.3-aarch64-apple-darwin.tar.gz"
+            },
+            "x86_64-apple-darwin": {
+              "sha256": "5cb352495b9b4d8fd9f0834e7bfeced88a226a7c70cf0212115671e1c4e40f45",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-powercontext-v0.1.3/recall-powercontext-v0.1.3-x86_64-apple-darwin.tar.gz"
+            },
+            "x86_64-pc-windows-msvc": {
+              "sha256": "7fdb6d047ae0aa5ae7e2a165cb2729a90ad28d133acd9b36cf560a611b0103e3",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-powercontext-v0.1.3/recall-powercontext-v0.1.3-x86_64-pc-windows-msvc.zip"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "sha256": "e205a360174869c6f7af7d1ddddccd57e8735330f57a97935c1088cbb26c8a0f",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-powercontext-v0.1.3/recall-powercontext-v0.1.3-x86_64-unknown-linux-gnu.tar.gz"
+            }
+          }
         }
       }
     },
