@@ -261,3 +261,136 @@ fn secret_gate_refuses_before_output_and_reports_only_safe_metadata() {
     assert_eq!(preview.secret_warnings.len(), 1);
     assert!(fs::read_to_string(&output).unwrap().contains(&token));
 }
+
+#[test]
+fn public_fields_and_rendered_credentials_are_gated_before_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("share.html");
+    let token = format!("ghp_{}", "A".repeat(36));
+    for field in [
+        "name",
+        "status",
+        "model",
+        "thinking",
+        "source",
+        "source_id",
+        "display_title",
+        "role_label",
+        "markdown_escape",
+    ] {
+        let selected = session("selected");
+        let mut item = BundledSessionInput {
+            display_title: selected.title.clone(),
+            session: selected,
+            messages: vec![Message {
+                session_id: "local-id".into(),
+                role: Role::Assistant,
+                content: "Safe content".into(),
+                timestamp: None,
+                seq: 0,
+            }],
+            events: vec![session_event(0, "tool_call")],
+            display_meta: Default::default(),
+            parent_id: None,
+            depth: 0,
+            relation: None,
+            via: None,
+            role_label: None,
+            spawn_anchor: None,
+        };
+        match field {
+            "name" => item.events[0].name = Some(token.clone()),
+            "status" => item.events[0].status = Some(token.clone()),
+            "model" => item.display_meta.models.push(token.clone()),
+            "thinking" => item.display_meta.thinking_depths.push(token.clone()),
+            "source" => item.session.source = token.clone(),
+            "source_id" => item.session.source_id = token.clone(),
+            "display_title" => item.display_title = token.clone(),
+            "role_label" => {
+                item.role_label = Some(token.clone());
+                item.via = Some("confer".into());
+            }
+            "markdown_escape" => item.messages[0].content = format!("ghp\\_{}", "A".repeat(36)),
+            _ => unreachable!(),
+        }
+        let mut child = item.clone();
+        child.session.id = "child".into();
+        child.parent_id = Some(item.session.id.clone());
+        child.spawn_anchor = Some(0);
+        let inputs = [item, child];
+        fs::write(&output, "keep").unwrap();
+        for result in [
+            dry_run_bundle_to_output(
+                &AppConfig::default(),
+                &inputs,
+                &ShareRenderOptions::default(),
+                &output,
+            ),
+            preview_bundle_with_options(
+                &AppConfig::default(),
+                &inputs,
+                &ShareRenderOptions::default(),
+            ),
+        ] {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("github_token"), "{field}: {error}");
+            assert!(!error.contains(&token));
+        }
+        assert_eq!(fs::read_to_string(&output).unwrap(), "keep");
+        let allowed = ShareRenderOptions { allow_secrets: true, ..Default::default() };
+        let preview =
+            dry_run_bundle_to_output(&AppConfig::default(), &inputs, &allowed, &output).unwrap();
+        assert!(!preview.secret_warnings.is_empty(), "{field}");
+        assert!(fs::read_to_string(&output).unwrap().contains(&token), "{field}");
+    }
+}
+
+#[test]
+fn rendered_basic_auth_placeholders_remain_shareable() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("share.html");
+    let placeholder = "https://alice:<token>@example.com";
+    for content in [
+        placeholder.to_string(),
+        format!("`{placeholder}`"),
+        format!("```text\n{placeholder}\n```"),
+        placeholder.to_uppercase(),
+        format!(
+            "```json\n{}\n```",
+            r#"{"homepage":"https://github.com","email":"dev@example.org"}"#,
+        ),
+    ] {
+        let messages = [Message {
+            session_id: "local-id".into(),
+            role: Role::Assistant,
+            content,
+            timestamp: None,
+            seq: 0,
+        }];
+        let mut event = session_event(0, "tool_call");
+        event.target = Some(placeholder.into());
+        let selected = session("placeholder");
+        let input = BundledSessionInput {
+            display_title: selected.title.clone(),
+            session: selected,
+            messages: messages.to_vec(),
+            events: vec![event],
+            display_meta: Default::default(),
+            parent_id: None,
+            depth: 0,
+            relation: None,
+            via: None,
+            role_label: None,
+            spawn_anchor: None,
+        };
+        let preview = dry_run_bundle_to_output(
+            &AppConfig::default(),
+            &[input],
+            &ShareRenderOptions::default(),
+            &output,
+        )
+        .unwrap();
+        assert!(preview.secret_warnings.is_empty());
+        assert!(output.is_file());
+    }
+}
