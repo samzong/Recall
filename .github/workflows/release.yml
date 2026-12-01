@@ -122,17 +122,15 @@ jobs:
           done
 
       - name: Smoke test release archive and upgrade path
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="$RELEASE_TAG"
           version="${tag#v}"
-          baseline_tag="$(python3 scripts/release-smoke resolve-upgrade-tag --repo "${{ github.repository }}" --target-tag "$tag")"
+          baseline_tag="$(GH_TOKEN="${{ github.token }}" python3 scripts/release-smoke resolve-upgrade-tag --repo "${{ github.repository }}" --target-tag "$tag")"
           if [[ -n "$baseline_tag" ]]; then
             echo "Testing upgrade path from $baseline_tag to $tag"
             upgrade_dir="$(mktemp -d)"
-            gh release download "$baseline_tag" --repo "${{ github.repository }}" --pattern "recall-linux-x86_64.tar.gz" --dir "$upgrade_dir"
+            GH_TOKEN="${{ github.token }}" gh release download "$baseline_tag" --repo "${{ github.repository }}" --pattern "recall-linux-x86_64.tar.gz" --dir "$upgrade_dir"
             python3 scripts/release-smoke archive recall-linux-x86_64.tar.gz --expected-version "$version" --upgrade-from "$upgrade_dir/recall-linux-x86_64.tar.gz"
             rm -rf "$upgrade_dir"
           else

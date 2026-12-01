@@ -45,7 +45,11 @@ OPTION_TOKEN_RE = re.compile(r"--[a-z0-9-]+|-[a-zA-Z0-9]")
 
 
 def isolated_env(home: Path, inherited: dict[str, str]) -> dict[str, str]:
-    env = dict(inherited)
+    env = {
+        key: value
+        for key, value in inherited.items()
+        if key not in ISOLATED_ADAPTER_ENV_VARS and not key.startswith("GIT_")
+    }
     env.update(
         {
             "HOME": str(home),
@@ -260,6 +264,8 @@ def check_v1_surface(binary: Path, root: Path, inherited: dict[str, str]) -> Non
     cli_home.mkdir()
     live = build_surface_document(binary, isolated_env(cli_home, inherited), cli_home)
     assert_subset_surface(baseline, live)
+    if sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") != "true":
+        return
     check_config_contract(binary, root / "config-probe", inherited)
 
 

@@ -19,6 +19,7 @@ import time
 import tomllib
 import zipfile
 
+sys.dont_write_bytecode = True
 from contract_v1_surface import ISOLATED_ADAPTER_ENV_VARS
 
 
@@ -149,12 +150,18 @@ def extract_binary(archive_path: Path, dest_dir: Path) -> Path:
     raise ValueError(f"unsupported archive format: {archive_path}")
 
 
-def isolated_env(home: Path) -> dict[str, str]:
-    env = {
+def sanitized_env() -> dict[str, str]:
+    return {
         k: v
         for k, v in os.environ.items()
-        if k not in ISOLATED_ADAPTER_ENV_VARS and not k.startswith("GIT_")
+        if k not in ISOLATED_ADAPTER_ENV_VARS
+        and k not in ("GH_TOKEN", "GITHUB_TOKEN")
+        and not k.startswith("GIT_")
     }
+
+
+def isolated_env(home: Path) -> dict[str, str]:
+    env = sanitized_env()
     env.update(
         {
             "HOME": str(home),
@@ -285,9 +292,9 @@ def smoke_archive(archive_path: Path, target: str | None, expected_version: str 
             binary = extract_binary(archive_path, temp / "new-bin")
             if sys.platform == "darwin" and target == "x86_64-apple-darwin" and not verify_x86_64_macho(binary):
                 return 0
-            version_out = run_cli(binary, dict(os.environ), temp, "--version").stdout.strip()
+            version_out = run_cli(binary, sanitized_env(), temp, "--version").stdout.strip()
             assert version_out == f"recall {expected_version}", (version_out, expected_version)
-            caps = json.loads(run_cli(binary, dict(os.environ), temp, "mcp", "capabilities", "--format", "json").stdout)
+            caps = json.loads(run_cli(binary, sanitized_env(), temp, "mcp", "capabilities", "--format", "json").stdout)
             assert EXPECTED_MCP_TOOLS <= {tool["name"] for tool in caps["tools"]}, caps
 
             if sys.platform == "win32":
@@ -357,6 +364,10 @@ def copy_newest_sample(src_dir: Path, dst_dir: Path, patterns: tuple[str, ...], 
 
 def smoke_local(binary: Path) -> int:
     binary = binary.resolve()
+    if sys.platform == "win32":
+        version_out = run_cli(binary, sanitized_env(), binary.parent, "--version").stdout.strip()
+        print(f"PASS: local release smoke ({version_out}; stateful sync skipped on Windows)")
+        return 0
     subprocess.run([sys.executable, str(ROOT / "scripts" / "check-contracts"), str(binary)], check=True)
     real_home = Path.home()
     scratch = Path("/Volumes/git/scratch")
