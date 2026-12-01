@@ -336,6 +336,29 @@
             }
           },
           "transport_version": 1
+        },
+        "0.1.3": {
+          "min_recall": "0.6.5",
+          "protocol": 2,
+          "targets": {
+            "aarch64-apple-darwin": {
+              "sha256": "b7fbd53655b4d31203f86b56f7f978c799ae6d4644aef5da44c4ac7b0cd899fc",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-r2-v0.1.3/recall-r2-v0.1.3-aarch64-apple-darwin.tar.gz"
+            },
+            "x86_64-apple-darwin": {
+              "sha256": "158707f69be6ada991e5f0ecb0bd24685718c06fea9d6c53b9c88aeab8a9070d",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-r2-v0.1.3/recall-r2-v0.1.3-x86_64-apple-darwin.tar.gz"
+            },
+            "x86_64-pc-windows-msvc": {
+              "sha256": "a425ed868b7dda8fee0086ae04469e6995efadef2deb7564ac2ce6cac5724356",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-r2-v0.1.3/recall-r2-v0.1.3-x86_64-pc-windows-msvc.zip"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "sha256": "f307a3e36a209545add6ec101c0f8885bbe01c3c28f8a7aa7e43a698f3b365e6",
+              "url": "https://github.com/samzong/Recall/releases/download/recall-r2-v0.1.3/recall-r2-v0.1.3-x86_64-unknown-linux-gnu.tar.gz"
+            }
+          },
+          "transport_version": 1
         }
       }
     },
