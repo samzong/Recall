@@ -212,7 +212,7 @@ def catalog():
         }
     if not targets:
         raise SystemExit(f"no release archives found for {tag}")
-    path = pathlib.Path("website/public/extensions/catalog.json")
+    path = pathlib.Path("extensions/catalog.json")
     catalog = json.loads(path.read_text()) if path.exists() else {"schema": 1, "extensions": {}}
     if catalog.get("schema") != 1:
         raise SystemExit("unsupported extension catalog schema")

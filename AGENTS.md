@@ -4,7 +4,7 @@ Rust CLI/TUI for indexing and searching local AI coding sessions.
 Data flow: adapters -> sync -> SQLite -> search -> CLI/TUI.
 
 Read the nested `AGENTS.md` before changing `src/adapters/`, `src/db/`,
-`src/tui/`, `extensions/`, or `website/`.
+`src/tui/`, or `extensions/`.
 `CLAUDE.md` links to this file; edit this file once.
 
 ## Contributing
@@ -61,7 +61,6 @@ Before opening a breaking pull request, follow these rules:
 - Core integration tests belong in `src/integration/`, enabled by `src/lib.rs`;
   `tests/fixtures/` holds data. Do not add root `tests/*.rs` targets.
   Other workspace crates keep their own test layouts.
-- Website commands and checks are separate; see `website/AGENTS.md`.
 
 ## Merge gate
 
@@ -72,7 +71,6 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Dependency vulnerabilities, Rust formatting, workspace Clippy (`--all-targets --features bench -- -D warnings`), and workspace unit/integration tests | `make check` | `ci.yml`: `check` (Ubuntu) |
 | CLI, MCP, schema, boundary, `1.0` surface, and extension manifest contracts | `make check` (`scripts/check-contracts target/debug/recall --extensions` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu). Native macOS schedule checks run locally only. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
-| Website static build when `website/` changes | `pnpm -C website build` | `pages.yml`: `build` (main push or manual dispatch, not PRs) |
 | Official extension version increases, unused release tags, locked builds, and manifest fields | `BASE_SHA=<base-sha> python3 scripts/extension-release check` | `extension-release.yml`: `check` (PRs that change `extensions/**`, this workflow, or `scripts/extension-release`) |
 | Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
@@ -101,7 +99,6 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 
 - Core owns index writes, sync, import, storage, and migrations. Extensions
   consume the stable CLI JSON/JSONL protocol, never `recall.db` or Rust internals.
-  See `docs/extensions.md` for the boundary and protocol contract.
 - Machine-output commands emit only the requested data on stdout; progress and
   warnings go to stderr. Published fields cannot be removed, renamed, or change
   meaning without a `protocol_version` bump. SQLite schema is not public API.
@@ -136,6 +133,6 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - For prereleases, make sure that GitHub marks the release `Pre-release` without moving `Latest` or `samzong/homebrew-tap`.
 - For stable releases, make sure that GitHub updates `Latest` and `samzong/homebrew-tap`, then run `python3 scripts/check-contracts` on a downloaded release binary.
 - Run the `merge-gate` scan before the next release cycle to audit post-release defects.
-- Extensions release independently; version bumps declare release intent.
-  See `extensions/AGENTS.md`. The generated
-  `website/public/extensions/catalog.json` must not be hand-edited.
+- Extensions release independently. Version bumps declare release intent.
+  See `extensions/AGENTS.md`. Do not edit the generated
+  `extensions/catalog.json` by hand.
