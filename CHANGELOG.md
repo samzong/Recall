@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [1.0.0-rc.4](https://github.com/samzong/Recall/compare/v1.0.0-rc.3...v1.0.0-rc.4) (2026-12-02)
+
+
+### Fixes
+
+* **ci:** probe extensions/bin in local release smoke ([#443](https://github.com/samzong/Recall/issues/443))
+* **schedule:** wait for launchd teardown before reloading ([#445](https://github.com/samzong/Recall/issues/445))
+* preserve read budgets and report partial sync failures ([#447](https://github.com/samzong/Recall/issues/447))
+* **adapters:** isolate source failures and decode workspace paths ([#446](https://github.com/samzong/Recall/issues/446))
+* **share:** scan public fields and decoded credentials ([#448](https://github.com/samzong/Recall/issues/448))
+* **release:** align docs and stable changelog generation ([#449](https://github.com/samzong/Recall/issues/449))
+
+
 ## [1.0.0-rc.3](https://github.com/samzong/Recall/compare/v1.0.0-rc.2...v1.0.0-rc.3) (2026-12-01)
 
 
