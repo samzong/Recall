@@ -185,10 +185,7 @@ impl Store {
             self.finish_trigram_backfill()?;
             return Ok(true);
         }
-        if self.backfill_revision_compression_batch()? {
-            return Ok(true);
-        }
-        Ok(false)
+        self.backfill_revision_compression_batch()
     }
 
     pub(crate) fn checkpoint_wal_truncate(&self) {
