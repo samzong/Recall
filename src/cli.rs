@@ -97,7 +97,7 @@ enum Commands {
         )]
         project: Option<String>,
     },
-    #[command(about = "Show indexed source and background job status")]
+    #[command(about = "Show indexed sources, schema versions, and configuration")]
     Info {
         #[arg(long, value_enum, default_value_t = crate::info::InfoFormat::Text)]
         format: crate::info::InfoFormat,

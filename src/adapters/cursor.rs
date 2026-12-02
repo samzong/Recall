@@ -349,7 +349,8 @@ fn scan_cursor_sessions(
                 }
             }
             Ok(sessions)
-        })?
+        })
+        .unwrap_or_default()
         .unwrap_or_default(),
     );
     covered.extend(sessions.iter().map(|session| session.source_id.clone()));
@@ -562,18 +563,38 @@ fn discover_composer_ids(conn: &Connection) -> anyhow::Result<BTreeSet<String>> 
     }
 
     if let Some(workspace_dir) = resolve_workspace_storage_dir() {
-        for entry in fs::read_dir(workspace_dir)? {
-            let entry = entry?;
-            let db_path = entry.path().join("state.vscdb");
-            if !db_path.exists() {
-                continue;
+        match fs::read_dir(&workspace_dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(err) => {
+                            tracing::warn!(
+                                "cannot read Cursor workspaceStorage entry in {}: {err}",
+                                workspace_dir.display()
+                            );
+                            continue;
+                        }
+                    };
+                    let db_path = entry.path().join("state.vscdb");
+                    if !db_path.exists() {
+                        continue;
+                    }
+                    if let Ok(workspace_conn) = crate::adapters::open_readonly_sqlite(&db_path)
+                        && let Some(raw) = read_item_value(&workspace_conn, "composer.composerData")
+                        && let Ok(value) = serde_json::from_str::<Value>(&raw)
+                    {
+                        collect_composer_ids_from_workspace_data(&value, &mut ids);
+                    }
+                }
             }
-            if let Ok(workspace_conn) = crate::adapters::open_readonly_sqlite(&db_path)
-                && let Some(raw) = read_item_value(&workspace_conn, "composer.composerData")
-                && let Ok(value) = serde_json::from_str::<Value>(&raw)
-            {
-                collect_composer_ids_from_workspace_data(&value, &mut ids);
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!(
+                    "cannot scan Cursor workspaceStorage {}: {err}",
+                    workspace_dir.display()
+                );
             }
+            Err(_) => {}
         }
     }
 

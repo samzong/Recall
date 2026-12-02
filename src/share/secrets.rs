@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{EvidenceVisibility, Message, Session, SessionEventRecord};
@@ -75,8 +75,21 @@ pub(crate) fn scan_output(session_id: &str, text: &str) -> Vec<SecretWarning> {
 }
 
 pub(super) fn scan_rendered_output(session_id: &str, html: &str) -> Vec<SecretWarning> {
+    let mut counts = BTreeMap::new();
     let decoded = decode_entities(html);
-    scan_output(session_id, decoded.as_deref().unwrap_or(html))
+    scan_literal(decoded.as_deref().unwrap_or(html), &mut counts);
+    if let Some(stripped) = strip_inline_html_tags(html) {
+        let stripped_decoded = decode_entities(&stripped);
+        merge_max(&mut counts, stripped_decoded.as_deref().unwrap_or(&stripped));
+    }
+    counts
+        .into_iter()
+        .map(|(rule_id, count)| SecretWarning {
+            session_id: session_id.to_string(),
+            rule_id,
+            count,
+        })
+        .collect()
 }
 
 pub(crate) fn scan_json_output(session_id: &str, value: &serde_json::Value) -> Vec<SecretWarning> {
@@ -210,20 +223,120 @@ pub(crate) fn refuse(warnings: &[SecretWarning], override_flag: Option<&str>) ->
     );
 }
 
+fn merge_max(target: &mut BTreeMap<&'static str, usize>, candidate: &str) {
+    let mut candidate_counts = BTreeMap::new();
+    scan_literal(candidate, &mut candidate_counts);
+    for (rule, count) in candidate_counts {
+        let entry = target.entry(rule).or_default();
+        *entry = (*entry).max(count);
+    }
+}
+
 fn scan_text(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
     let mut raw_counts = BTreeMap::new();
     scan_literal(text, &mut raw_counts);
     if let Some(decoded) = decode_entities(text) {
-        let mut decoded_counts = BTreeMap::new();
-        scan_literal(&decoded, &mut decoded_counts);
-        for (rule, count) in decoded_counts {
-            let raw_count = raw_counts.entry(rule).or_default();
-            *raw_count = (*raw_count).max(count);
-        }
+        merge_max(&mut raw_counts, &decoded);
+    }
+    if let Some(visible) = markdown_visible_text(text) {
+        merge_max(&mut raw_counts, &visible);
     }
     for (rule, count) in raw_counts {
         *counts.entry(rule).or_default() += count;
     }
+}
+
+fn markdown_visible_text(text: &str) -> Option<String> {
+    if !text.contains(['*', '_', '~', '`', '[', '\\', '&']) {
+        return None;
+    }
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM;
+    let mut visible = String::with_capacity(text.len());
+    let mut extra_targets = Vec::new();
+    for event in Parser::new_ext(text, options) {
+        match event {
+            Event::Start(
+                Tag::Link { dest_url, title, .. } | Tag::Image { dest_url, title, .. },
+            ) => {
+                if !dest_url.is_empty() {
+                    extra_targets.push(dest_url.into_string());
+                }
+                if !title.is_empty() {
+                    extra_targets.push(title.into_string());
+                }
+            }
+            Event::Text(value)
+            | Event::Code(value)
+            | Event::Html(value)
+            | Event::InlineHtml(value) => visible.push_str(&value),
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::BlockQuote(_)
+                | TagEnd::CodeBlock
+                | TagEnd::Item
+                | TagEnd::TableCell
+                | TagEnd::TableRow
+                | TagEnd::TableHead,
+            ) => visible.push('\n'),
+            _ => {}
+        }
+    }
+    for target in extra_targets {
+        visible.push('\n');
+        visible.push_str(&target);
+    }
+    (visible != text).then_some(visible)
+}
+
+fn strip_inline_html_tags(html: &str) -> Option<String> {
+    let bytes = html.as_bytes();
+    let mut stripped = String::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b'<' {
+            index += 1;
+            continue;
+        }
+        let mut cursor = index + 1;
+        if cursor < bytes.len() && bytes[cursor] == b'/' {
+            cursor += 1;
+        }
+        let name_start = cursor;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_alphabetic() {
+            cursor += 1;
+        }
+        let tag_name = &html[name_start..cursor];
+        let is_inline = ["em", "strong", "del", "code", "a"]
+            .iter()
+            .any(|name| tag_name.eq_ignore_ascii_case(name));
+        let valid_boundary = cursor < bytes.len()
+            && (bytes[cursor] == b'>'
+                || bytes[cursor] == b'/'
+                || bytes[cursor].is_ascii_whitespace());
+        if is_inline
+            && valid_boundary
+            && let Some(rel_end) = html[cursor..].find('>')
+        {
+            stripped.push_str(&html[start..index]);
+            index = cursor + rel_end + 1;
+            start = index;
+            continue;
+        }
+        index += 1;
+    }
+    if start == 0 {
+        return None;
+    }
+    stripped.push_str(&html[start..]);
+    Some(stripped)
 }
 
 fn decode_entities(text: &str) -> Option<String> {
@@ -325,22 +438,40 @@ fn scan_literal(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
         }
     }
     for (offset, _) in text.match_indices("://") {
-        let is_http = [(4, "http"), (5, "https")].iter().any(|(length, scheme)| {
+        let matched_scheme = [
+            "http",
+            "https",
+            "postgres",
+            "postgresql",
+            "mysql",
+            "mariadb",
+            "mongodb+srv",
+            "mongodb",
+            "rediss",
+            "redis",
+            "amqps",
+            "amqp",
+        ]
+        .into_iter()
+        .find(|scheme| {
             offset
-                .checked_sub(*length)
+                .checked_sub(scheme.len())
                 .and_then(|start| text.get(start..offset))
                 .is_some_and(|value| value.eq_ignore_ascii_case(scheme))
         });
-        if !is_http {
+        let Some(scheme) = matched_scheme else {
             continue;
-        }
+        };
+        let allow_empty_user = matches!(scheme, "redis" | "rediss");
         let authority = text[offset + 3..]
             .split(['/', '?', '#', ' ', '\n', '\r', '\t', '"', '\''])
             .next()
             .unwrap_or_default();
-        let Some((credentials, host)) = authority.rsplit_once('@') else { continue };
+        let Some((credentials, raw_host)) = authority.rsplit_once('@') else { continue };
+        let host = raw_host.trim_end_matches([')', '>', ',', ';', '.']);
+        let host = if host.starts_with('[') { host } else { host.trim_end_matches(']') };
         let Some((user, password)) = credentials.split_once(':') else { continue };
-        if !user.is_empty()
+        if (!user.is_empty() || allow_empty_user)
             && !host.is_empty()
             && !password.is_empty()
             && ![("user", "pass"), ("username", "password")]
@@ -383,117 +514,4 @@ fn token_char(byte: u8) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn credential_rules_find_values_without_returning_them() {
-        for (prefix, length, rule) in [
-            ("ghp_", 36, "github_token"),
-            ("github_pat_", 82, "github_token"),
-            ("gho_", 36, "github_token"),
-            ("ghs_", 36, "github_token"),
-            ("ghu_", 36, "github_token"),
-            ("sk-ant-api03-", 95, "anthropic_api_key"),
-            ("sk-proj-", 100, "openai_api_key"),
-            ("sk-svcacct-", 100, "openai_api_key"),
-            ("sk-", 48, "openai_api_key"),
-            ("AKIA", 16, "aws_access_key_id"),
-            ("ASIA", 16, "aws_access_key_id"),
-            ("AIza", 35, "google_api_key"),
-            ("xoxb-", 40, "slack_token"),
-            ("xoxa-", 40, "slack_token"),
-            ("xoxp-", 40, "slack_token"),
-            ("xoxr-", 40, "slack_token"),
-            ("xoxs-", 40, "slack_token"),
-            ("sk_live_", 24, "stripe_live_key"),
-            ("rk_live_", 24, "stripe_live_key"),
-            ("hf_", 34, "huggingface_token"),
-            ("lin_api_", 40, "linear_api_key"),
-            ("npm_", 36, "npm_access_token"),
-            ("pypi-AgEIcHlwaS5vcmc", 40, "pypi_upload_token"),
-        ] {
-            let token = format!("{prefix}{}", "A".repeat(length));
-            let mut session = crate::share::test_session("s1");
-            session.title = format!("{token} {token}");
-            let warnings = scan_session(&session, &[], &[], None);
-            assert_eq!(warnings.len(), 1, "rule {rule}");
-            assert_eq!(warnings[0].rule_id, rule);
-            assert_eq!(warnings[0].count, 2);
-            let error = refuse(&warnings, Some("--allow-secrets")).unwrap_err().to_string();
-            assert!(!error.contains(&token));
-            assert!(error.contains("--allow-secrets"));
-        }
-    }
-
-    #[test]
-    fn pem_basic_auth_and_placeholders_follow_public_scan_policy() {
-        let mut counts = BTreeMap::new();
-        scan_text(&format!("-----BEGIN {} PRIVATE KEY-----", "RSA"), &mut counts);
-        scan_text(&format!("https://alice:{}@example.com", "a-long-random-password"), &mut counts);
-        assert_eq!(counts.get("private_key"), Some(&1));
-        assert_eq!(counts.get("url_basic_auth"), Some(&1));
-        let mut placeholders = BTreeMap::new();
-        for text in [
-            "https://user:pass@example.com",
-            "https://username:password@example.com",
-            "https://alice:<token>@example.com",
-            "https://alice:***@example.com",
-            "ghp_example",
-            "AKIAEXAMPLE",
-        ] {
-            scan_text(text, &mut placeholders);
-        }
-        assert!(placeholders.is_empty());
-    }
-    #[test]
-    fn encoded_credentials_are_refused_in_text_and_json() {
-        for separator in ["&#95;", "&#x5f;", "&#X5F;", "&UnderBar;"] {
-            let encoded = format!("ghp{separator}{}", "A".repeat(36));
-            for warnings in [
-                scan_output("s1", &encoded),
-                scan_json_output("s1", &serde_json::json!({"content": encoded})),
-                scan_json_output(
-                    "s1",
-                    &serde_json::json!({"raw": serde_json::json!({"content": encoded}).to_string()}),
-                ),
-            ] {
-                assert_eq!(warnings.len(), 1);
-                assert_eq!(warnings[0].rule_id, "github_token");
-                assert_eq!(warnings[0].count, 1);
-                assert!(refuse(&warnings, None).is_err());
-            }
-        }
-        let mixed = format!("ghp_{} ghp&#95;{}", "A".repeat(36), "B".repeat(36));
-        assert_eq!(scan_output("s1", &mixed)[0].count, 2);
-    }
-
-    #[test]
-    fn basic_auth_scheme_case_and_unicode_preserve_placeholder_policy() {
-        for scheme in ["http", "HTTP", "hTtP", "https", "HTTPS", "hTtPs"] {
-            for prefix in ["", "中", "中文", "🚀", "前缀🚀 "] {
-                let warnings = scan_output(
-                    "s1",
-                    &format!("{prefix}{scheme}://alice:a-long-random-password@example.com"),
-                );
-                assert_eq!(warnings.len(), 1);
-                assert_eq!(warnings[0].rule_id, "url_basic_auth");
-                for credentials in [
-                    "user:pass",
-                    "USERNAME:PASSWORD",
-                    "alice:<token>",
-                    "alice:%3Ctoken%3E",
-                    "alice:***",
-                    "alice:${TOKEN}",
-                    "alice:{{TOKEN}}",
-                    "alice:SECRET",
-                ] {
-                    assert!(
-                        scan_output("s1", &format!("{prefix}{scheme}://{credentials}@example.com"))
-                            .is_empty()
-                    );
-                }
-            }
-        }
-    }
-}
+mod tests;
