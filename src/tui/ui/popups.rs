@@ -44,8 +44,8 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
     let height = app
         .all_sources
         .len()
-        .saturating_add(8)
-        .min(area.height.saturating_sub(2).max(7) as usize)
+        .saturating_add(7)
+        .min(area.height.saturating_sub(2).max(6) as usize)
         .min(area.height as usize) as u16;
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
@@ -68,25 +68,17 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
             if app.settings_selected == 0 { selected_style } else { normal_style },
         ),
     ]));
-    lines.push(Line::from(Span::styled(
-        if app.config.semantic_enabled {
-            " Semantic: On"
-        } else {
-            " Semantic: Off (enable downloads ~465 MiB)"
-        },
-        if app.settings_selected == 1 { selected_style } else { normal_style },
-    )));
     lines.push(Line::from(""));
 
     for (index, (source_id, label)) in app.all_sources.iter().enumerate() {
         let enabled = app.config.is_source_enabled(source_id);
         let prefix = if enabled { "[x]" } else { "[ ]" };
-        let style = if app.settings_selected == index + 2 { selected_style } else { normal_style };
+        let style = if app.settings_selected == index + 1 { selected_style } else { normal_style };
         lines.push(Line::from(Span::styled(format!(" {prefix} {label} ({source_id})"), style)));
     }
 
     let visible_lines = height.saturating_sub(2) as usize;
-    let selected_line = app.settings_selected + usize::from(app.settings_selected >= 2);
+    let selected_line = app.settings_selected + usize::from(app.settings_selected >= 1);
     let scroll = selected_line.saturating_sub(visible_lines.saturating_sub(1)) as u16;
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false }).scroll((scroll, 0));
     f.render_widget(Clear, popup);
@@ -249,45 +241,18 @@ pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
 }
 
 pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
-    let semantic_span = if !app.config.semantic_enabled {
-        Some(Span::styled(" [semantic off]", Style::default().fg(THEME.text_muted)))
-    } else if app.semantic_progress.total_sessions > 0 {
-        let mut text = format!(
-            " [semantic {}/{}]",
-            app.semantic_progress.done_sessions, app.semantic_progress.total_sessions
-        );
-        if app.semantic_progress.failed_sessions > 0 {
-            text = format!(
-                " [semantic {}/{}, {} failed]",
-                app.semantic_progress.done_sessions,
-                app.semantic_progress.total_sessions,
-                app.semantic_progress.failed_sessions
-            );
-        }
-        Some(Span::styled(text, Style::default().fg(THEME.info)))
-    } else {
-        None
-    };
-
     let stats_span = Span::styled(
         format!(" [{} sessions, {} messages]", app.total_sessions, app.total_messages),
         Style::default().fg(THEME.text_muted),
     );
 
     let line = if app.sync_requested || app.sync_in_flight {
-        let mut spans = vec![Span::styled(" Syncing...", Style::default().fg(THEME.info))];
-        if let Some(span) = semantic_span.clone() {
-            spans.push(span);
-        }
-        spans.push(stats_span);
-        Line::from(spans)
+        Line::from(vec![Span::styled(" Syncing...", Style::default().fg(THEME.info)), stats_span])
     } else if let Some(ref msg) = app.status_message {
-        let mut spans = vec![Span::styled(format!(" {msg}"), Style::default().fg(THEME.success))];
-        if let Some(span) = semantic_span.clone() {
-            spans.push(span);
-        }
-        spans.push(stats_span);
-        Line::from(spans)
+        Line::from(vec![
+            Span::styled(format!(" {msg}"), Style::default().fg(THEME.success)),
+            stats_span,
+        ])
     } else {
         match app.panel_focus {
             PanelFocus::SessionList => {
@@ -315,29 +280,20 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
                     spans.push(Span::styled("q", Style::default().fg(THEME.accent)));
                     spans.push(Span::styled(" quit", Style::default().fg(THEME.text_muted)));
                 }
-                if let Some(span) = semantic_span.clone() {
-                    spans.push(span);
-                }
                 spans.push(stats_span);
                 Line::from(spans)
             }
-            PanelFocus::Preview => {
-                let mut spans = vec![
-                    Span::styled(" ↑/↓", Style::default().fg(THEME.accent)),
-                    Span::styled(" messages  ", Style::default().fg(THEME.text_muted)),
-                    Span::styled("←", Style::default().fg(THEME.accent)),
-                    Span::styled(" sessions  ", Style::default().fg(THEME.text_muted)),
-                    Span::styled("Enter", Style::default().fg(THEME.accent)),
-                    Span::styled(" detail  ", Style::default().fg(THEME.text_muted)),
-                    Span::styled("Esc", Style::default().fg(THEME.accent)),
-                    Span::styled(" back", Style::default().fg(THEME.text_muted)),
-                ];
-                if let Some(span) = semantic_span {
-                    spans.push(span);
-                }
-                spans.push(stats_span);
-                Line::from(spans)
-            }
+            PanelFocus::Preview => Line::from(vec![
+                Span::styled(" ↑/↓", Style::default().fg(THEME.accent)),
+                Span::styled(" messages  ", Style::default().fg(THEME.text_muted)),
+                Span::styled("←", Style::default().fg(THEME.accent)),
+                Span::styled(" sessions  ", Style::default().fg(THEME.text_muted)),
+                Span::styled("Enter", Style::default().fg(THEME.accent)),
+                Span::styled(" detail  ", Style::default().fg(THEME.text_muted)),
+                Span::styled("Esc", Style::default().fg(THEME.accent)),
+                Span::styled(" back", Style::default().fg(THEME.text_muted)),
+                stats_span,
+            ]),
         }
     };
     f.render_widget(Paragraph::new(line), area);
@@ -354,7 +310,6 @@ mod bounds_tests {
 
     #[test]
     fn popup_bounds_at_tiny_terminal_sizes() {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         app.share_popup = Some(SharePopup {

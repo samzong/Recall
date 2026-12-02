@@ -10,7 +10,6 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use crate::adapters::{RawSession, claude_code, codex, cursor, kimi_code, minimax_code};
-use crate::db::schema;
 use crate::db::search::TimeRange;
 use crate::db::store::Store;
 use crate::export::{ExportIncludes, ExportOptions, write_jsonl as write_export_jsonl};
@@ -21,7 +20,6 @@ fn assert_roundtrip<F>(source: &str, parse: F)
 where
     F: Fn() -> Result<RawSession>,
 {
-    schema::register_sqlite_vec();
     let raw = parse().unwrap();
     let expected = expected_contract(source, &raw);
     let store =

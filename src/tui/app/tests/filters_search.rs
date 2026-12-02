@@ -55,7 +55,6 @@ fn source_picker_space_toggles_while_filtering() {
 
 #[test]
 fn app_preserves_disabled_sources_outside_visible_subset() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let config = AppConfig { disabled_sources: vec!["cline".to_string()], ..Default::default() };
 
@@ -119,34 +118,11 @@ fn stale_search_response_does_not_replace_current_results() {
         SearchResponse {
             id: 1,
             query: "old".to_string(),
-            phase: SearchPhase::Text,
             result: Ok(vec![search_result_with_times("old-result", 200, None)]),
         },
     );
 
     assert_eq!(app.results[0].session.source_id, "current-result");
-}
-
-#[test]
-fn text_search_response_keeps_semantic_refinement_pending() {
-    let (mut app, store) = app_and_store();
-    app.query = "parser".to_string();
-    app.active_search_id = 1;
-    app.config.semantic_enabled = true;
-    app.semantic_progress.done_sessions = 1;
-
-    app.apply_search_response(
-        &store,
-        SearchResponse {
-            id: 1,
-            query: "parser".to_string(),
-            phase: SearchPhase::Text,
-            result: Ok(vec![search_result_with_times("fts-result", 100, None)]),
-        },
-    );
-
-    assert_eq!(app.results[0].session.source_id, "fts-result");
-    assert_eq!(app.search_feedback.as_deref(), Some("Refining semantic results..."));
 }
 
 #[test]
@@ -188,7 +164,6 @@ fn filter_commit_invalidates_in_flight_search_response() {
         SearchResponse {
             id: 1,
             query: "parser".to_string(),
-            phase: SearchPhase::Text,
             result: Ok(vec![search_result_with_times("old-filter-result", 200, None)]),
         },
     );

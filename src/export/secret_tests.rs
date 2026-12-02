@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn rejected_export_emits_no_prefix_and_default_export_preserves_content() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let clean = crate::types::test_support::session("clean");
     store.insert_session(&clean).unwrap();

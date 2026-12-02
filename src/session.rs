@@ -9,12 +9,9 @@ use crate::db::store::{SessionListSort, Store};
 use crate::export::{ExportIncludes, ExportOptions};
 use crate::handoff;
 use crate::project_scope::ProjectScope;
-use crate::query::{
-    parse_time_range, query_embedding_with, resolve_source_filter, search_semantic_enabled,
-};
-use crate::semantic;
+use crate::query::{parse_time_range, resolve_source_filter};
 use crate::session_action::{self, SessionAction};
-use crate::types::{MatchSource, Session};
+use crate::types::Session;
 use crate::{sync::SyncRunOptions, sync::run_sync_job_inner, transcript};
 use anyhow::Result;
 
@@ -237,7 +234,6 @@ mod tests {
         };
         #[cfg(not(unix))]
         let path = target_path.clone();
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut options = ExportOptions {
             session_ids: vec!["missing".to_string()],

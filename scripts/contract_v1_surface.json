@@ -21,7 +21,6 @@
         "mcp",
         "remote",
         "search",
-        "semantic",
         "session",
         "share",
         "skill",
@@ -261,42 +260,6 @@
         "--session-id",
         "--source",
         "--time",
-        "-h"
-      ],
-      "subcommands": []
-    },
-    "semantic": {
-      "aliases": {},
-      "options": [
-        "--help",
-        "-h"
-      ],
-      "subcommands": [
-        "disable",
-        "enable",
-        "status"
-      ]
-    },
-    "semantic disable": {
-      "aliases": {},
-      "options": [
-        "--help",
-        "-h"
-      ],
-      "subcommands": []
-    },
-    "semantic enable": {
-      "aliases": {},
-      "options": [
-        "--help",
-        "-h"
-      ],
-      "subcommands": []
-    },
-    "semantic status": {
-      "aliases": {},
-      "options": [
-        "--help",
         "-h"
       ],
       "subcommands": []
@@ -577,7 +540,6 @@
   "config_keys": [
     "disabled_sources",
     "excluded_paths",
-    "semantic_enabled",
     "share",
     "sync_window"
   ],

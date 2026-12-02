@@ -116,7 +116,6 @@ fn usage_cli_flags_enforce_conflicts_and_requirements() {
 
 #[test]
 fn usage_json_omits_scope_by_default_and_includes_when_scoped() {
-    crate::db::schema::register_sqlite_vec();
     let store = crate::db::store::Store::open_in_memory().unwrap();
     let global = crate::usage::build_usage_report(
         &store,
@@ -139,7 +138,6 @@ fn usage_json_omits_scope_by_default_and_includes_when_scoped() {
 
 #[test]
 fn cli_project_selector_normalizes_dot_tilde_and_preserves_symlinks() {
-    crate::db::schema::register_sqlite_vec();
     let store = crate::db::store::Store::open_in_memory().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let real_dir = temp.path().join("real-proj");
@@ -196,7 +194,6 @@ fn bundle_dedups_globally_partitions_non_native_and_unions_weekly_sessions() {
     use crate::usage::{ProjectPartitionKey, UsageTarget, build_dashboard_bundle_at};
     use chrono::{Local, TimeZone};
 
-    crate::db::schema::register_sqlite_vec();
     let store = crate::db::store::Store::open_in_memory().unwrap();
     let ts = |day: u32, hour: u32| {
         Local.with_ymd_and_hms(2026, 8, day, hour, 0, 0).single().unwrap().timestamp_millis()
@@ -492,7 +489,6 @@ fn seed_usage_contract_store() -> crate::db::store::Store {
     use crate::types::{RawUsageEvent, Session};
     use chrono::{Local, TimeZone};
 
-    crate::db::schema::register_sqlite_vec();
     let store = crate::db::store::Store::open_in_memory().unwrap();
     let ts = |month: u32, day: u32, hour: u32| {
         Local.with_ymd_and_hms(2026, month, day, hour, 0, 0).single().unwrap().timestamp_millis()

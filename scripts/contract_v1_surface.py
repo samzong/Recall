@@ -28,7 +28,6 @@ ISOLATED_ADAPTER_ENV_VARS = (
 CONFIG_KEYS = [
     "disabled_sources",
     "excluded_paths",
-    "semantic_enabled",
     "share",
     "sync_window",
 ]
@@ -249,8 +248,8 @@ def check_config_contract(binary: Path, home: Path, inherited: dict[str, str]) -
     )
     assert len(listed["sessions"]) == 1, listed
     assert listed["sessions"][0]["source_id"] == "019a0000-0000-7000-8000-000000000011", listed
-    semantic_out = run("semantic", "status").stdout
-    assert "Semantic search: disabled" in semantic_out, semantic_out
+    assert "semantic_enabled" not in info_enabled["settings"], info_enabled
+    assert "semantic_queue" not in info_enabled, info_enabled
     share_out = json.loads(run("share", "list", "--format", "json").stdout)
     assert share_out["provider"] == "cloudflare-pages", share_out
     assert share_out["project_name"] == "recall-contract", share_out

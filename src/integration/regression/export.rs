@@ -121,7 +121,6 @@ fn export_jsonl_reads_every_record_from_one_snapshot() {
         }
     }
 
-    schema::register_sqlite_vec();
     let root = tempfile::tempdir().unwrap();
     let db_path = root.path().join("recall.db");
     let conn = rusqlite::Connection::open(&db_path).unwrap();

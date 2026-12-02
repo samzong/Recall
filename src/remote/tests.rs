@@ -111,7 +111,6 @@ fn transfer_observing(
 
 #[test]
 fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
-    crate::db::schema::register_sqlite_vec();
     let a = Store::open_in_memory().unwrap();
     let b = Store::open_in_memory().unwrap();
     let id = seed(&a, "large event snapshot", true);
@@ -146,7 +145,6 @@ fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
 
 #[test]
 fn remote_roundtrip_updates_replicas_without_native_ownership_and_recovers_objects() {
-    crate::db::schema::register_sqlite_vec();
     let a = Store::open_in_memory().unwrap();
     let b = Store::open_in_memory().unwrap();
     let a_id = seed(&a, "original synthetic message", true);
@@ -193,7 +191,6 @@ fn remote_roundtrip_updates_replicas_without_native_ownership_and_recovers_objec
 
 #[test]
 fn remote_downloads_overlap_retry_transient_gets_and_stop_on_a_failed_get() {
-    crate::db::schema::register_sqlite_vec();
     let mut cloud = BTreeMap::new();
     for text in ["parallel left", "parallel right", "parallel middle"] {
         let origin = Store::open_in_memory().unwrap();
@@ -259,7 +256,6 @@ fn remote_downloads_overlap_retry_transient_gets_and_stop_on_a_failed_get() {
 
 #[test]
 fn remote_legacy_exact_match_propagates_association_and_keeps_independent_id_collision() {
-    crate::db::schema::register_sqlite_vec();
     let a = Store::open_in_memory().unwrap();
     let b = Store::open_in_memory().unwrap();
     let c = Store::open_in_memory().unwrap();
@@ -297,7 +293,6 @@ fn remote_legacy_exact_match_propagates_association_and_keeps_independent_id_col
 
 #[test]
 fn remote_concurrent_revisions_keep_one_projection_and_all_full_snapshots() {
-    crate::db::schema::register_sqlite_vec();
     let source = Store::open_in_memory().unwrap();
     let receiver = Store::open_in_memory().unwrap();
     seed(&source, "base revision", true);
@@ -346,7 +341,6 @@ fn pending(store: &Store) -> (i64, i64) {
 
 #[test]
 fn remote_incremental_passes_match_a_forced_full_pass() {
-    crate::db::schema::register_sqlite_vec();
     let a = Store::open_in_memory().unwrap();
     let id = seed(&a, "incremental base", true);
     let mut cloud = BTreeMap::new();

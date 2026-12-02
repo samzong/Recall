@@ -9,7 +9,6 @@ use crate::adapters::{
 };
 use crate::config::AppConfig;
 use crate::db::{
-    schema,
     search::RepoFilter,
     store::{SessionPath, Store},
 };
@@ -320,7 +319,6 @@ fn single_session_job(adapters: &[Box<dyn SourceAdapter>], target: &str) -> Sync
 }
 
 fn global_job(adapters: &[Box<dyn SourceAdapter>]) -> SyncJob {
-    schema::register_sqlite_vec();
     SyncJob::new(
         SyncRunOptions {
             force: false,
@@ -643,15 +641,6 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
     assert_eq!(job.store.get_messages(&new_id).unwrap()[0].content, "native discussion");
     assert_eq!(job.store.list_session_events_for_session(&new_id).unwrap()[0].message_seq, Some(0));
     assert!(job.store.list_usage_events_for_session(&new_id).unwrap().is_empty());
-    let (embedding_id, status): (String, String) = job
-        .store
-        .conn
-        .query_row("SELECT session_id, status FROM session_embedding_state", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .unwrap();
-    assert_eq!(embedding_id, new_id);
-    assert_eq!(status, "pending");
     let role: String = job
         .store
         .conn
@@ -730,7 +719,6 @@ impl SourceAdapter for TwoProjectAdapter {
 }
 
 fn scoped_job(scope: ProjectScope) -> (SyncJob, Vec<Box<dyn SourceAdapter>>) {
-    schema::register_sqlite_vec();
     let adapters: Vec<Box<dyn SourceAdapter>> = vec![Box::new(TwoProjectAdapter)];
     let job = SyncJob::new(
         SyncRunOptions {
@@ -894,7 +882,6 @@ fn scoped_observation_without_directory_uses_stored_session_scope() {
 
 #[test]
 fn skipped_observation_applies_path_exclusion_after_success() {
-    schema::register_sqlite_vec();
     let adapters: Vec<Box<dyn SourceAdapter>> = vec![Box::new(ObservationAdapter {
         directory: None,
         include_session: false,
@@ -1160,7 +1147,6 @@ fn imported_session_takeover_preserves_session_id_and_replaces_content() {
 
 #[test]
 fn source_path_backfill_runs_after_scope_and_before_time_filter() {
-    schema::register_sqlite_vec();
     let adapters: Vec<Box<dyn SourceAdapter>> = vec![Box::new(StaticAdapter {
         updated_at: 2_000,
         messages: &[],
@@ -1222,7 +1208,6 @@ fn source_path_backfill_runs_after_scope_and_before_time_filter() {
 
 #[test]
 fn delete_excluded_sessions_for_source_uses_persisted_source_file_path() {
-    schema::register_sqlite_vec();
     let matcher = matcher("**/observer-sessions");
     let store = Store::open_in_memory().unwrap();
     store.insert_session(&session("id-1", "claude-code", "s1")).unwrap();
@@ -1256,7 +1241,6 @@ fn delete_excluded_sessions_for_source_uses_persisted_source_file_path() {
 #[test]
 fn excluded_source_file_path_blocks_fresh_and_force_sync() {
     for force in [false, true] {
-        schema::register_sqlite_vec();
         let adapters: Vec<Box<dyn SourceAdapter>> = vec![Box::new(StaticAdapter {
             updated_at: 2_000,
             messages: &[],

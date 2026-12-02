@@ -345,16 +345,6 @@ impl SyncJob {
                     .join(", "),
                 self.config.sync_window.label()
             );
-            let progress = self.store.semantic_progress()?;
-            if progress.total_sessions > 0 {
-                println!(
-                    "Semantic queue: {}/{} done, {} pending, {} failed",
-                    progress.done_sessions,
-                    progress.total_sessions,
-                    progress.pending_sessions + progress.processing_sessions,
-                    progress.failed_sessions
-                );
-            }
         } else if self.options.emit {
             let elapsed = format_elapsed(self.started.elapsed().as_millis());
             if self.options.force {

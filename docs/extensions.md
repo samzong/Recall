@@ -51,7 +51,7 @@ The criterion is not "read-only". The sharper boundary is:
 Core owns:
 
 - source adapters, sync, import, storage, and schema migrations;
-- full-text search and semantic search;
+- full-text search;
 - session identity and repo/project resolution;
 - the extension host: official catalog discovery, managed install, dispatch,
   list, remove, and upgrade;

@@ -1,11 +1,9 @@
 use crate::bench::{EvalEntry, ExpectedSession, evaluate};
-use crate::db::schema;
 use crate::db::search::SearchEngine;
 use crate::db::store::Store;
 use crate::types::{Message, Role, Session};
 
 fn setup() -> Store {
-    schema::register_sqlite_vec();
     Store::open_in_memory().unwrap()
 }
 
@@ -60,7 +58,7 @@ fn evaluate_perfect_hit_at_rank_one() {
 
     let entries = vec![entry("tokio async streams", vec![expected("claude-code", "cc-1")])];
 
-    let report = evaluate(&engine, &entries, |_| None, 20).unwrap();
+    let report = evaluate(&engine, &entries, 20).unwrap();
 
     assert_eq!(report.total, 1);
     assert_eq!(report.hit_at_5, 1);

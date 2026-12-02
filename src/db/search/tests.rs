@@ -1,12 +1,10 @@
 use super::{FileHistoryQuery, SearchEngine, SearchFilters, SessionEventQuery, TimeRange};
-use crate::db::schema;
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::types::{RawSessionEvent, Session};
 
 #[test]
 fn search_keeps_short_and_mixed_terms_without_embeddings() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     store
         .conn
@@ -40,12 +38,12 @@ fn search_keeps_short_and_mixed_terms_without_embeddings() {
     };
     let engine = SearchEngine::new(&store.conn);
 
-    let short = engine.hybrid_search("rx", None, &filters, 10, 3).unwrap();
+    let short = engine.search("rx", &filters, 10).unwrap();
     assert_eq!(short[0].session.id, "short");
-    let cjk = engine.hybrid_search("행렬", None, &filters, 10, 3).unwrap();
+    let cjk = engine.search("행렬", &filters, 10).unwrap();
     assert_eq!(cjk[0].session.id, "cjk");
     let mut mixed: Vec<_> = engine
-        .hybrid_search("context rx", None, &filters, 10, 3)
+        .search("context rx", &filters, 10)
         .unwrap()
         .into_iter()
         .map(|result| result.session.id)
@@ -53,12 +51,11 @@ fn search_keeps_short_and_mixed_terms_without_embeddings() {
     mixed.sort();
     assert_eq!(mixed, vec!["long".to_string(), "short".to_string()]);
 
-    let legacy = engine.hybrid_search("powercon", None, &filters, 10, 3).unwrap();
+    let legacy = engine.search("powercon", &filters, 10).unwrap();
     assert_eq!(legacy[0].session.id, "long");
 }
 
 fn setup_store() -> Store {
-    schema::register_sqlite_vec();
     Store::open_in_memory().unwrap()
 }
 
@@ -178,7 +175,6 @@ fn list_session_events_ranks_timestampless_events_by_session_activity() {
 }
 #[test]
 fn message_search_returns_distinct_anchors_and_match_centered_excerpts() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     store.conn.execute_batch("INSERT INTO sessions (id, source, source_id, title, started_at) VALUES ('s', 'codex', 'native', 'Test', 1), ('other', 'claude-code', 'other', 'Other', 2);").unwrap();
     let long = format!("{} evidencekeyword fixes the lock", "ordinary preamble ".repeat(100));

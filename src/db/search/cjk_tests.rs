@@ -1,7 +1,6 @@
 use super::*;
-use crate::db::{schema, store::Store};
+use crate::db::store::Store;
 use crate::types::{Role, test_support};
-use crate::utils::f32_slice_to_bytes;
 
 fn filters() -> SearchFilters {
     SearchFilters {
@@ -14,7 +13,6 @@ fn filters() -> SearchFilters {
 }
 
 fn seed(contents: &[(&str, &str)]) -> Store {
-    schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     for &(id, content) in contents {
         let mut session = test_support::session(id);
@@ -95,74 +93,6 @@ fn short_cjk_substrings_respect_filters_and_mix_with_latin() {
             .unwrap()
             .is_empty()
     );
-}
-
-fn vector(store: &Store, session: &str, seq: u32, distance: f32) {
-    store
-        .insert_messages(&[test_support::message(session, Role::User, "embedding input", seq)])
-        .unwrap();
-    let id: i64 = store
-        .conn
-        .query_row(
-            "SELECT id FROM messages WHERE session_id=?1 AND seq=?2",
-            rusqlite::params![session, seq],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let mut embedding = vec![0.0f32; 384];
-    embedding[0] = distance;
-    store.upsert_embeddings(&[(id, &embedding)]).unwrap();
-}
-
-#[test]
-fn vector_scope_cannot_be_starved_by_global_neighbours() {
-    let store = seed(&[("crowd", "crowd"), ("target", "target")]);
-    for seq in 1..=30 {
-        vector(&store, "crowd", seq, 0.1);
-    }
-    vector(&store, "target", 1, 0.5);
-    let engine = SearchEngine::new(&store.conn);
-    let scoped =
-        SearchFilters { scope: ProjectScope::Directory("/projects/target".into()), ..filters() };
-    let hits = engine.vec_search(&[0.0; 384], &scoped, 10).unwrap();
-    assert_eq!(hits.iter().map(|h| h.session_id.as_str()).collect::<Vec<_>>(), ["target"]);
-}
-
-#[test]
-fn vector_global_search_recovers_distinct_sessions_beyond_max_k() {
-    let store = seed(&[("crowd", "crowd"), ("target", "target")]);
-    for seq in 1..=SQLITE_VEC_MAX_K as u32 {
-        vector(&store, "crowd", seq, 0.1);
-    }
-    vector(&store, "target", 1, 0.5);
-    let hits = SearchEngine::new(&store.conn).vec_search(&[0.0; 384], &filters(), 10).unwrap();
-    assert_eq!(hits.iter().map(|h| h.session_id.as_str()).collect::<Vec<_>>(), ["crowd", "target"]);
-}
-
-#[test]
-fn scalar_l2_matches_knn_distances_and_ordering() {
-    let store = seed(&[("a", "a"), ("b", "b"), ("c", "c")]);
-    for (id, distance) in [("a", 0.75), ("b", 0.25), ("c", 0.5)] {
-        vector(&store, id, 1, distance);
-    }
-    let blob = f32_slice_to_bytes(&[0.0; 384]);
-    let collect = |sql: &str| {
-        store
-            .conn
-            .prepare(sql)
-            .unwrap()
-            .query_map([&blob], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap()
-    };
-    let knn = collect(
-        "SELECT message_id, distance FROM message_vec WHERE embedding MATCH ?1 AND k=3 ORDER BY distance",
-    );
-    let exact = collect(
-        "SELECT message_id, vec_distance_L2(embedding, ?1) AS distance FROM message_vec ORDER BY distance, message_id",
-    );
-    assert_eq!(knn, exact);
 }
 
 #[test]

@@ -31,7 +31,7 @@ fn search_with_directory_filter_respects_project_boundary() {
         thread_role: None,
         excluded_session_id: None,
     };
-    let results = engine.hybrid_search("parser", None, &filters, 10, 3).unwrap();
+    let results = engine.search("parser", &filters, 10).unwrap();
     let mut ids: Vec<String> = results.into_iter().map(|result| result.session.id).collect();
     ids.sort();
 
@@ -73,7 +73,7 @@ fn search_with_repo_filter_matches_sibling_worktrees() {
         thread_role: None,
         excluded_session_id: None,
     };
-    let results = engine.hybrid_search("parser", None, &filters, 10, 3).unwrap();
+    let results = engine.search("parser", &filters, 10).unwrap();
     let mut ids: Vec<String> = results.into_iter().map(|result| result.session.id).collect();
     ids.sort();
 
@@ -271,7 +271,7 @@ fn repo_name_filter_keeps_working_without_indexed_slug() {
 }
 
 #[test]
-fn hybrid_search_filters_by_thread_role_in_sql() {
+fn search_filters_by_thread_role_in_sql() {
     use crate::db::search::ThreadRoleFilter;
     use crate::db::store::SessionTopologyWrite;
     use crate::types::ThreadRole;
@@ -313,16 +313,12 @@ fn hybrid_search_filters_by_thread_role_in_sql() {
         ids
     };
 
-    let all = engine.hybrid_search("cloudflare", None, &filter(None), 10, 3).unwrap();
+    let all = engine.search("cloudflare", &filter(None), 10).unwrap();
     assert_eq!(source_ids(all), vec!["primary-src".to_string(), "sub-src".to_string()]);
 
-    let subs = engine
-        .hybrid_search("cloudflare", None, &filter(Some(ThreadRoleFilter::Subagent)), 10, 3)
-        .unwrap();
+    let subs = engine.search("cloudflare", &filter(Some(ThreadRoleFilter::Subagent)), 10).unwrap();
     assert_eq!(source_ids(subs), vec!["sub-src".to_string()]);
 
-    let prims = engine
-        .hybrid_search("cloudflare", None, &filter(Some(ThreadRoleFilter::Primary)), 10, 3)
-        .unwrap();
+    let prims = engine.search("cloudflare", &filter(Some(ThreadRoleFilter::Primary)), 10).unwrap();
     assert_eq!(source_ids(prims), vec!["primary-src".to_string()]);
 }

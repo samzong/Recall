@@ -170,7 +170,6 @@ pub(super) fn replace_parent_links_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::schema;
     use crate::db::search::{ThreadRoleFilter, TimeRange};
     use crate::db::session_store::persist_session_with_usage_and_events_tx;
     use crate::db::store::SessionListSort;
@@ -178,7 +177,6 @@ mod tests {
     use crate::types::{Message, ParentLink, ParentRelation, Role, Session, ThreadRole};
 
     fn store() -> Store {
-        schema::register_sqlite_vec();
         Store::open_in_memory().unwrap()
     }
 
@@ -328,15 +326,6 @@ mod tests {
                 parser_version: Some(1),
             },
         );
-        let embedding_before: i64 = store
-            .conn
-            .query_row(
-                "SELECT units_total FROM session_embedding_state WHERE session_id = ?1",
-                [&session.id],
-                |r| r.get(0),
-            )
-            .unwrap();
-
         let parents = vec![ParentLink {
             relation: ParentRelation::Fork,
             source: "codex".to_string(),
@@ -369,15 +358,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(same_id, session.id);
-        let embedding_after: i64 = store
-            .conn
-            .query_row(
-                "SELECT units_total FROM session_embedding_state WHERE session_id = ?1",
-                [&session.id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(embedding_before, embedding_after);
 
         let meta = store.metadata_state_meta_map("codex").unwrap();
         assert_eq!(meta.get("s1").map(|m| m.parser_version), Some(2));

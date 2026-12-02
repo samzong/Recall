@@ -1,12 +1,10 @@
 use super::*;
-use crate::db::schema;
 use crate::db::search::TimeRange;
 use crate::export::{ExportIncludes, ExportOptions, write_jsonl};
 use crate::project_scope::ProjectScope;
 use crate::types::{EvidenceVisibility, ParentRelation, ThreadRole};
 
 fn setup() -> Store {
-    schema::register_sqlite_vec();
     Store::open_in_memory().unwrap()
 }
 
@@ -316,9 +314,7 @@ fn dry_run_writes_nothing() {
     let b = setup();
     let summary = import_jsonl(&b, true, exported.as_bytes()).unwrap();
     assert_eq!(summary, ImportSummary { total: 1, imported: 1, skipped: 0 });
-    for table in
-        ["sessions", "messages", "usage_events", "session_events", "session_embedding_state"]
-    {
+    for table in ["sessions", "messages", "usage_events", "session_events"] {
         assert_eq!(count(&b, &format!("SELECT COUNT(*) FROM {table}")), 0, "{table} dirty");
     }
     let record: serde_json::Value = serde_json::from_str(exported.trim()).unwrap();

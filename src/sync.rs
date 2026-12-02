@@ -5,8 +5,8 @@ mod reconcile;
 mod scope;
 mod single_session;
 pub(crate) use entry::{
-    run_background_worker, run_cli, run_dashboard_sync_job_quiet, run_sync_job_inner,
-    run_usage_sync_job, run_usage_sync_job_with_progress, scan_remote_scope,
+    run_cli, run_dashboard_sync_job_quiet, run_sync_job_inner, run_usage_sync_job,
+    run_usage_sync_job_with_progress, scan_remote_scope,
 };
 #[cfg(any(test, feature = "bench"))]
 pub(crate) use persist::persist_raw_session_for_conformance;
@@ -36,9 +36,6 @@ pub(crate) struct SyncRunOptions {
     pub(crate) usage_only: bool,
     pub(crate) backfill_events: bool,
     pub(crate) sources: Option<Vec<String>>,
-    /// System jobs must pass `Global` explicitly: the background worker is a
-    /// child process that inherits the caller's directory, so an inferred
-    /// scope would silently shrink global maintenance.
     pub(crate) scope: ProjectScope,
     pub(crate) target_session: Option<String>,
 }

@@ -141,11 +141,9 @@ fn recompress_table_batch(
 mod tests {
     use super::super::*;
     use super::*;
-    use crate::db::schema;
 
     #[test]
     fn backfill_revision_compression_compresses_legacy_rows_without_queueing_sync() {
-        schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut session = crate::types::test_support::session("sess-compress");
         session.source = "codex".to_string();

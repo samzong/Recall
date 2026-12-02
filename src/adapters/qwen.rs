@@ -702,7 +702,6 @@ mod tests {
         let path = chats.join(format!("{SESSION_ID}.jsonl"));
         fs::write(&path, fixture_jsonl()).unwrap();
 
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let first = file_scan::run_file_scan_with_options(
             &AdapterSyncContext::from_store_for_test(&store, "qwen-code").unwrap(),

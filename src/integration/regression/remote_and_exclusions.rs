@@ -17,17 +17,6 @@ fn excluded_native_purge_removes_recovery_state_without_changing_missing_file_se
             None,
         )
         .unwrap();
-    store
-        .conn
-        .execute(
-            "INSERT INTO message_vec(message_id, embedding) VALUES (?1, ?2)",
-            rusqlite::params![
-                first_message_id(&store, &session.id),
-                serde_json::to_string(&vec![0.1_f32; 384]).unwrap()
-            ],
-        )
-        .unwrap();
-    assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM message_vec"), 1);
     store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
     assert!(count_rows(&store, "SELECT COUNT(*) FROM sync_revisions") > 0);
     store.delete_session_data("codex", "purged-id").unwrap();
@@ -37,7 +26,6 @@ fn excluded_native_purge_removes_recovery_state_without_changing_missing_file_se
     for table in [
         "sessions",
         "messages",
-        "message_vec",
         "usage_events",
         "session_events",
         "usage_dirty_sessions",
@@ -96,4 +84,31 @@ fn excluded_replica_purge_preserves_other_session_and_referenced_revisions() {
     assert_eq!(store.get_messages(&other.id).unwrap()[0].content, "retained");
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM sync_revisions"), 1);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM sync_aliases"), 1);
+}
+
+#[test]
+fn remote_snapshot_holds_write_lock_before_reading_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("recall.db");
+    let store = Store::open_at(&path).unwrap();
+    let other = Store::open_at(&path).unwrap();
+    store
+        .persist_session_with_usage(
+            &make_session("s1", "test", "raw1", "Original"),
+            &[make_message("s1", Role::User, "original content", 0)],
+            &[],
+            None,
+        )
+        .unwrap();
+    other.conn.busy_timeout(std::time::Duration::from_millis(30)).unwrap();
+    let mut contention = None;
+    let result = store.prepare_remote(&ProjectScope::Global, &mut |_, _| {
+        contention = Some(
+            other.conn.execute("UPDATE sessions SET title = 'Concurrent' WHERE id = 's1'", []),
+        );
+    });
+    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        matches!(contention.unwrap(), Err(rusqlite::Error::SqliteFailure(err, _)) if err.code == rusqlite::ErrorCode::DatabaseBusy)
+    );
 }

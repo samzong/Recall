@@ -61,24 +61,10 @@ pub(crate) struct AppConfig {
     pub(crate) disabled_sources: Vec<String>,
     #[serde(default)]
     pub(crate) sync_window: SyncWindow,
-    /// Glob patterns matched against each session's `directory` (cwd) field.
-    /// Sessions whose cwd matches ANY glob are dropped at sync time — they
-    /// never enter the FTS or vector index. Edit via the config file.
-    ///
-    /// The pattern matches the cwd itself, so to exclude a directory use a
-    /// trailing-`**`-free pattern (a `dir/**` glob matches only its
-    /// children, not `dir`). Examples: `**/observer-sessions`,
-    /// `**/.claude-mem/**`, `**/scratch-*`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) excluded_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) share: Option<ShareConfig>,
-    #[serde(default = "default_semantic_enabled")]
-    pub(crate) semantic_enabled: bool,
-}
-
-fn default_semantic_enabled() -> bool {
-    false
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -201,16 +187,18 @@ mod tests {
     }
 
     #[test]
-    fn semantic_setting_survives_upgrade_and_save() {
+    fn legacy_semantic_enabled_key_is_ignored_on_load_and_omitted_on_save() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
-        assert!(!AppConfig::load_from(&path).unwrap().semantic_enabled);
-        std::fs::write(&path, "{}").unwrap();
-        let mut config = AppConfig::load_from(&path).unwrap();
-        assert!(!config.semantic_enabled);
-        config.semantic_enabled = true;
+        std::fs::write(&path, r#"{"semantic_enabled":true,"sync_window":"week"}"#).unwrap();
+
+        let config = AppConfig::load_from(&path).unwrap();
+        assert_eq!(config.sync_window, SyncWindow::Week);
+
         config.save_to(&path).unwrap();
-        assert!(AppConfig::load_from(&path).unwrap().semantic_enabled);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("semantic_enabled"), "{saved}");
+        assert_eq!(AppConfig::load_from(&path).unwrap().sync_window, SyncWindow::Week);
     }
 
     #[test]

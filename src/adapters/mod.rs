@@ -388,7 +388,6 @@ pub(crate) mod test_support {
     use crate::db::store::{SessionTopologyWrite, Store};
 
     pub(crate) fn store() -> crate::db::store::Store {
-        crate::db::schema::register_sqlite_vec();
         crate::db::store::Store::open_in_memory().unwrap()
     }
 

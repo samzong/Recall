@@ -26,12 +26,8 @@ use crate::share::render;
 use crate::types::{
     Message, RawSessionEvent, RawUsageEvent, Role, Session, ThreadRole, UsageEventRecord,
 };
-use crate::{db, export, mcp, repo_identity, semantic, sync, transcript, usage};
+use crate::{export, mcp, repo_identity, sync, transcript, usage};
 
-/// Width of the `message_vec` virtual table.
-pub const EMBEDDING_DIM: usize = 384;
-
-/// Deterministic timestamp base (2025-01-01T00:00:00Z) so fixtures never drift.
 const BASE_TIMESTAMP_MS: i64 = 1_735_689_600_000;
 
 const SYNC_SOURCE: &str = "claude-code";
@@ -434,25 +430,12 @@ fn synthetic_messages(session: &Session, count: usize) -> Vec<Message> {
         .collect()
 }
 
-fn embedding(seed: u64) -> Vec<f32> {
-    let mut rng = Rng::new(seed);
-    let mut values: Vec<f32> =
-        (0..EMBEDDING_DIM).map(|_| rng.below(2_000) as f32 / 1_000.0 - 1.0).collect();
-    let norm = values.iter().map(|v| v * v).sum::<f32>().sqrt().max(f32::EPSILON);
-    for value in &mut values {
-        *value /= norm;
-    }
-    values
-}
-
-/// An empty in-memory index, schema already migrated.
 pub struct BenchStore {
     store: Store,
 }
 
 impl BenchStore {
     pub fn empty() -> Self {
-        db::schema::register_sqlite_vec();
         Self { store: Store::open_in_memory().expect("in-memory store") }
     }
 }
@@ -638,30 +621,15 @@ impl McpGetSessionWorkload {
     }
 }
 
-/// A populated index used to benchmark the read paths: keyword search, hybrid
-/// (FTS + vector) search and JSONL export.
 pub struct SearchIndex {
     store: Store,
-    query_embedding: Vec<f32>,
 }
 
 impl SearchIndex {
-    pub fn build(sessions: usize, messages_per_session: usize, with_vectors: bool) -> Self {
+    pub fn build(sessions: usize, messages_per_session: usize) -> Self {
         let target = BenchStore::empty();
         IndexWorkload::generate(sessions, messages_per_session).persist(&target);
-        let store = target.store;
-        if with_vectors {
-            for index in 0..sessions {
-                let session_id = format!("claude-code:session-{index}");
-                let messages = store.embeddable_messages(&session_id).expect("embeddable messages");
-                let vectors: Vec<(i64, Vec<f32>)> =
-                    messages.iter().map(|(id, _)| (*id, embedding(*id as u64 + 7))).collect();
-                let items: Vec<(i64, &[f32])> =
-                    vectors.iter().map(|(id, vector)| (*id, vector.as_slice())).collect();
-                store.upsert_embeddings(&items).expect("upsert embeddings");
-            }
-        }
-        Self { store, query_embedding: embedding(42) }
+        Self { store: target.store }
     }
 
     fn filters() -> SearchFilters {
@@ -674,19 +642,10 @@ impl SearchIndex {
         }
     }
 
-    /// FTS5-only search, what `recall search` runs without a local model.
     pub fn keyword_search(&self, query: &str) -> usize {
         SearchEngine::new(&self.store.conn)
-            .hybrid_search(query, None, &Self::filters(), 20, 3)
+            .search(query, &Self::filters(), 20)
             .expect("keyword search")
-            .len()
-    }
-
-    /// FTS5 + sqlite-vec reciprocal-rank fusion, the default `recall search`.
-    pub fn hybrid_search(&self, query: &str) -> usize {
-        SearchEngine::new(&self.store.conn)
-            .hybrid_search(query, Some(&self.query_embedding), &Self::filters(), 20, 3)
-            .expect("hybrid search")
             .len()
     }
 
@@ -778,12 +737,6 @@ impl RenderWorkload {
     }
 }
 
-/// Prompt-to-embedding-input normalization, called once per indexed message.
-pub fn build_embedding_text(title: &str, content: &str) -> String {
-    semantic::build_embedding_text(title, content)
-}
-
-/// Git remote normalization, called once per session directory during sync.
 pub fn normalize_remote_url(url: &str) -> Option<String> {
     repo_identity::normalize_remote_url(url).map(|identity| identity.slug)
 }

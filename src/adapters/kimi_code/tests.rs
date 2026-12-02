@@ -111,7 +111,6 @@ fn snapshot_changes_withhold_incremental_candidate_until_stable_retry() {
     {
         let root = tempfile::tempdir().unwrap();
         write_kimi_fixture(root.path());
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let entry = collect_session_entries(root.path()).pop().unwrap();
         let initial_mtime = kimi_session_snapshot(&entry).unwrap().effective_mtime_ms();
@@ -160,7 +159,6 @@ fn incremental_snapshot_preserves_usage_backfill_and_stable_skip() {
     write_kimi_fixture(root.path());
     let entry = collect_session_entries(root.path()).pop().unwrap();
     let mtime_ms = kimi_session_snapshot(&entry).unwrap().effective_mtime_ms();
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     store
         .conn
@@ -289,7 +287,6 @@ fn duplicate_session_ids_prefer_the_first_kimi_root() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].messages[0].content, "fix the bug");
 
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let result = scan_kimi_dirs_for_sync(
         &roots,
@@ -332,7 +329,6 @@ fn incremental_scan_reparses_when_only_state_changes() {
         .set_modified(UNIX_EPOCH + Duration::from_millis(state_mtime as u64))
         .unwrap();
 
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     store
         .conn

@@ -21,7 +21,7 @@ use crate::tui::search_state::{
     FilterFocus, FilterState, FilterValues, PanelFocus, ProjectPickerRow, SearchMouseTarget,
     SortOrder, SourcePickerRow,
 };
-use crate::tui::search_worker::{SearchPhase, SearchRequest, SearchResponse, SearchWorker};
+use crate::tui::search_worker::{SearchRequest, SearchResponse, SearchWorker};
 use crate::tui::share_state::{
     AppMode, PendingCommandAction, PendingResume, ResumeOrigin, SharePickerState, SharePopup,
     SharePublishResponse,
@@ -31,7 +31,7 @@ use crate::tui::text_layout::wrap_visual_rows;
 use crate::tui::usage_state::{UsageState, UsageTab};
 use crate::tui::usage_worker::{UsageRequest, UsageResponse};
 use crate::tui::viewing_state::ViewingState;
-use crate::types::{MatchSource, Message, SearchResult, SemanticProgress};
+use crate::types::{Message, SearchResult};
 use crate::usage::UsageStart;
 
 const SEARCH_DEBOUNCE_MS: u64 = 250;
@@ -68,14 +68,11 @@ pub(crate) struct App {
     pub(crate) search_feedback: Option<String>,
     pub(crate) sync_requested: bool,
     pub(crate) sync_in_flight: bool,
-    pub(crate) embedding_unavailable: bool,
     pub(crate) status_message: Option<String>,
     pub(crate) export_path: String,
     pub(crate) export_cursor: usize,
     pub(crate) total_sessions: u64,
     pub(crate) total_messages: u64,
-    pub(crate) semantic_progress: SemanticProgress,
-    pub(crate) semantic_last_refresh: Instant,
     pub(crate) settings_selected: usize,
     pub(crate) pending_resume: Option<PendingResume>,
     pub(crate) handoff_targets: Vec<handoff::HandoffTarget>,
@@ -109,14 +106,12 @@ impl App {
         config: AppConfig,
     ) -> Self {
         let (total_sessions, total_messages) = store.stats().unwrap_or((0, 0));
-        let semantic_progress = store.semantic_progress().unwrap_or_default();
         let scope = crate::project_scope::auto_scope();
 
         let mut app = Self::empty(all_sources, config, scope);
         app.search_initialized = true;
         app.total_sessions = total_sessions;
         app.total_messages = total_messages;
-        app.semantic_progress = semantic_progress;
         app.project_directories = store.list_project_directories().unwrap_or_default();
         app.reset_search_defaults();
         app.update_scope_metrics(store);
@@ -151,10 +146,8 @@ impl App {
         self.search_initialized = true;
         let active_sources = std::mem::take(&mut self.filters.active.sources);
         let (total_sessions, total_messages) = store.stats().unwrap_or((0, 0));
-        let semantic_progress = store.semantic_progress().unwrap_or_default();
         self.total_sessions = total_sessions;
         self.total_messages = total_messages;
-        self.semantic_progress = semantic_progress;
         self.project_directories = store.list_project_directories().unwrap_or_default();
         self.reset_search_defaults();
         self.filters.active.sources = active_sources;
@@ -188,14 +181,11 @@ impl App {
             search_feedback: None,
             sync_requested: false,
             sync_in_flight: false,
-            embedding_unavailable: false,
             status_message: None,
             export_path: String::new(),
             export_cursor: 0,
             total_sessions: 0,
             total_messages: 0,
-            semantic_progress: SemanticProgress::default(),
-            semantic_last_refresh: Instant::now(),
             settings_selected: 0,
             pending_resume: None,
             handoff_targets: Vec::new(),

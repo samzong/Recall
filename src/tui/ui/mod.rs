@@ -202,10 +202,9 @@ mod tests {
     use crate::tui::share_state::AppMode;
     use crate::tui::share_state::SharePopup;
     use crate::tui::viewing_state::SanitizedLine;
-    use crate::types::{MatchSource, Message, Role, SearchResult, Session};
+    use crate::types::{Message, Role, SearchResult, Session};
 
     fn test_app() -> App {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         App::new(&store, vec![("codex".to_string(), "CDX".to_string())], AppConfig::default())
     }
@@ -233,7 +232,6 @@ mod tests {
                 locations: Vec::new(),
                 alternative_versions: 0,
             },
-            match_source: MatchSource::Fts,
             snippet: None,
         }
     }
@@ -301,7 +299,6 @@ mod tests {
                 is_import: false,
                 ..numbered_session_result(1).session
             },
-            match_source: MatchSource::Fts,
             snippet: None,
         }];
         app.viewing.messages = vec![Message {
@@ -470,7 +467,6 @@ mod tests {
         use crate::types::{ParentLink, ParentRelation, ThreadRole};
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut root = numbered_session_result(1).session;
         root.id = "root-1".into();

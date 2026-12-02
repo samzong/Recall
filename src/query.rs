@@ -3,9 +3,7 @@ use anyhow::Result;
 use crate::adapters;
 use crate::db::search::{SearchEngine, SearchFilters, TimeRange};
 use crate::db::store::Store;
-use crate::embedding::EmbeddingProvider;
 use crate::session::{self, SessionListFormat, SessionSort};
-use crate::types;
 use crate::utils;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -96,7 +94,6 @@ pub(crate) fn run_search(
     let sources = adapters::source_labels();
     let resolved_source = resolve_source_filter(source_filter, &sources)?;
     let scope = store.resolve_scope(project_filter)?.announce();
-    let embedding = query_embedding(&store, query, |message| eprintln!("{message}"))?;
 
     let filters = SearchFilters {
         sources: resolved_source,
@@ -106,7 +103,7 @@ pub(crate) fn run_search(
         excluded_session_id: None,
     };
 
-    let results = engine.hybrid_search(query, embedding.as_deref(), &filters, 20, 3)?;
+    let results = engine.search(query, &filters, 20)?;
 
     if results.is_empty() {
         println!("No results found.");
@@ -122,12 +119,7 @@ pub(crate) fn run_search(
             .find(|(id, _)| id == &s.source)
             .map(|(_, l)| l.as_str())
             .unwrap_or(&s.source);
-        let match_label = match result.match_source {
-            types::MatchSource::Fts => "FTS",
-            types::MatchSource::Vector => "VEC",
-            types::MatchSource::Hybrid => "HYB",
-        };
-        println!("{:>2}. [{source_label}] [{match_label}] {age:>5}  {}", i + 1, s.title);
+        println!("{:>2}. [{source_label}] {age:>5}  {}", i + 1, s.title);
         if let Some(snippet) = &result.snippet {
             let short: String = snippet.chars().take(120).collect();
             println!("    {short}");
@@ -186,56 +178,5 @@ pub(crate) fn parse_time_range(time_filter: Option<&str>) -> Result<TimeRange> {
         _ => anyhow::bail!(
             "unknown time range: {value}; expected today, 7d, week, 30d, month, or all"
         ),
-    }
-}
-
-pub(crate) fn search_semantic_enabled() -> bool {
-    match crate::config::AppConfig::load() {
-        Ok(config) => config.semantic_enabled,
-        Err(error) => {
-            eprintln!("Warning: {error:#}. Using full-text search only.");
-            false
-        }
-    }
-}
-
-pub(crate) fn query_embedding<F>(store: &Store, query: &str, emit: F) -> Result<Option<Vec<f32>>>
-where
-    F: FnMut(&str),
-{
-    let semantic_enabled = search_semantic_enabled();
-    query_embedding_with(store, semantic_enabled, query, emit)
-}
-
-pub(crate) fn query_embedding_with<F>(
-    store: &Store,
-    semantic_enabled: bool,
-    query: &str,
-    mut emit: F,
-) -> Result<Option<Vec<f32>>>
-where
-    F: FnMut(&str),
-{
-    if !semantic_enabled {
-        return Ok(None);
-    }
-    let progress = store.semantic_progress().unwrap_or_default();
-    if progress.done_sessions == 0 && progress.processing_sessions == 0 {
-        return Ok(None);
-    }
-    emit("Loading embedding model...");
-    match EmbeddingProvider::new(true) {
-        Ok(provider) => {
-            let embedding = provider
-                .embed_query(&[query])?
-                .into_iter()
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("failed to generate query embedding"))?;
-            Ok(Some(embedding))
-        }
-        Err(e) => {
-            emit(&format!("Semantic unavailable: {e}"));
-            Ok(None)
-        }
     }
 }

@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn remote_parent_identities_follow_keys_across_unknown_relations() {
-    crate::db::schema::register_sqlite_vec();
     let source = Store::open_in_memory().unwrap();
     let id = seed(&source, "parent identity contract", true);
     let template = source.remote_snapshot(source.get_session_by_id(&id).unwrap().unwrap()).unwrap();

@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn migrate_v8_adds_is_import_to_existing_v7_db() {
-    register_sqlite_vec();
     let conn = Connection::open_in_memory().unwrap();
     for migrate in
         [migrate_v1, migrate_v2, migrate_v3, migrate_v4, migrate_v5, migrate_v6, migrate_v7]
@@ -26,7 +25,6 @@ fn migrate_v8_adds_is_import_to_existing_v7_db() {
 
 #[test]
 fn migrate_v10_purges_grok_usage_rows_from_existing_v9_db() {
-    register_sqlite_vec();
     let conn = Connection::open_in_memory().unwrap();
     migrate_v1(&conn).unwrap();
     migrate_v2(&conn).unwrap();
@@ -78,7 +76,6 @@ fn migrate_v10_purges_grok_usage_rows_from_existing_v9_db() {
 
 #[test]
 fn migrate_v11_adds_topology_columns_and_table_to_existing_v10_db() {
-    register_sqlite_vec();
     let conn = Connection::open_in_memory().unwrap();
     migrate_v1(&conn).unwrap();
     migrate_v2(&conn).unwrap();

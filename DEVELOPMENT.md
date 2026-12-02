@@ -345,8 +345,8 @@ grouped by pipeline stage:
 | ----------- | ------------------------------------------------------------- |
 | `parsing`   | Claude Code and Codex JSONL transcript parsing                |
 | `indexing`  | session/message writes, including FTS5 index maintenance      |
-| `search`    | FTS5 keyword search, hybrid FTS + sqlite-vec search, export   |
-| `analytics` | usage dashboard aggregation, embedding text, remote URL parse |
+| `search`    | FTS5 keyword search and JSONL export                          |
+| `analytics` | usage dashboard aggregation and remote URL parse              |
 | `rendering` | plain-text transcript and shareable HTML rendering            |
 
 Benchmarks sit behind the `bench` feature, which exposes `recall::bench_api` —

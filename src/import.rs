@@ -33,6 +33,9 @@ pub(crate) fn run_cli(file: &str, dry_run: bool) -> Result<()> {
         let f = std::fs::File::open(file).map_err(|e| anyhow!("cannot open {file}: {e}"))?;
         import_jsonl(&store, dry_run, std::io::BufReader::new(f))?
     };
+    if !dry_run {
+        store.run_pending_maintenance_locked()?;
+    }
 
     let suffix = if dry_run { " (dry-run, nothing written)" } else { "" };
     println!(

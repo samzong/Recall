@@ -193,7 +193,6 @@ fn card_sanitizes_model_and_source_labels_report_stays_verbatim() {
 
 #[test]
 fn store_backed_reports_use_indexed_session_counts() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let session = make_session("s1", "claude-code");
     store.insert_session(&make_session("s2", "claude-code")).unwrap();
@@ -251,7 +250,6 @@ fn store_backed_reports_use_indexed_session_counts() {
 
 #[test]
 fn store_backed_report_normalizes_legacy_usage_rows() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
 
     let mut codex = make_usage("codex", local_ts(2026, 8, 20, 14), "gpt-5.5", 0, 10);
@@ -327,7 +325,6 @@ fn wrapped_directory_label_folds_home_and_hides_usernames() {
 
 #[test]
 fn scoped_wrapped_card_renders_54_cols_and_empty_message() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let mut s1 = make_session("s1", "codex");
     s1.directory = Some("/Users/alice/git/openclaw".into());
@@ -384,7 +381,6 @@ fn scoped_wrapped_card_renders_54_cols_and_empty_message() {
 
 #[test]
 fn scoped_wrapped_runs_global_dedup_before_project_filter() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let mut s1 = make_session("s1", "claude-code");
     s1.directory = Some("/tmp/proj-a".into());

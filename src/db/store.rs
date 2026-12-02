@@ -171,10 +171,48 @@ impl Store {
             || self.revision_compression_pending()?)
     }
 
+    pub(crate) fn run_pending_maintenance_step_locked(&self) -> Result<bool> {
+        if self.backfill_usage_index_batch()? {
+            return Ok(true);
+        }
+        if self.backfill_skill_usage_batch()? {
+            return Ok(true);
+        }
+        if self.backfill_trigram_batch()? {
+            return Ok(true);
+        }
+        if self.trigram_backfill_pending()? {
+            self.finish_trigram_backfill()?;
+            return Ok(true);
+        }
+        self.backfill_revision_compression_batch()
+    }
+
+    pub(crate) fn checkpoint_wal_truncate(&self) {
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
+    pub(crate) fn run_pending_maintenance_locked(&self) -> Result<()> {
+        if !self.background_maintenance_pending()? {
+            return Ok(());
+        }
+        let mut did_maintenance = false;
+        while self.run_pending_maintenance_step_locked()? {
+            did_maintenance = true;
+        }
+        if did_maintenance {
+            self.checkpoint_wal_truncate();
+        }
+        Ok(())
+    }
+
     pub(crate) fn open() -> Result<Self> {
         let store = Self::open_at(&Self::default_db_path()?)?;
-        if !cfg!(test) && store.background_maintenance_pending()? {
-            crate::semantic::ensure_background_worker(false)?;
+        if !cfg!(test)
+            && store.background_maintenance_pending()?
+            && let Some(_lock) = crate::utils::try_acquire_sync_lock()?
+        {
+            store.run_pending_maintenance_locked()?;
         }
         Ok(store)
     }
@@ -272,7 +310,6 @@ mod exclusion_tests {
 
     #[test]
     fn list_recent_sessions_orders_by_latest_activity() {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut older_started_recently_active = sess("a", None);
         older_started_recently_active.started_at = 100;
@@ -291,7 +328,6 @@ mod exclusion_tests {
 
     #[test]
     fn update_session_fields_does_not_clear_metadata() {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut session = sess("a", None);
         session.custom_title = Some("Keep title".to_string());
@@ -323,7 +359,6 @@ mod exclusion_tests {
 
     #[test]
     fn open_read_only_at_opens_path_with_uri_characters() {
-        crate::db::schema::register_sqlite_vec();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recall?.db");
         {

@@ -12,10 +12,8 @@ impl App {
                 200,
             )
             .unwrap_or_default();
-        self.results = recent
-            .into_iter()
-            .map(|session| SearchResult { session, match_source: MatchSource::Fts, snippet: None })
-            .collect();
+        self.results =
+            recent.into_iter().map(|session| SearchResult { session, snippet: None }).collect();
         self.selected_index = 0;
         self.result_scroll_offset = 0;
         self.panel_focus = PanelFocus::SessionList;
@@ -25,8 +23,7 @@ impl App {
         self.load_preview(store);
     }
 
-    pub(crate) fn try_search(&mut self, store: &Store, worker: &SearchWorker) {
-        self.refresh_semantic_progress(store);
+    pub(crate) fn try_search(&mut self, worker: &SearchWorker) {
         if !self.search_pending {
             return;
         }
@@ -37,12 +34,7 @@ impl App {
         let query = self.query.trim().to_string();
 
         let request_id = self.next_search_request_id();
-        let request = SearchRequest {
-            id: request_id,
-            query,
-            filters: self.search_filters(),
-            semantic_ready: self.semantic_ready(),
-        };
+        let request = SearchRequest { id: request_id, query, filters: self.search_filters() };
 
         if worker.search(request) {
             self.active_search_id = request_id;
@@ -66,23 +58,11 @@ impl App {
                 self.result_scroll_offset = 0;
                 self.panel_focus = PanelFocus::SessionList;
                 self.load_preview(store);
-
-                if response.phase == SearchPhase::Text
-                    && !response.query.is_empty()
-                    && self.semantic_ready()
-                {
-                    self.search_feedback = Some("Refining semantic results...".to_string());
-                } else {
-                    self.search_feedback = None;
-                }
+                self.search_feedback = None;
             }
             Err(error) => {
-                if response.phase == SearchPhase::Text {
-                    self.results.clear();
-                    self.preview_messages.clear();
-                } else {
-                    self.embedding_unavailable = true;
-                }
+                self.results.clear();
+                self.preview_messages.clear();
                 self.search_feedback = None;
                 self.status_message = Some(error);
             }
@@ -127,21 +107,6 @@ impl App {
         self.search_feedback = Some(feedback.to_string());
     }
 
-    pub(super) fn semantic_ready(&self) -> bool {
-        self.config.semantic_enabled
-            && !self.embedding_unavailable
-            && (self.semantic_progress.done_sessions > 0
-                || self.semantic_progress.processing_sessions > 0)
-    }
-
-    fn refresh_semantic_progress(&mut self, store: &Store) {
-        if self.semantic_last_refresh.elapsed().as_millis() < 750 {
-            return;
-        }
-        self.update_scope_metrics(store);
-        self.semantic_last_refresh = Instant::now();
-    }
-
     pub(super) fn update_scope_metrics(&mut self, store: &Store) {
         let scope = self.filters.active.scope.clone();
         if let Ok((sessions, messages)) = store.stats_for_search_scope(
@@ -151,13 +116,6 @@ impl App {
         ) {
             self.total_sessions = sessions;
             self.total_messages = messages;
-        }
-        if let Ok(progress) = store.semantic_progress_for_search_scope(
-            self.source_filter_ids().as_deref(),
-            self.filters.active.time,
-            &scope,
-        ) {
-            self.semantic_progress = progress;
         }
     }
 
@@ -179,7 +137,6 @@ mod race_tests {
 
     #[test]
     fn load_recent_discards_in_flight_empty_query_response() {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         let request_id = app.next_search_request_id();
@@ -191,7 +148,6 @@ mod race_tests {
             SearchResponse {
                 id: request_id,
                 query: String::new(),
-                phase: SearchPhase::Text,
                 result: Err("stale response".into()),
             },
         );

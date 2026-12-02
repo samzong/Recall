@@ -6,8 +6,6 @@ mod persistence;
 mod remote_and_exclusions;
 mod search;
 mod search_scope;
-mod semantic_races;
-mod semantic_toggle;
 mod usage_index;
 
 use crate::adapters::copilot::parse_copilot_events;
@@ -27,7 +25,6 @@ use crate::types::{Message, RawSessionEvent, RawUsageEvent, Role, Session};
 use crate::usage::{UsageFilters, build_usage_report};
 
 fn setup() -> Store {
-    schema::register_sqlite_vec();
     Store::open_in_memory().unwrap()
 }
 
@@ -97,17 +94,6 @@ fn count_fts_matches(store: &Store, query: &str) -> i64 {
         .query_row(
             "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1",
             [query],
-            |row| row.get(0),
-        )
-        .unwrap()
-}
-
-fn first_message_id(store: &Store, session_id: &str) -> i64 {
-    store
-        .conn
-        .query_row(
-            "SELECT id FROM messages WHERE session_id = ?1 ORDER BY id LIMIT 1",
-            [session_id],
             |row| row.get(0),
         )
         .unwrap()

@@ -16,7 +16,6 @@ fn app_with_sources() -> App {
 }
 
 fn app_and_store() -> (App, Store) {
-    crate::db::schema::register_sqlite_vec();
     (app_with_sources(), Store::open_in_memory().unwrap())
 }
 
@@ -43,7 +42,6 @@ fn codex_search_result() -> SearchResult {
             locations: Vec::new(),
             alternative_versions: 0,
         },
-        match_source: MatchSource::Fts,
         snippet: None,
     }
 }

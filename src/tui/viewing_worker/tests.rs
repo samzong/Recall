@@ -6,7 +6,6 @@ use std::time::Duration;
 
 #[test]
 fn file_backed_worker_loads_transcript_events_and_topology_read_only() {
-    crate::db::schema::register_sqlite_vec();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("recall.db");
     let store = Store::open_at(&path).unwrap();

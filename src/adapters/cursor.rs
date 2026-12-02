@@ -1534,7 +1534,6 @@ fn render_json_fragment(value: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::adapters::test_support::{seed_empty_event_state, seed_empty_usage_state};
-    use crate::db::schema;
     use crate::db::store::Store;
     use crate::types::Session;
     use crate::types::TokenSource;
@@ -1684,7 +1683,6 @@ mod tests {
 
     #[test]
     fn incremental_scan_returns_current_session_when_transcript_path_needs_backfill() {
-        schema::register_sqlite_vec();
         let root = temp_root("path-backfill");
         let composer_id = uuid::Uuid::new_v4().to_string();
         let bubble_id = uuid::Uuid::new_v4().to_string();
@@ -1739,7 +1737,6 @@ mod tests {
 
     #[test]
     fn incremental_scan_reparses_current_session_with_stale_event_parser() {
-        schema::register_sqlite_vec();
         let root = temp_root("event-parser-backfill");
         let composer_id = uuid::Uuid::new_v4().to_string();
         let bubble_id = uuid::Uuid::new_v4().to_string();
@@ -2054,7 +2051,6 @@ mod tests {
 
     #[test]
     fn incremental_scan_includes_uncovered_transcripts_without_a_composer_database() {
-        schema::register_sqlite_vec();
         let root = tempfile::tempdir().unwrap();
         let store = Store::open_in_memory().unwrap();
         let context = AdapterSyncContext::from_store_for_test(&store, "cursor").unwrap();
@@ -2448,7 +2444,6 @@ mod tests {
 
     #[test]
     fn wal_only_bubble_commit_triggers_incremental_reparse_before_checkpoint() {
-        schema::register_sqlite_vec();
         let root = temp_root("wal-reparse");
         let db_path = root.join("state.vscdb");
         let wal_path = root.join("state.vscdb-wal");

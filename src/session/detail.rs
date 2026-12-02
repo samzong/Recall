@@ -218,13 +218,11 @@ fn parse_session_includes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::schema;
     use crate::db::store::SessionTopologyWrite;
     use crate::types::{ParentLink, ParentRelation, Role, ThreadRole};
 
     #[test]
     fn show_json_preserves_topology_and_adds_children_and_related() {
-        schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let root = Session {
             id: "r1".into(),
