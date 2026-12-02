@@ -2,8 +2,6 @@
 
 ### Current Binary Releases
 
-[Contract checks](../contracts.md).
-
 The current release workflow for packages in this repository:
 
 1. A pull request changes `extensions/recall-<name>/`.
@@ -51,7 +49,7 @@ flowchart TD
 Official catalog path:
 
 ```text
-website/public/extensions/catalog.json
+extensions/catalog.json
 https://samzong.github.io/Recall/extensions/catalog.json
 ```
 
@@ -61,7 +59,7 @@ Recall binary. A release may also attach a snapshot catalog as a GitHub Release
 asset for audit and reproduction, but the live install source is the Pages
 catalog.
 
-`website/public/extensions/catalog.json` is generated release state. Today, the
+`extensions/catalog.json` is generated release state. Today, the
 workflow builds entries from `extensions/**` in this repository. This is the
 current publishing source, not a provider eligibility rule. The workflow adds
 entries after release binaries exist, with their asset URLs and SHA-256 checksums.
