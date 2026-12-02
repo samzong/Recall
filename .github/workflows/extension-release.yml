@@ -261,6 +261,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.release-tools/scripts/extension-release" catalog
       - name: Commit catalog
         env:
+          GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ needs.verify.outputs.package }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
@@ -273,3 +274,14 @@ jobs:
           fi
           git commit -m "chore(extensions): publish $PACKAGE v$VERSION"
           git push origin HEAD:main
+          expected_sha="$(git rev-parse HEAD)"
+          for _ in $(seq 1 20); do
+            git fetch --quiet origin refs/heads/main:refs/remotes/origin/main
+            if git merge-base --is-ancestor "$expected_sha" origin/main; then
+              gh workflow run pages.yml --ref main
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "main did not contain $expected_sha before Pages dispatch" >&2
+          exit 1

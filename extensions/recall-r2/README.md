@@ -104,7 +104,8 @@ not access the service or save keys.
 
 `--recall-remote-transport` reads one JSON object from stdin and writes one JSON
 object to stdout. It implements transport version 1 with `probe`, `list`, `get`,
-and `put`. Requests and responses are bounded to 2 MiB; object data
+and `put`. See the companion core's `docs/remote-transport.md` for the
+complete contract. Requests and responses are bounded to 2 MiB; object data
 uses core-owned absolute temporary paths and an independent byte limit.
 
 Keys are relative to the configured directory. Each path segment uses lowercase

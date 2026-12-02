@@ -1,6 +1,7 @@
 # Extensions
 
-`recall-probe` is the minimal reference implementation for the core and extension boundary.
+Read `docs/extensions.md` for the core/extension boundary and CLI protocol.
+`recall-probe` is the minimal reference implementation.
 
 - For packages developed in this repository, create standalone
   `recall-<name>` binaries under `extensions/` and add them to root

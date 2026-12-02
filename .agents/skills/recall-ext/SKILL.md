@@ -5,9 +5,9 @@ description: Develop and verify Recall's extension host, official extensions, ma
 
 # Recall Ext
 
-Read `extensions/AGENTS.md` for the extension boundary, CLI protocol, and
-managed-install contract. Compare the implementation with the contract.
-Resolve disagreements before you change behavior.
+Read `extensions/AGENTS.md` and `docs/extensions.md` for the extension boundary,
+CLI protocol, and managed-install contract. Compare implementation with the
+contract; resolve disagreements before changing behavior.
 
 ## Develop
 
@@ -46,6 +46,6 @@ Bump the package version only when a release is requested. Follow
 packaging, publication, and catalog generation. Extension tags are
 `recall-<name>-v<version>`; a core tag does not release an extension.
 
-Make sure that the target archives, manifests, and SHA-256 checksums match in
-that workflow. Never edit `extensions/catalog.json` by hand. Do not couple
-extension and core releases unless protocol compatibility requires it.
+Verify the affected target archives, manifests, and SHA-256 checksums using
+that workflow. Never hand-edit `extensions/catalog.json` or
+couple extension and core releases unless protocol compatibility requires it.

@@ -2,8 +2,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use super::{Catalog, CatalogExtension, SelectedExtension, semver_key, target_triple, transport};
 
-const CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/samzong/Recall/main/extensions/catalog.json";
+const CATALOG_URL: &str = "https://samzong.github.io/Recall/extensions/catalog.json";
 
 pub(super) fn fetch_catalog() -> Result<Catalog> {
     let mut response =

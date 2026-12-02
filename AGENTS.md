@@ -99,6 +99,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 
 - Core owns index writes, sync, import, storage, and migrations. Extensions
   consume the stable CLI JSON/JSONL protocol, never `recall.db` or Rust internals.
+  See `docs/extensions.md` for the boundary and protocol contract.
 - Machine-output commands emit only the requested data on stdout; progress and
   warnings go to stderr. Published fields cannot be removed, renamed, or change
   meaning without a `protocol_version` bump. SQLite schema is not public API.
