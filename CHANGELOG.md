@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [1.0.0-rc.5](https://github.com/samzong/Recall/compare/v1.0.0-rc.4...v1.0.0-rc.5) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove semantic search and background worker ([#452](https://github.com/samzong/Recall/issues/452))
+
+
+### Fixes
+
+* **share,cursor:** harden credential scan and isolate workspaceStorage ([#454](https://github.com/samzong/Recall/issues/454))
+
+
 ## [1.0.0-rc.4](https://github.com/samzong/Recall/compare/v1.0.0-rc.3...v1.0.0-rc.4) (2026-12-02)
 
 
