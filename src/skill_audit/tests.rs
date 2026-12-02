@@ -367,3 +367,39 @@ fn skill_usage_index_matches_legacy_and_handles_null_timestamps_and_candidates()
         after_inc.occasional.iter().chain(after_inc.core.iter()).find(|e| e.id == "land").unwrap();
     assert_eq!(land_entry.invocations, 1);
 }
+
+#[test]
+fn scan_installed_skills_discovers_kitup_host_dirs_and_deduplicates_symlinks() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+
+    for rel in [
+        ".agents/skills/shared-skill/SKILL.md",
+        ".config/agents/skills/shared-skill/SKILL.md",
+        ".config/agents/skills/amp-only/SKILL.md",
+        ".gemini/config/skills/agy-only/SKILL.md",
+        ".pi/agent/skills/pi-only/SKILL.md",
+    ] {
+        let path = home.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "---\nname: test\n---\n").unwrap();
+    }
+
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(home.join(".agents/skills"), home.join(".claude/skills"))
+            .unwrap();
+    }
+
+    let skills = scan_installed_skills_in_home(home).unwrap();
+    let ids: Vec<&str> = skills.iter().map(|skill| skill.id.as_str()).collect();
+    assert_eq!(ids, vec!["agy-only", "amp-only", "pi-only", "shared-skill"]);
+
+    let by_id: HashMap<&str, &str> =
+        skills.iter().map(|skill| (skill.id.as_str(), skill.install_path.as_str())).collect();
+    assert_eq!(by_id["shared-skill"], "~/.agents/skills/shared-skill");
+    assert_eq!(by_id["agy-only"], "~/.gemini/config/skills/agy-only");
+    assert_eq!(by_id["amp-only"], "~/.config/agents/skills/amp-only");
+    assert_eq!(by_id["pi-only"], "~/.pi/agent/skills/pi-only");
+}

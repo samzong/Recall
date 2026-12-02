@@ -173,7 +173,7 @@ fn build_skill_audit_lines(
 
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
-            " No personal skills found in ~/.claude/skills, ~/.codex/skills, or ~/.agents/skills",
+            " No personal skills found in ~/.agents/skills or other agent skill directories",
             Style::default().fg(THEME.text_muted),
         )));
     }

@@ -469,6 +469,7 @@ fn run_skill_install(
         agents,
         yes,
         dry_run,
+        force: false,
     });
     kitup::install_flag_error(&flags.errors)?;
 
@@ -479,6 +480,7 @@ fn run_skill_install(
             skill_bundle: recall_skill_bundle(),
             scope: flags.scope,
             agents: flags.agents,
+            force: flags.force,
         },
         yes: flags.yes,
         dry_run: flags.dry_run,
