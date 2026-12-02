@@ -313,11 +313,6 @@ It retains the session header, model selection, prompts, tool calls, results, an
 It omits system prompts and harness diagnostics. Project paths use `/tmp/kimchi-project`.
 Native resume returned `KIMCHI_RECALL_INPUT=42`. Other platforms, interactive layout, and Ferment-specific storage remain unverified.
 
-### Senpi acceptance
-
-See [Senpi acceptance](docs/senpi-acceptance.md) for isolated installation, native resume,
-Recall verification, and the Senpi/OmO/OMP storage boundary.
-
 ## CI
 
 CI runs `make check` — the same single command you run locally. `build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.

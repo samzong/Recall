@@ -47,5 +47,5 @@ packaging, publication, and catalog generation. Extension tags are
 `recall-<name>-v<version>`; a core tag does not release an extension.
 
 Verify the affected target archives, manifests, and SHA-256 checksums using
-that workflow. Never hand-edit `website/public/extensions/catalog.json` or
+that workflow. Never hand-edit `extensions/catalog.json` or
 couple extension and core releases unless protocol compatibility requires it.
