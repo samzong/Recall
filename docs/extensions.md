@@ -192,9 +192,8 @@ of letting each command invent its own shape:
 ### High-Frequency Consumers
 
 High-frequency consumers such as live search web UIs pay a process-spawn cost
-per query. Semantic search may also need a resident embedding model. If that
-need becomes real, core should add a long-lived serve mode that speaks the same
-JSON protocol.
+per query. If that cost becomes a bottleneck, core can add a long-lived serve
+mode that speaks the same JSON protocol.
 
 A long-lived serve mode is outside the current extension contract.
 
