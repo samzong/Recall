@@ -3,11 +3,9 @@ use super::*;
 #[cfg(test)]
 mod search_scope_stats_tests {
     use super::*;
-    use crate::db::schema;
     use crate::types::Session;
 
     fn store() -> Store {
-        schema::register_sqlite_vec();
         Store::open_in_memory().unwrap()
     }
 
@@ -67,11 +65,9 @@ mod search_scope_stats_tests {
 #[cfg(test)]
 mod source_stats_tests {
     use super::*;
-    use crate::db::schema;
 
     #[test]
     fn indexed_source_stats_use_persisted_session_counts() {
-        schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         store
             .conn

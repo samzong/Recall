@@ -335,7 +335,6 @@ mod scroll_tests {
 
     #[test]
     fn viewing_scroll_saturates_beyond_u16_rows() {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         app.viewing.messages = vec![Message {

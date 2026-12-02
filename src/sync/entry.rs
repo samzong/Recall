@@ -5,7 +5,7 @@ use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::query::resolve_source_filter;
 use crate::sync_progress::{format_bytes, format_elapsed};
-use crate::{semantic, utils};
+use crate::utils;
 use anyhow::Result;
 
 pub(crate) fn run_cli(
@@ -66,7 +66,6 @@ pub(crate) fn run_cli(
         )?;
         compact_database_if_bloated()
     })?;
-    semantic::ensure_background_worker(false)?;
     Ok(())
 }
 
@@ -126,21 +125,6 @@ pub(crate) fn run_dashboard_sync_job_quiet() -> Result<()> {
     run_sync_job_with(SyncRunOptions { backfill_events: true, ..usage_sync_options() }, None)
 }
 
-pub(crate) fn run_background_worker(sync_first: bool) -> Result<()> {
-    semantic::run_background_worker(sync_first, || {
-        run_sync_job_inner(SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope: ProjectScope::Global,
-            target_session: None,
-        })
-    })
-}
-
 pub(crate) fn run_sync_job_inner(options: SyncRunOptions) -> Result<()> {
     run_with_sync_lock(|| run_sync_job_with(options, None))
 }
@@ -174,5 +158,6 @@ fn run_sync_job_with(
     let config = AppConfig::load()?;
     let mut job = SyncJob::new(options, Store::open()?, config, &available_adapters)?;
     job.host = crate::remote::load_settings()?.map(|settings| settings.host);
-    job.run_with(&available_adapters, on_source)
+    job.run_with(&available_adapters, on_source)?;
+    job.store.run_pending_maintenance_locked()
 }

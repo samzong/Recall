@@ -39,7 +39,6 @@ fn remote_object_names_reject_malformed_encodings() {
 
 #[test]
 fn remote_revisions_upload_compressed_parent_deltas_and_decode_out_of_order() {
-    crate::db::schema::register_sqlite_vec();
     let a = Store::open_in_memory().unwrap();
     let id = seed(&a, &"compressible synthetic message ".repeat(512), true);
     let mut cloud = BTreeMap::new();
@@ -92,7 +91,6 @@ fn remote_revisions_upload_compressed_parent_deltas_and_decode_out_of_order() {
 
 #[test]
 fn remote_delta_without_its_base_waits_until_the_base_is_restored() {
-    crate::db::schema::register_sqlite_vec();
     let a = Store::open_in_memory().unwrap();
     let id = seed(&a, &"delta base message ".repeat(512), true);
     let mut cloud = BTreeMap::new();
@@ -121,7 +119,6 @@ fn remote_delta_without_its_base_waits_until_the_base_is_restored() {
 
 #[test]
 fn remote_legacy_raw_objects_and_duplicate_encodings_resolve_to_one_revision() {
-    crate::db::schema::register_sqlite_vec();
     let a = Store::open_in_memory().unwrap();
     let id = seed(&a, &"legacy interop message ".repeat(512), true);
     let mut cloud = BTreeMap::new();

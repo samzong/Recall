@@ -55,10 +55,6 @@ pub(crate) fn text_needs_trigram(text: &str) -> bool {
     })
 }
 
-pub(crate) fn try_acquire_worker_lock() -> anyhow::Result<Option<File>> {
-    try_acquire_lock(&recall_lock_path("background-worker.lock")?)
-}
-
 pub(crate) fn acquire_sync_lock() -> anyhow::Result<File> {
     acquire_lock(&recall_lock_path("sync.lock")?, true)
 }
@@ -251,14 +247,6 @@ pub(crate) fn format_message_time(ts: Option<i64>) -> String {
     chrono::DateTime::from_timestamp_millis(ts)
         .map(|dt| dt.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
         .unwrap_or_default()
-}
-
-pub(crate) fn f32_slice_to_bytes(data: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(data.len() * 4);
-    for &f in data {
-        bytes.extend_from_slice(&f.to_le_bytes());
-    }
-    bytes
 }
 
 const TITLE_MAX_CHARS: usize = 80;

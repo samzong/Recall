@@ -56,8 +56,6 @@ impl UsageWorker {
 }
 
 fn run_worker(request_rx: Receiver<UsageRequest>, response_tx: Sender<UsageResponse>) {
-    crate::db::schema::register_sqlite_vec();
-
     let path = match Store::default_db_path() {
         Ok(path) => path,
         Err(error) => {
@@ -214,7 +212,6 @@ mod tests {
     #[test]
     fn worker_emits_dashboard_before_skills_for_request() {
         let worker = UsageWorker::spawn_with(|request_rx, response_tx| {
-            crate::db::schema::register_sqlite_vec();
             let store = Store::open_in_memory().unwrap();
             run_worker_with_store(&store, request_rx, response_tx);
         });

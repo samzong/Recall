@@ -271,7 +271,6 @@ mod tests {
     use super::*;
 
     fn test_app() -> App {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         App::new(&store, vec![("codex".to_string(), "Codex".to_string())], AppConfig::default())
     }

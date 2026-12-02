@@ -29,7 +29,6 @@ fn seed_v12_schema(conn: &Connection) -> anyhow::Result<()> {
 
 #[test]
 fn future_schema_is_rejected_without_changing_the_database() {
-    register_sqlite_vec();
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("future.db");
     let conn = Connection::open(&path).unwrap();
@@ -58,7 +57,6 @@ fn future_schema_is_rejected_without_changing_the_database() {
 
 #[test]
 fn remote_identity_migration_preserves_v16_data_and_a_restorable_backup() {
-    register_sqlite_vec();
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("recall.db");
     let conn = Connection::open(&path).unwrap();
@@ -96,24 +94,29 @@ fn remote_identity_migration_preserves_v16_data_and_a_restorable_backup() {
          INSERT INTO event_files(event_id, position, path, evidence_json) VALUES (1, 0, '/work/file', '{}');
          INSERT INTO session_parent_links VALUES ('native', 'fork', 'codex', 'old');",
     ).unwrap();
-    conn.execute(
-        "INSERT INTO message_vec(message_id, embedding) VALUES (1, ?1)",
-        [serde_json::to_string(&vec![0.1_f32; 384]).unwrap()],
-    )
-    .unwrap();
+    seed_legacy_semantic_artifacts(&conn, "native").unwrap();
     drop(conn);
     let store = Store::open_at(&path).unwrap();
     assert_eq!(schema_version(&store.conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(
+        store.conn.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0)).unwrap(),
+        "ok"
+    );
+    assert_eq!(
+        store
+            .conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(()))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_no_semantic_tables(&store.conn);
     assert_eq!(store.get_messages("native").unwrap()[0].content, "migrationpreserved");
     assert_eq!(store.list_usage_events_for_session("native").unwrap()[0].input_tokens, 37);
     assert_eq!(store.session_topology("native").unwrap().parents[0].source_id, "old");
-    for table in [
-        "message_vec",
-        "usage_session_state",
-        "event_session_state",
-        "session_events",
-        "event_files",
-    ] {
+    for table in ["usage_session_state", "event_session_state", "session_events", "event_files"] {
         assert_eq!(
             store
                 .conn
@@ -167,7 +170,6 @@ fn remote_identity_migration_preserves_v16_data_and_a_restorable_backup() {
 
 #[test]
 fn v14_preserves_existing_events_and_is_idempotent() {
-    register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     store.conn.execute_batch(
         r#"ALTER TABLE session_events DROP COLUMN command_evidence_status;
@@ -221,7 +223,6 @@ fn migrate_v13_adds_structured_event_columns_to_existing_v12_db() {
         i64,
     );
 
-    register_sqlite_vec();
     let conn = Connection::open_in_memory().unwrap();
     migrate_v1(&conn).unwrap();
     migrate_v2(&conn).unwrap();
@@ -315,4 +316,143 @@ fn migrate_v13_adds_structured_event_columns_to_existing_v12_db() {
 
     init(&conn).unwrap();
     assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+}
+
+fn seed_legacy_semantic_artifacts(conn: &Connection, session_id: &str) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE message_vec_info (key TEXT PRIMARY KEY, value ANY);
+         CREATE TABLE message_vec_chunks (chunk_id INTEGER PRIMARY KEY AUTOINCREMENT, size INTEGER NOT NULL, validity BLOB NOT NULL, rowids BLOB NOT NULL);
+         CREATE TABLE message_vec_rowids (rowid INTEGER PRIMARY KEY AUTOINCREMENT, id INTEGER UNIQUE, chunk_id INTEGER, chunk_offset INTEGER);
+         CREATE TABLE message_vec_vector_chunks00 (rowid PRIMARY KEY, vectors BLOB NOT NULL);
+         INSERT INTO message_vec_info VALUES ('version', '0.1.6');
+         INSERT INTO message_vec_chunks (size, validity, rowids) VALUES (1, X'01', X'0100000000000000');
+         INSERT INTO message_vec_rowids (id, chunk_id, chunk_offset) VALUES (1, 1, 0);
+         INSERT INTO message_vec_vector_chunks00 (rowid, vectors) VALUES (1, zeroblob(1536));
+         CREATE TABLE session_embedding_state (
+             session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+             status TEXT NOT NULL DEFAULT 'pending',
+             units_total INTEGER NOT NULL DEFAULT 0,
+             units_done INTEGER NOT NULL DEFAULT 0,
+             error TEXT,
+             updated_at INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX idx_session_embedding_status ON session_embedding_state(status, updated_at);
+         INSERT INTO background_job_state (job, phase, detail, updated_at)
+         VALUES ('pipeline', 'embedding', 'legacy', 1)
+         ON CONFLICT(job) DO UPDATE SET phase = excluded.phase, detail = excluded.detail, updated_at = excluded.updated_at;",
+    )?;
+    conn.execute(
+        "INSERT INTO session_embedding_state (session_id, status, units_total, units_done, updated_at)
+         VALUES (?1, 'done', 1, 1, 1)",
+        [session_id],
+    )?;
+    let schema_ver: i64 = conn.query_row("PRAGMA schema_version", [], |row| row.get(0))?;
+    conn.execute_batch(&format!(
+        "PRAGMA writable_schema = ON;
+         INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql)
+         VALUES (
+             'table',
+             'message_vec',
+             'message_vec',
+             0,
+             'CREATE VIRTUAL TABLE message_vec USING vec0(message_id INTEGER PRIMARY KEY, embedding float[384])'
+         );
+         PRAGMA schema_version = {};
+         PRAGMA writable_schema = RESET;",
+        schema_ver + 1
+    ))?;
+    Ok(())
+}
+
+fn assert_no_semantic_tables(conn: &Connection) {
+    let remaining: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE name = 'message_vec'
+                OR name LIKE 'message_vec\\_%' ESCAPE '\\'
+                OR name = 'session_embedding_state'
+                OR name = 'idx_session_embedding_status'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+    let pipeline_rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM background_job_state WHERE job = 'pipeline'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(pipeline_rows, 0);
+}
+
+#[test]
+fn fresh_v25_database_contains_no_semantic_tables() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(schema_version(&store.conn).unwrap(), SCHEMA_VERSION);
+    assert_no_semantic_tables(&store.conn);
+}
+
+#[test]
+fn v25_removes_vec0_shadow_tables_and_preserves_v24_data() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("v24.db");
+    let store = Store::open_at(&path).unwrap();
+    store
+        .conn
+        .execute_batch(
+            "INSERT INTO sessions(id, source, source_id, title, started_at)
+             VALUES ('s1', 'codex', 'raw-1', 'Keep me', 1000);
+             INSERT INTO messages(id, session_id, role, content, seq)
+             VALUES (1, 's1', 'user', 'v24preservedtoken', 0);
+             INSERT INTO background_job_state(job, phase, detail, updated_at)
+             VALUES ('trigram', 'done', '{}', 1)
+             ON CONFLICT(job) DO UPDATE SET phase = excluded.phase;
+             PRAGMA user_version = 24;",
+        )
+        .unwrap();
+    seed_legacy_semantic_artifacts(&store.conn, "s1").unwrap();
+    drop(store);
+
+    let upgraded = Store::open_at(&path).unwrap();
+    assert_eq!(schema_version(&upgraded.conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(
+        upgraded
+            .conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    assert_eq!(
+        upgraded
+            .conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(()))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_no_semantic_tables(&upgraded.conn);
+    assert_eq!(upgraded.get_messages("s1").unwrap()[0].content, "v24preservedtoken");
+    assert_eq!(
+        upgraded
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'v24preservedtoken'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    let trigram_rows: i64 = upgraded
+        .conn
+        .query_row("SELECT COUNT(*) FROM background_job_state WHERE job = 'trigram'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(trigram_rows, 1);
+
+    init(&upgraded.conn).unwrap();
+    assert_eq!(schema_version(&upgraded.conn).unwrap(), SCHEMA_VERSION);
 }

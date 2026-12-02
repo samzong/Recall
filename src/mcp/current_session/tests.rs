@@ -16,7 +16,6 @@ fn probe_result(candidates: &[(&str, &str)], complete: bool) -> InvocationProbeR
 
 #[test]
 fn w3d_fresh_nonce_overrides_stale_host_and_unresolved_nonce_falls_back() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let old = Session {
         source: "codex".into(),

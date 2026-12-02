@@ -48,12 +48,10 @@ fn extract_skill_from_opencode_native_skill_tool() {
 
 #[test]
 fn list_skill_audit_events_includes_command_wrapped_skill_md_reads() {
-    use crate::db::schema;
     use crate::db::search::TimeRange;
     use crate::db::store::Store;
     use crate::types::{RawSessionEvent, Session};
 
-    schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let now = chrono::Utc::now().timestamp_millis();
     let session = Session {
@@ -119,12 +117,10 @@ fn list_skill_audit_events_includes_command_wrapped_skill_md_reads() {
 
 #[test]
 fn list_skill_audit_events_uses_session_timestamp_when_event_timestamp_missing() {
-    use crate::db::schema;
     use crate::db::search::TimeRange;
     use crate::db::store::Store;
     use crate::types::{RawSessionEvent, Session};
 
-    schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let now = chrono::Utc::now().timestamp_millis();
     let session = Session {
@@ -180,12 +176,10 @@ fn list_skill_audit_events_uses_session_timestamp_when_event_timestamp_missing()
 
 #[test]
 fn skill_usage_index_matches_legacy_and_handles_null_timestamps_and_candidates() {
-    use crate::db::schema;
     use crate::db::search::TimeRange;
     use crate::db::store::Store;
     use crate::types::{RawSessionEvent, Session};
 
-    schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let now = chrono::Utc::now().timestamp_millis();
     let old = now - 40 * 86_400_000;

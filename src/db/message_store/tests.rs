@@ -1,7 +1,6 @@
 use super::*;
 
 fn store_with_messages(messages: &[(u32, &str)]) -> Store {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     store
         .conn

@@ -1,10 +1,9 @@
 use super::{SearchEngine, SearchFilters, TimeRange};
-use crate::db::{schema, store::Store};
+use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::types::{Role, test_support};
 
 fn seed(contents: &[(&str, &str, &str)]) -> Store {
-    schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     for &(id, source, content) in contents {
         let mut session = test_support::session(id);
@@ -38,7 +37,7 @@ fn assert_matches(store: &Store, query: &str, source: Option<&str>, expected: &[
     messages.sort();
     assert_eq!(messages, expected, "message query: {query:?}, source: {source:?}");
     let mut sessions = engine
-        .hybrid_search(query, None, &filters, 50, 3)
+        .search(query, &filters, 50)
         .unwrap()
         .into_iter()
         .map(|hit| hit.session.id)
@@ -46,7 +45,7 @@ fn assert_matches(store: &Store, query: &str, source: Option<&str>, expected: &[
     sessions.sort();
     assert_eq!(sessions, expected, "session query: {query:?}, source: {source:?}");
     let mut page = engine
-        .hybrid_search_page(query, None, &filters, None, 0)
+        .search_page(query, &filters, None, 0)
         .unwrap()
         .into_iter()
         .map(|hit| hit.session.id)

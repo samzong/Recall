@@ -25,7 +25,6 @@ impl ViewingUsageWorker {
         let (request_tx, request_rx) = mpsc::channel::<ViewingUsageRequest>();
         let (response_tx, response_rx) = mpsc::channel();
         std::thread::spawn(move || {
-            crate::db::schema::register_sqlite_vec();
             let store = Store::open_read_only_at(&path);
             let mut cached_totals = None;
             while let Ok(mut request) = request_rx.recv() {
@@ -89,7 +88,6 @@ mod tests {
 
     #[test]
     fn session_totals_refresh_after_another_connection_changes_usage() {
-        crate::db::schema::register_sqlite_vec();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recall.db");
         let store = Store::open_at(&path).unwrap();

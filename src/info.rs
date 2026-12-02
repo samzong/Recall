@@ -29,8 +29,6 @@ pub(crate) fn run(format: InfoFormat) -> Result<()> {
     config.normalize_sources(&labels);
     let store = Store::open()?;
     let source_stats = store.indexed_source_stats()?;
-    let progress = store.semantic_progress().unwrap_or_default();
-    let worker = store.background_job_status("pipeline").unwrap_or_default();
     let remote = crate::remote::load_settings()?;
 
     let rows = source_summaries(&labels, &source_stats);
@@ -58,16 +56,7 @@ pub(crate) fn run(format: InfoFormat) -> Result<()> {
                             "label": label
                         }))
                         .collect::<Vec<_>>(),
-                    "time_scope": config.sync_window.label(),
-                    "semantic_enabled": config.semantic_enabled
-                },
-                "semantic_queue": {
-                    "indexed_sessions": progress.total_sessions,
-                    "done_sessions": progress.done_sessions,
-                    "pending_sessions": progress.pending_sessions + progress.processing_sessions,
-                    "failed_sessions": progress.failed_sessions,
-                    "worker_phase": worker.phase,
-                    "worker_detail": worker.detail
+                    "time_scope": config.sync_window.label()
                 }
             }))?
         );
@@ -142,26 +131,6 @@ pub(crate) fn run(format: InfoFormat) -> Result<()> {
             .join(", ")
     );
     println!("  Time scope  {}", config.sync_window.label());
-    println!(
-        "  Semantic    {}",
-        if config.semantic_enabled { "on" } else { "off (full-text search only)" }
-    );
-
-    println!();
-    println!("Semantic Queue");
-    if !config.semantic_enabled {
-        println!("  Status      disabled — queued sessions backfill when re-enabled");
-    }
-    println!("  Indexed DB  {} sessions tracked locally", progress.total_sessions);
-    println!(
-        "  Progress    {} done, {} pending, {} failed",
-        progress.done_sessions,
-        progress.pending_sessions + progress.processing_sessions,
-        progress.failed_sessions
-    );
-    if let Some(phase) = worker.phase {
-        println!("  Worker      {phase}");
-    }
 
     println!();
     println!("Tip: open the TUI and press Ctrl+S to sync, Ctrl+P to edit settings.");

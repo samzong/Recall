@@ -54,7 +54,7 @@ file paths. It does not copy credential values or load shell profiles.
 
 ## Find Sessions
 
-For a specific historical question, use MCP `search_messages` with keywords and the current project. Each match includes `session_id`, `seq`, `role`, and an excerpt around the match. Add `session_id` to search within a known session. This is full-text matching, not semantic search; use `search_sessions` for broader session discovery and `list_recent_sessions` when there is no query.
+For a specific historical question, use MCP `search_messages` with keywords and the current project. Each match includes `session_id`, `seq`, `role`, and an excerpt around the match. Add `session_id` to search within a known session. Use `search_sessions` for broader session discovery and `list_recent_sessions` when there is no query.
 
 When a message excerpt needs context, call `get_session` with the returned `session_id` and `around_seq: <seq>`. It reads the anchor and up to three actual messages on each side. Adjust `before` and `after` independently; zero reads only the requested side or anchor. Use `from_seq` / `to_seq` instead when the exact inclusive range is known. Do not combine around and range selectors, or use either with `tail`.
 
@@ -221,5 +221,5 @@ Route requests about workflow friction, handoffs, repeated corrections, or calib
 - `recall usage --json`, `recall usage --project <selector> --json`, and `recall usage --projects --json` output usage JSON.
 - `recall usage --card --period <week|month|year|all>` accepts `--project <selector>` for one project card.
 - `recall sync --force` unless the user asks for a rebuild or incremental sync provably cannot repair the index.
-- Hidden `__bench-*` and `__background-worker` commands.
+- Hidden `__bench-*` commands.
 - Raw source transcript paths unless the user explicitly asks for source-level forensics.

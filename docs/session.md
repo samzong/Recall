@@ -94,10 +94,8 @@ from the working directory. Explicit source, time, project, and repository
 filters still apply. JSON contains `protocol_version` and `matches`; each match
 has `session_id`, `source_session_id`, `source`, `title`, `seq`, `role`,
 `timestamp` (Unix milliseconds or null), and a match-centered `excerpt`.
-Matches are ranked and bounded, not an exhaustive list. This mode uses keyword
-matching only. Session search combines keyword and vector results when semantic
-search is enabled and the required embeddings are available. Otherwise, it uses
-keyword results only.
+Matches are ranked and bounded, not an exhaustive list. Both message search and
+session search use full-text keyword matching.
 
 ### `recall session list`
 
@@ -114,9 +112,7 @@ recall session list --sync --source codex --time today
 
 Options:
 
-- `--query <text>`: use the same search path as `recall search`. When semantic
-  search is enabled and embeddings are available, this path combines keyword
-  and vector results. Otherwise, it uses keyword results only.
+- `--query <text>`: use the same full-text search path as `recall search`.
 - `--source <sources>`: filter by comma-separated source ids or labels, such as `codex,claude-code`.
 - `--project <selector>`: scope selector. A path is a directory boundary
   including child paths; `owner/repo` or a remote URL is a repository identity
@@ -137,7 +133,6 @@ JSON output:
 
 ```json
 {
-  "semantic_enabled": true,
   "filters": {
     "query": "cloudflare api token",
     "source": "codex",
@@ -161,17 +156,12 @@ JSON output:
       "message_count": 42,
       "is_import": false,
       "topology": { "thread_role": "primary", "parents": [] },
-      "match_source": "hybrid",
       "snippet": "wrangler pages deploy failed..."
     }
   ],
   "next_offset": null
 }
 ```
-
-`match_source` is `hybrid` only when keyword and vector results contribute to the
-match. It is `fts` when keyword results alone contribute, or `vector` when only
-vector results contribute. The example shows a hybrid match.
 
 `topology` is always present. `thread_role` is `primary`, `subagent`, or `null`
 when the source provides no reliable classification. `parents` lists portable

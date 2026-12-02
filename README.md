@@ -29,7 +29,7 @@ recall session list  # list sessions for agents/scripts
 recall session share --id <session-id> --format json  # publish one selected session
 recall share list --format json  # list published share URLs
 recall share unpublish <share-id> --yes  # take down one public page
-recall info  # index stats and worker status
+recall info  # index stats and settings
 ```
 
 Usage reporting rules:
@@ -57,52 +57,52 @@ If those workspace sources are missing or unreadable, global search still includ
 
 One index across every AI coding CLI. Sync once, search everywhere, resume right where you left off.
 
-| Adapter         | Discovery | Full-index | Incremental-sync | Semantic-search | Export | Resume | Usage |
-| --------------- | :-------: | :--------: | :--------------: | :-------------: | :-------------: | :----: | :----: |
-| Claude Code     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| OpenClaude      |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Cherry Studio   |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| CodeWhale       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| OpenCode        |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Codex           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Pi              |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| OMP             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Prime Agent     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| GJC             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Kimchi          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Senpi           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Mistral Vibe    |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| rx-agent        |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Antigravity CLI |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Antigravity desktop |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| Gemini          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Kiro            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   —    |
-| Copilot     |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Copilot Chat |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| Cursor          |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Cline           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Roo             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| DeepSeek Harness |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| Grok            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Kimi Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| MiniMax Code    |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Qoder CLI       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Qwen Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Kilo Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Crush           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| MiMo Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| ZCode           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Goose           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Droid           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Amp             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| OpenHands       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   —    |
-| Devin           |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Muse Code       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| CodeBuddy       |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| TRAE CLI        |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| JetBrains Junie |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   ✅   |   ✅   |
-| Zed             |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
-| Warp            |     ✅    |     ✅     |        ✅        |        ✅       |        ✅       |   —    |   ✅   |
+| Adapter         | Discovery | Full-index | Incremental-sync | Export | Resume | Usage |
+| --------------- | :-------: | :--------: | :--------------: | :-------------: | :----: | :----: |
+| Claude Code     |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| OpenClaude      |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Cherry Studio   |     ✅    |     ✅     |        ✅        |        ✅       |   —    |   ✅   |
+| CodeWhale       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| OpenCode        |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Codex           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Pi              |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| OMP             |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Prime Agent     |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| GJC             |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Kimchi          |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Senpi           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Mistral Vibe    |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| rx-agent        |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Antigravity CLI |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Antigravity desktop |     ✅    |     ✅     |        ✅        |        ✅       |   —    |   ✅   |
+| Gemini          |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Kiro            |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   —    |
+| Copilot     |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Copilot Chat |     ✅    |     ✅     |        ✅        |        ✅       |   —    |   ✅   |
+| Cursor          |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Cline           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Roo             |     ✅    |     ✅     |        ✅        |        ✅       |   —    |   ✅   |
+| DeepSeek Harness |     ✅    |     ✅     |        ✅        |        ✅       |   —    |   ✅   |
+| Grok            |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Kimi Code       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| MiniMax Code    |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Qoder CLI       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Qwen Code       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Kilo Code       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Crush           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| MiMo Code       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| ZCode           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Goose           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Droid           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Amp             |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| OpenHands       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   —    |
+| Devin           |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Muse Code       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| CodeBuddy       |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| TRAE CLI        |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| JetBrains Junie |     ✅    |     ✅     |        ✅        |        ✅       |   ✅   |   ✅   |
+| Zed             |     ✅    |     ✅     |        ✅        |        ✅       |   —    |   ✅   |
+| Warp            |     ✅    |     ✅     |        ✅        |        ✅       |   —    |   ✅   |
 
 Cursor and Cline resume support covers local CLI sessions only. Editor sessions do not support resume through Recall.
 
@@ -200,8 +200,7 @@ workspace paths are replaced and unrelated system and pricing data are removed.
 
 - Thanks to [tokscale](https://github.com/junhoyeo/tokscale) for the usage dashboard reference and token accounting behavior.
 - Thanks to [Ratatui](https://github.com/ratatui/ratatui) and [Crossterm](https://github.com/crossterm-rs/crossterm) for the terminal UI foundation.
-- Thanks to [sqlite-vec](https://github.com/asg017/sqlite-vec) and SQLite FTS5 for keeping local text and vector search embedded.
-- Thanks to [Candle](https://github.com/huggingface/candle), Hugging Face, and [intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) for local semantic embeddings.
+- Thanks to SQLite FTS5 for keeping local full-text search embedded.
 - Thanks to [kitup](https://github.com/samzong/kitup) for the bundled agent skill installer.
 - Thanks to [LINUX DO](https://linux.do/) for the open-source sharing community.
 

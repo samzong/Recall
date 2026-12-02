@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn excluded_unscanned_native_session_cannot_reach_uploads() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let id = seed(&store, "excluded native transcript", true);
     assert!(store.has_native_binding(&id).unwrap());
@@ -43,7 +42,6 @@ fn offline_chain(store: &Store) -> Vec<String> {
 
 #[test]
 fn offline_revisions_publish_parents_before_children() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let mut keys = offline_chain(&store);
     keys.reverse();
@@ -82,7 +80,6 @@ fn offline_revisions_publish_parents_before_children() {
 
 #[test]
 fn failed_parent_upload_never_publishes_a_child_delta() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let keys = offline_chain(&store);
     let attempted = Mutex::new(Vec::new());
@@ -112,7 +109,6 @@ fn failed_parent_upload_never_publishes_a_child_delta() {
 
 #[test]
 fn revision_with_missing_local_parent_uploads_a_full_snapshot() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let keys = offline_chain(&store);
     let hash = keys[0].trim_start_matches("v1/revisions/").trim_end_matches(".json");

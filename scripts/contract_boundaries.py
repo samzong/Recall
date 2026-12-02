@@ -2,55 +2,25 @@ import contextlib
 import json
 import os
 from pathlib import Path
-import shutil
-import signal
 import sqlite3
 import subprocess
 import sys
-import time
 
 from contract_schedule_git import check_schedule_git
 
 
 def check_boundaries(binary, root, inherited):
-    with isolated_worker_binary(binary, root) as binary:
-        check_isolated_boundaries(binary, root, inherited)
-
-
-@contextlib.contextmanager
-def isolated_worker_binary(binary, root):
-    if os.name != "posix":
-        yield binary
-        return
-    root.mkdir(parents=True)
-    isolated = root / "recall-contract-worker"
-    shutil.copy2(binary, isolated)
-
-    def workers():
+    root.mkdir(parents=True, exist_ok=True)
+    check_isolated_boundaries(binary, root, inherited)
+    if os.name == "posix":
         result = subprocess.run(["ps", "-axo", "pid=,stat=,args="],
                                 capture_output=True, text=True, check=True, timeout=10)
-        found = []
-        for line in result.stdout.splitlines():
-            parts = line.strip().split(None, 2)
-            if len(parts) == 3 and not parts[1].startswith("Z") and parts[2] == f"{isolated} __background-worker":
-                found.append(int(parts[0]))
-        return found
-
-    try:
-        yield isolated
-    finally:
-        stopped = set()
-        deadline = time.monotonic() + 10
-        while active := workers():
-            assert time.monotonic() < deadline, ("Contract workers did not stop", active)
-            for pid in active:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                    stopped.add(pid)
-                except ProcessLookupError:
-                    pass
-            time.sleep(0.05)
-        print(f"PASS: isolated contract workers stopped before cleanup: {sorted(stopped)}")
+        leaked = [
+            line.strip()
+            for line in result.stdout.splitlines()
+            if "__background-worker" in line and str(binary) in line and " Z" not in line
+        ]
+        assert not leaked, ("unexpected background worker process", leaked)
 
 
 def check_isolated_boundaries(binary, root, inherited):
@@ -83,7 +53,7 @@ def check_isolated_boundaries(binary, root, inherited):
         run(env, home, "import", str(seed))
         with contextlib.closing(sqlite3.connect(database)) as connection, connection:
             current_version, = connection.execute("PRAGMA user_version").fetchone()
-            assert current_version == 24, current_version
+            assert current_version == 25, current_version
             connection.execute("ALTER TABLE usage_events DROP COLUMN effort")
             connection.execute("PRAGMA user_version = 23")
         return current_version
@@ -110,52 +80,84 @@ def check_isolated_boundaries(binary, root, inherited):
         else:
             assert "dry-run" in result.stdout and "total 1 | imported 1 | skipped 0" in result.stdout, result
 
-    for state in ("missing", "schema24", "legacy-shell", "legacy-partial", "current-partial", "uninitialized", "future", "corrupt"):
+    for state in ("future", "corrupt"):
         for configured in (False, True):
-            home, env, database, config = environment(f"semantic-{state}-{configured}")
+            home, env, database, config = environment(f"index-{state}-{configured}")
             configuration = config / "recall" / "config.json"
             if configured:
                 configuration.parent.mkdir(parents=True)
                 configuration.write_text('{"semantic_enabled":false}\n')
-            if state in ("legacy-partial", "current-partial"):
-                seed_legacy(home, env, database)
-                with contextlib.closing(sqlite3.connect(database)) as connection, connection:
-                    connection.execute("DROP TABLE background_job_state")
-                    if state == "current-partial":
-                        connection.execute("ALTER TABLE usage_events ADD COLUMN effort TEXT")
-                        connection.execute("PRAGMA user_version = 24")
-            elif state != "missing":
-                database.parent.mkdir(parents=True, exist_ok=True)
-                if state != "corrupt":
-                    version = {"schema24": 24, "legacy-shell": 23, "uninitialized": 0, "future": 999}[state]
-                    with sqlite3.connect(database) as connection:
-                        connection.execute(f"PRAGMA user_version = {version}")
-                else:
-                    database.write_bytes(b"corrupt recall contract index\x00\xff")
-            before = database.read_bytes() if database.exists() else None
+            database.parent.mkdir(parents=True, exist_ok=True)
+            if state == "future":
+                with sqlite3.connect(database) as connection:
+                    connection.execute("PRAGMA user_version = 999")
+            else:
+                database.write_bytes(b"corrupt recall contract index\x00\xff")
+            before = database.read_bytes()
             config_before = configuration.read_bytes() if configuration.exists() else None
-            for command in (("status",) if state == "missing" else ("status", "enable")):
-                result = run(env, home, "semantic", command, success=state == "missing")
-                assert (database.read_bytes() if database.exists() else None) == before, (state, command, "semantic changed index")
-                assert (configuration.read_bytes() if configuration.exists() else None) == config_before, (state, command, "semantic changed configuration")
-                if state == "missing":
-                    assert "0 done, 0 pending, 0 failed" in result.stdout, result
-                else:
-                    assert not result.stdout and result.stderr, result
+            result = run(env, home, "info", "--format", "json", success=False)
+            assert database.read_bytes() == before, (state, "info changed index")
+            assert (configuration.read_bytes() if configuration.exists() else None) == config_before, (state, "info changed configuration")
+            assert not result.stdout and result.stderr, result
 
-    for command in ("status", "enable"):
-        home, env, database, _ = environment(f"semantic-legacy-{command}")
-        current_version = seed_legacy(home, env, database)
-        result = run(env, home, "semantic", command)
-        assert ("Index queue:" if command == "status" else "Semantic search enabled.") in result.stdout, result
-        with sqlite3.connect(database) as connection:
-            version, = connection.execute("PRAGMA user_version").fetchone()
-            assert version == current_version, (command, "semantic did not upgrade index", version)
-            columns = {row[1] for row in connection.execute("PRAGMA table_info(usage_events)")}
-            assert "effort" in columns, (command, "semantic skipped migration")
-            count, = connection.execute("SELECT COUNT(*) FROM sessions WHERE source_id = 'import-contract'").fetchone()
-            assert count == 1, (command, "semantic lost session")
-        print(f"PASS: semantic {command} upgraded initialized schema 23 to {current_version}; session preserved")
+    home, env, database, _ = environment("dry-run-missing")
+    result = run(env, home, "sync", "--backfill-events", "--project", "all", "--dry-run")
+    assert not database.exists(), "event backfill dry-run created missing index"
+
+    home, env, database, _ = environment("upgrade-legacy-23")
+    current_version = seed_legacy(home, env, database)
+    info = json.loads(run(env, home, "info", "--format", "json").stdout)
+    assert info["schemas"]["database"] == current_version, info
+    with sqlite3.connect(database) as connection:
+        version, = connection.execute("PRAGMA user_version").fetchone()
+        assert version == current_version, ("info did not upgrade index", version)
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(usage_events)")}
+        assert "effort" in columns, "info skipped migration"
+        count, = connection.execute("SELECT COUNT(*) FROM sessions WHERE source_id = 'import-contract'").fetchone()
+        assert count == 1, "info lost session"
+    print(f"PASS: info upgraded initialized schema 23 to {current_version}; session preserved")
+
+    home, env, database, _ = environment("upgrade-legacy-24-vec0")
+    seed = home / "seed.jsonl"
+    seed.write_text(json.dumps(record) + "\n")
+    run(env, home, "import", str(seed))
+    with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+        connection.executescript(
+            "CREATE TABLE message_vec_info (key TEXT PRIMARY KEY, value ANY);"
+            "CREATE TABLE message_vec_chunks (chunk_id INTEGER PRIMARY KEY AUTOINCREMENT, size INTEGER NOT NULL, validity BLOB NOT NULL, rowids BLOB NOT NULL);"
+            "CREATE TABLE message_vec_rowids (rowid INTEGER PRIMARY KEY AUTOINCREMENT, id INTEGER UNIQUE, chunk_id INTEGER, chunk_offset INTEGER);"
+            "CREATE TABLE message_vec_vector_chunks00 (rowid PRIMARY KEY, vectors BLOB NOT NULL);"
+            "INSERT INTO message_vec_info VALUES ('version', '0.1.6');"
+            "INSERT INTO message_vec_chunks (size, validity, rowids) VALUES (1, X'01', X'0100000000000000');"
+            "INSERT INTO message_vec_rowids (id, chunk_id, chunk_offset) VALUES (1, 1, 0);"
+            "INSERT INTO message_vec_vector_chunks00 (rowid, vectors) VALUES (1, zeroblob(1536));"
+            "CREATE TABLE session_embedding_state (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT 'done');"
+            "INSERT INTO session_embedding_state (session_id, status) SELECT id, 'done' FROM sessions;"
+            "INSERT INTO background_job_state (job, phase, detail, updated_at) VALUES ('pipeline', 'embedding', 'legacy', 1)"
+            " ON CONFLICT(job) DO UPDATE SET phase = excluded.phase;"
+        )
+        schema_ver, = connection.execute("PRAGMA schema_version").fetchone()
+        connection.executescript(
+            f"PRAGMA writable_schema = ON;"
+            f"INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES ("
+            f" 'table', 'message_vec', 'message_vec', 0,"
+            f" 'CREATE VIRTUAL TABLE message_vec USING vec0(message_id INTEGER PRIMARY KEY, embedding float[384])');"
+            f"PRAGMA schema_version = {schema_ver + 1};"
+            f"PRAGMA writable_schema = RESET;"
+            f"PRAGMA user_version = 24;"
+        )
+    info = json.loads(run(env, home, "info", "--format", "json").stdout)
+    assert info["schemas"]["database"] == 25, info
+    with sqlite3.connect(database) as connection:
+        integrity, = connection.execute("PRAGMA integrity_check").fetchone()
+        assert integrity == "ok", integrity
+        leftovers, = connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'message_vec' OR name LIKE 'message_vec\\_%' ESCAPE '\\' OR name = 'session_embedding_state'"
+        ).fetchone()
+        assert leftovers == 0, leftovers
+        count, = connection.execute("SELECT COUNT(*) FROM sessions WHERE source_id = 'import-contract'").fetchone()
+        assert count == 1, "v25 migration lost session"
+    print("PASS: info upgraded schema 24 with vec0 shadow tables to 25; session preserved")
 
     home, env, _, _ = environment("git-hook")
     repositories = [home / name for name in ("session-repo", "hook-repo")]

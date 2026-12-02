@@ -15,7 +15,6 @@ fn filters() -> SearchFilters {
 
 #[test]
 fn v20_converges_missing_partial_and_complete_legacy_indexes() {
-    register_sqlite_vec();
     for legacy in ["missing-column", "missing", "partial", "complete"] {
         let store = Store::open_in_memory().unwrap();
         store
@@ -57,7 +56,7 @@ fn v20_converges_missing_partial_and_complete_legacy_indexes() {
         assert_eq!(schema_version(&store.conn).unwrap(), current_schema_version());
         let engine = SearchEngine::new(&store.conn);
         assert!(engine.search_messages("데이터이전", &filters(), None, 50).is_err());
-        assert!(engine.hybrid_search("데이터이전", None, &filters(), 20, 3).is_err());
+        assert!(engine.search("데이터이전", &filters(), 20).is_err());
         assert_eq!(engine.search_messages("ordinary", &filters(), None, 50).unwrap().len(), 1);
         while store.backfill_trigram_batch().unwrap() {}
         store.finish_trigram_backfill().unwrap();
@@ -74,7 +73,6 @@ fn v20_converges_missing_partial_and_complete_legacy_indexes() {
 
 #[test]
 fn v20_resumes_after_reopen_and_keeps_concurrent_and_legacy_writes_searchable() {
-    register_sqlite_vec();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("recall.db");
     let store = Store::open_at(&path).unwrap();
@@ -126,7 +124,6 @@ fn v20_resumes_after_reopen_and_keeps_concurrent_and_legacy_writes_searchable() 
 
 #[test]
 fn v20_missing_or_incomplete_job_state_cannot_corrupt_unindexed_deletions() {
-    register_sqlite_vec();
     for broken_state in [
         "DELETE FROM background_job_state WHERE job='trigram';",
         "UPDATE background_job_state SET detail='{}' WHERE job='trigram';",

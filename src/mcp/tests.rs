@@ -5,12 +5,10 @@ mod inline_budget;
 mod read_session;
 
 use super::*;
-use crate::db::schema;
 use crate::db::store::SessionTopologyWrite;
 use crate::types::{ParentLink, ParentRelation, RawSessionEvent, Role, Session, ThreadRole};
 
 fn setup() -> Store {
-    schema::register_sqlite_vec();
     Store::open_in_memory().unwrap()
 }
 
@@ -113,7 +111,6 @@ fn file_history_args(path: &str) -> FileHistoryArgs {
 
 #[test]
 fn open_read_only_rejects_writes() {
-    schema::register_sqlite_vec();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("recall.db");
     {
@@ -143,7 +140,6 @@ fn missing_db_path_does_not_create_files() {
 
 #[test]
 fn missing_index_opens_after_the_file_appears() {
-    schema::register_sqlite_vec();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("recall.db");
     let mut index = IndexState::open(Some(&path));

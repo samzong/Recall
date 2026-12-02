@@ -44,11 +44,6 @@ enum Commands {
         #[arg(long, requires = "messages", value_parser = clap::value_parser!(u32).range(1..=50), help = "Maximum message matches (default 10, maximum 50)")]
         limit: Option<u32>,
     },
-    #[command(about = "Manage semantic indexing and search")]
-    Semantic {
-        #[command(subcommand)]
-        command: crate::semantic::SemanticCommands,
-    },
     #[command(about = "Operate on indexed sessions")]
     Session {
         #[command(subcommand)]
@@ -171,13 +166,6 @@ enum Commands {
         #[command(subcommand)]
         command: Option<McpCommands>,
     },
-    #[command(hide = true, name = "__background-worker")]
-    BackgroundWorker {
-        #[arg(long)]
-        sync_first: bool,
-    },
-    #[command(hide = true, name = "__bench-semantic")]
-    BenchSemantic,
     #[command(hide = true, name = "__bench-search")]
     BenchSearch { query: String },
     #[command(hide = true, name = "__bench-eval")]
@@ -325,11 +313,6 @@ pub(crate) fn run() -> Result<()> {
                 dry_run,
             )?;
         }
-        Some(Commands::BackgroundWorker { sync_first }) => {
-            crate::sync::run_background_worker(sync_first)?
-        }
-        Some(Commands::Semantic { command }) => crate::semantic::run_semantic_command(command)?,
-        Some(Commands::BenchSemantic) => crate::bench::run_semantic()?,
         Some(Commands::BenchSearch { query }) => crate::bench::run_search(&query)?,
         Some(Commands::BenchEval { dataset, verbose }) => {
             crate::bench::run_eval(dataset.as_deref(), verbose)?

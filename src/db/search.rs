@@ -1,7 +1,6 @@
 mod file_history;
 mod fts;
 mod query;
-mod vec;
 pub(crate) use file_history::{
     FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget,
 };
@@ -14,9 +13,7 @@ use rusqlite::Connection;
 
 use crate::db::store::{SESSION_COLUMNS, session_from_row};
 use crate::project_scope::ProjectScope;
-use crate::types::{MatchSource, SearchResult, Session};
-
-const SQLITE_VEC_MAX_K: usize = 4096;
+use crate::types::{SearchResult, Session};
 
 pub(crate) struct SearchEngine<'a> {
     conn: &'a Connection,
@@ -161,21 +158,17 @@ impl<'a> SearchEngine<'a> {
         Self { conn }
     }
 
-    pub(crate) fn hybrid_search(
+    pub(crate) fn search(
         &self,
         query: &str,
-        embedding: Option<&[f32]>,
         filters: &SearchFilters,
         limit: usize,
-        fetch_multiplier: usize,
     ) -> anyhow::Result<Vec<SearchResult>> {
-        let fetch_size = limit.saturating_mul(fetch_multiplier).max(1);
-        let fts_hits = self.fts_search(query, filters, Some(fetch_size))?;
-        let vec_hits = match embedding {
-            Some(embedding) => self.vec_search(embedding, filters, fetch_size.saturating_mul(5))?,
-            None => vec![],
-        };
-        self.search_results(fts_hits, vec_hits, 0, Some(limit))
+        if limit == 0 {
+            return Ok(vec![]);
+        }
+        let fts_hits = self.fts_search(query, filters, Some(limit))?;
+        self.search_results(fts_hits, 0, Some(limit))
     }
 
     pub(crate) fn list_session_events(
@@ -242,10 +235,9 @@ impl<'a> SearchEngine<'a> {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    pub(crate) fn hybrid_search_page(
+    pub(crate) fn search_page(
         &self,
         query: &str,
-        embedding: Option<&[f32]>,
         filters: &SearchFilters,
         limit: Option<usize>,
         offset: usize,
@@ -255,33 +247,24 @@ impl<'a> SearchEngine<'a> {
         }
 
         let fts_hits = self.fts_search(query, filters, None)?;
-        let vec_hits = match embedding {
-            Some(embedding) => self.vec_search(embedding, filters, SQLITE_VEC_MAX_K)?,
-            None => vec![],
-        };
-        self.search_results(fts_hits, vec_hits, offset, limit)
+        self.search_results(fts_hits, offset, limit)
     }
 
     fn search_results(
         &self,
         fts_hits: Vec<Hit>,
-        vec_hits: Vec<Hit>,
         offset: usize,
         limit: Option<usize>,
     ) -> anyhow::Result<Vec<SearchResult>> {
-        let merged = rrf_merge(&fts_hits, &vec_hits, 10);
-        let snippets: HashMap<_, _> =
-            fts_hits.into_iter().map(|hit| (hit.session_id, hit.snippet)).collect();
         let limit = limit.unwrap_or(usize::MAX);
-        let session_ids: Vec<&str> =
-            merged.iter().skip(offset).take(limit).map(|(id, _, _)| id.as_str()).collect();
+        let page: Vec<Hit> = fts_hits.into_iter().skip(offset).take(limit).collect();
+        let session_ids: Vec<&str> = page.iter().map(|hit| hit.session_id.as_str()).collect();
         let sessions = self.load_sessions(&session_ids)?;
 
         let mut results = Vec::new();
-        for (session_id, _score, match_source) in merged.into_iter().skip(offset).take(limit) {
-            if let Some(session) = sessions.get(&session_id) {
-                let snippet = snippets.get(&session_id).cloned().flatten();
-                results.push(SearchResult { session: session.clone(), match_source, snippet });
+        for hit in page {
+            if let Some(session) = sessions.get(&hit.session_id) {
+                results.push(SearchResult { session: session.clone(), snippet: hit.snippet });
             }
         }
         Ok(results)
@@ -310,38 +293,6 @@ impl<'a> SearchEngine<'a> {
         }
         Ok(map)
     }
-}
-
-fn rrf_merge(fts_hits: &[Hit], vec_hits: &[Hit], k: u32) -> Vec<(String, f64, MatchSource)> {
-    let mut scores: HashMap<String, (f64, bool, bool)> = HashMap::new();
-
-    for (rank, hit) in fts_hits.iter().enumerate() {
-        let entry = scores.entry(hit.session_id.clone()).or_insert((0.0, false, false));
-        entry.0 += 1.0 / (k as f64 + rank as f64 + 1.0);
-        entry.1 = true;
-    }
-
-    for (rank, hit) in vec_hits.iter().enumerate() {
-        let entry = scores.entry(hit.session_id.clone()).or_insert((0.0, false, false));
-        entry.0 += 1.0 / (k as f64 + rank as f64 + 1.0);
-        entry.2 = true;
-    }
-
-    let mut results: Vec<(String, f64, MatchSource)> = scores
-        .into_iter()
-        .map(|(id, (score, in_fts, in_vec))| {
-            let source = match (in_fts, in_vec) {
-                (true, true) => MatchSource::Hybrid,
-                (true, false) => MatchSource::Fts,
-                (false, true) => MatchSource::Vector,
-                (false, false) => unreachable!(),
-            };
-            (id, score, source)
-        })
-        .collect();
-
-    results.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    results
 }
 
 fn message_excerpt(marked: &str) -> String {
@@ -392,4 +343,4 @@ mod usage_boundary_tests {
 }
 
 #[cfg(test)]
-mod cjk_vec_tests;
+mod cjk_tests;

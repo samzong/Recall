@@ -424,37 +424,7 @@ pub(crate) struct SessionUsageEventRecord {
 }
 
 #[derive(Debug)]
-pub(crate) enum MatchSource {
-    Fts,
-    Vector,
-    Hybrid,
-}
-
-#[derive(Debug)]
 pub(crate) struct SearchResult {
     pub(crate) session: Session,
-    pub(crate) match_source: MatchSource,
     pub(crate) snippet: Option<String>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct SemanticProgress {
-    pub(crate) total_sessions: u64,
-    pub(crate) done_sessions: u64,
-    pub(crate) processing_sessions: u64,
-    pub(crate) failed_sessions: u64,
-    pub(crate) pending_sessions: u64,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct SemanticSessionJob {
-    pub(crate) session_id: String,
-    pub(crate) title: String,
-    pub(crate) units_total: u64,
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct BackgroundJobStatus {
-    pub(crate) phase: Option<String>,
-    pub(crate) detail: Option<String>,
 }

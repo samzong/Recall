@@ -1,5 +1,4 @@
 use anyhow::Result;
-use chrono::Utc;
 use rusqlite::OptionalExtension;
 
 use super::super::event_store::replace_session_events;
@@ -299,17 +298,7 @@ impl Store {
         if old_id.as_deref().is_some_and(|id| id != session.id) {
             delete_session_data_tx(&tx, old_source, old_source_id)?;
         }
-        tx.execute(
-            "DELETE FROM message_vec WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1)",
-            [&session.id],
-        )?;
-        for table in [
-            "messages",
-            "session_events",
-            "event_session_state",
-            "session_embedding_state",
-            "session_parent_links",
-        ] {
+        for table in ["messages", "session_events", "event_session_state", "session_parent_links"] {
             tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [&session.id])?;
         }
         if usage_parser_version.is_some() || !usage_events.is_empty() {
@@ -388,10 +377,6 @@ fn delete_session_data_tx(
             tx.execute("UPDATE sessions SET is_import = 1 WHERE id = ?1", [&sid])?;
             continue;
         }
-        tx.execute(
-            "DELETE FROM message_vec WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1)",
-            rusqlite::params![sid],
-        )?;
         tx.execute("DELETE FROM sessions WHERE id = ?1", [&sid])?;
     }
     Ok(())
@@ -419,17 +404,12 @@ pub(in super::super) fn clear_session_contents_tx(
     tx: &rusqlite::Transaction<'_>,
     session_id: &str,
 ) -> Result<()> {
-    tx.execute(
-        "DELETE FROM message_vec WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1)",
-        [session_id],
-    )?;
     for table in [
         "messages",
         "usage_events",
         "usage_session_state",
         "session_events",
         "event_session_state",
-        "session_embedding_state",
         "session_parent_links",
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [session_id])?;
@@ -510,42 +490,6 @@ pub(in super::super) fn persist_session_with_usage_and_events_tx(
         event_parser_version,
         session.updated_at,
     )?;
-
-    let units_total: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM messages
-         WHERE session_id = ?1 AND role = 'user' AND LENGTH(content) > 2",
-        rusqlite::params![session.id],
-        |row| row.get(0),
-    )?;
-
-    let now = Utc::now().timestamp_millis();
-    if units_total == 0 {
-        tx.execute(
-            "INSERT INTO session_embedding_state (session_id, status, units_total, units_done, finished_at, last_error)
-             VALUES (?1, 'done', 0, 0, ?2, NULL)
-             ON CONFLICT(session_id) DO UPDATE SET
-                status = 'done',
-                units_total = 0,
-                units_done = 0,
-                started_at = NULL,
-                finished_at = excluded.finished_at,
-                last_error = NULL",
-            rusqlite::params![session.id, now],
-        )?;
-    } else {
-        tx.execute(
-            "INSERT INTO session_embedding_state (session_id, status, units_total, units_done, started_at, finished_at, last_error)
-             VALUES (?1, 'pending', ?2, 0, NULL, NULL, NULL)
-             ON CONFLICT(session_id) DO UPDATE SET
-                status = 'pending',
-                units_total = excluded.units_total,
-                units_done = 0,
-                started_at = NULL,
-                finished_at = NULL,
-                last_error = NULL",
-            rusqlite::params![session.id, units_total],
-        )?;
-    }
 
     Ok(())
 }

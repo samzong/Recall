@@ -44,7 +44,6 @@ fn purge_session_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
         )?
         .query_map([id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    tx.execute("DELETE FROM message_vec WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1)", [id])?;
     for table in ["native_bindings", "sync_aliases", "session_sync"] {
         tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])?;
     }

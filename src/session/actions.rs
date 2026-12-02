@@ -413,13 +413,11 @@ pub(super) fn read_tldr_file(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::schema;
     use crate::db::store::SessionTopologyWrite;
     use crate::types::{ParentLink, ParentRelation, Role, ThreadRole};
 
     #[test]
     fn share_selector_validation_rejects_invalid_combinations() {
-        schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let sources = adapters::source_labels();
 
@@ -467,7 +465,6 @@ mod tests {
 
     #[test]
     fn include_related_climbs_to_root_skips_empty_and_applies_exclude_id() {
-        schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let sources = adapters::source_labels();
 

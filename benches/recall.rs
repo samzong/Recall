@@ -1,6 +1,6 @@
 use recall::bench_api::{
     BenchStore, IndexWorkload, McpGetSessionWorkload, RenderWorkload, SearchIndex, SyncWorkload,
-    Transcript, UsageWorkload, build_embedding_text, normalize_remote_url,
+    Transcript, UsageWorkload, normalize_remote_url,
 };
 
 fn main() {
@@ -131,44 +131,34 @@ mod mcp_get_session {
     }
 }
 
-/// Reading the index back: search and export.
 mod search {
     use super::*;
 
     #[divan::bench]
     fn keyword_single_term(bencher: divan::Bencher) {
-        let index = SearchIndex::build(64, 24, false);
-        let search = || divan::black_box(index.keyword_search("embedding"));
+        let index = SearchIndex::build(64, 24);
+        let search = || divan::black_box(index.keyword_search("sqlite"));
         warm_up(&search);
         bencher.bench_local(search);
     }
 
     #[divan::bench]
     fn keyword_multi_term(bencher: divan::Bencher) {
-        let index = SearchIndex::build(64, 24, false);
-        let search = || divan::black_box(index.keyword_search("sqlite vector index"));
-        warm_up(&search);
-        bencher.bench_local(search);
-    }
-
-    #[divan::bench]
-    fn hybrid_fts_and_vector(bencher: divan::Bencher) {
-        let index = SearchIndex::build(64, 24, true);
-        let search = || divan::black_box(index.hybrid_search("sqlite vector index"));
+        let index = SearchIndex::build(64, 24);
+        let search = || divan::black_box(index.keyword_search("sqlite query index"));
         warm_up(&search);
         bencher.bench_local(search);
     }
 
     #[divan::bench]
     fn export_jsonl(bencher: divan::Bencher) {
-        let index = SearchIndex::build(32, 24, false);
+        let index = SearchIndex::build(32, 24);
         let export = || divan::black_box(index.export_jsonl());
         warm_up(&export);
         bencher.bench_local(export);
     }
 }
 
-/// Usage dashboard aggregation and the per-message helpers around it.
 mod analytics {
     use super::*;
 
@@ -181,23 +171,6 @@ mod analytics {
     }
 
     const MICRO_BATCH: usize = 4_096;
-
-    #[divan::bench(args = [MICRO_BATCH])]
-    fn embedding_text(bencher: divan::Bencher, batch: usize) {
-        let content = "\
-            Recall keeps every local coding session in one SQLite index, then \
-            layers FTS5 keyword search and sqlite-vec similarity on top of it.";
-        let build = || {
-            let mut bytes = 0;
-            for _ in 0..batch {
-                bytes +=
-                    build_embedding_text(divan::black_box("Index a long session"), content).len();
-            }
-            divan::black_box(bytes)
-        };
-        warm_up(&build);
-        bencher.bench(build);
-    }
 
     #[divan::bench(args = [MICRO_BATCH])]
     fn remote_url_normalization(bencher: divan::Bencher, batch: usize) {

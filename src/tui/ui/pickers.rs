@@ -392,7 +392,6 @@ mod bounds_tests {
 
     #[test]
     fn picker_bounds_at_tiny_terminal_sizes() {
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         app.share_picker =

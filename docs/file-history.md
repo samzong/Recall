@@ -108,10 +108,10 @@ recall sync --backfill-events --project all
 
 Backfill bypasses source time windows while respecting enabled sources,
 exclusions, `--source`, and session project scope. It updates events in existing
-sessions without rebuilding their discussion, usage, or embeddings. Newly
-encountered sessions with events use normal initial indexing, including
-discussion, parent relationships, usage and background embedding scheduling. If parsed discussion differs from an existing indexed transcript,
-unverifiable anchors are cleared. Use normal `recall sync --project all` to
+sessions without rebuilding their discussion or usage. Newly encountered
+sessions with events use normal initial indexing, including discussion, parent
+relationships, and usage. If parsed discussion differs from an existing indexed
+transcript, unverifiable anchors are cleared. Use normal `recall sync --project all` to
 refresh supported discussion parsers; normal sync retains its usual scope,
 time-window, and retention behavior.
 

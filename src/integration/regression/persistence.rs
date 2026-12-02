@@ -1,37 +1,6 @@
 use super::*;
 
 #[test]
-fn delete_session_cleans_embeddings() {
-    let store = setup();
-    let session = make_session("s1", "test", "raw1", "Test");
-    store.insert_session(&session).unwrap();
-
-    let messages = vec![make_message("s1", Role::User, "hello world test", 0)];
-    store.insert_messages(&messages).unwrap();
-
-    let msg_id: i64 = store
-        .conn
-        .query_row("SELECT id FROM messages WHERE session_id = 's1' LIMIT 1", [], |row| row.get(0))
-        .unwrap();
-
-    let embedding = vec![0.1f32; 384];
-    store.upsert_embeddings(&[(msg_id, &embedding)]).unwrap();
-
-    let count: i64 =
-        store.conn.query_row("SELECT COUNT(*) FROM message_vec", [], |row| row.get(0)).unwrap();
-    assert_eq!(count, 1);
-
-    store.delete_session_data("test", "raw1").unwrap();
-
-    let count: i64 =
-        store.conn.query_row("SELECT COUNT(*) FROM message_vec", [], |row| row.get(0)).unwrap();
-    assert_eq!(count, 0, "orphaned embedding must be cleaned on session delete");
-
-    let sessions = store.list_recent_sessions(10).unwrap();
-    assert!(sessions.is_empty());
-}
-
-#[test]
 fn persist_session_writes_usage_events_and_report_aggregates() {
     let store = setup();
     let session = make_session("s1", "claude-code", "raw1", "Usage session");
@@ -203,8 +172,6 @@ fn replace_session_rolls_back_delete_when_reinsert_fails() {
             Some(1),
         )
         .unwrap();
-    let old_message_id = first_message_id(&store, "s1");
-    store.upsert_embeddings(&[(old_message_id, &vec![0.1f32; 384])]).unwrap();
 
     let replacement = Session {
         source: "test".to_string(),
@@ -234,16 +201,11 @@ fn replace_session_rolls_back_delete_when_reinsert_fails() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].content, "oldrollbacktoken");
     assert!(store.imported_source_ids("test").unwrap().contains("raw1"));
-    assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM message_vec"), 1);
     assert_eq!(count_fts_matches(&store, "oldrollbacktoken"), 1);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM usage_events"), 1);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM usage_session_state"), 1);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM session_events"), 1);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM event_session_state"), 1);
-    assert_eq!(
-        count_rows(&store, "SELECT COUNT(*) FROM session_embedding_state WHERE session_id = 's1'"),
-        1
-    );
 }
 
 #[test]
@@ -271,8 +233,6 @@ fn replace_session_clears_import_marker_on_success() {
             Some(1),
         )
         .unwrap();
-    let old_message_id = first_message_id(&store, "s1");
-    store.upsert_embeddings(&[(old_message_id, &vec![0.1f32; 384])]).unwrap();
 
     let replacement = Session {
         source: "test".to_string(),
@@ -302,73 +262,12 @@ fn replace_session_clears_import_marker_on_success() {
     assert!(store.get_messages("s1").unwrap().is_empty());
     assert_eq!(store.get_messages("s2").unwrap()[0].content, "newsuccesstoken");
     assert!(store.imported_source_ids("test").unwrap().is_empty());
-    assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM message_vec"), 0);
     assert_eq!(count_fts_matches(&store, "oldsuccesstoken"), 0);
     assert_eq!(count_fts_matches(&store, "newsuccesstoken"), 1);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM usage_events"), 0);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM usage_session_state"), 0);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM session_events"), 0);
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM event_session_state"), 0);
-    assert_eq!(
-        count_rows(&store, "SELECT COUNT(*) FROM session_embedding_state WHERE session_id = 's1'"),
-        0
-    );
-    assert_eq!(
-        count_rows(&store, "SELECT COUNT(*) FROM session_embedding_state WHERE session_id = 's2'"),
-        1
-    );
-}
-
-#[test]
-fn stale_embedding_job_cannot_update_replacement_state() {
-    let store = setup();
-    let mut original = make_session("stable-id", "test", "raw-1", "Original");
-    original.updated_at = Some(2_000);
-    store
-        .persist_session_with_usage_and_events(
-            &original,
-            &[make_message("stable-id", Role::User, "old content", 0)],
-            &[],
-            None,
-            &[],
-            None,
-        )
-        .unwrap();
-    let job = store.claim_next_session_embedding_job().unwrap().unwrap();
-    let status = || {
-        store
-            .conn
-            .query_row(
-                "SELECT status FROM session_embedding_state WHERE session_id = 'stable-id'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap()
-    };
-    assert_eq!(status(), "processing");
-
-    let mut replacement = make_session("stable-id", "test", "raw-1", "Replacement");
-    replacement.updated_at = Some(3_000);
-    store
-        .replace_session_with_usage_and_events(
-            "test",
-            "raw-1",
-            &replacement,
-            &[make_message("stable-id", Role::User, "new content", 0)],
-            &[],
-            None,
-            &[],
-            None,
-        )
-        .unwrap();
-    assert_eq!(status(), "pending");
-
-    store.update_session_embedding_progress(&job.session_id, 1).unwrap();
-    assert_eq!(status(), "pending");
-    store.complete_session_embedding(&job.session_id).unwrap();
-    assert_eq!(status(), "pending");
-    store.fail_session_embedding(&job.session_id, "stale").unwrap();
-    assert_eq!(status(), "pending");
 }
 
 #[test]

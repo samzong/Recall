@@ -727,7 +727,6 @@ mod tests {
         let session = parse_gemini_session_file(&path, true).unwrap().unwrap();
 
         assert_eq!(session.source_file_path.as_deref(), path.to_str());
-        crate::db::schema::register_sqlite_vec();
         let store = crate::db::store::Store::open_in_memory().unwrap();
         store.conn.execute(
             "INSERT INTO sessions (id, source, source_id, title, started_at, updated_at, message_count) VALUES ('stored', 'gemini-cli', 'abc-123', 'hello', 0, ?1, 1)",

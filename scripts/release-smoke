@@ -88,29 +88,31 @@ def resolve_upgrade_tag(repo: str, target_tag: str) -> str:
     return ""
 
 
+def active_temp_workers(prefix: Path) -> list[int]:
+    if os.name != "posix":
+        return []
+    prefix_str = str(prefix)
+    res = subprocess.run(
+        ["ps", "-axo", "pid=,stat=,args="], capture_output=True, text=True, check=True, timeout=10
+    )
+    found = []
+    for line in res.stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if (
+            len(parts) == 3
+            and not parts[1].startswith("Z")
+            and parts[2].startswith(prefix_str)
+            and parts[2].endswith(" __background-worker")
+        ):
+            found.append(int(parts[0]))
+    return found
+
+
 def stop_temp_workers(prefix: Path) -> None:
     if os.name != "posix":
         return
-    prefix_str = str(prefix)
-
-    def active_pids() -> list[int]:
-        res = subprocess.run(
-            ["ps", "-axo", "pid=,stat=,args="], capture_output=True, text=True, check=True, timeout=10
-        )
-        found = []
-        for line in res.stdout.splitlines():
-            parts = line.strip().split(None, 2)
-            if (
-                len(parts) == 3
-                and not parts[1].startswith("Z")
-                and parts[2].startswith(prefix_str)
-                and parts[2].endswith(" __background-worker")
-            ):
-                found.append(int(parts[0]))
-        return found
-
     deadline = time.monotonic() + 5
-    while pids := active_pids():
+    while pids := active_temp_workers(prefix):
         if time.monotonic() >= deadline:
             raise AssertionError(f"smoke background workers did not stop: {pids}")
         for pid in pids:
@@ -246,7 +248,7 @@ def verify_functional_smoke(binary: Path, home: Path, env: dict[str, str], proje
         run_cli(binary, env, home, "sync", "--source", "rx-agent", "--project", str(project_dir))
     info = json.loads(run_cli(binary, env, home, "info", "--format", "json").stdout)
     assert info["protocol_version"] == 2 and info["schemas"]["export_record"] == 7, info
-    assert info["schemas"]["database"] >= 24, info
+    assert info["schemas"]["database"] >= 25, info
     assert next(s for s in info["sources"] if s["id"] == "rx-agent")["sessions"] == 1, info
     listed = json.loads(
         run_cli(binary, env, home, "session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout
@@ -328,16 +330,20 @@ def smoke_archive(archive_path: Path, target: str | None, expected_version: str 
                 up_env = isolated_env(up_home)
                 up_project = seed_rx_fixture(up_home, up_env)
                 run_cli(old_binary, up_env, up_home, "sync", "--source", "rx-agent", "--project", str(up_project))
+                stop_temp_workers(temp / "old-bin")
                 assert len(list(up_home.rglob("recall.db"))) == 1
-                semantic_out = run_cli(binary, up_env, up_home, "semantic", "status").stdout
-                assert "Semantic search:" in semantic_out, semantic_out
+                up_info = json.loads(run_cli(binary, up_env, up_home, "info", "--format", "json").stdout)
+                assert up_info["schemas"]["database"] == 25, up_info
+                assert "semantic_queue" not in up_info, up_info
+                assert "semantic_enabled" not in up_info["settings"], up_info
                 verify_functional_smoke(binary, up_home, up_env, None)
                 print(f"PASS: packaged archive fresh smoke and cross-version upgrade from {upgrade_from.name} -> {expected_version}")
             else:
                 print(f"PASS: packaged archive smoke ({expected_version})")
+            assert not active_temp_workers(temp / "new-bin"), active_temp_workers(temp / "new-bin")
             return 0
         finally:
-            stop_temp_workers(temp)
+            stop_temp_workers(temp / "old-bin")
 
 
 def copy_newest_sample(src_dir: Path, dst_dir: Path, patterns: tuple[str, ...], max_bytes: int = 2 * 1024 * 1024) -> int:
@@ -410,6 +416,7 @@ def smoke_local(binary: Path) -> int:
                             subprocess.check_output([str(exe), "--recall-extension-manifest"], env=env, cwd=home, text=True, timeout=30)
                         )
                         ext_checked.append(f"{manifest['name']}@{manifest['version']}(p{manifest['protocol']})")
+            assert not active_temp_workers(smoke_bin_dir), active_temp_workers(smoke_bin_dir)
             print(
                 f"PASS: local release smoke ({version_out}, db={info['schemas']['database']}, "
                 f"{sample_kind}, total_tokens={tokens['total_tokens']}, extensions={ext_checked or 'none'})"

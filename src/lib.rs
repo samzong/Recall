@@ -5,7 +5,6 @@ pub mod bench_api;
 pub(crate) mod cli;
 pub(crate) mod config;
 pub(crate) mod db;
-pub(crate) mod embedding;
 pub(crate) mod event_evidence;
 pub(crate) mod export;
 pub(crate) mod extension;
@@ -20,7 +19,6 @@ pub(crate) mod query;
 pub(crate) mod remote;
 pub(crate) mod repo_identity;
 pub(crate) mod schedule;
-pub(crate) mod semantic;
 pub(crate) mod session;
 pub(crate) mod session_action;
 pub(crate) mod share;
@@ -41,7 +39,6 @@ pub(crate) const PROTOCOL_VERSION: u32 = 2;
 mod integration;
 
 pub fn init() {
-    db::schema::register_sqlite_vec();
     let _ = tracing_subscriber::fmt()
         .with_writer(sync_progress::ProgressAwareStderr)
         .with_env_filter(

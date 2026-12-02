@@ -80,7 +80,6 @@ impl ViewingWorker {
         let (request_tx, request_rx) = mpsc::channel::<ViewingRequest>();
         let (response_tx, response_rx) = mpsc::channel();
         std::thread::spawn(move || {
-            crate::db::schema::register_sqlite_vec();
             let store = Store::open_read_only_at(&path);
             while let Ok(mut request) = request_rx.recv() {
                 while let Ok(next) = request_rx.try_recv() {

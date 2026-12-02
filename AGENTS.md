@@ -82,7 +82,6 @@ Not covered by any check:
 - Real Windows execution of fake-Git timeout descendant cleanup and non-macOS schedule rejection (#312).
 - Post-kill `wait` under uninterruptible kernel I/O, such as a hard-mounted NFS stall (#312).
 - Later launchd intervals after the first kickstart, sleep/logout transitions, and moving the binary after schedule installation (#310).
-- The semantic worker spawn path retaining its separate process group. The process-group unit check simulates the OS mechanism only (#310).
 - Interactive TUI visual layout and browser rendering of shared HTML bundles.
 - Native third-party CLI execution for individual sources outside local adapter acceptance (#426). CI runs fixture and CLI contract checks only.
 - Legacy Mistral Vibe 2.x sessions imported into Vibe 3.x while the legacy directory stays on disk (#425), and legacy Vibe 2.x fork-versus-continuation counter ambiguity or retained deleted parent sessions (#430). Revisit if a user reports duplicate Vibe search results or legacy usage mismatches.

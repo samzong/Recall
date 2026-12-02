@@ -3,29 +3,19 @@ use std::thread;
 
 use crate::db::search::{SearchEngine, SearchFilters};
 use crate::db::store::Store;
-use crate::embedding::EmbeddingProvider;
-use crate::types::{MatchSource, SearchResult};
+use crate::types::SearchResult;
 
 const SEARCH_LIMIT: usize = 200;
-const FETCH_MULTIPLIER: usize = 3;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchPhase {
-    Text,
-    Hybrid,
-}
 
 pub(crate) struct SearchRequest {
     pub(crate) id: u64,
     pub(crate) query: String,
     pub(crate) filters: SearchFilters,
-    pub(crate) semantic_ready: bool,
 }
 
 pub(crate) struct SearchResponse {
     pub(crate) id: u64,
     pub(crate) query: String,
-    pub(crate) phase: SearchPhase,
     pub(crate) result: Result<Vec<SearchResult>, String>,
 }
 
@@ -54,105 +44,40 @@ impl SearchWorker {
 }
 
 fn run_worker(request_rx: Receiver<SearchRequest>, response_tx: Sender<SearchResponse>) {
-    crate::db::schema::register_sqlite_vec();
-
-    let store = match Store::open() {
+    let store = match Store::default_db_path().and_then(|path| Store::open_at(&path)) {
         Ok(store) => store,
         Err(err) => {
             while let Ok(request) = request_rx.recv() {
-                send_error(
-                    &response_tx,
-                    request,
-                    SearchPhase::Text,
-                    format!("Search error: {err}"),
-                );
+                send_error(&response_tx, request, format!("Search error: {err}"));
             }
             return;
         }
     };
 
     let engine = SearchEngine::new(&store.conn);
-    let mut provider = None;
-    let mut embedding_error = None;
 
     while let Ok(mut request) = request_rx.recv() {
         while let Ok(next) = request_rx.try_recv() {
             request = next;
         }
 
-        run_request(&store, &engine, &mut provider, &mut embedding_error, request, &response_tx);
+        run_request(&store, &engine, request, &response_tx);
     }
 }
 
 fn run_request(
     store: &Store,
     engine: &SearchEngine,
-    provider: &mut Option<EmbeddingProvider>,
-    embedding_error: &mut Option<String>,
     request: SearchRequest,
     response_tx: &Sender<SearchResponse>,
 ) {
     if request.query.trim().is_empty() {
-        send_result(response_tx, &request, SearchPhase::Text, recent_sessions(store, &request));
+        send_result(response_tx, &request, recent_sessions(store, &request));
         return;
     }
 
-    let text_result = engine.hybrid_search(
-        &request.query,
-        None,
-        &request.filters,
-        SEARCH_LIMIT,
-        FETCH_MULTIPLIER,
-    );
-    let text_ok = text_result.is_ok();
-    send_result(response_tx, &request, SearchPhase::Text, text_result);
-
-    if !text_ok || !request.semantic_ready {
-        return;
-    }
-
-    if let Some(error) = embedding_error.as_ref() {
-        send_error(response_tx, request, SearchPhase::Hybrid, error.clone());
-        return;
-    }
-
-    if provider.is_none() {
-        match EmbeddingProvider::new(false) {
-            Ok(next_provider) => {
-                *provider = Some(next_provider);
-            }
-            Err(err) => {
-                let message = format!("Semantic unavailable - using text search only: {err}");
-                *embedding_error = Some(message.clone());
-                send_error(response_tx, request, SearchPhase::Hybrid, message);
-                return;
-            }
-        }
-    }
-
-    let embedding = provider
-        .as_ref()
-        .and_then(|p| p.embed_query(&[request.query.as_str()]).ok())
-        .and_then(|mut e| if e.is_empty() { None } else { Some(e.swap_remove(0)) });
-
-    let Some(embedding) = embedding else {
-        send_error(
-            response_tx,
-            request,
-            SearchPhase::Hybrid,
-            "Semantic unavailable - using text search only".to_string(),
-        );
-        return;
-    };
-
-    let hybrid_result = engine.hybrid_search(
-        &request.query,
-        Some(embedding.as_slice()),
-        &request.filters,
-        SEARCH_LIMIT,
-        FETCH_MULTIPLIER,
-    );
-    send_result(response_tx, &request, SearchPhase::Hybrid, hybrid_result);
+    let text_result = engine.search(&request.query, &request.filters, SEARCH_LIMIT);
+    send_result(response_tx, &request, text_result);
 }
 
 fn recent_sessions(store: &Store, request: &SearchRequest) -> anyhow::Result<Vec<SearchResult>> {
@@ -163,36 +88,25 @@ fn recent_sessions(store: &Store, request: &SearchRequest) -> anyhow::Result<Vec
         None,
         SEARCH_LIMIT,
     )?;
-    Ok(recent
-        .into_iter()
-        .map(|session| SearchResult { session, match_source: MatchSource::Fts, snippet: None })
-        .collect())
+    Ok(recent.into_iter().map(|session| SearchResult { session, snippet: None }).collect())
 }
 
 fn send_result(
     response_tx: &Sender<SearchResponse>,
     request: &SearchRequest,
-    phase: SearchPhase,
     result: anyhow::Result<Vec<SearchResult>>,
 ) {
     let _ = response_tx.send(SearchResponse {
         id: request.id,
         query: request.query.clone(),
-        phase,
         result: result.map_err(|err| format!("Search error: {err}")),
     });
 }
 
-fn send_error(
-    response_tx: &Sender<SearchResponse>,
-    request: SearchRequest,
-    phase: SearchPhase,
-    error: String,
-) {
+fn send_error(response_tx: &Sender<SearchResponse>, request: SearchRequest, error: String) {
     let _ = response_tx.send(SearchResponse {
         id: request.id,
         query: request.query,
-        phase,
         result: Err(error),
     });
 }

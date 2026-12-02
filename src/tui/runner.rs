@@ -32,7 +32,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     };
     let mut config = AppConfig::load()?;
     config.normalize_sources(&known_sources);
-    let store = Store::open()?;
+    let store = Store::open_at(&Store::default_db_path()?)?;
 
     fn restore_terminal() {
         let _ = disable_raw_mode();
@@ -71,8 +71,10 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         None => App::new(&store, sources, config),
     };
     if cfg!(debug_assertions) {
-        app.status_message =
-            Some("Debug builds do not start semantic indexing; run cargo run -- sync first".into());
+        app.status_message = Some(
+            "Debug builds skip automatic startup sync; press Ctrl+S or run cargo run -- sync"
+                .into(),
+        );
     }
     let search_worker = SearchWorker::spawn();
     let sync_worker = SyncWorker::spawn();
@@ -138,7 +140,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         {
             app.usage.fail_refresh("Usage worker unavailable");
         }
-        app.try_search(&store, &search_worker);
+        app.try_search(&search_worker);
         while let Some(response) = search_worker.try_recv() {
             app.apply_search_response(&store, response);
         }

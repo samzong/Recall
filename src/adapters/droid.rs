@@ -771,7 +771,6 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         write_session(root.path(), "-Users-x-git-demo", &fixture_jsonl(), Some(fixture_settings()));
 
-        crate::db::schema::register_sqlite_vec();
         let store = Store::open_in_memory().unwrap();
         let first = file_scan::run_file_scan_with_options_and_snapshot(
             &AdapterSyncContext::from_store_for_test(&store, "droid").unwrap(),

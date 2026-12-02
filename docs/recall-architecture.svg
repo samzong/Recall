@@ -69,38 +69,30 @@
   <text x="60" y="398" class="t">SQLite · recall.db</text>
   <text x="60" y="414" class="p">src/db/ · rusqlite</text>
   <text x="60" y="440" class="d">sessions · messages · events · usage</text>
-  <text x="60" y="457" class="d">projects · embeddings · skill audit · schema</text>
+  <text x="60" y="457" class="d">projects · skill audit · schema</text>
   <text x="60" y="500" class="lbl">schema is not a public contract</text>
   <g fill="none" stroke="#8d58c7" stroke-width="1.8">
     <ellipse cx="382" cy="422" rx="22" ry="7" fill="#fff9e9"/>
     <path d="M360 422 V458 C360 468 404 468 404 458 V422 M360 440 C360 450 404 450 404 440 M360 456 C360 466 404 466 404 456"/>
   </g>
 
-  <rect x="472" y="376" width="180" height="92" class="box" fill="#f6edf8" stroke="#8d58c7"/>
-  <text x="486" y="398" class="t">Embedding</text>
-  <text x="486" y="414" class="p">src/embedding.rs</text>
-  <text x="486" y="428" class="p">src/semantic.rs</text>
-  <text x="486" y="447" class="d">multilingual-e5-small · candle</text>
-  <text x="486" y="461" class="d">Metal / optional cuda</text>
-  <path d="M472 422 L434 422" class="ln" marker-end="url(#arw)"/>
+  <rect x="472" y="416" width="180" height="70" class="box" fill="#e9f4fb" stroke="#287bb5"/>
+  <text x="486" y="438" class="t">Share</text>
+  <text x="486" y="454" class="p">src/share/</text>
+  <text x="486" y="474" class="d">session → HTML</text>
+  <path d="M434 451 L472 451" class="ln" marker-end="url(#arw)"/>
 
-  <rect x="472" y="478" width="180" height="70" class="box" fill="#e9f4fb" stroke="#287bb5"/>
-  <text x="486" y="500" class="t">Share</text>
-  <text x="486" y="516" class="p">src/share/</text>
-  <text x="486" y="536" class="d">session → HTML</text>
-  <path d="M434 513 L472 513" class="ln" marker-end="url(#arw)"/>
-
-  <rect x="740" y="478" width="216" height="70" class="box" fill="#fff2dd" stroke="#d98619"/>
-  <text x="754" y="500" class="t">Cloudflare Pages</text>
-  <text x="754" y="516" class="p">external publishing target</text>
-  <text x="754" y="536" class="d">static share assets</text>
-  <path d="M652 513 L740 513" class="ln" marker-end="url(#arw)"/>
-  <text x="696" y="505" class="lbl" text-anchor="middle">deploy</text>
+  <rect x="740" y="416" width="216" height="70" class="box" fill="#fff2dd" stroke="#d98619"/>
+  <text x="754" y="438" class="t">Cloudflare Pages</text>
+  <text x="754" y="454" class="p">external publishing target</text>
+  <text x="754" y="474" class="d">static share assets</text>
+  <path d="M652 451 L740 451" class="ln" marker-end="url(#arw)"/>
+  <text x="696" y="443" class="lbl" text-anchor="middle">deploy</text>
 
   <rect x="44" y="572" width="608" height="52" class="box" fill="#e9f4fb" stroke="#287bb5"/>
   <text x="60" y="594" class="t2">Search &amp; read plane</text>
   <text x="196" y="594" class="p">src/db/search.rs · domain stores</text>
-  <text x="60" y="613" class="d">FTS5 + sqlite-vec · session and event reads</text>
+  <text x="60" y="613" class="d">FTS5 · session and event reads</text>
   <g fill="none" stroke="#287bb5" stroke-width="1.8" stroke-linecap="round">
     <circle cx="612" cy="593" r="10"/>
     <path d="M619 601 L630 612"/>

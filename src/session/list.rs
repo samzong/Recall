@@ -2,7 +2,6 @@ use super::*;
 
 struct SessionListRow {
     session: Session,
-    match_source: Option<MatchSource>,
     snippet: Option<String>,
 }
 
@@ -33,18 +32,12 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
             scope: scope.clone(),
             target_session: None,
         })?;
-        semantic::ensure_background_worker(false)?;
     }
 
     let query = query.filter(|q| !q.trim().is_empty());
-    let semantic_enabled = query.map(|_| search_semantic_enabled());
     let effective_limit = if all { None } else { Some(limit) };
     let rows: Vec<SessionListRow> = if let Some(query) = query {
         let engine = SearchEngine::new(&store.conn);
-        let embedding =
-            query_embedding_with(&store, semantic_enabled.unwrap_or(false), query, |message| {
-                eprintln!("{message}")
-            })?;
         let filters = SearchFilters {
             sources: resolved_source.clone(),
             time_range,
@@ -52,20 +45,10 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
             thread_role,
             excluded_session_id: None,
         };
-        let results = engine.hybrid_search_page(
-            query,
-            embedding.as_deref(),
-            &filters,
-            effective_limit,
-            offset,
-        )?;
+        let results = engine.search_page(query, &filters, effective_limit, offset)?;
         results
             .into_iter()
-            .map(|result| SessionListRow {
-                session: result.session,
-                match_source: Some(result.match_source),
-                snippet: result.snippet,
-            })
+            .map(|result| SessionListRow { session: result.session, snippet: result.snippet })
             .collect::<Vec<_>>()
     } else {
         let sort = match sort.unwrap_or(SessionSort::Newest) {
@@ -84,15 +67,13 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
                 sort,
             )?
             .into_iter()
-            .map(|session| SessionListRow { session, match_source: None, snippet: None })
+            .map(|session| SessionListRow { session, snippet: None })
             .collect::<Vec<_>>()
     };
 
     match format {
         SessionListFormat::Table => print_session_list_table(&rows, &sources),
-        SessionListFormat::Json => {
-            print_session_list_json(&store, &rows, &sources, args, &scope, semantic_enabled)?
-        }
+        SessionListFormat::Json => print_session_list_json(&store, &rows, &sources, args, &scope)?,
         SessionListFormat::Jsonl => {
             for row in &rows {
                 println!(
@@ -134,13 +115,12 @@ fn print_session_list_json(
     sources: &[(String, String)],
     args: &SessionListArgs,
     scope: &ProjectScope,
-    semantic_enabled: Option<bool>,
 ) -> Result<()> {
     let sessions = rows
         .iter()
         .map(|row| session_list_row_json(store, row, sources))
         .collect::<Result<Vec<_>>>()?;
-    let mut output = serde_json::json!({
+    let output = serde_json::json!({
         "filters": {
             "query": args.query,
             "source": args.source,
@@ -162,9 +142,6 @@ fn print_session_list_json(
             serde_json::json!(args.offset.saturating_add(rows.len()))
         }
     });
-    if let Some(enabled) = semantic_enabled {
-        output["semantic_enabled"] = serde_json::json!(enabled);
-    }
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
 }
@@ -198,17 +175,8 @@ fn session_list_row_json(
         "locations": session.locations,
         "alternative_versions": session.alternative_versions,
         "topology": topology,
-        "match_source": row.match_source.as_ref().map(match_source_label),
         "snippet": row.snippet
     }))
-}
-
-fn match_source_label(source: &MatchSource) -> &'static str {
-    match source {
-        MatchSource::Fts => "fts",
-        MatchSource::Vector => "vector",
-        MatchSource::Hybrid => "hybrid",
-    }
 }
 
 fn session_sort_label(sort: SessionSort) -> &'static str {

@@ -5,7 +5,6 @@ use ratatui::{Terminal, backend::TestBackend};
 
 #[test]
 fn loading_view_is_clean_and_can_be_left_without_exporting_empty_content() {
-    crate::db::schema::register_sqlite_vec();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_at(&dir.path().join("recall.db")).unwrap();
     let target = session("loading");
@@ -18,8 +17,7 @@ fn loading_view_is_clean_and_can_be_left_without_exporting_empty_content() {
         )
         .unwrap();
     let mut app = App::new(&store, Vec::new(), AppConfig::default());
-    app.results =
-        vec![SearchResult { session: target, match_source: MatchSource::Fts, snippet: None }];
+    app.results = vec![SearchResult { session: target, snippet: None }];
     app.viewing.messages = vec![message("old", Role::User, "stale content", 0)];
     app.enter_viewing(&store);
     assert!(matches!(app.mode, AppMode::Viewing));

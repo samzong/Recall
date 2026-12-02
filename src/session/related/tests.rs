@@ -1,12 +1,10 @@
 use std::fs;
 
 use super::*;
-use crate::db::schema;
 use crate::db::store::SessionTopologyWrite;
 use crate::types::{Message, ParentLink, Role};
 
 fn store() -> Store {
-    schema::register_sqlite_vec();
     Store::open_in_memory().unwrap()
 }
 

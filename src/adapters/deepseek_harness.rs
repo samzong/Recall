@@ -946,7 +946,6 @@ mod tests {
         assert_eq!(chunk_only_usage.model, "deepseek-v4-flash");
         assert_eq!(chunk_only_usage.output_tokens, 0);
         assert_eq!(chunk_only_usage.reasoning_tokens, 5);
-        crate::db::schema::register_sqlite_vec();
         let store = crate::db::store::Store::open_in_memory().unwrap();
         let mtime = file_scan::stat_mtime_ms(&plain).unwrap();
         store.conn.execute("INSERT INTO sessions (id, source, source_id, title, started_at, updated_at, message_count) VALUES ('stored-id', 'deepseek-harness', 'session/test', 'title', 1000, ?1, 2)", [mtime]).unwrap();

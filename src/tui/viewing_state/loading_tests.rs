@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn loading_does_not_create_html_preview() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let target = session("lazy");
     store.persist_session_with_usage(&target, &[], &[], Some(1)).unwrap();
@@ -15,7 +14,6 @@ fn loading_does_not_create_html_preview() {
 
 #[test]
 fn preview_is_cached_until_reload_and_removed_on_drop() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let target = session("cached");
     store.persist_session_with_usage(&target, &[], &[], Some(1)).unwrap();
@@ -42,7 +40,6 @@ fn preview_is_cached_until_reload_and_removed_on_drop() {
 
 #[test]
 fn stale_viewing_responses_require_request_and_session_identity() {
-    crate::db::schema::register_sqlite_vec();
     let store = Store::open_in_memory().unwrap();
     let mut state = ViewingState {
         request_id: 2,
@@ -86,7 +83,6 @@ fn wait(state: &mut ViewingState, store: &Store) {
 
 #[test]
 fn file_backed_load_restores_search_navigation_and_reload_position() {
-    crate::db::schema::register_sqlite_vec();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_at(&dir.path().join("recall.db")).unwrap();
     let parent = session("parent");

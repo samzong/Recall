@@ -36,7 +36,7 @@ use crate::db::search::{
 };
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
-use crate::query::{query_embedding_with, resolve_source_filter};
+use crate::query::resolve_source_filter;
 use crate::types::{EvidenceVisibility, Message, Session, SessionEventRecord};
 
 const EXCERPT_CHAR_CAP: usize = 200;
@@ -164,7 +164,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search message text by keywords and return individual matches with session_id, source_session_id, source, title, seq, role, timestamp (Unix milliseconds), and an excerpt around the match. This uses full-text search, not embeddings. Prefer this for specific historical evidence; use get_session with around_seq set to a returned seq for context. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Pass project for project-scoped discovery and a fresh invocation_nonce for self-exclusion. Explicit session_id searches include that session even when it is the invoking session. Sequence anchors refer to the current index, not permanent source identities.",
+        description = "Search message text by keywords and return individual matches with session_id, source_session_id, source, title, seq, role, timestamp (Unix milliseconds), and an excerpt around the match. Prefer this for specific historical evidence; use get_session with around_seq set to a returned seq for context. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Pass project for project-scoped discovery and a fresh invocation_nonce for self-exclusion. Explicit session_id searches include that session even when it is the invoking session. Sequence anchors refer to the current index, not permanent source identities.",
         annotations(
             title = "Search messages",
             read_only_hint = true,
@@ -357,19 +357,13 @@ fn to_json(value: impl Serialize) -> Value {
 fn empty_hits(message: impl Into<String>) -> HitList {
     HitList {
         message: Some(message.into()),
-        semantic_enabled: None,
         hits: Vec::new(),
         current_session: CurrentSession::unknown(),
     }
 }
 
 fn empty_hits_with_current(message: impl Into<String>, current_session: CurrentSession) -> HitList {
-    HitList {
-        message: Some(message.into()),
-        semantic_enabled: None,
-        hits: Vec::new(),
-        current_session,
-    }
+    HitList { message: Some(message.into()), hits: Vec::new(), current_session }
 }
 
 #[cfg(test)]

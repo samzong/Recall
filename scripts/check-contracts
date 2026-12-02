@@ -278,7 +278,7 @@ def main():
         run("sync", "--source", "rx-agent", "--project", "all")
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 24}, info
+        assert info["schemas"] == {"export_record": 7, "database": 25}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed
@@ -327,7 +327,7 @@ def main():
         mcp(binary, env, home, session_id)
         database, = home.rglob("recall.db")
         with sqlite3.connect(database) as connection:
-            connection.execute("PRAGMA user_version = 25")
+            connection.execute("PRAGMA user_version = 26")
         before = database.read_bytes()
         rejected = run("info", "--format", "json", success=False)
         assert not rejected.stdout and "newer than supported" in rejected.stderr, rejected
@@ -346,7 +346,7 @@ def main():
                 assert isinstance(manifest["min_recall"], str) and manifest["min_recall"]
                 if "transport_version" in manifest:
                     assert manifest["transport_version"] == 1
-        print(f"PASS: Recall {version}; rx-agent sync/search; CLI JSON/JSONL/usage/resume/handoff; import/semantic write isolation; Git hook identity; native usage boundaries; MCP initialize/tools/list/tools/call; future schema rejection" + ("; extension manifests" if args.extensions else ""))
+        print(f"PASS: Recall {version}; rx-agent sync/search; CLI JSON/JSONL/usage/resume/handoff; import/index write isolation; Git hook identity; native usage boundaries; MCP initialize/tools/list/tools/call; future schema rejection" + ("; extension manifests" if args.extensions else ""))
 
 
 if __name__ == "__main__":
