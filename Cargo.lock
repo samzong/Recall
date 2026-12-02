@@ -1963,13 +1963,14 @@ dependencies = [
 
 [[package]]
 name = "kitup"
-version = "0.1.1"
+version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "490a1b89ac8fa33dbd4f81b39a51c8f09c47b33f0bdae18674326793f272142c"
+checksum = "71a688c7a3b1ded0e89177213e1b98f5c40147bd3c699189a98984b66987aa27"
 dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "ureq 2.12.1",
 ]
 
 [[package]]
@@ -2687,7 +2688,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-width 0.2.0",
- "ureq",
+ "ureq 3.3.0",
  "uuid",
  "walkdir",
  "zip",
@@ -2731,7 +2732,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "ureq",
+ "ureq 3.3.0",
  "url",
 ]
 
@@ -3882,6 +3883,21 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "ureq"
+version = "2.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "once_cell",
+ "rustls",
+ "rustls-pki-types",
+ "url",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "ureq"
 version = "3.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dea7109cdcd5864d4eeb1b58a1648dc9bf520360d7af16ec26d0a9354bafcfc0"
@@ -3894,7 +3910,7 @@ dependencies = [
  "rustls-pki-types",
  "ureq-proto",
  "utf8-zero",
- "webpki-roots",
+ "webpki-roots 1.0.10",
 ]
 
 [[package]]
@@ -4153,6 +4169,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "58ec80e73fd8baf57bf0d9615554c75348bda990d6d5bbeab964dd068319fecb"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "0.26.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
+dependencies = [
+ "webpki-roots 1.0.10",
 ]
 
 [[package]]

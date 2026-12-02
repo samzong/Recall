@@ -79,7 +79,7 @@ pub(crate) fn build_skill_audit_report(
     store: &Store,
     filters: &SkillAuditFilters,
 ) -> Result<SkillAuditReport> {
-    build_skill_audit_report_with_installed(store, filters, scan_installed_skills())
+    build_skill_audit_report_with_installed(store, filters, scan_installed_skills()?)
 }
 
 fn build_skill_audit_report_with_installed(
@@ -238,12 +238,16 @@ fn sort_entries(entries: &mut [SkillUsageEntry]) {
     });
 }
 
-pub(crate) fn scan_installed_skills() -> Vec<InstalledSkill> {
+pub(crate) fn scan_installed_skills() -> Result<Vec<InstalledSkill>> {
     let Some(home) = home_dir() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    scan_installed_skills_in_home(&home)
+}
+
+pub(crate) fn scan_installed_skills_in_home(home: &Path) -> Result<Vec<InstalledSkill>> {
     let mut by_id: HashMap<String, InstalledSkill> = HashMap::new();
-    for root in personal_skill_roots(&home) {
+    for root in personal_skill_roots(home)? {
         let Ok(entries) = std::fs::read_dir(&root) else {
             continue;
         };
@@ -258,29 +262,53 @@ pub(crate) fn scan_installed_skills() -> Vec<InstalledSkill> {
             };
             by_id
                 .entry(id.clone())
-                .or_insert(InstalledSkill { id, install_path: shorten_home_path(&path) });
+                .or_insert(InstalledSkill { id, install_path: shorten_home_path(&path, home) });
         }
     }
     let mut skills: Vec<_> = by_id.into_values().collect();
     skills.sort_by(|left, right| left.id.cmp(&right.id));
-    skills
+    Ok(skills)
 }
 
-fn personal_skill_roots(home: &Path) -> Vec<PathBuf> {
-    [home.join(".claude/skills"), home.join(".codex/skills"), home.join(".agents/skills")]
-        .into_iter()
-        .filter(|path| path.is_dir())
-        .collect()
+fn personal_skill_roots(home: &Path) -> Result<Vec<PathBuf>> {
+    let hosts = kitup::load_host_spec(None)?;
+    let mut seen_rel = HashSet::new();
+    let mut seen_canonical = HashSet::new();
+    let mut roots = Vec::new();
+    for host in hosts
+        .iter()
+        .filter(|host| host.id == "universal")
+        .chain(hosts.iter().filter(|host| host.id != "universal"))
+    {
+        for dir in &host.user_skills_dirs {
+            if !seen_rel.insert(dir.as_str()) {
+                continue;
+            }
+            let Some(rel) = dir.strip_prefix("~/") else {
+                continue;
+            };
+            let candidate = home.join(rel);
+            if !candidate.is_dir() {
+                continue;
+            }
+            let canonical = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+            if seen_canonical.insert(canonical) {
+                roots.push(candidate);
+            }
+        }
+    }
+    Ok(roots)
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
 }
 
-fn shorten_home_path(path: &Path) -> String {
-    if let Some(home) = home_dir()
-        && let Ok(stripped) = path.strip_prefix(&home)
-    {
+fn shorten_home_path(path: &Path, home: &Path) -> String {
+    if let Ok(stripped) = path.strip_prefix(home) {
         return format!("~/{}", stripped.display());
     }
     path.display().to_string()
