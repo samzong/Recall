@@ -22,7 +22,8 @@ and checks the manifest against declared values. Older entries remain installabl
 Before publication, provider `min_recall` must require a compatible released
 core. Every transport version increase must raise `min_recall` to the first
 core release that supports it; catalog selection uses this minimum.
-A merge to main does not publish a release or update the catalog.
+A merge to a provider repository's main branch does not publish a release
+or update the catalog.
 Complete joint acceptance and get explicit owner authorization before you tag
 a release or update the catalog.
 
