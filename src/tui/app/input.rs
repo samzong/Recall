@@ -121,6 +121,9 @@ impl App {
                 PanelFocus::SessionList => self.page_result_list(false, store),
                 PanelFocus::Preview => self.page_preview_selection(false),
             },
+            KeyCode::Char('v') if self.panel_focus == PanelFocus::Preview => {
+                self.preview_selected_search_session(store);
+            }
             KeyCode::Enter if !self.results.is_empty() => {
                 self.enter_viewing(store);
             }
@@ -232,7 +235,7 @@ impl App {
                 self.share_current_session(store);
             }
             KeyCode::Char('v') => {
-                self.preview_current_session();
+                self.preview_current_session(store);
             }
             KeyCode::Char('h') => {
                 self.open_handoff_target_picker();

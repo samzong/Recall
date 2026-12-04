@@ -6,6 +6,7 @@ use crate::share::{BundledSessionInput, ShareRenderOptions};
 use crate::tui::share_state::{
     SharePickerItem, SharePickerState, SharePublishOutcome, SharePublishResponse,
 };
+use crate::tui::viewing_state::load_bundled_inputs_from_store;
 
 impl App {
     pub(crate) fn poll_viewing(&mut self, store: &Store) {
@@ -104,10 +105,26 @@ impl App {
         }
     }
 
-    pub(super) fn preview_current_session(&mut self) {
+    pub(super) fn preview_current_session(&mut self, store: &Store) {
         let started = Instant::now();
         self.viewing.search_status = None;
-        self.viewing.ensure_preview();
+        self.viewing.ensure_preview(store);
+        self.status_message = Some(match self.viewing.local_preview.as_ref() {
+            Some(Ok(file)) => match crate::share::open_preview_file(file.path()) {
+                Ok(()) => format!("Opened preview in {} ms", started.elapsed().as_millis()),
+                Err(error) => format!("Preview failed: {error}"),
+            },
+            Some(Err(error)) => format!("Preview failed: {error}"),
+            None => "Preview unavailable".to_string(),
+        });
+    }
+
+    pub(super) fn preview_selected_search_session(&mut self, store: &Store) {
+        let Some(session) = self.results.get(self.selected_index).map(|r| r.session.clone()) else {
+            return;
+        };
+        let started = Instant::now();
+        self.viewing.ensure_preview_for_session(store, &session);
         self.status_message = Some(match self.viewing.local_preview.as_ref() {
             Some(Ok(file)) => match crate::share::open_preview_file(file.path()) {
                 Ok(()) => format!("Opened preview in {} ms", started.elapsed().as_millis()),
@@ -366,34 +383,6 @@ impl App {
             }
         }
     }
-}
-
-fn load_bundled_inputs_from_store(
-    store: &Store,
-    selected: &[SharePickerItem],
-) -> anyhow::Result<Vec<BundledSessionInput>> {
-    let mut inputs = Vec::with_capacity(selected.len());
-    for item in selected {
-        let messages = store.get_messages(&item.session.id)?;
-        let events = store.list_session_events_for_session(&item.session.id)?;
-        let usage_events = store.list_usage_events_for_session(&item.session.id)?;
-        let display_meta =
-            crate::share::meta::collect_session_display_meta(&item.session, &usage_events);
-        inputs.push(BundledSessionInput {
-            session: item.session.clone(),
-            messages,
-            events,
-            display_meta,
-            parent_id: item.parent_id.clone(),
-            depth: item.depth,
-            relation: item.relation,
-            via: item.via.clone(),
-            role_label: item.role_label.clone(),
-            display_title: item.display_title.clone(),
-            spawn_anchor: item.spawn_anchor,
-        });
-    }
-    Ok(inputs)
 }
 
 #[cfg(test)]

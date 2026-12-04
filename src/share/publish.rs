@@ -17,8 +17,8 @@ use super::assets::{HEADERS, ROBOTS};
 use super::inventory::parse_bundle_sessions_meta;
 use super::meta::collect_session_display_meta;
 use super::render::{
-    BundledSessionInput, ShareRenderOptions, render_bundle_html, render_session_preview_html,
-    share_id_for_session,
+    BundledSessionInput, ShareRenderOptions, render_bundle_html, render_bundle_html_with_active,
+    render_session_preview_html, share_id_for_session,
 };
 
 const PROVIDER_CLOUDFLARE_PAGES: &str = "cloudflare-pages";
@@ -128,7 +128,14 @@ pub(crate) fn create_session_preview(
 pub(crate) fn create_bundle_preview(
     sessions: &[BundledSessionInput],
 ) -> Result<tempfile::NamedTempFile> {
-    let html = render_bundle_html(sessions, None, false)?;
+    create_bundle_preview_for(sessions, None)
+}
+
+pub(crate) fn create_bundle_preview_for(
+    sessions: &[BundledSessionInput],
+    active_session_id: Option<&str>,
+) -> Result<tempfile::NamedTempFile> {
+    let html = render_bundle_html_with_active(sessions, None, false, active_session_id)?;
     write_temp_preview_html(&html)
 }
 

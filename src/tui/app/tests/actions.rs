@@ -231,3 +231,50 @@ fn subagent_drilldown_switches_viewing_session_and_pops_back() {
     app.handle_viewing_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE), &store);
     assert!(matches!(app.mode, AppMode::Search), "q at the root leaves the viewer");
 }
+
+#[test]
+fn search_preview_focus_keeps_session_list_typing_and_renders_full_transcript_preview() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let (mut app, store) = app_and_store();
+    let mut result = codex_search_result();
+    result.session.message_count = 35;
+    let messages: Vec<Message> = (0..35)
+        .map(|n| {
+            let mut msg = message(Role::User, None, n);
+            msg.content = format!("message-body-{n}");
+            msg
+        })
+        .collect();
+    let session = result.session.clone();
+    store.insert_session(&session).unwrap();
+    store.insert_messages(&messages).unwrap();
+    app.results = vec![result];
+    app.load_preview(&store);
+    assert_eq!(app.preview_messages.len(), 30);
+
+    app.handle_search_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE), &store);
+    assert_eq!(app.query, "v");
+    assert!(app.viewing.local_preview.is_none());
+
+    app.panel_focus = PanelFocus::Preview;
+    let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+    terminal.draw(|frame| crate::tui::ui::render(frame, &app)).unwrap();
+    let status_y = search_layout(terminal.backend().buffer().area).status.y;
+    let status_row: String =
+        (0..100).map(|x| terminal.backend().buffer()[(x, status_y)].symbol()).collect();
+    assert!(status_row.contains("v preview"), "preview status bar: {status_row}");
+
+    app.viewing.ensure_preview_for_session(&store, &session);
+    let first_path =
+        app.viewing.local_preview.as_ref().unwrap().as_ref().unwrap().path().to_owned();
+    let html = std::fs::read_to_string(&first_path).unwrap();
+    assert!(html.contains("message-body-34"));
+
+    app.viewing.ensure_preview_for_session(&store, &session);
+    assert_eq!(app.viewing.local_preview.as_ref().unwrap().as_ref().unwrap().path(), first_path);
+
+    app.sync_in_flight = true;
+    app.apply_sync_response(&store, Ok(()));
+    assert!(app.viewing.local_preview.is_none());
+}

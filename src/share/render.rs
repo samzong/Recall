@@ -1,7 +1,7 @@
 mod paths;
 use paths::*;
 mod bundle;
-pub(crate) use bundle::render_bundle_html;
+pub(crate) use bundle::{render_bundle_html, render_bundle_html_with_active};
 mod timeline;
 use timeline::*;
 mod content;
