@@ -232,18 +232,17 @@ fn render_mermaid_block_html(code: &str) -> String {
 
 pub(super) fn is_safe_markdown_link(url: &str) -> bool {
     let trimmed = url.trim();
-    if trimmed.is_empty()
-        || trimmed.starts_with('#')
-        || trimmed.starts_with('/')
-        || trimmed.starts_with("./")
-        || trimmed.starts_with("../")
-    {
-        return true;
+    if trimmed.starts_with('#') {
+        return trimmed.len() > 1;
     }
-    let Some((scheme, _)) = trimmed.split_once(':') else {
-        return true;
+    let Some((scheme, rest)) = trimmed.split_once(':') else {
+        return false;
     };
-    matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "mailto")
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => rest.starts_with("//") && rest.len() > 2,
+        "mailto" => !rest.trim().is_empty() && !rest.starts_with("//"),
+        _ => false,
+    }
 }
 
 pub(super) fn render_preformatted_block(out: &mut String, lines: &[&str]) {

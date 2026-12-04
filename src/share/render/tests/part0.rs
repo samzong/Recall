@@ -379,3 +379,62 @@ fn html_renderer_replaces_duplicate_final_with_cited_version() {
     assert_eq!(html.matches("Final answer.").count(), 1);
     assert!(html.contains("<span class=\"lname\">Citation</span>"));
 }
+
+#[test]
+fn html_renderer_unwraps_local_and_relative_markdown_links() {
+    let content = concat!(
+        "See [src/main.rs](/tmp/project/src/main.rs), ",
+        "[`lib.rs`](src/lib.rs#L12), ",
+        "[rel](./docs/guide.md), ",
+        "[up](../README.md), ",
+        "[abs](/etc/hosts), ",
+        "[home](~/notes.md), ",
+        "[file](file:///tmp/project/Cargo.toml), ",
+        "[proto](//example.com/x), ",
+        "[empty](), ",
+        "[bare-hash](#), ",
+        "[jump](#user-1), ",
+        "[site](https://example.com/docs), and ",
+        "[mail](mailto:dev@example.com)."
+    );
+    let item = session("s-links");
+    let msgs = [message(Role::Assistant, content, 0)];
+    let preview_html =
+        render_session_preview_html(&item, &msgs, &[], &SessionDisplayMeta::default());
+    let share_html = render_html(&item, &msgs);
+
+    for html in [&preview_html, &share_html] {
+        assert!(!html.contains("/tmp/project"), "{html}");
+        for forbidden in [
+            "href=\"src/main.rs\"",
+            "href=\"src/lib.rs#L12\"",
+            "href=\"./docs/guide.md\"",
+            "href=\"../README.md\"",
+            "href=\"/etc/hosts\"",
+            "href=\"~/notes.md\"",
+            "href=\"file://",
+            "href=\"//example.com/x\"",
+            "href=\"\"",
+            "href=\"#\"",
+        ] {
+            assert!(!html.contains(forbidden), "unexpected {forbidden} in {html}");
+        }
+        for label in [
+            "src/main.rs",
+            "<code>lib.rs</code>",
+            "rel",
+            "up",
+            "abs",
+            "home",
+            "file",
+            "proto",
+            "empty",
+            "bare-hash",
+        ] {
+            assert!(html.contains(label), "missing unwrapped label {label} in {html}");
+        }
+        assert!(html.contains("<a href=\"#user-1\">jump</a>"), "{html}");
+        assert!(html.contains("<a href=\"https://example.com/docs\">site</a>"), "{html}");
+        assert!(html.contains("<a href=\"mailto:dev@example.com\">mail</a>"), "{html}");
+    }
+}
