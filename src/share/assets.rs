@@ -244,7 +244,10 @@ pub(crate) const SESSION_PAGE_SCRIPT: &str = r#"<script>
         if(hasPanel(candidate)) initialId = candidate;
       }
     }
-    if(!initialId) initialId = panels[0].getAttribute('data-panel-id');
+    if(!initialId){
+      var preselected = document.querySelector('.session-panel.is-active') || panels[0];
+      initialId = preselected.getAttribute('data-panel-id');
+    }
     activatePanel(initialId, true, true);
     if(window.location.hash){
       var anchor = document.getElementById(window.location.hash.slice(1));

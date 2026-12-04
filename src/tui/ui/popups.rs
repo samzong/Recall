@@ -290,6 +290,8 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
                 Span::styled(" sessions  ", Style::default().fg(THEME.text_muted)),
                 Span::styled("Enter", Style::default().fg(THEME.accent)),
                 Span::styled(" detail  ", Style::default().fg(THEME.text_muted)),
+                Span::styled("v", Style::default().fg(THEME.accent)),
+                Span::styled(" preview  ", Style::default().fg(THEME.text_muted)),
                 Span::styled("Esc", Style::default().fg(THEME.accent)),
                 Span::styled(" back", Style::default().fg(THEME.text_muted)),
                 stats_span,

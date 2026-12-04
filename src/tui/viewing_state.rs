@@ -1,6 +1,9 @@
 use crate::db::store::Store;
 use crate::db::usage_store::SessionUsage;
+use crate::session::related::RelatedSessionGraph;
+use crate::share::BundledSessionInput;
 use crate::tui::layout::MessagePane;
+use crate::tui::share_state::{SharePickerItem, SharePickerState};
 use crate::tui::text_layout::wrap_visual_rows;
 use crate::tui::viewing_usage_worker::{
     ViewingUsageRequest, ViewingUsageResponse, ViewingUsageWorker,
@@ -103,6 +106,7 @@ pub(crate) struct ViewingState {
     pub(crate) lines: Vec<Vec<SanitizedLine>>,
     pub(crate) matches: Vec<usize>,
     pub(crate) local_preview: Option<Result<tempfile::NamedTempFile, String>>,
+    preview_session_id: Option<String>,
     pub(crate) loading: bool,
     pub(crate) load_error: Option<String>,
     usage_events: Vec<SessionUsageEventRecord>,
@@ -222,7 +226,7 @@ impl ViewingState {
         self.children.clear();
         self.summary = None;
         self.lineage = None;
-        self.local_preview = None;
+        self.invalidate_preview();
         self.selected_msg = 0;
         self.scroll_offset = 0;
         self.search_input = None;
@@ -331,21 +335,45 @@ impl ViewingState {
         true
     }
 
-    pub(crate) fn ensure_preview(&mut self) {
-        if self.loading || self.load_error.is_some() || self.local_preview.is_some() {
+    pub(crate) fn invalidate_preview(&mut self) {
+        self.local_preview = None;
+        self.preview_session_id = None;
+    }
+
+    pub(crate) fn ensure_preview(&mut self, store: &Store) {
+        if self.loading || self.load_error.is_some() {
             return;
         }
-        if let Some(session) = self.session.as_ref() {
-            self.local_preview = Some(
-                crate::share::create_session_preview(
-                    session,
-                    &self.messages,
-                    &self.events,
-                    &self.usage_events,
-                )
-                .map_err(|error| error.to_string()),
-            );
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        if self.local_preview.is_some()
+            && self.preview_session_id.as_deref() == Some(session.id.as_str())
+        {
+            return;
         }
+        self.preview_session_id = Some(session.id.clone());
+        self.local_preview = Some(
+            build_session_or_bundle_preview(
+                store,
+                session,
+                Some((&self.messages, &self.events, &self.usage_events)),
+            )
+            .map_err(|error| error.to_string()),
+        );
+    }
+
+    pub(crate) fn ensure_preview_for_session(&mut self, store: &Store, session: &Session) {
+        if self.local_preview.is_some()
+            && self.preview_session_id.as_deref() == Some(session.id.as_str())
+        {
+            return;
+        }
+        self.preview_session_id = Some(session.id.clone());
+        self.local_preview = Some(
+            build_session_or_bundle_preview(store, session, None)
+                .map_err(|error| error.to_string()),
+        );
     }
 
     fn request_usage(&mut self, store: &Store, session_id: &str, events: usize) {
@@ -398,6 +426,7 @@ impl ViewingState {
     pub(crate) fn clear(&mut self) {
         *self = Self {
             local_preview: self.local_preview.take(),
+            preview_session_id: self.preview_session_id.take(),
             worker: self.worker.take(),
             request_id: self.request_id.checked_add(1).expect("viewing request ID exhausted"),
             usage_worker: self.usage_worker.take(),
@@ -441,6 +470,57 @@ mod tests {
         state.apply_usage_response(response(2, "b"));
         assert_eq!(state.summary.unwrap().usage.unwrap().unwrap().tokens.total_tokens, 10);
     }
+}
+
+pub(crate) fn load_bundled_inputs_from_store(
+    store: &Store,
+    selected: &[SharePickerItem],
+) -> anyhow::Result<Vec<BundledSessionInput>> {
+    let mut inputs = Vec::with_capacity(selected.len());
+    for item in selected {
+        let messages = store.get_messages(&item.session.id)?;
+        let events = store.list_session_events_for_session(&item.session.id)?;
+        let usage_events = store.list_usage_events_for_session(&item.session.id)?;
+        let display_meta =
+            crate::share::meta::collect_session_display_meta(&item.session, &usage_events);
+        inputs.push(BundledSessionInput {
+            session: item.session.clone(),
+            messages,
+            events,
+            display_meta,
+            parent_id: item.parent_id.clone(),
+            depth: item.depth,
+            relation: item.relation,
+            via: item.via.clone(),
+            role_label: item.role_label.clone(),
+            display_title: item.display_title.clone(),
+            spawn_anchor: item.spawn_anchor,
+        });
+    }
+    Ok(inputs)
+}
+
+fn build_session_or_bundle_preview(
+    store: &Store,
+    session: &Session,
+    preloaded: Option<(&[Message], &[SessionEventRecord], &[SessionUsageEventRecord])>,
+) -> anyhow::Result<tempfile::NamedTempFile> {
+    if let Ok(graph) = RelatedSessionGraph::for_session(store, session) {
+        let picker = SharePickerState::from_graph(graph);
+        let selected: Vec<SharePickerItem> =
+            picker.items.into_iter().filter(|item| item.checked).collect();
+        if selected.len() >= 2 {
+            let inputs = load_bundled_inputs_from_store(store, &selected)?;
+            return crate::share::create_bundle_preview_for(&inputs, Some(&session.id));
+        }
+    }
+    if let Some((messages, events, usage_events)) = preloaded {
+        return crate::share::create_session_preview(session, messages, events, usage_events);
+    }
+    let messages = store.get_messages(&session.id)?;
+    let events = store.list_session_events_for_session(&session.id)?;
+    let usage_events = store.list_usage_events_for_session(&session.id)?;
+    crate::share::create_session_preview(session, &messages, &events, &usage_events)
 }
 
 #[cfg(test)]

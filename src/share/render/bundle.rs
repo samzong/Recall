@@ -5,6 +5,15 @@ pub(crate) fn render_bundle_html(
     tldr_markdown: Option<&str>,
     load_external_fonts: bool,
 ) -> Result<String> {
+    render_bundle_html_with_active(sessions, tldr_markdown, load_external_fonts, None)
+}
+
+pub(crate) fn render_bundle_html_with_active(
+    sessions: &[BundledSessionInput],
+    tldr_markdown: Option<&str>,
+    load_external_fonts: bool,
+    active_session_id: Option<&str>,
+) -> Result<String> {
     if sessions.is_empty() {
         bail!("cannot render an empty session bundle");
     }
@@ -70,9 +79,16 @@ pub(crate) fn render_bundle_html(
         });
     }
 
+    let active_idx = active_session_id
+        .and_then(|id| sessions.iter().position(|item| item.session.id == id))
+        .unwrap_or(0);
     let primary = &sessions[0];
     let primary_title = display_title(
         &PathSanitizer::for_session(&primary.session).sanitize(&primary.display_title),
+    );
+    let active_item = &sessions[active_idx];
+    let active_title = display_title(
+        &PathSanitizer::for_session(&active_item.session).sanitize(&active_item.display_title),
     );
     let bundle_sessions_meta = sessions
         .iter()
@@ -80,7 +96,7 @@ pub(crate) fn render_bundle_html(
         .collect::<Vec<_>>()
         .join(",");
     let bundle_summary_label = format_bundle_header_summary(sessions);
-    let primary_panel_meta = format_panel_meta(&primary.session, primary.messages.len());
+    let active_panel_meta = format_panel_meta(&active_item.session, active_item.messages.len());
 
     let mut out = String::new();
     out.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">");
@@ -108,9 +124,9 @@ pub(crate) fn render_bundle_html(
     out.push_str("</h1><div class=\"meta\"><span class=\"meta-item\">");
     out.push_str(&escape_html(&bundle_summary_label));
     out.push_str("</span><span class=\"meta-sep\"></span><span class=\"meta-item\" data-active-session-label>");
-    out.push_str(&escape_html(&primary_panel_meta));
+    out.push_str(&escape_html(&active_panel_meta));
     out.push_str("</span>");
-    append_bundle_header_tags(&mut out, &primary.display_meta);
+    append_bundle_header_tags(&mut out, &active_item.display_meta);
     out.push_str("<button type=\"button\" class=\"details-toggle\" aria-expanded=\"false\" hidden>Expand all</button>");
     out.push_str("</div></div></header>");
 
@@ -121,7 +137,7 @@ pub(crate) fn render_bundle_html(
             display_title(&PathSanitizer::for_session(&item.session).sanitize(&item.display_title));
         let badge = tree_item_badge(idx, item);
         tree_nav_html.push_str("<a class=\"tree-item");
-        if idx == 0 {
+        if idx == active_idx {
             tree_nav_html.push_str(" is-active");
         }
         tree_nav_html.push_str("\" href=\"?s=");
@@ -143,7 +159,7 @@ pub(crate) fn render_bundle_html(
     out.push_str("<details class=\"mobile-tree-switcher\"><summary class=\"mobile-tree-summary\"><span class=\"mobile-tree-label\">Sessions (");
     out.push_str(&sessions.len().to_string());
     out.push_str(")</span><span class=\"mobile-tree-current\" data-active-tree-title>");
-    out.push_str(&escape_html(&primary_title));
+    out.push_str(&escape_html(&active_title));
     out.push_str(
         "</span></summary><nav class=\"session-tree-nav\" aria-label=\"Sessions in this bundle\">",
     );
@@ -178,7 +194,7 @@ pub(crate) fn render_bundle_html(
         let user_toc = collect_user_toc(&blocks);
 
         out.push_str("<section class=\"session-panel");
-        if idx == 0 {
+        if idx == active_idx {
             out.push_str(" is-active");
         }
         out.push_str("\" id=\"panel-");
@@ -243,7 +259,7 @@ pub(crate) fn render_bundle_html(
     out.push_str("</div>");
 
     for (idx, (panel_id, toc)) in panel_tocs.iter().enumerate() {
-        render_bundle_user_toc(&mut out, toc, panel_id, idx == 0);
+        render_bundle_user_toc(&mut out, toc, panel_id, idx == active_idx);
     }
     out.push_str("</div>");
     out.push_str("<footer class=\"site-footer\"><div class=\"site-footer-inner\">");

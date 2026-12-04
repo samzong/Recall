@@ -19,17 +19,17 @@ fn preview_is_cached_until_reload_and_removed_on_drop() {
     store.persist_session_with_usage(&target, &[], &[], Some(1)).unwrap();
     let mut state = ViewingState::default();
     state.load(target.clone(), &store);
-    state.ensure_preview();
+    state.ensure_preview(&store);
     let first = state.local_preview.as_ref().unwrap().as_ref().unwrap().path().to_owned();
     assert!(first.exists());
-    state.ensure_preview();
+    state.ensure_preview(&store);
     assert_eq!(state.local_preview.as_ref().unwrap().as_ref().unwrap().path(), first);
     let messages = [message("cached", Role::User, "Updated transcript", 0)];
     store.persist_session_with_usage(&target, &messages, &[], Some(1)).unwrap();
     state.load(target, &store);
     assert!(state.local_preview.is_none());
     assert!(!first.exists());
-    state.ensure_preview();
+    state.ensure_preview(&store);
     let second = state.local_preview.as_ref().unwrap().as_ref().unwrap().path().to_owned();
     assert!(std::fs::read_to_string(&second).unwrap().contains("Updated transcript"));
     state.clear();
@@ -115,4 +115,115 @@ fn file_backed_load_restores_search_navigation_and_reload_position() {
     wait(&mut state, &store);
     assert_eq!(state.selected_msg, 0);
     assert_eq!(state.scroll_offset, 4);
+}
+
+#[test]
+fn viewing_preview_renders_related_bundle_with_active_subagent() {
+    use crate::db::store::SessionTopologyWrite;
+    use crate::types::{ParentLink, ParentRelation, ThreadRole};
+
+    let store = Store::open_in_memory().unwrap();
+    let mut root = session("root-src");
+    root.id = "root-1".into();
+    root.title = "Primary Thread".into();
+    root.message_count = 1;
+
+    let mut child = session("child-src");
+    child.id = "child-1".into();
+    child.title = "Subagent Task".into();
+    child.message_count = 1;
+
+    store
+        .persist_session_with_usage_and_events_with_topology(
+            &root,
+            &[message("root-1", Role::User, "root prompt", 0)],
+            &[],
+            None,
+            &[],
+            None,
+            &SessionTopologyWrite {
+                thread_role: Some(ThreadRole::Primary),
+                parents: &[],
+                parser_version: Some(1),
+            },
+        )
+        .unwrap();
+    store
+        .persist_session_with_usage_and_events_with_topology(
+            &child,
+            &[message("child-1", Role::User, "child prompt", 0)],
+            &[],
+            None,
+            &[],
+            None,
+            &SessionTopologyWrite {
+                thread_role: Some(ThreadRole::Subagent),
+                parents: &[ParentLink {
+                    relation: ParentRelation::Spawn,
+                    source: root.source.clone(),
+                    source_id: root.source_id.clone(),
+                }],
+                parser_version: Some(1),
+            },
+        )
+        .unwrap();
+
+    let mut state = ViewingState::default();
+    state.load(child, &store);
+    state.ensure_preview(&store);
+    let html =
+        std::fs::read_to_string(state.local_preview.as_ref().unwrap().as_ref().unwrap().path())
+            .unwrap();
+    assert!(html.contains("<meta name=\"recall-session-count\" content=\"2\">"));
+    assert!(html.contains("class=\"session-panel is-active\" id=\"panel-s1\""));
+    assert!(html.contains("root prompt"));
+    assert!(html.contains("child prompt"));
+
+    let mut solo_root = session("solo-root-src");
+    solo_root.id = "solo-root".into();
+    solo_root.message_count = 1;
+    let mut empty_child = session("empty-child-src");
+    empty_child.id = "empty-child".into();
+    empty_child.message_count = 0;
+    store
+        .persist_session_with_usage_and_events_with_topology(
+            &solo_root,
+            &[message("solo-root", Role::User, "solo prompt", 0)],
+            &[],
+            None,
+            &[],
+            None,
+            &SessionTopologyWrite {
+                thread_role: Some(ThreadRole::Primary),
+                parents: &[],
+                parser_version: Some(1),
+            },
+        )
+        .unwrap();
+    store
+        .persist_session_with_usage_and_events_with_topology(
+            &empty_child,
+            &[],
+            &[],
+            None,
+            &[],
+            None,
+            &SessionTopologyWrite {
+                thread_role: Some(ThreadRole::Subagent),
+                parents: &[ParentLink {
+                    relation: ParentRelation::Spawn,
+                    source: solo_root.source.clone(),
+                    source_id: solo_root.source_id.clone(),
+                }],
+                parser_version: Some(1),
+            },
+        )
+        .unwrap();
+    state.load(solo_root, &store);
+    state.ensure_preview(&store);
+    let solo_html =
+        std::fs::read_to_string(state.local_preview.as_ref().unwrap().as_ref().unwrap().path())
+            .unwrap();
+    assert!(!solo_html.contains("recall-session-count"));
+    assert!(solo_html.contains("solo prompt"));
 }

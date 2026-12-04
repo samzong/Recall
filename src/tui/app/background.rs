@@ -53,6 +53,7 @@ impl App {
     }
 
     fn reload_after_sync(&mut self, store: &Store) {
+        self.viewing.invalidate_preview();
         self.project_directories = store.list_project_directories().unwrap_or_default();
         self.update_scope_metrics(store);
         if matches!(self.mode, AppMode::Viewing) && self.viewing.search_input.is_none() {
