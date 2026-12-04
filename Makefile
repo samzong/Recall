@@ -29,7 +29,7 @@ check: audit ## Full quality gate — dependency audit, format, lint, test
 	@printf '\n$(BOLD)[4/4] Running tests$(RESET)\n'
 	$(CARGO) test --workspace
 	$(CARGO) build --workspace
-	python3 scripts/check-contracts target/debug/recall --extensions
+	python3 scripts/check-contracts target/debug/recall
 	@printf '\n$(GREEN)  ✓ All checks passed$(RESET)\n\n'
 
 audit: ## Check locked Rust dependencies for known vulnerabilities

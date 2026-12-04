@@ -318,7 +318,7 @@ Native resume returned `KIMCHI_RECALL_INPUT=42`. Other platforms, interactive la
 CI runs `make check` — the same single command you run locally. `build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.
 
 ```
-make check = cargo audit --file Cargo.lock → cargo fmt --all -- --check → cargo clippy --workspace --all-targets --features bench -- -D warnings → cargo test --workspace → cargo build --workspace → python3 scripts/check-contracts target/debug/recall --extensions
+make check = cargo audit --file Cargo.lock → cargo fmt --all -- --check → cargo clippy --workspace --all-targets --features bench -- -D warnings → cargo test --workspace → cargo build --workspace → python3 scripts/check-contracts target/debug/recall
 ```
 
 Regression and eval harness tests live in `src/integration/` inside the library crate. Run them with:

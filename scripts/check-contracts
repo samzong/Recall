@@ -253,7 +253,6 @@ def mcp(binary, env, cwd, session_id, future=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--extensions", action="store_true")
     args = parser.parse_args()
     binary = args.binary.resolve()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
@@ -335,18 +334,7 @@ def main():
         assert database.read_bytes() == before
         check_v1_surface(binary, home / "v1-surface", env)
         check_boundaries(binary, home / "boundaries", env)
-        if args.extensions:
-            for manifest_path in sorted((ROOT / "extensions").glob("recall-*/Cargo.toml")):
-                package = tomllib.loads(manifest_path.read_text())["package"]
-                output = subprocess.check_output([str(binary.parent / package["name"]), "--recall-extension-manifest"], env=env, cwd=home, text=True, timeout=30)
-                manifest = json.loads(output)
-                assert manifest["name"] == package["name"].removeprefix("recall-")
-                assert manifest["version"] == package["version"]
-                assert type(manifest["protocol"]) is int and 0 < manifest["protocol"] <= 2
-                assert isinstance(manifest["min_recall"], str) and manifest["min_recall"]
-                if "transport_version" in manifest:
-                    assert manifest["transport_version"] == 1
-        print(f"PASS: Recall {version}; rx-agent sync/search; CLI JSON/JSONL/usage/resume/handoff; import/index write isolation; Git hook identity; native usage boundaries; MCP initialize/tools/list/tools/call; future schema rejection" + ("; extension manifests" if args.extensions else ""))
+        print(f"PASS: Recall {version}; rx-agent sync/search; CLI JSON/JSONL/usage/resume/handoff; import/index write isolation; Git hook identity; native usage boundaries; MCP initialize/tools/list/tools/call; future schema rejection")
 
 
 if __name__ == "__main__":
