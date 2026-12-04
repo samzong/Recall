@@ -2,24 +2,21 @@
 
 ### Current Binary Releases
 
-The current release workflow for packages in this repository:
+Official business extensions release from their `recall-org/recall-<name>`
+repositories. The `recall-org/extensions` repository owns the registry and
+`recall-probe` reference implementation.
 
-1. A pull request changes `extensions/recall-<name>/`.
-2. If the package version changed, CI verifies that the version increased, the
-   release tag does not already exist, the package builds, and the manifest
-   matches the package metadata.
-3. After merge to `main`, the workflow detects official extension package
-   versions whose `recall-<name>-v<version>` tag does not exist.
-4. The workflow creates the missing extension tag and dispatches the extension
-   release job for that tag.
-5. The release job builds only that package:
-
-   ```bash
-   cargo build --locked -p recall-<name> --release --target <target>
-   ```
-
-6. The release job uploads binaries and `checksums.txt` to the GitHub Release.
-7. The catalog job publishes the generated catalog entry.
+1. Run the extension repository's checks and increase its package version.
+2. Follow that repository's release procedure to publish a version tag.
+   Business extensions use `v<version>`. The probe uses `recall-probe-v<version>`.
+3. The release workflow compares the tag, package metadata, and manifest.
+   It builds archives for macOS, Linux, and Windows, then publishes release
+   assets and `checksums.txt`.
+4. Run `catalog-sync.yml` in `recall-org/extensions` with the extension name and
+   release tag. The workflow inspects release archives and adds an immutable
+   entry to `catalog.json`.
+5. The registry deploys the catalog to GitHub Pages. Core does not publish
+   extension binaries or commit catalog updates.
 
 Asset names:
 
@@ -32,37 +29,41 @@ recall-<name>-v<version>-x86_64-pc-windows-msvc.zip
 
 ```mermaid
 flowchart TD
-  PR["PR changes extension code"] --> Version{"package version changed?"}
-  Version -- no --> MergeOnly["merge only<br/>no extension release"]
-  Version -- yes --> Check["PR check<br/>version increased<br/>tag absent<br/>manifest valid"]
-  Check --> Merge["merge to main"]
-  Merge --> Tag["workflow creates<br/>recall-NAME-vVERSION"]
-  Tag --> Build["build target archives"]
-  Build --> Release["GitHub Release assets<br/>checksums.txt"]
-  Release --> Catalog["publish catalog entry"]
-  Catalog --> Pages["GitHub Pages<br/>latest catalog"]
+  Tag["extension repository version tag"] --> Build["validate and build target archives"]
+  Build --> Release["GitHub Release assets and checksums.txt"]
+  Release --> Catalog["registry catalog-sync.yml"]
+  Catalog --> Pages["registry GitHub Pages catalog"]
   Pages --> Install["recall ext install / upgrade"]
+  Pages --> Mirror["Recall Pages mirror every six hours"]
+  Mirror --> Legacy["older Recall clients"]
 ```
 
 ### Catalog
 
-Official catalog path:
+The [recall-org/extensions](https://github.com/recall-org/extensions) repository
+owns `catalog.json`. Its primary URL is:
 
 ```text
-extensions/catalog.json
+https://recall-org.github.io/extensions/catalog.json
+```
+
+`recall ext install` and `recall ext upgrade` fetch this catalog from GitHub
+Pages. Catalog entries contain published archive URLs and SHA-256 checksums.
+The registry adds entries only after release assets pass its checks. Existing
+entries are immutable. Historical entries still point to `samzong/Recall`
+release assets, which remain available.
+
+Recall clients from `0.2.10` through `1.0.0-rc.5` use the legacy URL:
+
+```text
 https://samzong.github.io/Recall/extensions/catalog.json
 ```
 
-`recall ext install` and `recall ext upgrade` read the latest catalog from
-GitHub Pages. They do not depend on the catalog embedded in the user's current
-Recall binary. A release may also attach a snapshot catalog as a GitHub Release
-asset for audit and reproduction, but the live install source is the Pages
-catalog.
-
-`extensions/catalog.json` is generated release state. Today, the
-workflow builds entries from `extensions/**` in this repository. This is the
-current publishing source, not a provider eligibility rule. The workflow adds
-entries after release binaries exist, with their asset URLs and SHA-256 checksums.
+The core repository's `pages.yml` fetches the primary catalog, requires schema 1
+and a nonempty extension map, then deploys a mirror at this URL. It runs every
+six hours, on changes to that workflow, or through manual dispatch. It does not
+commit catalog updates. A failed fetch or invalid catalog stops deployment.
+Existing clients keep their catalog URL. New core builds use the primary URL.
 
 Catalog shape:
 
@@ -73,12 +74,12 @@ Catalog shape:
     "probe": {
       "description": "Extension host probe",
       "versions": {
-        "0.1.0": {
-          "protocol": 1,
-          "min_recall": "0.2.10",
+        "0.1.2": {
+          "protocol": 2,
+          "min_recall": "0.4.0",
           "targets": {
             "aarch64-apple-darwin": {
-              "url": "https://github.com/samzong/Recall/releases/download/recall-probe-v0.1.0/recall-probe-v0.1.0-aarch64-apple-darwin.tar.gz",
+              "url": "https://github.com/recall-org/extensions/releases/download/recall-probe-v0.1.2/recall-probe-v0.1.2-aarch64-apple-darwin.tar.gz",
               "sha256": "<hex>"
             }
           }

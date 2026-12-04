@@ -222,7 +222,7 @@ stdout returns JSON:
 ```json
 {
   "name": "probe",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "protocol": 2,
   "min_recall": "0.4.0",
   "commands": ["probe"]
@@ -254,7 +254,7 @@ and a local binary. Users install after catalog publication. A core allowlist
 couples providers to core releases and still accepts copies with matching names. Catalog records define availability, not a sandbox or tamper defense.
 Each transport version increase must raise `min_recall` to the first supporting
 core release because catalog selection uses this minimum.
-Some extensions, including `recall-probe` 0.1.1, return a legacy `commands`
+Some extensions, including `recall-probe` 0.1.2, return a legacy `commands`
 field for older hosts. Core ignores this field. It is not part of the current
 manifest contract.
 
@@ -264,38 +264,34 @@ only become meaningful in a sandboxed runtime such as WASM.
 
 ## Official Extension Distribution
 
-These official extensions currently ship as workspace crates in this
-repository:
+Official extensions live in separate repositories:
 
-```text
-extensions/recall-probe/
-extensions/recall-reflect/
-extensions/recall-powercontext/
-extensions/recall-r2/
-extensions/recall-publish/
-extensions/recall-opendal/
-extensions/recall-calibrate/
-```
+| Extension | Repository |
+| --- | --- |
+| `probe` reference implementation and registry | [recall-org/extensions](https://github.com/recall-org/extensions) |
+| `reflect` | [recall-org/recall-reflect](https://github.com/recall-org/recall-reflect) |
+| `powercontext` | [recall-org/recall-powercontext](https://github.com/recall-org/recall-powercontext) |
+| `r2` | [recall-org/recall-r2](https://github.com/recall-org/recall-r2) |
+| `publish` | [recall-org/recall-publish](https://github.com/recall-org/recall-publish) |
+| `opendal` | [recall-org/recall-opendal](https://github.com/recall-org/recall-opendal) |
+| `calibrate` | [recall-org/recall-calibrate](https://github.com/recall-org/recall-calibrate) |
 
-Each extension owns its Cargo package version. The `recall-probe` package tests
-crate layout, binary naming, manifest output, managed install, and dispatch.
+Core owns the extension host and stable CLI protocol. Each extension owns its
+package version, tests, and releases. `recall-probe` supplies the minimal
+reference package for manifest output, managed installation, and dispatch.
 
 ### Versioning
 
-Use independent extension tags:
+Core uses `v<version>` tags in `samzong/Recall`. Standalone business extensions
+use `v<version>` tags in their own repositories. `recall-probe` uses
+`recall-probe-v<version>` tags in `recall-org/extensions`.
 
-```text
-v<core-version>               # Recall core release
-recall-probe-v<version>       # recall-probe release
-recall-reflect-v<version>     # recall-reflect release
-```
+Extension releases do not require a core release unless they need a new core
+protocol. A package version change alone does not publish a standalone release.
+Follow the release procedure in the extension repository.
 
-An extension update should not require a Recall core tag unless it needs a new
-core protocol. A Recall core update should not require extension tags unless an
-extension binary also changed.
-
-Changing extension code without changing that extension's Cargo package version
-does not release it. Changing the package version is the release intent.
+Historical `recall-*-v*` tags and release assets remain in `samzong/Recall`.
+Existing catalog entries retain their original download URLs and checksums.
 
 ### Current Binary Releases
 

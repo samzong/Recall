@@ -4,9 +4,10 @@ on:
   push:
     branches: [main]
     paths:
-      - extensions/catalog.json
       - .github/workflows/pages.yml
   workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
 
 permissions:
   contents: read
@@ -24,11 +25,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v6
-      - name: Stage extension catalog
+      - name: Fetch extension catalog
         run: |
           mkdir -p _site/extensions
-          cp extensions/catalog.json _site/extensions/catalog.json
+          curl -fsSL --retry 3 https://recall-org.github.io/extensions/catalog.json -o _site/extensions/catalog.json
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+
+          catalog = json.loads(Path("_site/extensions/catalog.json").read_text())
+          assert catalog["schema"] == 1
+          assert isinstance(catalog["extensions"], dict) and len(catalog["extensions"]) > 0
+          PYTHON
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site

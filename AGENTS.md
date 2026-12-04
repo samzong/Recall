@@ -4,7 +4,7 @@ Rust CLI/TUI for indexing and searching local AI coding sessions.
 Data flow: adapters -> sync -> SQLite -> search -> CLI/TUI.
 
 Read the nested `AGENTS.md` before changing `src/adapters/`, `src/db/`,
-`src/tui/`, or `extensions/`.
+or `src/tui/`.
 `CLAUDE.md` links to this file; edit this file once.
 
 ## Contributing
@@ -56,8 +56,7 @@ Before opening a breaking pull request, follow these rules:
   format check, workspace Clippy with `--all-targets --features bench`, then
   workspace tests. Install the cargo-audit version pinned in
   `.github/workflows/ci.yml`.
-- `make build` builds core; `cargo build -p recall-<name>` builds an extension
-  binary. `cargo test <filter>` runs focused core tests.
+- `make build` builds core. `cargo test <filter>` runs focused core tests.
 - Core integration tests belong in `src/integration/`, enabled by `src/lib.rs`;
   `tests/fixtures/` holds data. Do not add root `tests/*.rs` targets.
   Other workspace crates keep their own test layouts.
@@ -69,9 +68,8 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Property | Local | CI |
 | --- | --- | --- |
 | Dependency vulnerabilities, Rust formatting, workspace Clippy (`--all-targets --features bench -- -D warnings`), and workspace unit/integration tests | `make check` | `ci.yml`: `check` (Ubuntu) |
-| CLI, MCP, schema, boundary, `1.0` surface, and extension manifest contracts | `make check` (`scripts/check-contracts target/debug/recall --extensions` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu). Native macOS schedule checks run locally only. |
+| CLI, MCP, schema, boundary, and `1.0` surface contracts | `make check` (`scripts/check-contracts target/debug/recall` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu). Native macOS schedule checks run locally only. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
-| Official extension version increases, unused release tags, locked builds, and manifest fields | `BASE_SHA=<base-sha> python3 scripts/extension-release check` | `extension-release.yml`: `check` (PRs that change `extensions/**`, this workflow, or `scripts/extension-release`) |
 | Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
 Not covered by any check:
@@ -133,6 +131,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - For prereleases, make sure that GitHub marks the release `Pre-release` without moving `Latest` or `samzong/homebrew-tap`.
 - For stable releases, make sure that GitHub updates `Latest` and `samzong/homebrew-tap`, then run `python3 scripts/check-contracts` on a downloaded release binary.
 - Run the `merge-gate` scan before the next release cycle to audit post-release defects.
-- Extensions release independently. Version bumps declare release intent.
-  See `extensions/AGENTS.md`. Do not edit the generated
-  `extensions/catalog.json` by hand.
+- Official extensions release independently in `recall-org/recall-<name>`.
+  The [recall-org/extensions](https://github.com/recall-org/extensions) repository
+  owns the registry and `recall-probe` reference implementation.
+  The official catalog is https://recall-org.github.io/extensions/catalog.json.
