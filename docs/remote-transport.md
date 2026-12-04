@@ -22,8 +22,10 @@ and checks the manifest against declared values. Older entries remain installabl
 Before publication, provider `min_recall` must require a compatible released
 core. Every transport version increase must raise `min_recall` to the first
 core release that supports it; catalog selection uses this minimum.
-A new package can publish automatically after merge, so joint acceptance and
-explicit release authorization precede merge.
+A merge to a provider repository's main branch does not publish a release
+or update the catalog.
+Complete joint acceptance and get explicit owner authorization before you tag
+a release or update the catalog.
 
 ## Configuration
 
