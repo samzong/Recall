@@ -3,35 +3,13 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
 use crate::tui::search_state::{FilterFocus, ProjectPickerRow, SourcePickerRow};
 use crate::tui::theme::THEME;
 
-use super::truncate_start;
-
-/// Truncate `s` to at most `max` terminal columns (CJK-aware), appending `…`.
-fn truncate_to_width(s: &str, max: usize) -> String {
-    if UnicodeWidthStr::width(s) <= max {
-        return s.to_string();
-    }
-    if max == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut used = 0usize;
-    for ch in s.chars() {
-        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + cw > max.saturating_sub(1) {
-            break;
-        }
-        out.push(ch);
-        used += cw;
-    }
-    out.push('…');
-    out
-}
+use super::{truncate_start, truncate_to_width};
 
 pub(super) fn render_subagents_picker(f: &mut Frame, app: &App) {
     let area = f.area();
