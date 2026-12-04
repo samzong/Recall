@@ -1,6 +1,31 @@
 # Changelog
 
 
+## [1.0.0-rc.6](https://github.com/samzong/Recall/compare/v1.0.0-rc.5...v1.0.0-rc.6) (2026-12-04)
+
+
+### Features
+
+* **tui:** preview session bundles from search preview and detail ([#460](https://github.com/samzong/Recall/issues/460))
+
+
+### Fixes
+
+* **skill:** upgrade kitup to 0.1.6 and align skill audit roots ([#456](https://github.com/samzong/Recall/issues/456))
+* **share:** unwrap non-web markdown links in rendered html ([#458](https://github.com/samzong/Recall/issues/458))
+* **tui:** fit session list titles within pane width ([#459](https://github.com/samzong/Recall/issues/459))
+
+
+### Refactors
+
+* **extensions:** move official packages to recall-org ([#462](https://github.com/samzong/Recall/issues/462))
+
+
+### Documentation
+
+* **remote-transport:** align standalone release boundary ([#464](https://github.com/samzong/Recall/issues/464))
+
+
 ## [1.0.0-rc.5](https://github.com/samzong/Recall/compare/v1.0.0-rc.4...v1.0.0-rc.5) (2026-12-02)
 
 
