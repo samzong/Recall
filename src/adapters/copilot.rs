@@ -1008,6 +1008,7 @@ mod tests {
             INSERT INTO usage_events(session_id,source,source_id,event_key,event_seq,timestamp,model,provider,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,token_source,parser_version,created_at)
             SELECT session_id,source,source_id,'missing-raw',1,timestamp,model,provider,input_tokens,20,cache_read_tokens,cache_write_tokens,reasoning_tokens,token_source,2,created_at FROM usage_events;
             PRAGMA user_version = 21;").unwrap();
+        crate::db::short_index::remove_for_legacy_fixture(&store.conn);
         crate::db::schema::init(&store.conn).unwrap();
         assert_eq!(store.usage_state_meta_map("copilot-cli").unwrap()[uuid].parser_version, 2);
         assert_eq!(file_scan::stat_mtime_ms(&events_path).unwrap(), mtime);

@@ -171,6 +171,7 @@ fn remote_identity_migration_preserves_v16_data_and_a_restorable_backup() {
 #[test]
 fn v14_preserves_existing_events_and_is_idempotent() {
     let store = Store::open_in_memory().unwrap();
+    crate::db::short_index::remove_for_legacy_fixture(&store.conn);
     store.conn.execute_batch(
         r#"ALTER TABLE session_events DROP COLUMN command_evidence_status;
          DROP TABLE event_files;
@@ -397,6 +398,7 @@ fn v25_removes_vec0_shadow_tables_and_preserves_v24_data() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("v24.db");
     let store = Store::open_at(&path).unwrap();
+    crate::db::short_index::remove_for_legacy_fixture(&store.conn);
     store
         .conn
         .execute_batch(

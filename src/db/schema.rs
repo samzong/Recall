@@ -8,7 +8,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 25;
+pub(crate) const SCHEMA_VERSION: i64 = 27;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
@@ -86,6 +86,22 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     if version < 25 {
         migrate_v25(conn)?;
     }
+    if version < 26 {
+        super::short_index::migrate_v26(conn)?;
+    }
+    if version < 27 {
+        migrate_v27(conn)?;
+    }
+    Ok(())
+}
+
+fn migrate_v27(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_messages_search ON messages(id,session_id,seq);
+         PRAGMA user_version=27;",
+    )?;
+    tx.commit()?;
     Ok(())
 }
 

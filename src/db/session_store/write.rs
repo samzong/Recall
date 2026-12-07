@@ -510,6 +510,13 @@ fn insert_messages_tx(tx: &rusqlite::Transaction<'_>, messages: &[Message]) -> R
             indexed,
         ];
         stmt.execute(parameters)?;
+        super::super::short_index::insert(
+            tx,
+            tx.last_insert_rowid(),
+            &msg.session_id,
+            msg.seq,
+            &msg.content,
+        )?;
     }
     Ok(())
 }

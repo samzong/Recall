@@ -89,8 +89,11 @@ impl SearchEngine<'_> {
         limit: Option<usize>,
         candidates: Option<&[String]>,
     ) -> anyhow::Result<Vec<Hit>> {
+        if super::super::short_index::ready(self.conn)? {
+            return self.indexed_short_sessions(tokens, filters, limit, candidates);
+        }
         let mut sql = String::from(
-            "SELECT m.session_id, SUBSTR(m.content, 1, 200) FROM messages m JOIN sessions s ON s.id=m.session_id WHERE 1=1",
+            "SELECT m.session_id,m.id FROM messages m JOIN sessions s ON s.id=m.session_id WHERE 1=1",
         );
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         let mut param_idx = 1;
@@ -102,7 +105,37 @@ impl SearchEngine<'_> {
         let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(refs.as_slice(), |r| {
-            Ok(Hit { session_id: r.get(0)?, snippet: r.get(1)? })
+            Ok(Hit { session_id: r.get(0)?, message_id: r.get(1)? })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    fn indexed_short_sessions(
+        &self,
+        tokens: &[String],
+        filters: &SearchFilters,
+        limit: Option<usize>,
+        candidates: Option<&[String]>,
+    ) -> anyhow::Result<Vec<Hit>> {
+        let mut sql = String::from(
+            "SELECT m.session_id,m.rowid AS message_id,MIN(m.seq),COUNT(*) AS matches,s.started_at
+                FROM messages_fts_short m JOIN sessions s ON s.id=m.session_id
+                WHERE messages_fts_short MATCH ?1",
+        );
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+            vec![Box::new(super::super::short_index::query(tokens))];
+        let mut param_idx = 2;
+        apply_session_candidates(&mut sql, &mut params, &mut param_idx, candidates)?;
+        apply_filters(&mut sql, &mut params, &mut param_idx, filters);
+        sql.push_str(&format!(
+            " GROUP BY m.session_id ORDER BY matches DESC,s.started_at DESC,m.session_id
+              LIMIT ?{param_idx}"
+        ));
+        params.push(Box::new(i64::try_from(limit.unwrap_or(usize::MAX)).unwrap_or(i64::MAX)));
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), |r| {
+            Ok(Hit { session_id: r.get(0)?, message_id: r.get(1)? })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
@@ -188,6 +221,9 @@ impl SearchEngine<'_> {
         limit: usize,
         candidates: Option<&[String]>,
     ) -> anyhow::Result<Vec<MessageRow>> {
+        if fts.is_none() && super::super::short_index::ready(self.conn)? {
+            return self.indexed_short_messages(short, filters, session_id, limit, candidates);
+        }
         let (from, excerpt, predicate, order) = match &fts {
             Some((table, _)) => (
                 format!("{table} JOIN messages m ON m.id={table}.rowid"),
@@ -215,8 +251,49 @@ impl SearchEngine<'_> {
             params.push(Box::new(id.to_string()));
         }
         sql.push_str(&format!(" ORDER BY {order}m.session_id, m.seq, m.id LIMIT {limit}"));
+        self.message_rows(&sql, &params)
+    }
+
+    fn indexed_short_messages(
+        &self,
+        tokens: &[String],
+        filters: &SearchFilters,
+        session_id: Option<&str>,
+        limit: usize,
+        candidates: Option<&[String]>,
+    ) -> anyhow::Result<Vec<MessageRow>> {
+        let mut sql = String::from(
+            "WITH hits AS MATERIALIZED (
+                SELECT m.id,m.session_id,m.seq
+                FROM messages m INDEXED BY idx_messages_session JOIN sessions s ON s.id=m.session_id
+                WHERE EXISTS (SELECT 1 FROM messages_fts_short WHERE messages_fts_short MATCH ?1)
+                  AND m.id IN (SELECT rowid FROM messages_fts_short WHERE messages_fts_short MATCH ?1)",
+        );
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+            vec![Box::new(super::super::short_index::query(tokens))];
+        let mut param_idx = 2;
+        apply_session_candidates(&mut sql, &mut params, &mut param_idx, candidates)?;
+        apply_filters(&mut sql, &mut params, &mut param_idx, filters);
+        if let Some(id) = session_id {
+            sql.push_str(&format!(" AND m.session_id=?{param_idx}"));
+            params.push(Box::new(id.to_string()));
+        }
+        sql.push_str(&format!(
+            " ORDER BY m.session_id,m.seq,m.id LIMIT {limit}
+             ) SELECT m.id,m.session_id,s.source_id,s.source,s.title,m.seq,m.role,m.timestamp,m.content
+               FROM hits h JOIN messages m ON m.id=h.id JOIN sessions s ON s.id=h.session_id
+               ORDER BY h.session_id,h.seq,h.id"
+        ));
+        self.message_rows(&sql, &params)
+    }
+
+    fn message_rows(
+        &self,
+        sql: &str,
+        params: &[Box<dyn rusqlite::types::ToSql>],
+    ) -> anyhow::Result<Vec<MessageRow>> {
         let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map(refs.as_slice(), |row| {
             Ok((
                 row.get(0)?,
@@ -247,11 +324,12 @@ impl SearchEngine<'_> {
         filters: &SearchFilters,
         limit: Option<usize>,
     ) -> anyhow::Result<Vec<Hit>> {
+        let metadata = message_metadata(filters);
         let mut sql = format!(
-            "SELECT m.session_id, SUBSTR(m.content, 1, 200) AS snip,
+            "SELECT m.session_id,m.id,
                     MIN({table}.rank) AS best_rank
              FROM {table}
-             JOIN messages m ON m.id = {table}.rowid
+             JOIN {metadata} ON m.id = {table}.rowid
              JOIN sessions s ON s.id = m.session_id
              WHERE {table} MATCH ?1",
         );
@@ -271,7 +349,7 @@ impl SearchEngine<'_> {
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
-            Ok(Hit { session_id: row.get(0)?, snippet: row.get(1)? })
+            Ok(Hit { session_id: row.get(0)?, message_id: row.get(1)? })
         })?;
 
         let mut hits = Vec::new();
@@ -287,13 +365,13 @@ fn fuse_sessions(lists: Vec<(Vec<Hit>, f64)>) -> Vec<Hit> {
     for (list, weight) in lists {
         for (rank, hit) in list.into_iter().enumerate() {
             let entry = hits.entry(hit.session_id.clone()).or_insert((
-                Hit { session_id: hit.session_id.clone(), snippet: None },
+                Hit { session_id: hit.session_id.clone(), message_id: hit.message_id },
                 0.0,
                 usize::MAX,
             ));
             entry.1 += weight / (60 + rank) as f64;
             if rank < entry.2 {
-                entry.0.snippet = hit.snippet;
+                entry.0.message_id = hit.message_id;
                 entry.2 = rank;
             }
         }
@@ -328,5 +406,17 @@ fn short_cjk_weight(tokens: &[String], only_short: bool) -> f64 {
         0.02
     } else {
         0.35
+    }
+}
+
+fn message_metadata(filters: &SearchFilters) -> &'static str {
+    if matches!(filters.scope, ProjectScope::Global)
+        && filters.sources.is_none()
+        && filters.time_range == TimeRange::All
+        && filters.thread_role.is_none()
+    {
+        "messages m INDEXED BY idx_messages_search"
+    } else {
+        "messages m"
     }
 }

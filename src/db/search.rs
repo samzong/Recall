@@ -136,7 +136,7 @@ pub(crate) fn first_valid_local_millis(
 
 struct Hit {
     session_id: String,
-    snippet: Option<String>,
+    message_id: i64,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -167,6 +167,8 @@ impl<'a> SearchEngine<'a> {
         if limit == 0 {
             return Ok(vec![]);
         }
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         let fts_hits = self.fts_search(query, filters, Some(limit))?;
         self.search_results(fts_hits, 0, Some(limit))
     }
@@ -246,6 +248,8 @@ impl<'a> SearchEngine<'a> {
             return Ok(vec![]);
         }
 
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         let fts_hits = self.fts_search(query, filters, None)?;
         self.search_results(fts_hits, offset, limit)
     }
@@ -264,7 +268,11 @@ impl<'a> SearchEngine<'a> {
         let mut results = Vec::new();
         for hit in page {
             if let Some(session) = sessions.get(&hit.session_id) {
-                results.push(SearchResult { session: session.clone(), snippet: hit.snippet });
+                let snippet = self
+                    .conn
+                    .prepare_cached("SELECT SUBSTR(content,1,200) FROM messages WHERE id=?1")?
+                    .query_row([hit.message_id], |r| r.get(0))?;
+                results.push(SearchResult { session: session.clone(), snippet });
             }
         }
         Ok(results)
