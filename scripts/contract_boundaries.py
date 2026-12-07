@@ -48,12 +48,16 @@ def check_isolated_boundaries(binary, root, inherited):
         "started_at": 1792922400000, "message_count": 1},
         "messages": [{"seq": 0, "role": "user", "content": "Import boundary"}]}
     def remove_short_projection(connection):
-        for statement in (
-            'DROP TRIGGER messages_short_ad', 'DROP TABLE messages_fts_short',
-            'DROP TABLE IF EXISTS messages_fts_short_content',
-            "DELETE FROM background_job_state WHERE job='short_index'",
-        ):
-            connection.execute(statement)
+        connection.execute('DROP TRIGGER messages_short_ad')
+        tables = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'messages_fts_short_*'"
+        ).fetchall()
+        connection.execute('PRAGMA writable_schema=ON')
+        connection.execute("DELETE FROM sqlite_master WHERE name='messages_fts_short'")
+        connection.execute('PRAGMA writable_schema=RESET')
+        for (name,) in tables:
+            connection.execute('DROP TABLE "' + name.replace('"', '""') + '"')
+        connection.execute("DELETE FROM background_job_state WHERE job='short_index'")
 
     def seed_legacy(home, env, database):
         seed = home / "seed.jsonl"
