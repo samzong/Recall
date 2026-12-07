@@ -165,7 +165,8 @@ impl Store {
     }
 
     pub(crate) fn background_maintenance_pending(&self) -> Result<bool> {
-        Ok(self.trigram_backfill_pending()?
+        Ok(self.short_index_backfill_pending()?
+            || self.trigram_backfill_pending()?
             || self.usage_index_backfill_pending()?
             || self.skill_usage_backfill_pending()?
             || self.revision_compression_pending()?)
@@ -176,6 +177,9 @@ impl Store {
             return Ok(true);
         }
         if self.backfill_skill_usage_batch()? {
+            return Ok(true);
+        }
+        if self.backfill_short_index_batch()? {
             return Ok(true);
         }
         if self.backfill_trigram_batch()? {

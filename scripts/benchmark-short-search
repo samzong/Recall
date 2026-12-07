@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import signal
+import shutil
+import sqlite3
+import statistics
+import subprocess
+import tempfile
+import time
+
+
+def environment(home):
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('GIT_', 'RECALL_', 'XDG_'))}
+    env.update({'HOME': str(home), 'XDG_DATA_HOME': str(home / 'data'),
+                'XDG_CONFIG_HOME': str(home / 'config'),
+                'XDG_CACHE_HOME': str(home / 'cache'), 'XDG_STATE_HOME': str(home / 'state')})
+    return env
+
+
+def run(binary, home, arguments):
+    command = [str(binary), *arguments]
+    usage = None
+    with tempfile.TemporaryFile(dir=home) as output, tempfile.TemporaryFile(dir=home) as errors:
+        start = time.perf_counter()
+        process = subprocess.Popen(command, env=environment(home), cwd=home,
+                                   stdout=output, stderr=errors)
+        try:
+            if hasattr(os, 'wait4'):
+                def timeout(signum, frame):
+                    raise subprocess.TimeoutExpired(command, 600)
+                previous = signal.signal(signal.SIGALRM, timeout)
+                signal.alarm(600)
+                try:
+                    _, status, usage = os.wait4(process.pid, 0)
+                    process.returncode = os.waitstatus_to_exitcode(status)
+                finally:
+                    signal.alarm(0)
+                    signal.signal(signal.SIGALRM, previous)
+            else:
+                process.wait(timeout=600)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        wall = time.perf_counter() - start
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command)
+        output.seek(0)
+        data = output.read()
+    rss = usage.ru_maxrss * (1 if platform.system() == 'Darwin' else 1024) if usage else None
+    return data, {'pid': process.pid, 'binary': str(binary), 'command': arguments,
+                  'wall_s': wall, 'user_s': usage.ru_utime if usage else None,
+                  'system_s': usage.ru_stime if usage else None, 'max_rss_bytes': rss,
+                  'stdout_bytes': len(data), 'stdout_sha256': hashlib.sha256(data).hexdigest()}
+
+
+def seed(binary, home, sessions, messages):
+    run(binary, home, ['info', '--format', 'json'])
+    database, = home.rglob('recall.db')
+    connection = sqlite3.connect(database)
+    if connection.execute('PRAGMA user_version').fetchone()[0] != 25:
+        raise ValueError('Generated fixtures require a schema-25 baseline. Use --source-db for another schema.')
+    body = 'Benchmark context for SQLite query planning and source synchronization. ' * 12
+    statements = []
+    for i in range(sessions):
+        sid = f'bench-{i:09}'
+        connection.execute(
+            'INSERT INTO sessions(id,source,source_id,title,started_at,message_count) VALUES (?,?,?,?,?,?)',
+            (sid, 'codex', sid, f'Benchmark session {i}', 1700000000000 + i, messages))
+        for seq in range(messages):
+            text = body
+            if (i + seq) % 2 == 0:
+                text += ' Existing context: 会话修复中文权限。'
+            if (i + seq) % 997 == 0:
+                text += ' Investigate the 瓶颈 before changing the index.'
+            statements.append((sid, 'user', text, seq, 1 if '中' in text or '瓶' in text else 0))
+        if len(statements) >= 1000:
+            connection.executemany(
+                'INSERT INTO messages(session_id,role,content,seq,trigram_indexed) VALUES (?,?,?,?,?)', statements)
+            statements.clear()
+    connection.executemany(
+        'INSERT INTO messages(session_id,role,content,seq,trigram_indexed) VALUES (?,?,?,?,?)', statements)
+    connection.commit()
+    connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    connection.close()
+    return database
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--before', type=Path, required=True)
+    parser.add_argument('--after', type=Path, required=True)
+    parser.add_argument('--source-db', type=Path)
+    parser.add_argument('--sessions', type=int, default=10000)
+    parser.add_argument('--messages', type=int, default=26)
+    parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    assert args.sessions > 0 and args.messages > 0 and args.repeats > 0
+    args.before = args.before.resolve()
+    args.after = args.after.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    scratch_root = Path('/Volumes/git/scratch')
+    with tempfile.TemporaryDirectory(prefix='recall-short-bench-',
+                                     dir=scratch_root if scratch_root.is_dir() else None) as temp:
+        root = Path(temp)
+        homes = {arm: root / arm for arm in ['before', 'after']}
+        for home in homes.values():
+            home.mkdir()
+        if args.source_db:
+            database = homes['before'] / 'Library/Application Support/recall/recall.db' if platform.system() == 'Darwin' else homes['before'] / 'data/recall/recall.db'
+            database.parent.mkdir(parents=True)
+            source = sqlite3.connect(args.source_db.resolve().as_uri() + '?mode=ro', uri=True)
+            with sqlite3.connect(database) as destination:
+                source.backup(destination)
+            source.close()
+        else:
+            database = seed(args.before, homes['before'], args.sessions, args.messages)
+        relative = database.relative_to(homes['before'])
+        candidate = homes['after'] / relative
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(database, candidate)
+        with sqlite3.connect(database) as connection:
+            counts = connection.execute('SELECT COUNT(*),SUM(message_count) FROM sessions').fetchone()
+            schema = connection.execute('PRAGMA user_version').fetchone()[0]
+        with sqlite3.connect(candidate) as connection:
+            before_upgrade = connection.execute('SELECT COUNT(*),SUM(message_count) FROM sessions').fetchone()
+        assert counts == before_upgrade
+        _, upgrade = run(args.after, homes['after'], ['info', '--format', 'json'])
+        with sqlite3.connect(candidate) as connection:
+            assert counts == connection.execute('SELECT COUNT(*),SUM(message_count) FROM sessions').fetchone()
+        metadata = {'platform': platform.platform(), 'python_sqlite': sqlite3.sqlite_version,
+                    'sessions': counts[0], 'messages': counts[1], 'before_schema': schema,
+                    'input': 'private database snapshot' if args.source_db else 'deterministic synthetic corpus',
+                    'cache': 'New processes. The OS file cache is not purged between commands.',
+                    'before_binary_sha256': hashlib.sha256(args.before.read_bytes()).hexdigest(),
+                    'after_binary_sha256': hashlib.sha256(args.after.read_bytes()).hexdigest(),
+                    'before_bytes': database.stat().st_size, 'after_bytes': candidate.stat().st_size,
+                    'upgrade': upgrade}
+        (args.output / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+        cases = [('list', ['session', 'list', '--project', 'all', '--limit', '20', '--format', 'json'])]
+        for query in ['会话', '修复', '中', '瓶颈', '魑魅', 'sqlite', 'sqlite 修复']:
+            cases.append((query, ['search', query, '--project', 'all', '--format', 'json']))
+        for query in ['会话', '魑魅', 'sqlite 修复']:
+            cases.append(('messages:' + query, ['search', query, '--messages', '--limit', '10', '--project', 'all', '--format', 'json']))
+        with (args.output / 'measurements.jsonl').open('w') as output:
+            for name, command in cases:
+                times = {'before': [], 'after': []}
+                expected = None
+                for repetition in range(args.repeats):
+                    arms = ['before', 'after'] if repetition % 2 == 0 else ['after', 'before']
+                    for arm in arms:
+                        data, measurement = run(getattr(args, arm), homes[arm], command)
+                        if expected is None:
+                            expected = data
+                        assert data == expected, (name, arm, 'Output changed')
+                        measurement.update({'case': name, 'arm': arm, 'repetition': repetition})
+                        times[arm].append(measurement['wall_s'])
+                        output.write(json.dumps(measurement, ensure_ascii=False) + '\n')
+                        output.flush()
+                before = statistics.median(times['before'])
+                after = statistics.median(times['after'])
+                print(json.dumps({'case': name, 'before_s': before, 'after_s': after,
+                                  'speedup': before / after, 'time_reduction_pct': 100 * (1 - after / before)}, ensure_ascii=False), flush=True)
+
+
+if __name__ == '__main__':
+    main()

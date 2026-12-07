@@ -38,8 +38,11 @@ pub(crate) fn text_needs_trigram(text: &str) -> bool {
     if text.is_ascii() {
         return false;
     }
-    text.chars().any(|c| {
-        matches!(
+    text.chars().any(char_needs_trigram)
+}
+
+pub(crate) fn char_needs_trigram(c: char) -> bool {
+    matches!(
             c,
             '\u{3400}'..='\u{9fff}'
                 | '\u{f900}'..='\u{faff}'
@@ -51,8 +54,7 @@ pub(crate) fn text_needs_trigram(text: &str) -> bool {
                 | '\u{ac00}'..='\u{d7ff}'
                 | '\u{ff66}'..='\u{ff9f}'
                 | '\u{20000}'..='\u{323af}'
-        )
-    })
+    )
 }
 
 pub(crate) fn acquire_sync_lock() -> anyhow::Result<File> {

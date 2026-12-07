@@ -333,7 +333,7 @@ def smoke_archive(archive_path: Path, target: str | None, expected_version: str 
                 stop_temp_workers(temp / "old-bin")
                 assert len(list(up_home.rglob("recall.db"))) == 1
                 up_info = json.loads(run_cli(binary, up_env, up_home, "info", "--format", "json").stdout)
-                assert up_info["schemas"]["database"] == 25, up_info
+                assert up_info["schemas"]["database"] == 27, up_info
                 assert "semantic_queue" not in up_info, up_info
                 assert "semantic_enabled" not in up_info["settings"], up_info
                 verify_functional_smoke(binary, up_home, up_env, None)

@@ -5,6 +5,9 @@ pub(crate) mod remote_store;
 pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod session_store;
+pub(crate) mod short_index;
+#[cfg(test)]
+mod short_index_tests;
 pub(crate) mod skill_audit_store;
 pub(crate) mod store;
 pub(crate) mod topology_store;

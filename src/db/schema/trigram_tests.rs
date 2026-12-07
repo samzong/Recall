@@ -52,6 +52,7 @@ fn v20_converges_missing_partial_and_complete_legacy_indexes() {
                 )
                 .unwrap();
         }
+        crate::db::short_index::remove_for_legacy_fixture(&store.conn);
         init(&store.conn).unwrap();
         assert_eq!(schema_version(&store.conn).unwrap(), current_schema_version());
         let engine = SearchEngine::new(&store.conn);
@@ -87,6 +88,7 @@ fn v20_resumes_after_reopen_and_keeps_concurrent_and_legacy_writes_searchable() 
          PRAGMA user_version=19;",
         )
         .unwrap();
+    crate::db::short_index::remove_for_legacy_fixture(&store.conn);
     init(&store.conn).unwrap();
     assert!(store.backfill_trigram_batch().unwrap());
     drop(store);
@@ -135,6 +137,7 @@ fn v20_missing_or_incomplete_job_state_cannot_corrupt_unindexed_deletions() {
              VALUES ('s','user','데이터이전',1,1),('s','user','데이터이전',2,1);
              PRAGMA user_version=19;",
         ).unwrap();
+        crate::db::short_index::remove_for_legacy_fixture(&store.conn);
         init(&store.conn).unwrap();
         let detail: String = store
             .conn

@@ -330,6 +330,7 @@ fn native_ownership_tracks_binding_lifecycle_and_rebuild() {
     assert_eq!(count_rows(&store, "SELECT confirmed FROM native_bindings"), 1);
     assert_usage_owner(&store, &imported.id);
     store.conn.execute_batch("PRAGMA user_version = 21").unwrap();
+    crate::db::short_index::remove_for_legacy_fixture(&store.conn);
     schema::init(&store.conn).unwrap();
     while store.backfill_usage_index_batch().unwrap() {}
     assert_usage_owner(&store, &imported.id);
@@ -367,6 +368,7 @@ fn v22_normalizes_only_native_copilot_provenance_once() {
     store.clear_import_marker("copilot-cli", "import-confirmed").unwrap();
     for _ in 0..2 {
         store.conn.execute_batch("PRAGMA user_version = 21").unwrap();
+        crate::db::short_index::remove_for_legacy_fixture(&store.conn);
         schema::init(&store.conn).unwrap();
         let rows = store.list_usage_events_for_session("native").unwrap();
         assert_eq!(
@@ -413,6 +415,7 @@ fn usage_saturates_and_v22_recovers_real_rollups_across_scan_batches() {
          INSERT INTO usage_rollups VALUES(1800000,'copilot-cli','provider','model','observed','large',5001,1e30,1,1,1,1);
          PRAGMA user_version = 21;"
     ).unwrap();
+    crate::db::short_index::remove_for_legacy_fixture(&store.conn);
     schema::init(&store.conn).unwrap();
     assert_eq!(count_rows(&store, "SELECT COUNT(*) FROM usage_rollups"), 0);
     let filters = UsageFilters { sources: None, time_range: TimeRange::All };

@@ -364,6 +364,18 @@ Add a benchmark by extending `src/bench_api.rs` with the fixture (it can reach
 any internal module) and wiring it into the matching group in
 `benches/recall.rs`.
 
+Compare release binaries at the CLI entrypoints with a disk-backed corpus:
+
+```bash
+python3 scripts/benchmark-short-search --before /path/to/before/recall --after /path/to/after/recall --sessions 10000 --messages 26 --output /path/to/results
+```
+
+The search comparison checks identical JSON output, wall time, and macOS peak
+RSS. Each record includes the Recall PID. The OS file cache stays intact. Add `--source-db`
+to compare a read-only snapshot of a private index instead of generated data.
+Generated fixtures require a schema-25 baseline.
+Temporary copies stay local and are removed after the run.
+
 ## Releases
 
 Releases are driven by `cargo-release`, which bumps `Cargo.toml`, updates
