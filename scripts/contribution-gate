@@ -233,7 +233,7 @@ check_pr() {
 	for failure in "${failures[@]}"; do
 		echo "::error::$failure"
 	done
-	echo "See the Contributing section of AGENTS.md." >&2
+	echo "See AGENTS.md and .github/workflows/contribution-gate.yml." >&2
 	exit 1
 }
 

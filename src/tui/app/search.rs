@@ -160,4 +160,24 @@ mod race_tests {
             terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
         assert!(screen.contains("Type to search..."));
     }
+
+    #[test]
+    fn apply_search_response_discards_mismatched_query_even_with_matching_id() {
+        let store = Store::open_in_memory().unwrap();
+        let mut app = App::new(&store, Vec::new(), AppConfig::default());
+        app.query = "current query".into();
+        let request_id = app.next_search_request_id();
+        app.active_search_id = request_id;
+        app.search_feedback = Some("Searching...".into());
+        app.apply_search_response(
+            &store,
+            SearchResponse {
+                id: request_id,
+                query: "stale query".into(),
+                result: Err("stale query error".into()),
+            },
+        );
+        assert_eq!(app.status_message, None);
+        assert_eq!(app.search_feedback.as_deref(), Some("Searching..."));
+    }
 }

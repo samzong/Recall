@@ -67,6 +67,9 @@ pub(crate) trait SourceAdapter {
     fn usage_parser_version(&self) -> Option<u32> {
         None
     }
+    fn supports_event_backfill(&self) -> bool {
+        true
+    }
     fn scan_for_sync(
         &self,
         _context: &AdapterSyncContext,
@@ -316,53 +319,9 @@ pub(crate) fn source_labels() -> Vec<(String, String)> {
 }
 
 pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
-    matches!(
-        source_id,
-        "codex"
-            | "claude-code"
-            | "openclaude"
-            | "cherry-studio"
-            | "codewhale"
-            | "cursor"
-            | "copilot-cli"
-            | "opencode"
-            | "kilo-code"
-            | "crush"
-            | "mimo-code"
-            | "minimax-code"
-            | "mistral-vibe"
-            | "zcode"
-            | "goose"
-            | "openhands"
-            | "kimi-code"
-            | "grok"
-            | "copilot-chat"
-            | "amp"
-            | "droid"
-            | "deepseek-harness"
-            | "antigravity-cli"
-            | "antigravity"
-            | "kiro-cli"
-            | "cline"
-            | "roo"
-            | "qwen-code"
-            | "qoder"
-            | "gemini-cli"
-            | "pi"
-            | "omp"
-            | "prime-agent"
-            | "gjc"
-            | "kimchi"
-            | "senpi"
-            | "rx-agent"
-            | "muse-code"
-            | "codebuddy"
-            | "trae-cli"
-            | "junie"
-            | "zed"
-            | "warp"
-            | "devin"
-    )
+    all_adapters()
+        .iter()
+        .any(|adapter| adapter.id() == source_id && adapter.supports_event_backfill())
 }
 
 pub(crate) fn adapter_supports_usage_dashboard(
@@ -449,11 +408,47 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::all_adapters;
+    use std::collections::HashSet;
+
+    use super::{all_adapters, source_supports_event_backfill};
 
     #[test]
-    fn all_adapters_includes_amp() {
-        let ids: Vec<_> = all_adapters().iter().map(|adapter| adapter.id().to_string()).collect();
-        assert!(ids.iter().any(|id| id == "amp"), "amp missing from all_adapters()");
+    fn all_adapters_have_unique_kebab_ids_and_non_empty_labels() {
+        let mut seen = HashSet::new();
+        for adapter in all_adapters() {
+            let id = adapter.id();
+            assert!(!id.is_empty(), "adapter id must not be empty");
+            assert!(
+                !id.starts_with('-')
+                    && !id.ends_with('-')
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                "adapter id `{id}` must be lowercase kebab-case"
+            );
+            assert!(seen.insert(id.to_string()), "duplicate adapter id `{id}`");
+
+            let label = adapter.label();
+            assert!(
+                !label.is_empty()
+                    && label == label.trim()
+                    && !label.chars().any(char::is_whitespace),
+                "adapter `{id}` has invalid label `{label}`"
+            );
+        }
+        assert!(seen.contains("amp"), "amp missing from all_adapters()");
+    }
+
+    #[test]
+    fn source_supports_event_backfill_tracks_registered_adapters() {
+        assert!(!source_supports_event_backfill("__unknown_adapter__"));
+        for adapter in all_adapters() {
+            assert_eq!(
+                source_supports_event_backfill(adapter.id()),
+                adapter.supports_event_backfill(),
+                "backfill parity mismatch for `{}`",
+                adapter.id()
+            );
+        }
     }
 }

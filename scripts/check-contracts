@@ -15,64 +15,12 @@ import tomllib
 
 sys.dont_write_bytecode = True
 from contract_boundaries import check_boundaries
-from contract_v1_surface import check_v1_surface
+from contract_source_invariants import check_source_invariants
+from contract_v1_surface import ISOLATED_ADAPTER_ENV_VARS, check_v1_surface
 
 
 ROOT = Path(__file__).resolve().parent.parent
 ID = "019a0000-0000-7000-8000-000000000001"
-ISOLATED_ADAPTER_ENV_VARS = (
-    "AMP_THREADS_DIR",
-    "CHERRY_STUDIO_DATA_DIR",
-    "CLAUDE_CONFIG_DIR",
-    "CLINE_DIR",
-    "CODEBUDDY_CONFIG_DIR",
-    "CODEX_HOME",
-    "CODEWHALE_HOME",
-    "CODEWHALE_CONFIG_PATH",
-    "DEEPSEEK_CONFIG_PATH",
-    "CRUSH_GLOBAL_DATA",
-    "DEVIN_HOME",
-    "DROID_SESSIONS_DIR",
-    "DSH_HOME",
-    "FILE_STORE_PATH",
-    "GEMINI_CLI_HOME",
-    "GEMINI_HOME",
-    "GOOSE_PATH_ROOT",
-    "GROK_HOME",
-    "GJC_CONFIG_DIR",
-    "GJC_CODING_AGENT_DIR",
-    "PI_CONFIG_DIR",
-    "JUNIE_HOME",
-    "KILO_DB",
-    "KIMI_CODE_HOME",
-    "KIMCHI_CODING_AGENT_DIR",
-    "KIRO_DATA_DIR",
-    "KIRO_HOME",
-    "MAVIS_DATA_DIR",
-    "MIMOCODE_DB",
-    "MINIMAX_DATA_DIR",
-    "OH_PERSISTENCE_DIR",
-    "OPENCLAUDE_CONFIG_DIR",
-    "OPENCLAUDE_PROJECTS_DIR",
-    "OPENHANDS_CONVERSATIONS_DIR",
-    "OPENHANDS_PERSISTENCE_DIR",
-    "OPENCODE_SQLITE_DB",
-    "SENPI_CODING_AGENT_DIR",
-    "SENPI_CODING_AGENT_SESSION_DIR",
-    "PI_CODING_AGENT_DIR",
-    "PI_CODING_AGENT_SESSION_DIR",
-    "PRIME_AGENT_CODING_AGENT_DIR",
-    "PRIME_AGENT_SESSION_DIR",
-    "PRIME_AGENT_CODING_AGENT_SESSION_DIR",
-    "QODERCN_CONFIG_DIR",
-    "QODER_CONFIG_DIR",
-    "QWEN_HOME",
-    "QWEN_RUNTIME_DIR",
-    "TRAECLI_HOME",
-    "VIBE_HOME",
-    "TRAE_HOME",
-    "ZCODE_STORAGE_DIR",
-)
 TOKEN_BUCKETS = (
     "input_tokens",
     "output_tokens",
@@ -265,7 +213,6 @@ def main():
                     "XDG_STATE_HOME": str(home / "state"), "RX_HOME": str(home / "rx")})
         sessions = home / "rx" / "sessions"
         sessions.mkdir(parents=True)
-        shutil.copyfile(ROOT / "tests" / "fixtures" / "rx-agent" / f"{ID}.jsonl", sessions / f"{ID}.jsonl")
 
         def run(*arguments, success=True):
             result = subprocess.run([str(binary), *arguments], env=env, cwd=home,
@@ -274,6 +221,10 @@ def main():
             return result
 
         assert run("--version").stdout.strip() == f"recall {version}"
+        run("sync", "--project", "all")
+        empty_info = json.loads(run("info", "--format", "json").stdout)
+        assert sum(source["sessions"] for source in empty_info["sources"]) == 0, empty_info
+        shutil.copyfile(ROOT / "tests" / "fixtures" / "rx-agent" / f"{ID}.jsonl", sessions / f"{ID}.jsonl")
         run("sync", "--source", "rx-agent", "--project", "all")
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
@@ -332,6 +283,7 @@ def main():
         assert not rejected.stdout and "newer than supported" in rejected.stderr, rejected
         mcp(binary, env, home, session_id, future=True)
         assert database.read_bytes() == before
+        check_source_invariants(ROOT)
         check_v1_surface(binary, home / "v1-surface", env)
         check_boundaries(binary, home / "boundaries", env)
         print(f"PASS: Recall {version}; rx-agent sync/search; CLI JSON/JSONL/usage/resume/handoff; import/index write isolation; Git hook identity; native usage boundaries; MCP initialize/tools/list/tools/call; future schema rejection")
