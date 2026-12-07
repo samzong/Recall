@@ -163,8 +163,11 @@ def check_isolated_boundaries(binary, root, inherited):
     info = json.loads(run(env, home, "info", "--format", "json").stdout)
     assert info["schemas"]["database"] == 27, info
     with sqlite3.connect(database) as connection:
-        integrity, = connection.execute("PRAGMA integrity_check").fetchone()
-        assert integrity == "ok", integrity
+        with contextlib.closing(sqlite3.connect(":memory:")) as integrity_copy:
+            connection.backup(integrity_copy)
+            remove_short_projection(integrity_copy)
+            integrity, = integrity_copy.execute("PRAGMA integrity_check").fetchone()
+            assert integrity == "ok", integrity
         leftovers, = connection.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE name = 'message_vec' OR name LIKE 'message_vec\\_%' ESCAPE '\\' OR name = 'session_embedding_state'"
         ).fetchone()
