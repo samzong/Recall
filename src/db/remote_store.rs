@@ -8,10 +8,15 @@ use super::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::types::Session;
 
+mod batches;
 mod codec;
 mod compression;
 mod merge;
 mod objects;
+mod prepare;
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) use codec::{decode_zstd, encode_delta};
 use objects::{Metadata, descends_from, object_parts};
@@ -24,6 +29,8 @@ pub(crate) const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 pub(crate) const ZSTD_LEVEL: i32 = 3;
 const PREPARE_STATE: &str = "prepare_version";
 const MERGE_STATE: &str = "merge_version";
+const REMOTE_PREPARE_FORMAT_VERSION: &str = "1";
+const REMOTE_MERGE_FORMAT_VERSION: &str = "1";
 
 pub(crate) fn decode_stored(body: Vec<u8>) -> Result<Vec<u8>> {
     if body.starts_with(&ZSTD_MAGIC) { decode_zstd(&body, None) } else { Ok(body) }
@@ -57,122 +64,6 @@ impl Store {
         Ok(value)
     }
 
-    fn remote_identity(&self, session_id: &str) -> Result<String> {
-        let existing: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT sync_id FROM session_sync WHERE session_id = ?1",
-                [session_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let sync_id = existing.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        self.conn.execute(
-            "INSERT OR IGNORE INTO session_sync(session_id, sync_id) VALUES (?1, ?2)",
-            params![session_id, sync_id],
-        )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO sync_aliases(sync_id, session_id) VALUES (?1, ?2)",
-            params![sync_id, session_id],
-        )?;
-        Ok(sync_id)
-    }
-
-    pub(crate) fn prepare_remote(
-        &self,
-        scope: &ProjectScope,
-        on_progress: &mut dyn FnMut(usize, usize),
-    ) -> Result<()> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let state = format!("{} {}", env!("CARGO_PKG_VERSION"), serde_json::to_string(scope)?);
-        let full = !self.sync_state_current(PREPARE_STATE, &state)?;
-        let pending: HashSet<String> = self
-            .conn
-            .prepare(
-                "SELECT session_id FROM sync_pending_snapshots
-                 UNION SELECT s.id FROM sessions s
-                 LEFT JOIN session_sync y ON y.session_id = s.id
-                 WHERE y.current_revision IS NULL",
-            )?
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let sessions: Vec<Session> = self
-            .list_export_sessions(None, super::search::TimeRange::All, scope, None, None)?
-            .into_iter()
-            .filter(|session| full || pending.contains(&session.id))
-            .collect();
-        let total = sessions.len();
-        for (index, session) in sessions.into_iter().enumerate() {
-            on_progress(index + 1, total);
-            self.prepare_session(session)?;
-        }
-        self.conn.execute(
-            "DELETE FROM sync_pending_snapshots
-             WHERE session_id NOT IN (SELECT id FROM sessions)",
-            [],
-        )?;
-        self.mark_sync_state(PREPARE_STATE, &state)?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    fn prepare_session(&self, session: Session) -> Result<()> {
-        let id = session.id.clone();
-        let sync_id = self.remote_identity(&id)?;
-        let current: Option<String> = self.conn.query_row(
-            "SELECT current_revision FROM session_sync WHERE session_id = ?1",
-            [&id],
-            |row| row.get(0),
-        )?;
-        let mut parent_sessions = Vec::new();
-        for parent in self.session_topology(&id)?.parents {
-            let identity = self
-                .resolve_parent(&id, &parent)?
-                .map(|session| self.remote_identity(&session.id))
-                .transpose()?;
-            parent_sessions.push(identity);
-        }
-        let locations = session.locations.clone();
-        let record = self.remote_snapshot(session)?;
-        let unchanged = current
-            .as_deref()
-            .map(|hash| self.remote_revision(hash))
-            .transpose()?
-            .flatten()
-            .is_some_and(|revision| {
-                revision.record == record && revision.parent_sessions == parent_sessions
-            });
-        let locally_indexed: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM native_bindings WHERE session_id = ?1)",
-            [&id],
-            |row| row.get(0),
-        )?;
-        if !unchanged && (current.is_none() || locally_indexed) {
-            let revision = Revision {
-                version: 1,
-                sync_id: sync_id.clone(),
-                parent: current,
-                parent_sessions,
-                record,
-            };
-            let body = serde_json::to_vec(&revision)?;
-            let hash = digest(&body);
-            self.cache_remote(&format!("v1/revisions/{hash}.json"), &body)?;
-            self.conn.execute(
-                "UPDATE session_sync SET current_revision = ?2 WHERE session_id = ?1",
-                params![id, hash],
-            )?;
-        }
-        if !locations.is_empty() {
-            self.cache_metadata(&Metadata::Locations { version: 1, sync_id, locations })?;
-        }
-        self.conn.execute("DELETE FROM sync_pending_snapshots WHERE session_id = ?1", [&id])?;
-        Ok(())
-    }
-
     fn sync_state_current(&self, key: &str, state: &str) -> Result<bool> {
         let value: Option<String> = self
             .conn
@@ -188,11 +79,6 @@ impl Store {
             params![key, state],
         )?;
         Ok(())
-    }
-
-    fn cache_metadata(&self, value: &Metadata) -> Result<()> {
-        let body = serde_json::to_vec(value)?;
-        self.cache_remote(&format!("v1/metadata/{}.json", digest(&body)), &body)
     }
 
     pub(crate) fn remote_revision(&self, hash: &str) -> Result<Option<Revision>> {
@@ -220,13 +106,27 @@ impl Store {
     }
 
     pub(crate) fn session_revisions(&self, id: &str) -> Result<BTreeMap<String, Revision>> {
+        self.session_revisions_with_bytes(id).map(|(revisions, _)| revisions)
+    }
+
+    fn session_revisions_with_bytes(
+        &self,
+        id: &str,
+    ) -> Result<(BTreeMap<String, Revision>, usize)> {
         let mut stmt = self.conn.prepare("SELECT r.digest, r.body FROM sync_revisions r JOIN sync_aliases a ON a.sync_id = r.sync_id WHERE a.session_id = ?1")?;
         let rows = stmt
             .query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(hash, body)| Ok((hash, serde_json::from_slice(&decode_stored(body)?)?)))
-            .collect()
+        let mut bytes = 0;
+        let revisions = rows
+            .into_iter()
+            .map(|(hash, body)| -> Result<_> {
+                let body = decode_stored(body)?;
+                bytes += body.len();
+                Ok((hash, serde_json::from_slice(&body)?))
+            })
+            .collect::<Result<_>>()?;
+        Ok((revisions, bytes))
     }
 
     pub(crate) fn revision_summaries(&self, id: &str) -> Result<Vec<Value>> {

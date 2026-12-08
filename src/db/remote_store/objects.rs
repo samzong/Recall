@@ -57,6 +57,7 @@ impl Store {
             .optional()?)
     }
 
+    #[cfg(test)]
     pub(crate) fn cache_remote(&self, key: &str, body: &[u8]) -> Result<()> {
         self.cache_encoded(key, body, None)
     }
@@ -67,6 +68,19 @@ impl Store {
         body: &[u8],
         stored: Option<&[u8]>,
     ) -> Result<()> {
+        CachedObject::read(key, body, stored)?.insert(self)
+    }
+}
+
+pub(super) struct CachedObject {
+    pub(super) hash: String,
+    sync_id: Option<String>,
+    stored: Vec<u8>,
+    size: i64,
+}
+
+impl CachedObject {
+    pub(super) fn read(key: &str, body: &[u8], stored: Option<&[u8]>) -> Result<Self> {
         ensure!(body.len() <= OBJECT_LIMIT, "remote object exceeds 512 MiB");
         let stored = match stored.filter(|stored| stored.starts_with(&ZSTD_MAGIC)) {
             Some(stored) => stored.to_vec(),
@@ -75,7 +89,7 @@ impl Store {
         let (table, hash) = object_parts(key)?;
         ensure!(digest(body) == hash, "remote object content hash mismatch");
         let size = body.len() as i64;
-        if table == "sync_revisions" {
+        let sync_id = if table == "sync_revisions" {
             let revision: Revision = serde_json::from_slice(body)?;
             ensure!(revision.version == 1, "unsupported remote revision version");
             validate_identity(&revision.sync_id)?;
@@ -87,10 +101,7 @@ impl Store {
                 revision.record.clone(),
                 uuid::Uuid::new_v4().to_string(),
             )?;
-            self.conn.execute(
-                "INSERT OR IGNORE INTO sync_revisions(digest, sync_id, body, size) VALUES (?1, ?2, ?3, ?4)",
-                params![hash, revision.sync_id, stored, size],
-            )?;
+            Some(revision.sync_id)
         } else {
             let metadata: Metadata = serde_json::from_slice(body)?;
             match metadata {
@@ -113,9 +124,21 @@ impl Store {
                     );
                 }
             }
-            self.conn.execute(
+            None
+        };
+        Ok(Self { hash: hash.to_string(), sync_id, stored, size })
+    }
+
+    pub(super) fn insert(self, store: &Store) -> Result<()> {
+        if let Some(sync_id) = self.sync_id {
+            store.conn.execute(
+                "INSERT OR IGNORE INTO sync_revisions(digest, sync_id, body, size) VALUES (?1, ?2, ?3, ?4)",
+                params![self.hash, sync_id, self.stored, self.size],
+            )?;
+        } else {
+            store.conn.execute(
                 "INSERT OR IGNORE INTO sync_objects(digest, body, size) VALUES (?1, ?2, ?3)",
-                params![hash, stored, size],
+                params![self.hash, self.stored, self.size],
             )?;
         }
         Ok(())

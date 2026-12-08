@@ -1,0 +1,292 @@
+use super::*;
+
+fn seed(store: &Store, count: usize) {
+    for n in 0..count {
+        let record = serde_json::json!({
+            "schema_version": 7, "record_type": "session",
+            "session": {"source":"codex", "source_id":format!("batch-{n:04}"),
+                "title":"Batch fixture", "started_at":100, "directory":"/synthetic/project"},
+            "messages":[{"seq":0,"role":"user","timestamp":100,"content":"batch payload"}],
+            "usage_events":[], "events":[]
+        });
+        crate::import::import_jsonl(store, false, record.to_string().as_bytes()).unwrap();
+        store.clear_import_marker("codex", &format!("batch-{n:04}")).unwrap();
+    }
+}
+
+#[test]
+fn remote_format_state_is_independent_of_package_version() {
+    let store = Store::open_in_memory().unwrap();
+    seed(&store, 301);
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.merge_remote().unwrap();
+    let states: Vec<String> = store
+        .conn
+        .prepare("SELECT value FROM sync_state ORDER BY key")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(states, ["1", "1 \"global\""]);
+    let mut prepared = 0;
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    assert_eq!(prepared, 0);
+    store
+        .conn
+        .execute(
+            "UPDATE sessions SET title = 'Changed' WHERE source_id IN ('batch-0000', 'batch-0300')",
+            [],
+        )
+        .unwrap();
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    assert_eq!(prepared, 2);
+}
+
+fn count(store: &Store, table: &str) -> usize {
+    store.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn remote_prepare_upgrade_resumes_and_rechecks_dirty_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("recall.db");
+    let store = Store::open_at(&path).unwrap();
+    seed(&store, 301);
+    store.mark_sync_state(PREPARE_STATE, "0.9.0 legacy").unwrap();
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store
+            .prepare_remote(&ProjectScope::Global, &mut |done, _| {
+                if done == 129 {
+                    panic!("interrupted upgrade");
+                }
+            })
+            .unwrap();
+    }));
+    assert!(interrupted.is_err());
+    assert_eq!(count(&store, "sync_revisions"), 128);
+    assert!(!store.sync_state_current(PREPARE_STATE, "1 \"global\"").unwrap());
+    assert_eq!(count(&store, "sync_pending_snapshots"), 173);
+    let first: String = store
+        .conn
+        .query_row("SELECT session_id FROM session_sync ORDER BY session_id LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    store
+        .conn
+        .execute("UPDATE sessions SET title = 'Dirty behind cursor' WHERE id = ?1", [&first])
+        .unwrap();
+    drop(store);
+    let store = Store::open_at(&path).unwrap();
+    let mut prepared = 0;
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    assert_eq!(prepared, 174);
+    assert_eq!(count(&store, "sync_pending_snapshots"), 0);
+    let current: String = store
+        .conn
+        .query_row(
+            "SELECT current_revision FROM session_sync WHERE session_id = ?1",
+            [&first],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        store.remote_revision(&current).unwrap().unwrap().record["session"]["title"],
+        "Dirty behind cursor"
+    );
+    assert!(store.sync_state_current(PREPARE_STATE, "1 \"global\"").unwrap());
+}
+
+#[test]
+fn remote_merge_upgrade_resumes_without_clearing_unprocessed_heads() {
+    let store = Store::open_in_memory().unwrap();
+    seed(&store, 301);
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.mark_sync_state(MERGE_STATE, "0.9.0").unwrap();
+    store.conn.execute_batch("CREATE TABLE processed (id TEXT);
+        CREATE TRIGGER interrupt_heads AFTER UPDATE OF head_count ON session_sync BEGIN
+          INSERT INTO processed VALUES (NEW.session_id);
+          SELECT CASE WHEN (SELECT COUNT(*) FROM processed) > 128 THEN RAISE(ABORT, 'interrupted upgrade') END;
+        END;").unwrap();
+    assert!(store.merge_remote().is_err());
+    assert_eq!(count(&store, "processed"), 128);
+    assert_eq!(count(&store, "sync_pending_heads"), 173);
+    assert!(!store.sync_state_current(MERGE_STATE, "1").unwrap());
+    store.conn.execute_batch("DROP TRIGGER interrupt_heads").unwrap();
+    assert_eq!(store.merge_remote().unwrap(), 0);
+    assert_eq!(count(&store, "sync_pending_heads"), 0);
+    assert!(store.sync_state_current(MERGE_STATE, "1").unwrap());
+    store.conn.execute_batch("CREATE TRIGGER reject_recompute BEFORE UPDATE OF head_count ON session_sync BEGIN SELECT RAISE(ABORT, 'unexpected recomputation'); END;").unwrap();
+    assert_eq!(store.merge_remote().unwrap(), 0);
+}
+
+#[test]
+fn remote_prepare_only_hydrates_pending_candidates_and_keeps_scope() {
+    let store = Store::open_in_memory().unwrap();
+    seed(&store, 301);
+    let scope = ProjectScope::Directory("/synthetic".into());
+    store.prepare_remote(&scope, &mut |_, _| {}).unwrap();
+    store
+        .conn
+        .execute_batch(
+            "UPDATE sessions SET title = X'80' WHERE source_id = 'batch-0001';
+        DELETE FROM sync_pending_snapshots;
+        INSERT INTO sync_pending_snapshots VALUES ('orphan');
+        UPDATE sessions SET title = 'Changed' WHERE source_id IN ('batch-0000', 'batch-0300');",
+        )
+        .unwrap();
+    let mut prepared = 0;
+    store
+        .prepare_remote(&ProjectScope::Directory("/synthetic/".into()), &mut |_, _| prepared += 1)
+        .unwrap();
+    assert_eq!(prepared, 2);
+    assert_eq!(count(&store, "sync_pending_snapshots"), 0);
+    store.conn.execute_batch("UPDATE sessions SET title = 'Other', directory = '/other' WHERE source_id = 'batch-0300'").unwrap();
+    store.prepare_remote(&scope, &mut |_, _| panic!("out of scope")).unwrap();
+    assert_eq!(count(&store, "sync_pending_snapshots"), 1);
+}
+
+#[test]
+fn remote_batch_read_version_rejects_concurrent_redirty() {
+    use super::batches::ReadVersion;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("recall.db");
+    let store = Store::open_at(&path).unwrap();
+    let other = Store::open_at(&path).unwrap();
+    seed(&store, 1);
+    let read = store.conn.unchecked_transaction().unwrap();
+    let version = ReadVersion::read(&store).unwrap();
+    store.get_session_by_source_id("codex", "batch-0000").unwrap();
+    other.conn.execute("UPDATE sessions SET title = 'Concurrent'", []).unwrap();
+    read.commit().unwrap();
+    let write =
+        rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+    assert!(!version.unchanged(&store).unwrap());
+    write.rollback().unwrap();
+    let version = ReadVersion::read(&store).unwrap();
+    store.conn.execute("UPDATE sessions SET title = 'Same connection'", []).unwrap();
+    assert!(!version.unchanged(&store).unwrap());
+}
+
+#[test]
+fn remote_format_batches_limit_raw_payload_and_keep_oversized_sessions_atomic() {
+    let store = Store::open_in_memory().unwrap();
+    seed(&store, 3);
+    let content = "x".repeat(9 * 1024 * 1024);
+    store.conn.execute("UPDATE messages SET content = ?1", [&content]).unwrap();
+    let mut observed = Vec::new();
+    store
+        .prepare_remote(&ProjectScope::Global, &mut |_, _| {
+            observed.push(count(&store, "sync_revisions"));
+        })
+        .unwrap();
+    assert_eq!(observed, [0, 1, 2]);
+    store.conn.execute_batch("CREATE TABLE processed (id TEXT);
+        CREATE TRIGGER interrupt_large_heads AFTER UPDATE OF head_count ON session_sync BEGIN
+          INSERT INTO processed VALUES (NEW.session_id);
+          SELECT CASE WHEN (SELECT COUNT(*) FROM processed) > 1 THEN RAISE(ABORT, 'interrupted upgrade') END;
+        END;").unwrap();
+    assert!(store.merge_remote().is_err());
+    assert_eq!(count(&store, "processed"), 1);
+    assert_eq!(count(&store, "sync_pending_heads"), 2);
+    store.conn.execute_batch("DROP TRIGGER interrupt_large_heads").unwrap();
+    store.merge_remote().unwrap();
+    let content = "y".repeat(17 * 1024 * 1024);
+    store.conn.execute("UPDATE messages SET content = ?1 WHERE session_id = (SELECT id FROM sessions ORDER BY id LIMIT 1)", [&content]).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.merge_remote().unwrap();
+    assert_eq!(count(&store, "sync_pending_snapshots"), 0);
+    assert_eq!(count(&store, "sync_pending_heads"), 0);
+    let message: String = store
+        .conn
+        .query_row("SELECT content FROM messages ORDER BY LENGTH(content) DESC LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(message, content);
+}
+
+#[test]
+fn remote_prepare_scope_change_restarts_an_interrupted_upgrade() {
+    let store = Store::open_in_memory().unwrap();
+    seed(&store, 301);
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store
+            .prepare_remote(&ProjectScope::Directory("/synthetic".into()), &mut |done, _| {
+                if done == 129 {
+                    panic!("interrupted scope");
+                }
+            })
+            .unwrap();
+    }));
+    assert!(interrupted.is_err());
+    let first: String = store
+        .conn
+        .query_row("SELECT session_id FROM session_sync ORDER BY session_id LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    store.conn.execute("UPDATE sessions SET title = 'Untracked' WHERE id = ?1", [&first]).unwrap();
+    store
+        .conn
+        .execute("DELETE FROM sync_pending_snapshots WHERE session_id = ?1", [&first])
+        .unwrap();
+    let mut prepared = 0;
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    assert_eq!(prepared, 301);
+    let current: String = store
+        .conn
+        .query_row(
+            "SELECT current_revision FROM session_sync WHERE session_id = ?1",
+            [&first],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        store.remote_revision(&current).unwrap().unwrap().record["session"]["title"],
+        "Untracked"
+    );
+}
+
+#[test]
+fn remote_prepare_resolves_aliases_before_clearing_child_pending() {
+    let store = Store::open_in_memory().unwrap();
+    seed(&store, 2);
+    let mut sessions = store.list_recent_sessions(2).unwrap();
+    sessions.sort_by(|a, b| a.id.cmp(&b.id));
+    let child = &sessions[0];
+    let parent = &sessions[1];
+    let identity = uuid::Uuid::new_v4().to_string();
+    store
+        .conn
+        .execute(
+            "INSERT INTO session_sync(session_id, sync_id) VALUES (?1, ?2)",
+            params![parent.id, identity],
+        )
+        .unwrap();
+    store.conn.execute("INSERT INTO session_parent_links(session_id, relation, parent_source, parent_source_id, parent_sync_id) VALUES (?1, 'fork', ?2, ?3, ?4)", params![child.id, parent.source, parent.source_id, identity]).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    let hash: String = store
+        .conn
+        .query_row(
+            "SELECT current_revision FROM session_sync WHERE session_id = ?1",
+            [&child.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let revision = store.remote_revision(&hash).unwrap().unwrap();
+    assert_eq!(revision.parent_sessions, [Some(identity)]);
+    assert_eq!(count(&store, "sync_pending_snapshots"), 0);
+}
+
+#[test]
+fn remote_merge_clears_pending_heads_without_remote_identity() {
+    let store = Store::open_in_memory().unwrap();
+    seed(&store, 2);
+    assert_eq!(count(&store, "sync_pending_heads"), 2);
+    assert_eq!(store.merge_remote().unwrap(), 0);
+    assert_eq!(count(&store, "sync_pending_heads"), 0);
+    assert_eq!(count(&store, "sessions"), 2);
+}
