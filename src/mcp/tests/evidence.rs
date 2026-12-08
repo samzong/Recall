@@ -75,7 +75,7 @@ fn event_evidence_pages_native_payload_and_binds_related_revisions() {
     assert!(get_session(&index, &discussion).unwrap().messages.contains("requested change"));
     let IndexState::Ready(store) = &index else { panic!() };
     persist_events(store, "cursor", "s1", &[call.clone(), result.clone()]);
-    assert!(get_event_evidence(&index, &args).unwrap_err().contains("stale"));
+    assert!(get_event_evidence(&index, &args).is_ok());
     result.attrs_json = Some("changed result".into());
     persist_events(store, "cursor", "s1", &[call.clone(), result.clone()]);
     args.cursor = first_cursor;

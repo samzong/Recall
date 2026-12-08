@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use chrono::Utc;
@@ -139,7 +139,8 @@ pub(crate) fn replace_session_events(
     event_parser_version: Option<u32>,
     source_updated_at: Option<i64>,
 ) -> Result<()> {
-    tx.execute("DELETE FROM session_events WHERE session_id = ?1", rusqlite::params![session_id])?;
+    let (unchanged, changed) =
+        diff_session_events(tx, session_id, source, source_id, session_events)?;
 
     let created_at = Utc::now().timestamp_millis();
     let mut stmt = tx.prepare(
@@ -158,6 +159,9 @@ pub(crate) fn replace_session_events(
         "INSERT INTO event_files(event_id, position, path, evidence_json) VALUES (?1, ?2, ?3, ?4)",
     )?;
     for event in session_events {
+        if unchanged.contains(&event.event_seq) {
+            continue;
+        }
         stmt.execute(rusqlite::params![
             session_id,
             source,
@@ -204,7 +208,10 @@ pub(crate) fn replace_session_events(
                 parser_version = excluded.parser_version,
                 source_updated_at = excluded.source_updated_at,
                 event_count = excluded.event_count,
-                synced_at = excluded.synced_at",
+                synced_at = excluded.synced_at
+             WHERE event_session_state.parser_version IS NOT excluded.parser_version
+                OR event_session_state.source_updated_at IS NOT excluded.source_updated_at
+                OR event_session_state.event_count IS NOT excluded.event_count",
             rusqlite::params![
                 session_id,
                 source,
@@ -217,14 +224,125 @@ pub(crate) fn replace_session_events(
         )?;
     }
 
-    super::skill_audit_store::rebuild_session_skill_usage_from_raw_tx(
-        tx,
-        session_id,
-        source,
-        session_events,
-    )?;
+    if changed {
+        super::skill_audit_store::rebuild_session_skill_usage_from_raw_tx(
+            tx,
+            session_id,
+            source,
+            session_events,
+        )?;
+    }
 
     Ok(())
+}
+
+fn diff_session_events(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    source: &str,
+    source_id: &str,
+    events: &[RawSessionEvent],
+) -> Result<(HashSet<u32>, bool)> {
+    let mut incoming = HashMap::with_capacity(events.len());
+    for event in events {
+        anyhow::ensure!(
+            incoming.insert(event.event_seq, event).is_none(),
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE),
+                Some(
+                    "UNIQUE constraint failed: session_events.session_id, session_events.event_seq"
+                        .into()
+                ),
+            )
+        );
+    }
+    let mut unchanged = HashSet::with_capacity(events.len());
+    let mut removed = Vec::new();
+    let mut stmt = tx.prepare(
+        "SELECT id, event_seq, source, source_id, timestamp, kind, actor, name,
+                status, target, message_seq, summary, source_path, source_event_id,
+                tool_call_id, is_meta, visibility, attrs_json, parser_version,
+                command_evidence_status
+         FROM session_events WHERE session_id = ?1",
+    )?;
+    let mut files = tx.prepare(
+        "SELECT position, path, evidence_json FROM event_files WHERE event_id = ?1 ORDER BY position",
+    )?;
+    let mut rows = stmt.query([session_id])?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let seq: u32 = row.get(1)?;
+        let same = if let Some(event) = incoming.get(&seq) {
+            let values = rusqlite::params![
+                source,
+                source_id,
+                event.timestamp,
+                event.kind,
+                event.actor,
+                event.name,
+                event.status,
+                event.target,
+                event.message_seq,
+                event.summary,
+                event.source_path,
+                event.source_event_id,
+                event.tool_call_id,
+                event.is_meta,
+                event.visibility.map(EvidenceVisibility::as_str),
+                event.attrs_json,
+                event.parser_version,
+                event.command_evidence_status.map(CommandEvidenceStatus::as_str),
+            ];
+            row_matches(row, values)? && files_match(&mut files, id, &event.files)?
+        } else {
+            false
+        };
+        if same {
+            unchanged.insert(seq);
+        } else {
+            removed.push(id);
+        }
+    }
+    let changed = !removed.is_empty() || unchanged.len() != events.len();
+    let mut delete = tx.prepare("DELETE FROM session_events WHERE id = ?1")?;
+    for id in removed {
+        delete.execute([id])?;
+    }
+    Ok((unchanged, changed))
+}
+
+fn row_matches(row: &rusqlite::Row<'_>, values: &[&dyn rusqlite::ToSql]) -> Result<bool> {
+    for (index, value) in values.iter().enumerate() {
+        let value = value.to_sql()?;
+        let expected = match &value {
+            rusqlite::types::ToSqlOutput::Borrowed(value) => *value,
+            rusqlite::types::ToSqlOutput::Owned(value) => value.into(),
+            _ => return Err(rusqlite::Error::InvalidQuery.into()),
+        };
+        if row.get_ref(index + 2)? != expected {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn files_match(
+    stmt: &mut rusqlite::Statement<'_>,
+    event_id: i64,
+    files: &[crate::types::FileEvidence],
+) -> Result<bool> {
+    let mut rows = stmt.query([event_id])?;
+    for (position, file) in files.iter().enumerate() {
+        let Some(row) = rows.next()? else { return Ok(false) };
+        if row.get::<_, i64>(0)? != position as i64
+            || row.get_ref(1)?.as_str()? != file.path
+            || serde_json::from_str::<crate::types::FileEvidence>(row.get_ref(2)?.as_str()?)?
+                != *file
+        {
+            return Ok(false);
+        }
+    }
+    Ok(rows.next()?.is_none())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -257,3 +375,9 @@ pub(super) fn update_source_timestamp_tx(
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod cursor_tests;

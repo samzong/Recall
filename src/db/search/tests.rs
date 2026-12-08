@@ -449,6 +449,21 @@ fn event_references_bind_an_index_and_an_immutable_record() {
         )
         .unwrap();
     let tx = store.conn.unchecked_transaction().unwrap();
+    assert_eq!(
+        crate::db::event_store::event_reference(&tx, references[0].event_id).unwrap(),
+        references[0]
+    );
+    drop(tx);
+    store
+        .persist_session_events_for_existing_session(
+            "codex",
+            "src-s1",
+            &[event(0, "file_write", "src/changed.rs", 5000)],
+            1,
+            None,
+        )
+        .unwrap();
+    let tx = store.conn.unchecked_transaction().unwrap();
     assert!(crate::db::event_store::event_reference(&tx, references[0].event_id).is_err());
     let id = tx.query_row("SELECT id FROM session_events", [], |row| row.get(0)).unwrap();
     let replacement = crate::db::event_store::event_reference(&tx, id).unwrap();

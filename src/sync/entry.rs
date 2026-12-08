@@ -159,5 +159,6 @@ fn run_sync_job_with(
     let mut job = SyncJob::new(options, Store::open()?, config, &available_adapters)?;
     job.host = crate::remote::load_settings()?.map(|settings| settings.host);
     job.run_with(&available_adapters, on_source)?;
-    job.store.run_pending_maintenance_locked()
+    job.store.run_pending_maintenance_step_locked()?;
+    Ok(())
 }

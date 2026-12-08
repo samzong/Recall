@@ -298,7 +298,7 @@ impl Store {
         if old_id.as_deref().is_some_and(|id| id != session.id) {
             delete_session_data_tx(&tx, old_source, old_source_id)?;
         }
-        for table in ["messages", "session_events", "event_session_state", "session_parent_links"] {
+        for table in ["messages", "event_session_state", "session_parent_links"] {
             tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [&session.id])?;
         }
         if usage_parser_version.is_some() || !usage_events.is_empty() {
