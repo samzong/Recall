@@ -9,7 +9,8 @@ use rusqlite::OptionalExtension;
 
 use super::project_store::apply_scope_filters;
 use super::store::{
-    IndexedSessionMeta, ParserStateMeta, SESSION_COLUMNS, SessionListSort, Store, session_from_row,
+    IndexedSessionMeta, ParserStateMeta, SESSION_COLUMNS, SessionListSort, Store, hydrate_sessions,
+    session_base_from_row, session_from_row,
 };
 use crate::db::search::{ThreadRoleFilter, TimeRange};
 use crate::project_scope::ProjectScope;
@@ -152,6 +153,8 @@ impl Store {
     }
 
     pub(crate) fn list_sessions_by_ids(&self, session_ids: &[String]) -> Result<Vec<Session>> {
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -166,8 +169,10 @@ impl Store {
         let mut stmt = self.conn.prepare(&sql)?;
         let params: Vec<&dyn rusqlite::types::ToSql> =
             session_ids.iter().map(|id| id as &dyn rusqlite::types::ToSql).collect();
-        let rows = stmt.query_map(params.as_slice(), |row| session_from_row(row, &self.conn))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        let rows = stmt.query_map(params.as_slice(), session_base_from_row)?;
+        let mut sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        hydrate_sessions(&self.conn, &mut sessions)?;
+        Ok(sessions)
     }
 
     pub(crate) fn get_session_by_id(&self, session_id: &str) -> Result<Option<Session>> {
@@ -285,6 +290,8 @@ impl Store {
         excluded_session_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Session>> {
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         if limit == 0 {
             return Ok(Vec::new());
         }
@@ -314,9 +321,9 @@ impl Store {
                 params.iter().map(|param| param.as_ref()).collect();
             param_refs.push(&page_size);
             param_refs.push(&offset);
-            let rows =
-                stmt.query_map(param_refs.as_slice(), |row| session_from_row(row, &self.conn))?;
-            let page = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            let rows = stmt.query_map(param_refs.as_slice(), session_base_from_row)?;
+            let mut page = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            hydrate_sessions(&self.conn, &mut page)?;
             let fetched = page.len();
             offset = offset.saturating_add(i64::try_from(fetched).unwrap_or(i64::MAX));
             let mut page = page.into_iter();
@@ -382,6 +389,40 @@ impl Store {
         offset: usize,
         sort: SessionListSort,
     ) -> Result<Vec<Session>> {
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
+        let mut sessions = Vec::new();
+        self.visit_indexed_sessions(
+            sources,
+            time_range,
+            scope,
+            thread_role,
+            limit,
+            offset,
+            sort,
+            |session| {
+                sessions.push(session);
+                Ok(())
+            },
+        )?;
+        hydrate_sessions(&self.conn, &mut sessions)?;
+        Ok(sessions)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn visit_indexed_sessions(
+        &self,
+        sources: Option<&[String]>,
+        time_range: TimeRange,
+        scope: &ProjectScope,
+        thread_role: Option<ThreadRoleFilter>,
+        limit: Option<usize>,
+        offset: usize,
+        sort: SessionListSort,
+        mut visit: impl FnMut(Session) -> Result<()>,
+    ) -> Result<()> {
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         let mut sql = format!(
             "SELECT {SESSION_COLUMNS}
              FROM sessions s
@@ -416,9 +457,11 @@ impl Store {
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(|p| p.as_ref()).collect();
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows =
-            stmt.query_map(param_refs.as_slice(), |row| session_from_row(row, &self.conn))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        let rows = stmt.query_map(param_refs.as_slice(), session_base_from_row)?;
+        for row in rows {
+            visit(row?)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn list_export_sessions(

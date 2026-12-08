@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use chrono::{Local, TimeZone};
 use rusqlite::Connection;
 
-use crate::db::store::{SESSION_COLUMNS, session_from_row};
+use crate::db::store::{SESSION_COLUMNS, hydrate_sessions, session_base_from_row};
 use crate::project_scope::ProjectScope;
 use crate::types::{SearchResult, Session};
 
@@ -177,6 +177,8 @@ impl<'a> SearchEngine<'a> {
         &self,
         query: &SessionEventQuery<'_>,
     ) -> anyhow::Result<Vec<SessionEventHit>> {
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         let session_cols = qualified_session_columns();
         let mut sql = format!(
             "SELECT {session_cols}, e.kind, e.name, e.target, e.event_seq, e.summary, e.timestamp, e.visibility, e.is_meta
@@ -220,7 +222,7 @@ impl<'a> SearchEngine<'a> {
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             Ok(SessionEventHit {
-                session: session_from_row(row, self.conn)?,
+                session: session_base_from_row(row)?,
                 kind: row.get(17)?,
                 name: row.get(18)?,
                 target: row.get(19)?,
@@ -234,7 +236,13 @@ impl<'a> SearchEngine<'a> {
                 is_meta: row.get(24)?,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        let mut hits = rows.collect::<Result<Vec<_>, _>>()?;
+        let mut sessions: Vec<_> = hits.iter().map(|hit| hit.session.clone()).collect();
+        hydrate_sessions(self.conn, &mut sessions)?;
+        for (hit, session) in hits.iter_mut().zip(sessions) {
+            hit.session = session;
+        }
+        Ok(hits)
     }
 
     pub(crate) fn search_page(
@@ -250,7 +258,8 @@ impl<'a> SearchEngine<'a> {
 
         let _snapshot =
             self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
-        let fts_hits = self.fts_search(query, filters, None)?;
+        let fts_hits =
+            self.fts_search(query, filters, limit.map(|limit| offset.saturating_add(limit)))?;
         self.search_results(fts_hits, offset, limit)
     }
 
@@ -292,10 +301,11 @@ impl<'a> SearchEngine<'a> {
             let params: Vec<&dyn rusqlite::types::ToSql> =
                 ids.iter().map(|id| id as &dyn rusqlite::types::ToSql).collect();
             let mut stmt = self.conn.prepare(&sql)?;
-            let rows = stmt.query_map(params.as_slice(), |row| session_from_row(row, self.conn))?;
+            let rows = stmt.query_map(params.as_slice(), session_base_from_row)?;
 
-            for row in rows {
-                let session = row?;
+            let mut sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            hydrate_sessions(self.conn, &mut sessions)?;
+            for session in sessions {
                 map.insert(session.id.clone(), session);
             }
         }

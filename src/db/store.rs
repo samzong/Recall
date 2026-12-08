@@ -12,6 +12,13 @@ pub(crate) fn session_from_row(
     row: &rusqlite::Row<'_>,
     conn: &Connection,
 ) -> rusqlite::Result<Session> {
+    let mut session = session_base_from_row(row)?;
+    session.locations = crate::host::locations(conn, &session.id)?;
+    session.alternative_versions = super::remote_store::alternative_versions(conn, &session.id)?;
+    Ok(session)
+}
+
+pub(crate) fn session_base_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
         id: row.get(0)?,
         source: row.get(1)?,
@@ -30,12 +37,28 @@ pub(crate) fn session_from_row(
         duration_minutes: row.get::<_, Option<i64>>(14)?.map(|v| v as u32),
         source_file_path: row.get(15)?,
         is_import: row.get(16)?,
-        locations: crate::host::locations(conn, &row.get::<_, String>(0)?)?,
-        alternative_versions: super::remote_store::alternative_versions(
-            conn,
-            &row.get::<_, String>(0)?,
-        )?,
+        locations: Vec::new(),
+        alternative_versions: 0,
     })
+}
+
+pub(crate) fn hydrate_sessions(
+    conn: &Connection,
+    sessions: &mut [Session],
+) -> rusqlite::Result<()> {
+    let ids: Vec<&str> = sessions
+        .iter()
+        .map(|session| session.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let locations = crate::host::locations_batch(conn, &ids)?;
+    let alternatives = super::remote_store::alternative_versions_batch(conn, &ids)?;
+    for session in sessions {
+        session.locations = locations.get(&session.id).cloned().unwrap_or_default();
+        session.alternative_versions = alternatives.get(&session.id).copied().unwrap_or(0);
+    }
+    Ok(())
 }
 
 pub(crate) struct Store {
@@ -412,3 +435,6 @@ mod exclusion_tests {
         assert_eq!(plan.required_disk_bytes, COMPACT_MIN_FREE_BYTES * 4);
     }
 }
+
+#[cfg(test)]
+mod hydration_tests;

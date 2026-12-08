@@ -3,7 +3,7 @@ mod target;
 pub(crate) use target::FileHistoryTarget;
 
 use super::{SearchEngine, SessionEventHit, qualified_session_columns};
-use crate::db::store::{SESSION_COLUMNS, session_from_row};
+use crate::db::store::{SESSION_COLUMNS, hydrate_sessions, session_base_from_row};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct FileHistoryQuery {
@@ -219,7 +219,7 @@ impl SearchEngine<'_> {
         let mut stmt = tx.prepare(&sql)?;
         let mut rows = stmt
             .query_map(refs.as_slice(), |row| {
-                let session = session_from_row(row, self.conn)?;
+                let session = session_base_from_row(row)?;
                 let event_id = row.get::<_, i64>(23)?;
                 Ok((
                     event_id,
@@ -262,6 +262,11 @@ impl SearchEngine<'_> {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
+        let mut sessions: Vec<_> = rows.iter().map(|(_, row)| row.hit.session.clone()).collect();
+        hydrate_sessions(&tx, &mut sessions)?;
+        for ((_, row), session) in rows.iter_mut().zip(sessions) {
+            row.hit.session = session;
+        }
         let has_more = rows.len() > limit;
         rows.truncate(limit);
         let next_cursor = if has_more {

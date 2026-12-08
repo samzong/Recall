@@ -51,6 +51,32 @@ pub(crate) fn alternative_versions(conn: &rusqlite::Connection, id: &str) -> rus
         .unwrap_or(0))
 }
 
+pub(crate) fn alternative_versions_batch(
+    conn: &rusqlite::Connection,
+    session_ids: &[&str],
+) -> rusqlite::Result<HashMap<String, u32>> {
+    let ids: Vec<_> = session_ids
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut versions = HashMap::new();
+    for ids in ids.chunks(900) {
+        let placeholders = std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT session_id, alternative_versions FROM session_sync WHERE session_id IN ({placeholders})"
+        ))?;
+        let rows =
+            stmt.query_map(rusqlite::params_from_iter(ids), |row| Ok((row.get(0)?, row.get(1)?)))?;
+        for row in rows {
+            let (id, count) = row?;
+            versions.insert(id, count);
+        }
+    }
+    Ok(versions)
+}
+
 impl Store {
     pub(crate) fn remote_snapshot(&self, session: Session) -> Result<Value> {
         let id = &session.id;

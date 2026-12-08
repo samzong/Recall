@@ -172,6 +172,19 @@ impl Store {
         &self,
         session_id: &str,
     ) -> Result<Vec<SessionUsageEventRecord>> {
+        let mut events = Vec::new();
+        self.visit_usage_events_for_session(session_id, |event| {
+            events.push(event);
+            Ok(())
+        })?;
+        Ok(events)
+    }
+
+    pub(crate) fn visit_usage_events_for_session(
+        &self,
+        session_id: &str,
+        mut visit: impl FnMut(SessionUsageEventRecord) -> Result<()>,
+    ) -> Result<()> {
         let mut stmt = self.conn.prepare(
             "SELECT event_key, event_seq, message_seq, timestamp, model, provider,
                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -214,6 +227,9 @@ impl Store {
                 raw_usage_json,
             })
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        for row in rows {
+            visit(row?)?;
+        }
+        Ok(())
     }
 }

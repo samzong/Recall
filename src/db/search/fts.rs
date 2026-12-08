@@ -44,7 +44,7 @@ impl SearchEngine<'_> {
         .filter(|(_, query)| !query.is_empty())
         .collect();
         let multiple = queries.len() > 1 || !short.is_empty();
-        let candidate_limit = if multiple { limit.map(|limit| limit.max(50)) } else { limit };
+        let candidate_limit = if multiple { None } else { limit.map(|limit| limit.max(5)) };
         let mut lists = Vec::new();
         for (table, match_query) in queries {
             lists.push((self.fts_table_search(table, match_query, filters, candidate_limit)?, 1.0));
@@ -147,6 +147,8 @@ impl SearchEngine<'_> {
         session_id: Option<&str>,
         limit: usize,
     ) -> anyhow::Result<Vec<MessageHit>> {
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         anyhow::ensure!((1..=50).contains(&limit), "limit must be between 1 and 50");
         let tokens = tokenize_query(query);
         self.ensure_trigram_ready(&tokens)?;
@@ -306,15 +308,20 @@ impl SearchEngine<'_> {
                     role: row.get(6)?,
                     timestamp: row.get(7)?,
                     excerpt: message_excerpt(&row.get::<_, String>(8)?),
-                    locations: crate::host::locations(self.conn, &row.get::<_, String>(1)?)?,
-                    alternative_versions: crate::db::remote_store::alternative_versions(
-                        self.conn,
-                        &row.get::<_, String>(1)?,
-                    )?,
+                    locations: Vec::new(),
+                    alternative_versions: 0,
                 },
             ))
         })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        let mut hits = rows.collect::<Result<Vec<_>, _>>()?;
+        let ids: Vec<_> = hits.iter().map(|(_, hit)| hit.session_id.as_str()).collect();
+        let locations = crate::host::locations_batch(self.conn, &ids)?;
+        let alternatives = crate::db::remote_store::alternative_versions_batch(self.conn, &ids)?;
+        for (_, hit) in &mut hits {
+            hit.locations = locations.get(&hit.session_id).cloned().unwrap_or_default();
+            hit.alternative_versions = alternatives.get(&hit.session_id).copied().unwrap_or(0);
+        }
+        Ok(hits)
     }
 
     pub(super) fn fts_table_search(
@@ -325,20 +332,35 @@ impl SearchEngine<'_> {
         limit: Option<usize>,
     ) -> anyhow::Result<Vec<Hit>> {
         let metadata = message_metadata(filters);
-        let mut sql = format!(
-            "SELECT m.session_id,m.id,
-                    MIN({table}.rank) AS best_rank
-             FROM {table}
-             JOIN {metadata} ON m.id = {table}.rowid
-             JOIN sessions s ON s.id = m.session_id
-             WHERE {table} MATCH ?1",
-        );
-
+        let unfiltered = matches!(filters.scope, ProjectScope::Global)
+            && filters.sources.is_none()
+            && filters.time_range == TimeRange::All
+            && filters.thread_role.is_none()
+            && filters.excluded_session_id.is_none();
+        let mut sql = if unfiltered {
+            format!(
+                "WITH ranked AS MATERIALIZED (
+                    SELECT m.session_id,m.id,MIN({table}.rank) AS best_rank
+                    FROM {table} JOIN {metadata} ON m.id = {table}.rowid
+                    WHERE {table} MATCH ?1 GROUP BY m.session_id
+                ) SELECT ranked.session_id,ranked.id,ranked.best_rank
+                  FROM ranked JOIN sessions s ON s.id = ranked.session_id
+                  ORDER BY ranked.best_rank,ranked.session_id"
+            )
+        } else {
+            format!(
+                "SELECT m.session_id,m.id,MIN({table}.rank) AS best_rank
+                 FROM {table} JOIN {metadata} ON m.id = {table}.rowid
+                 JOIN sessions s ON s.id = m.session_id WHERE {table} MATCH ?1"
+            )
+        };
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(match_query)];
         let mut param_idx = 2;
-        apply_filters(&mut sql, &mut params, &mut param_idx, filters);
+        if !unfiltered {
+            apply_filters(&mut sql, &mut params, &mut param_idx, filters);
+            sql.push_str(" GROUP BY m.session_id ORDER BY best_rank, m.session_id");
+        }
 
-        sql.push_str(" GROUP BY m.session_id ORDER BY best_rank, m.session_id");
         if let Some(limit) = limit {
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);
             sql.push_str(&format!(" LIMIT {limit}"));
@@ -420,3 +442,6 @@ fn message_metadata(filters: &SearchFilters) -> &'static str {
         "messages m"
     }
 }
+
+#[cfg(test)]
+mod batch_query_tests;
