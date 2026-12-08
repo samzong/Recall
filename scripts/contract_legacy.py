@@ -31,13 +31,29 @@ def remove_cold_payload_projection(connection):
         "INSERT INTO sync_pending_snapshots VALUES (NEW.session_id) ON CONFLICT DO NOTHING; END;"
     )
 
+def remove_sync_projection(connection):
+    for (name,) in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'sync_metadata_*'"
+    ).fetchall():
+        connection.execute('DROP TRIGGER "' + name.replace('"', '""') + '"')
+    for name in ('idx_sync_objects_owner', 'idx_sync_objects_left', 'idx_sync_objects_right', 'idx_sync_objects_unprojected', 'idx_sync_revisions_unprojected'):
+        connection.execute('DROP INDEX ' + name)
+    for name in ('sync_pending_metadata', 'remote_presence', 'remote_outbox'):
+        connection.execute('DROP TABLE ' + name)
+    for name in ('kind', 'sync_id', 'left_digest', 'right_digest', 'metadata_format'):
+        connection.execute('ALTER TABLE sync_objects DROP COLUMN ' + name)
+    for name in ('parent', 'parent_sessions_json', 'record_fingerprint', 'source', 'source_id', 'message_count', 'updated_at', 'raw_size', 'payload_state'):
+        connection.execute('ALTER TABLE sync_revisions DROP COLUMN ' + name)
+    connection.execute("DELETE FROM background_job_state WHERE job='sync_projection'")
+
 def seed_legacy_index(home, env, database, record, run):
     seed = home / "seed.jsonl"
     seed.write_text(json.dumps(record) + "\n")
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 29, current_version
+        assert current_version == 30, current_version
+        remove_sync_projection(connection)
         remove_short_projection(connection)
         remove_cold_payload_projection(connection)
         connection.execute("ALTER TABLE usage_events DROP COLUMN effort")

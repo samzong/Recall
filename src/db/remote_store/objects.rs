@@ -74,9 +74,14 @@ impl Store {
 
 pub(super) struct CachedObject {
     pub(super) hash: String,
-    sync_id: Option<String>,
+    projection: CachedProjection,
     stored: Vec<u8>,
     size: i64,
+}
+
+enum CachedProjection {
+    Revision(super::projection::RevisionSummary),
+    Metadata(Metadata),
 }
 
 impl CachedObject {
@@ -89,11 +94,11 @@ impl CachedObject {
         let (table, hash) = object_parts(key)?;
         ensure!(digest(body) == hash, "remote object content hash mismatch");
         let size = body.len() as i64;
-        let sync_id = if table == "sync_revisions" {
+        let projection = if table == "sync_revisions" {
             let revision: Revision = serde_json::from_slice(body)?;
             ensure!(revision.version == 1, "unsupported remote revision version");
             validate_identity(&revision.sync_id)?;
-            ensure!(revision.parent.as_deref().is_none_or(valid_digest), "invalid parent revision");
+            ensure!(revision.parent().is_none_or(valid_digest), "invalid parent revision");
             for identity in revision.parent_sessions.iter().flatten() {
                 validate_identity(identity)?;
             }
@@ -101,54 +106,88 @@ impl CachedObject {
                 revision.record.clone(),
                 uuid::Uuid::new_v4().to_string(),
             )?;
-            Some(revision.sync_id)
+            CachedProjection::Revision(super::projection::RevisionSummary::from_revision(
+                &revision,
+                body.len(),
+            )?)
         } else {
             let metadata: Metadata = serde_json::from_slice(body)?;
-            match metadata {
+            match &metadata {
                 Metadata::Locations { version, sync_id, locations } => {
-                    ensure!(version == 1, "unsupported remote metadata version");
-                    validate_identity(&sync_id)?;
+                    ensure!(*version == 1, "unsupported remote metadata version");
+                    validate_identity(sync_id)?;
                     let mut hosts = HashSet::new();
                     for location in locations {
                         location.host.validate()?;
-                        ensure!(hosts.insert(location.host.id), "duplicate location host");
+                        ensure!(hosts.insert(&location.host.id), "duplicate location host");
                     }
                 }
                 Metadata::Association { version, left, right } => {
                     ensure!(
-                        version == 1
-                            && left != right
-                            && valid_digest(&left)
-                            && valid_digest(&right),
+                        *version == 1 && left != right && valid_digest(left) && valid_digest(right),
                         "invalid legacy association"
                     );
                 }
             }
-            None
+            CachedProjection::Metadata(metadata)
         };
-        Ok(Self { hash: hash.to_string(), sync_id, stored, size })
+        Ok(Self { hash: hash.to_string(), projection, stored, size })
     }
 
     pub(super) fn insert(self, store: &Store) -> Result<()> {
-        if let Some(sync_id) = self.sync_id {
-            store.conn.execute(
-                "INSERT OR IGNORE INTO sync_revisions(digest, sync_id, body, size) VALUES (?1, ?2, ?3, ?4)",
-                params![self.hash, sync_id, self.stored, self.size],
-            )?;
+        let tx = if store.conn.is_autocommit() {
+            Some(store.conn.unchecked_transaction()?)
         } else {
-            store.conn.execute(
-                "INSERT OR IGNORE INTO sync_objects(digest, body, size) VALUES (?1, ?2, ?3)",
-                params![self.hash, self.stored, self.size],
-            )?;
+            None
+        };
+        match self.projection {
+            CachedProjection::Revision(summary) => {
+                store.conn.execute(
+                    "INSERT OR IGNORE INTO sync_revisions(digest,sync_id,body,size,payload_state) VALUES (?1,?2,?3,?4,'FULL_UNCONFIRMED')",
+                    params![self.hash,summary.sync_id,self.stored,self.size],
+                )?;
+                summary.write(&store.conn, &self.hash)?;
+            }
+            CachedProjection::Metadata(metadata) => {
+                let inserted = store.conn.execute(
+                    "INSERT OR IGNORE INTO sync_objects(digest,body,size) VALUES (?1,?2,?3)",
+                    params![self.hash, self.stored, self.size],
+                )?;
+                let missing: bool = store.conn.query_row(
+                    "SELECT kind IS NULL FROM sync_objects WHERE digest=?1",
+                    [&self.hash],
+                    |r| r.get(0),
+                )?;
+                if inserted > 0 || missing {
+                    super::projection::write_metadata(&store.conn, &self.hash, &metadata)?;
+                }
+            }
+        }
+        if let Some(tx) = tx {
+            tx.commit()?;
         }
         Ok(())
     }
 }
 
-pub(super) fn descends_from(
+pub(crate) trait Topology {
+    fn parent(&self) -> Option<&str>;
+    fn same_record(&self, other: &Self) -> bool;
+}
+
+impl Topology for Revision {
+    fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+    fn same_record(&self, other: &Self) -> bool {
+        self.record == other.record
+    }
+}
+
+pub(super) fn descends_from<T: Topology>(
     hash: &str,
     ancestor: &str,
-    revisions: &BTreeMap<String, Revision>,
+    revisions: &BTreeMap<String, T>,
 ) -> bool {
     let mut hash = hash;
     let mut seen = HashSet::new();
@@ -157,12 +196,11 @@ pub(super) fn descends_from(
             return true;
         }
         if let (Some(current), Some(ancestor)) = (revisions.get(hash), revisions.get(ancestor))
-            && current.record == ancestor.record
+            && current.same_record(ancestor)
         {
             return true;
         }
-        let Some(parent) = revisions.get(hash).and_then(|revision| revision.parent.as_deref())
-        else {
+        let Some(parent) = revisions.get(hash).and_then(|revision| revision.parent()) else {
             break;
         };
         hash = parent;
@@ -170,12 +208,12 @@ pub(super) fn descends_from(
     false
 }
 
-pub(crate) fn revision_heads(revisions: &BTreeMap<String, Revision>) -> Vec<&String> {
+pub(crate) fn revision_heads<T: Topology>(revisions: &BTreeMap<String, T>) -> Vec<&String> {
     let parents: HashSet<&str> =
-        revisions.values().filter_map(|revision| revision.parent.as_deref()).collect();
+        revisions.values().filter_map(|revision| revision.parent()).collect();
     let mut heads: Vec<&String> = Vec::new();
     for hash in revisions.keys().filter(|hash| !parents.contains(hash.as_str())) {
-        if !heads.iter().any(|head| revisions[*head].record == revisions[hash].record) {
+        if !heads.iter().any(|head| revisions[*head].same_record(&revisions[hash])) {
             heads.push(hash);
         }
     }

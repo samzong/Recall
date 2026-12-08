@@ -107,8 +107,5 @@ pub(super) fn parent_key(store: &Store, canonical: &str) -> Result<Option<String
     else {
         return Ok(None);
     };
-    Ok(store
-        .remote_revision(hash)?
-        .and_then(|revision| revision.parent)
-        .map(|parent| revision_key(&parent)))
+    Ok(store.revision_parent(hash)?.map(|parent| revision_key(&parent)))
 }

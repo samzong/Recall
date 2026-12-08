@@ -183,6 +183,12 @@ fn remote_format_batches_limit_raw_payload_and_keep_oversized_sessions_atomic() 
         })
         .unwrap();
     assert_eq!(observed, [0, 1, 2]);
+    store
+        .conn
+        .execute_batch(
+            "DELETE FROM native_bindings; UPDATE session_sync SET current_revision=NULL;",
+        )
+        .unwrap();
     store.conn.execute_batch("CREATE TABLE processed (id TEXT);
         CREATE TRIGGER interrupt_large_heads AFTER UPDATE OF head_count ON session_sync BEGIN
           INSERT INTO processed VALUES (NEW.session_id);

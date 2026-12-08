@@ -207,37 +207,67 @@ impl Store {
     }
 
     fn merge_metadata(&self) -> Result<()> {
+        let legacy = self.sync_projection_pending()?;
         for associations in [true, false] {
             let mut cursor = String::new();
             loop {
-                let next: Option<(String, Vec<u8>)> = self.conn.query_row(
-                    "SELECT digest, body FROM sync_objects WHERE digest > ?1 ORDER BY digest LIMIT 1",
-                    [&cursor], |row| Ok((row.get(0)?, row.get(1)?)),
-                ).optional()?;
-                let Some((hash, body)) = next else {
-                    break;
-                };
-                let metadata = serde_json::from_slice(&decode_stored(body)?)?;
-                match metadata {
+                let next: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT digest FROM (
+                         SELECT digest FROM sync_pending_metadata WHERE digest>?1
+                         UNION SELECT digest FROM sync_objects WHERE digest>?1 AND kind IS NULL
+                         UNION SELECT digest FROM sync_objects WHERE ?2 AND digest>?1
+                     ) ORDER BY digest LIMIT 1",
+                        params![cursor, legacy],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(hash) = next else { break };
+                cursor = hash.clone();
+                match self.metadata_selection(&hash)? {
                     Metadata::Association { left, right, .. } if associations => {
+                        let read = self.conn.unchecked_transaction()?;
+                        let version = ReadVersion::read(self)?;
+                        let proof = self.association_proof(&left, &right)?;
+                        read.commit()?;
                         let tx =
                             Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-                        self.apply_association(&tx, &left, &right)?;
+                        if !version.unchanged(self)? {
+                            return Err(busy());
+                        }
+                        if let Some((a, b)) = proof {
+                            self.apply_association(&tx, &a, &b)?;
+                            tx.execute(
+                                "DELETE FROM sync_pending_metadata WHERE digest=?1",
+                                [&hash],
+                            )?;
+                        }
                         tx.commit()?;
                     }
-                    Metadata::Locations { sync_id, locations, .. } if !associations => {
+                    Metadata::Locations { sync_id, .. } if !associations => {
+                        if self.alias_session(&sync_id)?.is_none() {
+                            continue;
+                        }
+                        let Metadata::Locations { locations, .. } = self.metadata_body(&hash)?
+                        else {
+                            unreachable!()
+                        };
                         let tx =
                             Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
                         if let Some(id) = self.alias_session(&sync_id)? {
                             for location in locations {
                                 crate::host::merge_location(&tx, &id, &location)?;
                             }
+                            tx.execute(
+                                "DELETE FROM sync_pending_metadata WHERE digest=?1",
+                                [&hash],
+                            )?;
                         }
                         tx.commit()?;
                     }
                     _ => {}
                 }
-                cursor = hash;
             }
         }
         Ok(())
@@ -302,16 +332,16 @@ impl Store {
             [id],
             |r| r.get(0),
         )?;
-        let (revisions, bytes) = self.session_revisions_with_bytes(id)?;
+        let revisions = self.session_revision_summaries(id)?;
+        let mut bytes = 0;
         let session = self.get_session_by_id(id)?.context("missing remote session")?;
         for revision in revisions.values() {
             ensure!(
-                revision.record["session"]["source"].as_str() == Some(&session.source)
-                    && revision.record["session"]["source_id"].as_str() == Some(&session.source_id),
+                revision.source == session.source && revision.source_id == session.source_id,
                 "remote identity contains different native session IDs"
             );
             if let Some(parent) = &revision.parent
-                && let Some(parent_revision) = self.remote_revision(parent)?
+                && let Some(parent_revision) = self.revision_summary(parent)?
             {
                 ensure!(
                     self.alias_session(&parent_revision.sync_id)?.as_deref() == Some(id),
@@ -323,10 +353,9 @@ impl Store {
         let alternatives = hashes
             .iter()
             .filter(|head| {
-                current
-                    .as_ref()
-                    .and_then(|hash| revisions.get(hash))
-                    .is_none_or(|selected| selected.record != revisions[**head].record)
+                current.as_ref().and_then(|hash| revisions.get(hash)).is_none_or(|selected| {
+                    selected.record_fingerprint != revisions[**head].record_fingerprint
+                })
             })
             .count();
         let count = hashes.len();
@@ -339,60 +368,54 @@ impl Store {
         } else {
             hashes.first().map(|head| (*head).clone())
         };
-        let mut revisions = revisions;
         let chosen = chosen
             .filter(|hash| Some(hash) != current.as_ref())
             .map(|hash| -> Result<_> {
-                let revision = revisions.remove(&hash).context("missing cached revision")?;
+                let revision = self.remote_revision(&hash)?.context("missing cached revision")?;
+                bytes = serde_json::to_vec(&revision)?.len();
                 Ok((hash, Self::read_projection(revision, id)?))
             })
             .transpose()?;
         Ok(Heads { id: id.to_string(), alternatives, count, chosen, bytes })
     }
 
-    fn apply_association(
-        &self,
-        tx: &rusqlite::Transaction<'_>,
-        left: &str,
-        right: &str,
-    ) -> Result<()> {
-        let identity = |hash: &str| -> Result<Option<String>> {
-            Ok(tx
-                .query_row("SELECT sync_id FROM sync_revisions WHERE digest = ?1", [hash], |row| {
-                    row.get(0)
-                })
-                .optional()?)
-        };
-        let (Some(left_id), Some(right_id)) = (identity(left)?, identity(right)?) else {
-            return Ok(());
-        };
-        let (Some(a), Some(b)) = (self.alias_session(&left_id)?, self.alias_session(&right_id)?)
+    fn association_proof(&self, left: &str, right: &str) -> Result<Option<(String, String)>> {
+        let (Some(left), Some(right)) =
+            (self.revision_summary(left)?, self.revision_summary(right)?)
         else {
-            return Ok(());
+            return Ok(None);
         };
+        let (Some(a), Some(b)) =
+            (self.alias_session(&left.sync_id)?, self.alias_session(&right.sync_id)?)
+        else {
+            return Ok(None);
+        };
+        if a != b {
+            ensure!(
+                left.record_fingerprint == right.record_fingerprint
+                    && left.sync_id != right.sync_id,
+                "legacy association proof does not match"
+            );
+        }
+        Ok(Some((a, b)))
+    }
+
+    fn apply_association(&self, tx: &rusqlite::Transaction<'_>, a: &str, b: &str) -> Result<()> {
         if a == b {
             return Ok(());
         }
-        let (Some(left), Some(right)) = (self.remote_revision(left)?, self.remote_revision(right)?)
-        else {
-            return Ok(());
-        };
-        ensure!(
-            left.record == right.record && left.sync_id != right.sync_id,
-            "legacy association proof does not match"
-        );
-        let a_native = self.has_native_binding(&a)?;
-        let b_native = self.has_native_binding(&b)?;
+        let a_native = self.has_native_binding(a)?;
+        let b_native = self.has_native_binding(b)?;
         ensure!(!(a_native && b_native), "legacy association cannot combine two native bindings");
         let (keep, remove) = if b_native || (!a_native && b < a) { (b, a) } else { (a, b) };
-        for location in crate::host::locations(tx, &remove)? {
-            crate::host::merge_location(tx, &keep, &location)?;
+        for location in crate::host::locations(tx, remove)? {
+            crate::host::merge_location(tx, keep, &location)?;
         }
         tx.execute(
             "UPDATE sync_aliases SET session_id = ?1 WHERE session_id = ?2",
             params![keep, remove],
         )?;
-        clear_session_contents_tx(tx, &remove)?;
+        clear_session_contents_tx(tx, remove)?;
         tx.execute("DELETE FROM sessions WHERE id = ?1", [remove])?;
         Ok(())
     }
