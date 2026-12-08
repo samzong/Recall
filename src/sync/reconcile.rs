@@ -12,31 +12,97 @@ impl SyncJob {
         observations: Vec<adapters::SourceObservation>,
         existing: &mut ExistingState,
     ) -> Result<()> {
-        for observation in observations {
-            let Some(stored) = existing.paths.get_mut(&observation.source_id) else {
+        let mut host_state = self
+            .host
+            .as_ref()
+            .filter(|_| !observations.is_empty())
+            .map(|host| crate::host::HostObservationState::load(&self.store.conn, source_id, host))
+            .transpose()?;
+        let mut changes = Vec::new();
+        let mut observed_paths = std::collections::HashMap::new();
+        let mut confirmed_imports = std::collections::HashSet::new();
+        for observation in &observations {
+            let Some(stored) = existing.paths.get(&observation.source_id) else {
                 continue;
             };
             if !path_matches_scope(&self.options.scope, stored, &mut self.repo_cache)? {
                 continue;
             }
-            if let Some(source_file_path) = observation.source_file_path.as_deref()
-                && stored.source_file_path.as_deref() != Some(source_file_path)
-            {
-                self.store.update_session_fields(
-                    source_id,
+            let current_path = observed_paths
+                .get(observation.source_id.as_str())
+                .unwrap_or(&stored.source_file_path);
+            let source_file_path = observation
+                .source_file_path
+                .as_ref()
+                .filter(|path| current_path.as_ref() != Some(path));
+            let clear_import = existing.imported_ids.contains(&observation.source_id)
+                && !confirmed_imports.contains(observation.source_id.as_str());
+            let observed_path = if observation.source_file_path.is_some() {
+                &observation.source_file_path
+            } else {
+                current_path
+            };
+            let location = match (&self.host, &host_state) {
+                (Some(host), Some(state)) => state.changed_location(
+                    host,
                     &observation.source_id,
-                    None,
-                    None,
-                    None,
-                    Some(source_file_path),
-                )?;
-                stored.source_file_path = Some(source_file_path.to_string());
+                    &stored.directory,
+                    observed_path,
+                    clear_import,
+                )?,
+                _ => None,
+            };
+            if source_file_path.is_some() || clear_import || location.is_some() {
+                if let Some(state) = host_state.as_mut() {
+                    state.record(&observation.source_id, location.as_ref(), clear_import);
+                }
+                if let Some(path) = source_file_path {
+                    observed_paths.insert(observation.source_id.as_str(), Some(path.clone()));
+                }
+                if clear_import {
+                    confirmed_imports.insert(observation.source_id.as_str());
+                }
+                changes.push((observation, source_file_path.cloned(), clear_import, location));
             }
-            if existing.imported_ids.remove(&observation.source_id) {
-                self.store.clear_import_marker(source_id, &observation.source_id)?;
+        }
+        for batch in changes.chunks(1_000) {
+            let tx = rusqlite::Transaction::new_unchecked(
+                &self.store.conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            for (observation, source_file_path, clear_import, location) in batch {
+                if let Some(path) = source_file_path {
+                    tx.execute(
+                        "UPDATE sessions SET source_file_path = ?3 WHERE id =
+                         (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
+                        rusqlite::params![source_id, observation.source_id, path],
+                    )?;
+                }
+                if *clear_import {
+                    tx.execute(
+                        "UPDATE sessions SET is_import = 0 WHERE id =
+                         (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
+                        rusqlite::params![source_id, observation.source_id],
+                    )?;
+                    tx.execute(
+                        "UPDATE native_bindings SET confirmed = 1 WHERE source = ?1 AND source_id = ?2",
+                        rusqlite::params![source_id, observation.source_id],
+                    )?;
+                }
+                if let Some((session_id, location)) = location {
+                    crate::host::merge_location(&tx, session_id, location)?;
+                }
             }
-            if let Some(host) = &self.host {
-                host.observe(&self.store.conn, source_id, &observation.source_id)?;
+            tx.commit()?;
+            for (observation, source_file_path, clear_import, _) in batch {
+                if let Some(path) = source_file_path
+                    && let Some(stored) = existing.paths.get_mut(&observation.source_id)
+                {
+                    stored.source_file_path = Some(path.clone());
+                }
+                if *clear_import {
+                    existing.imported_ids.remove(&observation.source_id);
+                }
             }
         }
         Ok(())

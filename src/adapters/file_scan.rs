@@ -47,13 +47,21 @@ impl<T> FileScanSnapshot<T> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileMetadataSnapshot {
     modified: SystemTime,
     len: u64,
 }
 
 impl FileMetadataSnapshot {
+    pub(crate) fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
+        Some(Self { modified: metadata.modified().ok()?, len: metadata.len() })
+    }
+
+    pub(crate) fn modified(&self) -> SystemTime {
+        self.modified
+    }
+
     pub(crate) fn mtime_ms(&self) -> Option<i64> {
         let duration = self.modified.duration_since(UNIX_EPOCH).ok()?;
         Some(duration.as_millis() as i64)
@@ -122,7 +130,33 @@ where
     S: Fn(&FileScanEntry) -> Option<FileScanSnapshot<T>>,
     T: PartialEq,
 {
-    let snapshot_fn = &snapshot_fn;
+    run_file_scan_with_cached_snapshot(
+        context,
+        since_ts,
+        options,
+        entries,
+        &snapshot_fn,
+        &snapshot_fn,
+        parse_fn,
+    )
+}
+
+pub(crate) fn run_file_scan_with_cached_snapshot<I, F, S, R, T>(
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    options: FileScanOptions,
+    entries: I,
+    snapshot_fn: S,
+    revalidate_fn: R,
+    parse_fn: F,
+) -> Result<SyncScanResult>
+where
+    I: IntoIterator<Item = FileScanEntry>,
+    F: Fn(FileScanEntry, i64) -> Result<Option<RawSession>>,
+    S: Fn(&FileScanEntry) -> Option<FileScanSnapshot<T>>,
+    R: Fn(&FileScanEntry) -> Option<FileScanSnapshot<T>>,
+    T: PartialEq,
+{
     run_file_scan_with_observations(
         context,
         since_ts,
@@ -132,7 +166,7 @@ where
         |entry, mtime_ms, before| {
             let revalidate_entry = entry.clone();
             let raw = parse_fn(entry, mtime_ms)?;
-            let stable = snapshot_fn(&revalidate_entry).as_ref() == Some(&before);
+            let stable = revalidate_fn(&revalidate_entry).as_ref() == Some(&before);
             if !stable {
                 debug!(
                     "skipping unstable {} session {}: source files changed while parsing ({})",
@@ -245,7 +279,7 @@ pub(crate) fn stat_mtime_ms(path: &Path) -> Option<i64> {
 
 pub(crate) fn file_metadata_snapshot(path: &Path) -> Option<FileMetadataSnapshot> {
     let meta = fs::metadata(path).ok()?;
-    Some(FileMetadataSnapshot { modified: meta.modified().ok()?, len: meta.len() })
+    FileMetadataSnapshot::from_metadata(&meta)
 }
 
 #[cfg(test)]
@@ -333,61 +367,6 @@ mod tests {
             assert_eq!(result.stats.skipped_sessions, 0);
             assert_eq!(result.stats.rejected_before_parse, u32::from(!restricted));
         }
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    fn changed_during_parse_is_rejected() {
-        let store = setup_store();
-        let path = temp_file_with_mtime("changed-during-parse");
-        let entry = FileScanEntry {
-            session_id: "sess-changing".to_string(),
-            stat_target: path.clone(),
-            directory: None,
-        };
-        store.insert_session(&make_session("s1", "sess-changing", Some(0), 1)).unwrap();
-
-        let result = run_file_scan_with_options_and_snapshot(
-            &sync_context(&store),
-            None,
-            FileScanOptions::default(),
-            vec![entry],
-            |entry| {
-                let fingerprint = file_metadata_snapshot(&entry.stat_target)?;
-                Some(FileScanSnapshot::new(fingerprint.mtime_ms()?, fingerprint))
-            },
-            |entry, mtime_ms| {
-                fs::write(&entry.stat_target, "changed while parsing with a different length")?;
-                Ok(Some(stub_raw_session(&entry.session_id, mtime_ms)))
-            },
-        )
-        .unwrap();
-
-        assert!(result.sessions.is_empty());
-        assert!(result.observations.is_empty());
-        assert_eq!(result.stats.unstable_sessions, 1);
-
-        let entry = FileScanEntry {
-            session_id: "sess-changing".to_string(),
-            stat_target: path.clone(),
-            directory: None,
-        };
-        let retry = run_file_scan_with_options_and_snapshot(
-            &sync_context(&store),
-            None,
-            FileScanOptions::default(),
-            vec![entry],
-            |entry| {
-                let fingerprint = file_metadata_snapshot(&entry.stat_target)?;
-                Some(FileScanSnapshot::new(fingerprint.mtime_ms()?, fingerprint))
-            },
-            |entry, mtime_ms| Ok(Some(stub_raw_session(&entry.session_id, mtime_ms))),
-        )
-        .unwrap();
-
-        assert_eq!(retry.sessions.len(), 1);
-        assert_eq!(retry.observations.len(), 1);
-        assert_eq!(retry.stats.unstable_sessions, 0);
         let _ = fs::remove_file(&path);
     }
 
@@ -574,4 +553,6 @@ mod tests {
         assert_eq!(full_result.sessions.len(), 1);
         let _ = fs::remove_file(&path);
     }
+
+    mod snapshots;
 }

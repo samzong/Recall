@@ -284,7 +284,7 @@ struct RolloutComponent {
     session_id: String,
     segment_id: Option<String>,
     priority: u8,
-    modified: Option<std::time::SystemTime>,
+    metadata: Option<FileMetadataSnapshot>,
     path: PathBuf,
 }
 
@@ -329,7 +329,7 @@ pub(crate) fn scan_rollouts_for_sync(
 ) -> anyhow::Result<SyncScanResult> {
     let (entries, groups) =
         collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect);
-    file_scan::run_file_scan_with_options_and_snapshot(
+    file_scan::run_file_scan_with_cached_snapshot(
         context,
         since_ts,
         file_scan::FileScanOptions {
@@ -341,8 +341,9 @@ pub(crate) fn scan_rollouts_for_sync(
         entries,
         |entry| {
             let components = groups.get(&entry.session_id)?;
-            rollout_group_snapshot(components)
+            rollout_group_snapshot(components, true)
         },
+        |entry| rollout_group_snapshot(groups.get(&entry.session_id)?, false),
         |entry, mtime_ms| {
             let Some(components) = groups.get(&entry.session_id) else {
                 return Ok(None);
@@ -366,18 +367,23 @@ pub(crate) fn scan_rollouts_for_sync(
 }
 
 fn rollout_group_mtime_ms(components: &[RolloutComponent]) -> Option<i64> {
-    components.iter().filter_map(|component| file_scan::stat_mtime_ms(&component.path)).max()
+    components.iter().filter_map(|component| component.metadata.as_ref()?.mtime_ms()).max()
 }
 
 type RolloutSegmentFingerprint = (PathBuf, Option<FileMetadataSnapshot>);
 
 fn rollout_group_snapshot(
     components: &[RolloutComponent],
+    cached: bool,
 ) -> Option<FileScanSnapshot<Vec<RolloutSegmentFingerprint>>> {
     let mut max_mtime_ms: Option<i64> = None;
     let mut fingerprint = Vec::with_capacity(components.len());
     for component in components {
-        let meta = file_scan::file_metadata_snapshot(&component.path);
+        let meta = if cached {
+            component.metadata.clone()
+        } else {
+            file_scan::file_metadata_snapshot(&component.path)
+        };
         if let Some(mtime) = meta.as_ref().and_then(FileMetadataSnapshot::mtime_ms) {
             max_mtime_ms = Some(max_mtime_ms.map_or(mtime, |prev| prev.max(mtime)));
         }
@@ -402,21 +408,24 @@ fn collect_rollout_groups(
         }
         for walk_entry in WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
             let path = walk_entry.path();
-            if !path.is_file() {
-                continue;
-            }
             let Some((stem, priority)) = rollout_filename_parts(path) else {
                 continue;
             };
             let Some((session_id, segment_id)) = extract_rollout_ids(stem, dialect) else {
                 continue;
             };
-            let modified = fs::metadata(path).ok().and_then(|metadata| metadata.modified().ok());
+            let Ok(metadata) = fs::metadata(path) else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let metadata = FileMetadataSnapshot::from_metadata(&metadata);
             components.push(RolloutComponent {
                 session_id,
                 segment_id,
                 priority,
-                modified,
+                metadata,
                 path: path.to_path_buf(),
             });
         }
@@ -426,7 +435,13 @@ fn collect_rollout_groups(
             .cmp(&right.session_id)
             .then_with(|| left.segment_id.cmp(&right.segment_id))
             .then_with(|| left.priority.cmp(&right.priority))
-            .then_with(|| right.modified.cmp(&left.modified))
+            .then_with(|| {
+                right
+                    .metadata
+                    .as_ref()
+                    .map(FileMetadataSnapshot::modified)
+                    .cmp(&left.metadata.as_ref().map(FileMetadataSnapshot::modified))
+            })
             .then_with(|| left.path.cmp(&right.path))
     });
     components.dedup_by(|left, right| {
@@ -652,7 +667,7 @@ pub(crate) fn parse_rollout(
         session_id,
         segment_id,
         priority: 0,
-        modified: None,
+        metadata: None,
         path: path.to_path_buf(),
     };
     parse_rollout_components(&[component], include_events, dialect)
@@ -3850,7 +3865,7 @@ mod tests {
         let (entries_before, groups_before) =
             collect_rollout_groups(&[&sessions_dir], RolloutDialect::Codex);
         assert_eq!(entries_before.len(), 1);
-        let snap_before = rollout_group_snapshot(&groups_before[session_uuid]).unwrap();
+        let snap_before = rollout_group_snapshot(&groups_before[session_uuid], false).unwrap();
 
         let mut seg = fs::File::create(&seg_path).unwrap();
         writeln!(
@@ -3898,7 +3913,7 @@ mod tests {
         assert_eq!(entries_after.len(), 1);
         let components = &groups_after[session_uuid];
         assert_eq!(components.len(), 2);
-        let snap_after = rollout_group_snapshot(components).unwrap();
+        let snap_after = rollout_group_snapshot(components, false).unwrap();
         assert_ne!(snap_before, snap_after);
 
         let raw =
