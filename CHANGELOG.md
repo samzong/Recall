@@ -1,6 +1,14 @@
 # Changelog
 
 
+## [1.0.0-rc.8](https://github.com/samzong/Recall/compare/v1.0.0-rc.7...v1.0.0-rc.8) (2026-12-08)
+
+
+### Performance
+
+* **sync:** cache scans with active sessions and interleave backfills ([#479](https://github.com/samzong/Recall/issues/479))
+
+
 ## [1.0.0-rc.7](https://github.com/samzong/Recall/compare/v1.0.0-rc.6...v1.0.0-rc.7) (2026-12-08)
 
 
