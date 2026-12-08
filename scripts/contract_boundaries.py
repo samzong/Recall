@@ -115,8 +115,8 @@ def check_isolated_boundaries(binary, root, inherited):
     seed.write_text(json.dumps(record) + "\n")
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
-        remove_sync_projection(connection)
         remove_short_projection(connection)
+        remove_sync_projection(connection)
         remove_cold_payload_projection(connection)
         connection.executescript(
             "CREATE TABLE message_vec_info (key TEXT PRIMARY KEY, value ANY);"

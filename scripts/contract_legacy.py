@@ -53,8 +53,8 @@ def seed_legacy_index(home, env, database, record, run):
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
         assert current_version == 30, current_version
-        remove_sync_projection(connection)
         remove_short_projection(connection)
+        remove_sync_projection(connection)
         remove_cold_payload_projection(connection)
         connection.execute("ALTER TABLE usage_events DROP COLUMN effort")
         connection.execute("PRAGMA user_version = 23")
