@@ -211,18 +211,14 @@ impl Store {
         for associations in [true, false] {
             let mut cursor = String::new();
             loop {
-                let next: Option<String> = self
-                    .conn
-                    .query_row(
-                        "SELECT digest FROM (
-                         SELECT digest FROM sync_pending_metadata WHERE digest>?1
-                         UNION SELECT digest FROM sync_objects WHERE digest>?1 AND kind IS NULL
-                         UNION SELECT digest FROM sync_objects WHERE ?2 AND digest>?1
-                     ) ORDER BY digest LIMIT 1",
-                        params![cursor, legacy],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
+                let next: Option<String> = self.conn.query_row(
+                    "SELECT MIN(digest) FROM (
+                         SELECT MIN(digest) AS digest FROM sync_pending_metadata WHERE digest>?1
+                         UNION ALL SELECT MIN(digest) FROM sync_objects INDEXED BY idx_sync_objects_unprojected
+                             WHERE digest>?1 AND kind IS NULL
+                         UNION ALL SELECT MIN(digest) FROM sync_objects WHERE ?2 AND digest>?1
+                     )",
+                    params![cursor,legacy], |r|r.get(0))?;
                 let Some(hash) = next else { break };
                 cursor = hash.clone();
                 match self.metadata_selection(&hash)? {
