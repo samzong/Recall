@@ -309,7 +309,7 @@ impl Store {
             param_idx += 1;
         }
         sql.push_str(&format!(
-            " ORDER BY COALESCE(updated_at, started_at) DESC, started_at DESC, source ASC, source_id ASC LIMIT ?{param_idx} OFFSET ?{}",
+            " ORDER BY COALESCE(s.updated_at, s.started_at) DESC, s.started_at DESC, s.source ASC, s.source_id ASC, s.id ASC LIMIT ?{param_idx} OFFSET ?{}",
             param_idx + 1
         ));
         let mut stmt = self.conn.prepare(&sql)?;
@@ -438,7 +438,7 @@ impl Store {
             SessionListSort::Newest => "s.started_at DESC, source ASC, source_id ASC, s.id ASC",
             SessionListSort::Oldest => "s.started_at ASC, source ASC, source_id ASC, s.id ASC",
             SessionListSort::Updated => {
-                "COALESCE(s.updated_at, s.started_at) DESC, s.started_at DESC, source ASC, source_id ASC, s.id ASC"
+                "COALESCE(s.updated_at, s.started_at) DESC, s.started_at DESC, s.source ASC, s.source_id ASC, s.id ASC"
             }
         };
         sql.push_str(&format!(" ORDER BY {order_by}"));

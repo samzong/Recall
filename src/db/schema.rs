@@ -8,7 +8,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 27;
+pub(crate) const SCHEMA_VERSION: i64 = 28;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
@@ -92,6 +92,27 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     if version < 27 {
         migrate_v27(conn)?;
     }
+    if version < 28 {
+        migrate_v28(conn)?;
+    }
+    Ok(())
+}
+
+fn migrate_v28(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_sessions_recent ON sessions(
+             COALESCE(updated_at, started_at) DESC, started_at DESC, source ASC, source_id ASC, id ASC
+         );
+         CREATE INDEX IF NOT EXISTS idx_sessions_source_recent ON sessions(
+             source, COALESCE(updated_at, started_at) DESC, started_at DESC, source_id ASC, id ASC
+         );
+         CREATE INDEX IF NOT EXISTS idx_sessions_directory_recent ON sessions(
+             directory, COALESCE(updated_at, started_at) DESC, started_at DESC, source ASC, source_id ASC, id ASC
+         );
+         PRAGMA user_version=28;",
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
