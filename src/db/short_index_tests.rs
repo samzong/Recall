@@ -161,13 +161,25 @@ fn lean_short_rebuild_keeps_readers_live_and_import_bounded() {
     let mut session = test_support::session("first");
     session.message_count = 1;
     store
-        .persist_session_with_usage(
+        .replace_session_with_usage_and_events(
+            &session.source,
+            &session.source_id,
             &session,
             &[test_support::message("first", Role::User, "prefix 魑魅会话", 0)],
             &[],
             None,
+            &[],
+            None,
         )
         .unwrap();
+    assert_eq!(
+        store
+            .conn
+            .query_row("SELECT COUNT(*) FROM messages WHERE session_id='first'", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        1,
+    );
     store.conn.execute("DELETE FROM sessions WHERE id='deleted'", []).unwrap();
     store.insert_session(&test_support::session("added")).unwrap();
     store.insert_messages(&[test_support::message("added", Role::User, "魑魅", 0)]).unwrap();
