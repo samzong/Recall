@@ -173,7 +173,9 @@ fn v14_preserves_existing_events_and_is_idempotent() {
     let store = Store::open_in_memory().unwrap();
     crate::db::short_index::remove_for_legacy_fixture(&store.conn);
     store.conn.execute_batch(
-        r#"ALTER TABLE session_events DROP COLUMN command_evidence_status;
+        r#"DROP TRIGGER sync_snapshot_session_events_update;
+         DROP TRIGGER session_events_skill_au;
+         ALTER TABLE session_events DROP COLUMN command_evidence_status;
          DROP TABLE event_files;
          PRAGMA user_version = 13;
          INSERT INTO sessions(id, source, source_id, title, started_at) VALUES ('history', 'codex', 'native', 'History', 1);

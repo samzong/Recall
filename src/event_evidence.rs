@@ -96,16 +96,18 @@ pub(crate) fn read(
     ];
     let lengths = fields
         .iter()
+        .filter(|field| !matches!(**field, "attrs_json" | "summary"))
         .map(|field| format!("COALESCE(length(CAST({field} AS BLOB)), 0)"))
         .collect::<Vec<_>>()
         .join(" + ");
-    let bytes: usize = tx.query_row(&format!("SELECT {lengths} + COALESCE((SELECT SUM(length(CAST(evidence_json AS BLOB))) FROM event_files WHERE event_id = ?1), 0) FROM session_events WHERE id = ?1"), [event_id], |row| row.get(0))?;
+    let bytes: usize = tx.query_row(&format!("SELECT {lengths} + CASE payload_state WHEN 0 THEN COALESCE(length(CAST(attrs_json AS BLOB)),0) + COALESCE(length(CAST(summary AS BLOB)),0) WHEN 1 THEN COALESCE((SELECT raw_bytes FROM session_event_payloads WHERE event_id=?1),0) ELSE 0 END + COALESCE((SELECT SUM(length(CAST(evidence_json AS BLOB))) FROM event_files WHERE event_id = ?1), 0) FROM session_events WHERE id = ?1"), [event_id], |row| row.get(0))?;
     let upper_bound = bytes
         .checked_mul(6)
         .and_then(|bytes| bytes.checked_add(4096))
         .ok_or_else(|| anyhow::anyhow!("evidence_budget_exceeded"))?;
     ensure!(upper_bound <= remaining, "evidence_budget_exceeded");
     remaining -= upper_bound;
+    let (attrs_json, summary) = crate::db::event_store::payload::read(&tx, event_id)?;
     let (anchor, call_id): (Option<u32>, Option<String>) = tx.query_row(
         "SELECT message_seq, tool_call_id FROM session_events WHERE id = ?1",
         [event_id],
@@ -131,6 +133,10 @@ pub(crate) fn read(
             let fields = fields.iter().map(|field| {
                 if *field == "is_meta" {
                     "'is_meta', json(CASE is_meta WHEN 0 THEN 'false' WHEN 1 THEN 'true' ELSE 'null' END)".to_string()
+                } else if *field == "attrs_json" {
+                    "'attrs_json', ?4".to_string()
+                } else if *field == "summary" {
+                    "'summary', ?5".to_string()
                 } else {
                     format!("'{field}', {field}")
                 }
@@ -138,7 +144,7 @@ pub(crate) fn read(
             let discussion = anchor.map(|around_seq| serde_json::json!({"session_id":session_id,"around_seq":around_seq,"max_chars":6000}));
             let document: String = tx.query_row(&format!(
                 "SELECT json_object('event', json_object({fields}), 'files', json(COALESCE((SELECT json_group_array(json(evidence_json)) FROM (SELECT evidence_json FROM event_files WHERE event_id = ?1 ORDER BY position)), '[]')), 'related_event_refs', json(?2), 'discussion', json(?3)) FROM session_events WHERE id = ?1"
-            ), rusqlite::params![event_id, serde_json::to_string(&related)?, serde_json::to_string(&discussion)?], |row| row.get(0))?;
+            ), rusqlite::params![event_id, serde_json::to_string(&related)?, serde_json::to_string(&discussion)?, attrs_json, summary], |row| row.get(0))?;
             (document, "unverified")
         }
         EvidencePart::Before | EvidencePart::After => {
@@ -148,21 +154,17 @@ pub(crate) fn read(
                 |row| row.get(0),
             )?;
             ensure!(!is_import && source == "cursor", "source_unverified");
-            let (source_path, source_event_id, attrs): (
-                Option<String>,
-                Option<String>,
-                Option<String>,
-            ) = tx.query_row(
-                "SELECT source_path, source_event_id, attrs_json FROM session_events WHERE id = ?1",
+            let (source_path, source_event_id): (Option<String>, Option<String>) = tx.query_row(
+                "SELECT source_path, source_event_id FROM session_events WHERE id = ?1",
                 [event_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
 
             ensure!(
                 source_path.as_deref() == Some(format!("composer:{}", source_id).as_str()),
                 "source_unverified"
             );
-            let attrs = attrs.as_deref().ok_or_else(|| anyhow::anyhow!("content_reference_not_recorded; read payload.related_event_refs and select the native result event_ref"))?;
+            let attrs = attrs_json.as_deref().ok_or_else(|| anyhow::anyhow!("content_reference_not_recorded; read payload.related_event_refs and select the native result event_ref"))?;
             let native: serde_json::Value = serde_json::from_str(attrs)?;
             ensure!(
                 native

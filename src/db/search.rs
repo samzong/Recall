@@ -181,7 +181,7 @@ impl<'a> SearchEngine<'a> {
             self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         let session_cols = qualified_session_columns();
         let mut sql = format!(
-            "SELECT {session_cols}, e.kind, e.name, e.target, e.event_seq, e.summary, e.timestamp, e.visibility, e.is_meta
+            "SELECT {session_cols}, e.kind, e.name, e.target, e.event_seq, e.summary, e.timestamp, e.visibility, e.is_meta, e.id
              FROM session_events e
              JOIN sessions s ON s.id = e.session_id
              WHERE 1=1"
@@ -227,7 +227,7 @@ impl<'a> SearchEngine<'a> {
                 name: row.get(18)?,
                 target: row.get(19)?,
                 event_seq: row.get(20)?,
-                summary: row.get(21)?,
+                summary: super::event_store::payload::read(self.conn, row.get(25)?)?.1,
                 timestamp: row.get(22)?,
                 visibility: row
                     .get::<_, Option<String>>(23)?

@@ -155,7 +155,7 @@ impl Store {
         let mut sql = String::from(
             "SELECT e.session_id,
                     COALESCE(e.timestamp, s.updated_at, s.started_at) AS timestamp,
-                    e.name, e.target, e.attrs_json
+                    e.name, e.target, e.id
              FROM session_events e
              JOIN sessions s ON s.id = e.session_id
              WHERE e.kind != 'tool_result' AND (LOWER(e.name) IN ('skill', 'use_skill') OR e.target LIKE '%/skills/%/SKILL.md%'
@@ -201,7 +201,7 @@ impl Store {
                 timestamp: row.get(1)?,
                 name: row.get(2)?,
                 target: row.get(3)?,
-                attrs_json: row.get(4)?,
+                attrs_json: super::event_store::payload::read(&self.conn, row.get(4)?)?.0,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -282,7 +282,7 @@ fn rebuild_session_skill_usage_from_db_tx(tx: &Transaction<'_>, session_id: &str
     {
         let mut stmt = tx.prepare(
             "SELECT source, timestamp, kind, name, target,
-                    CASE WHEN LOWER(name) IN ('skill', 'use_skill') THEN attrs_json END
+                    CASE WHEN LOWER(name) IN ('skill', 'use_skill') THEN id END
              FROM session_events
              WHERE session_id = ?1",
         )?;
@@ -293,7 +293,10 @@ fn rebuild_session_skill_usage_from_db_tx(tx: &Transaction<'_>, session_id: &str
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<i64>>(5)?
+                    .map(|id| super::event_store::payload::read(tx, id).map(|value| value.0))
+                    .transpose()?
+                    .flatten(),
             ))
         })?;
         for row in rows {
@@ -327,7 +330,7 @@ fn backfill_skill_scan_batch(tx: &Transaction<'_>, detail: Option<&str>) -> Resu
     let rows: Vec<SkillScanRow> = {
         let mut stmt = tx.prepare(
             "SELECT id, session_id, source, timestamp, kind, name, target,
-                    CASE WHEN LOWER(name) IN ('skill', 'use_skill') THEN attrs_json END
+                    CASE WHEN LOWER(name) IN ('skill', 'use_skill') THEN id END
              FROM session_events
              WHERE id > ?1 AND id <= ?2
              ORDER BY id
@@ -342,7 +345,11 @@ fn backfill_skill_scan_batch(tx: &Transaction<'_>, detail: Option<&str>) -> Resu
                 kind: row.get(4)?,
                 name: row.get(5)?,
                 target: row.get(6)?,
-                attrs_json: row.get(7)?,
+                attrs_json: row
+                    .get::<_, Option<i64>>(7)?
+                    .map(|id| super::event_store::payload::read(tx, id).map(|value| value.0))
+                    .transpose()?
+                    .flatten(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?

@@ -164,6 +164,66 @@ fn heads_sql() -> Vec<(&'static str, String)> {
     ]
 }
 
+pub(super) fn install_event_payload_triggers(conn: &Connection) -> anyhow::Result<()> {
+    let columns = conn
+        .prepare("SELECT name FROM pragma_table_info('session_events')")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let unchanged = columns
+        .iter()
+        .filter(|name| !matches!(name.as_str(), "attrs_json" | "summary" | "payload_state"))
+        .map(|name| format!("OLD.\"{name}\" IS NEW.\"{name}\""))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let representation_guard = format!(
+        "WHEN NOT (OLD.payload_state = 0 AND NEW.payload_state = 1
+         AND NEW.attrs_json IS NULL AND NEW.summary IS NULL AND {unchanged}
+         AND EXISTS(SELECT 1 FROM session_event_payloads WHERE event_id = NEW.id))"
+    );
+    conn.execute_batch(
+        "DROP TRIGGER IF EXISTS sync_snapshot_session_events_update;
+                        DROP TRIGGER IF EXISTS session_events_skill_au;",
+    )?;
+    conn.execute_batch(&session_triggers(
+        "session_events",
+        "UPDATE",
+        &representation_guard,
+        &["OLD.session_id", "NEW.session_id"],
+    ))?;
+    conn.execute_batch(&format!(
+        "CREATE TRIGGER session_events_skill_au AFTER UPDATE ON session_events {representation_guard}
+         BEGIN
+            INSERT INTO skill_dirty_sessions VALUES (OLD.session_id) ON CONFLICT DO NOTHING;
+            INSERT INTO skill_dirty_sessions VALUES (NEW.session_id) ON CONFLICT DO NOTHING;
+         END;"
+    ))?;
+    for (event, references, guard) in [
+        ("INSERT", vec!["NEW"], "AND payload_state = 1"),
+        ("UPDATE", vec!["OLD", "NEW"], ""),
+        ("DELETE", vec!["OLD"], ""),
+    ] {
+        let body = references
+            .iter()
+            .map(|reference| {
+                format!(
+                    "INSERT INTO sync_pending_snapshots(session_id)
+             SELECT session_id FROM session_events WHERE id = {reference}.event_id {guard}
+             ON CONFLICT DO NOTHING;
+             INSERT INTO skill_dirty_sessions(session_id)
+             SELECT session_id FROM session_events WHERE id = {reference}.event_id {guard}
+             ON CONFLICT DO NOTHING;"
+                )
+            })
+            .collect::<String>();
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS sync_snapshot_session_event_payloads_{name}
+             AFTER {event} ON session_event_payloads BEGIN {body} END;",
+            name = event.to_ascii_lowercase()
+        ))?;
+    }
+    Ok(())
+}
+
 pub(super) fn migrate_v19(conn: &Connection) -> anyhow::Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(

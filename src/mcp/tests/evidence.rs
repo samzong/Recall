@@ -125,10 +125,7 @@ fn event_evidence_never_reads_imported_locators_and_rejects_oversized_reads() {
     args.evidence_part = None;
     assert!(get_event_evidence(&index, &args).is_ok());
     let IndexState::Ready(store) = &index else { panic!() };
-    store
-        .conn
-        .execute("UPDATE session_events SET attrs_json = CAST(zeroblob(67108865) AS TEXT)", [])
-        .unwrap();
+    store.conn.execute("UPDATE session_event_payloads SET raw_bytes = 67108865", []).unwrap();
     assert_eq!(get_event_evidence(&index, &args).unwrap_err(), "evidence_budget_exceeded");
 }
 
