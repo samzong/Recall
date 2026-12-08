@@ -97,7 +97,13 @@ impl SearchEngine<'_> {
         );
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         let mut param_idx = 1;
-        apply_session_candidates(&mut sql, &mut params, &mut param_idx, candidates)?;
+        apply_session_candidates(
+            &mut sql,
+            &mut params,
+            &mut param_idx,
+            candidates,
+            "m.session_id",
+        )?;
         apply_short_cjk(&mut sql, &mut params, &mut param_idx, tokens);
         apply_filters(&mut sql, &mut params, &mut param_idx, filters);
         sql.push_str(&format!(" GROUP BY m.session_id ORDER BY COUNT(*) DESC, s.started_at DESC, m.session_id LIMIT ?{param_idx}"));
@@ -117,15 +123,23 @@ impl SearchEngine<'_> {
         limit: Option<usize>,
         candidates: Option<&[String]>,
     ) -> anyhow::Result<Vec<Hit>> {
-        let mut sql = String::from(
-            "SELECT m.session_id,m.rowid AS message_id,MIN(m.seq),COUNT(*) AS matches,s.started_at
-                FROM messages_fts_short m JOIN sessions s ON s.id=m.session_id
+        let metadata = message_metadata(filters);
+        let mut sql = format!(
+            "SELECT m.session_id,m.id AS message_id,MIN(m.seq),COUNT(*) AS matches,s.started_at
+                FROM messages_fts_short JOIN {metadata} ON m.id=messages_fts_short.rowid
+                JOIN sessions s ON s.id=m.session_id
                 WHERE messages_fts_short MATCH ?1",
         );
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
             vec![Box::new(super::super::short_index::query(tokens))];
         let mut param_idx = 2;
-        apply_session_candidates(&mut sql, &mut params, &mut param_idx, candidates)?;
+        apply_session_candidates(
+            &mut sql,
+            &mut params,
+            &mut param_idx,
+            candidates,
+            "+m.session_id",
+        )?;
         apply_filters(&mut sql, &mut params, &mut param_idx, filters);
         sql.push_str(&format!(
             " GROUP BY m.session_id ORDER BY matches DESC,s.started_at DESC,m.session_id
@@ -243,7 +257,13 @@ impl SearchEngine<'_> {
             params.push(Box::new(query));
         }
         let mut param_idx = params.len() + 1;
-        apply_session_candidates(&mut sql, &mut params, &mut param_idx, candidates)?;
+        apply_session_candidates(
+            &mut sql,
+            &mut params,
+            &mut param_idx,
+            candidates,
+            "m.session_id",
+        )?;
         if !short.is_empty() {
             apply_short_cjk(&mut sql, &mut params, &mut param_idx, short);
         }
@@ -274,7 +294,13 @@ impl SearchEngine<'_> {
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
             vec![Box::new(super::super::short_index::query(tokens))];
         let mut param_idx = 2;
-        apply_session_candidates(&mut sql, &mut params, &mut param_idx, candidates)?;
+        apply_session_candidates(
+            &mut sql,
+            &mut params,
+            &mut param_idx,
+            candidates,
+            "m.session_id",
+        )?;
         apply_filters(&mut sql, &mut params, &mut param_idx, filters);
         if let Some(id) = session_id {
             sql.push_str(&format!(" AND m.session_id=?{param_idx}"));

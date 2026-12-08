@@ -153,10 +153,11 @@ pub(super) fn apply_session_candidates(
     params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
     param_idx: &mut usize,
     candidates: Option<&[String]>,
+    session_column: &str,
 ) -> anyhow::Result<()> {
     if let Some(candidates) = candidates {
         sql.push_str(&format!(
-            " AND m.session_id IN (SELECT value FROM json_each(?{}))",
+            " AND {session_column} IN (SELECT value FROM json_each(?{}))",
             *param_idx
         ));
         params.push(Box::new(serde_json::to_string(candidates)?));

@@ -11,6 +11,7 @@ const JOB: &str = "short_index";
 pub(crate) fn remove_for_legacy_fixture(conn: &Connection) {
     conn.execute_batch(
         "DROP TRIGGER IF EXISTS messages_short_ad;
+         DROP TABLE IF EXISTS messages_fts_short_next;
          DROP TABLE IF EXISTS messages_fts_short;
          DROP TABLE IF EXISTS messages_fts_short_content;
          DELETE FROM background_job_state WHERE job='short_index';",
@@ -91,6 +92,68 @@ pub(super) fn migrate_v26(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_v32(conn: &Connection) -> Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? >= 32 {
+        return Ok(());
+    }
+    let end: i64 =
+        tx.query_row("SELECT COALESCE(MAX(id), ?1) FROM messages", [i64::MIN], |r| r.get(0))?;
+    let rebuild = end != i64::MIN
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job=?1 AND phase='done')
+             AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts_short')",
+            [JOB],
+            |r| r.get::<_, bool>(0),
+        )?;
+    tx.execute_batch("DROP TRIGGER IF EXISTS messages_short_ad;")?;
+    let (phase, layout) = if rebuild {
+        tx.execute_batch(
+            "CREATE VIRTUAL TABLE messages_fts_short_next USING fts5(
+                grams, content='', contentless_delete=1, detail=none, tokenize=ascii
+             );
+             CREATE TRIGGER messages_short_ad AFTER DELETE ON messages BEGIN
+                DELETE FROM messages_fts_short WHERE rowid=old.id;
+                DELETE FROM messages_fts_short_next WHERE rowid=old.id;
+             END;",
+        )?;
+        ("rebuild", "dual")
+    } else {
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS messages_fts_short;
+             DROP TABLE IF EXISTS messages_fts_short_content;
+             CREATE VIRTUAL TABLE messages_fts_short USING fts5(
+                grams, content='', contentless_delete=1, detail=none, tokenize=ascii
+             );",
+        )?;
+        create_delete_trigger(&tx)?;
+        (if end == i64::MIN { "done" } else { "backfill" }, "lean")
+    };
+    tx.execute(
+        "INSERT INTO background_job_state(job,phase,detail,updated_at)
+         VALUES (?1,?2,?3,unixepoch()*1000)
+         ON CONFLICT(job) DO UPDATE SET phase=excluded.phase,detail=excluded.detail,
+         updated_at=excluded.updated_at",
+        rusqlite::params![
+            JOB,
+            phase,
+            serde_json::json!({"cursor": i64::MIN, "end": end, "layout": layout}).to_string()
+        ],
+    )?;
+    tx.execute_batch("PRAGMA user_version=32;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn create_delete_trigger(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TRIGGER messages_short_ad AFTER DELETE ON messages BEGIN
+            DELETE FROM messages_fts_short WHERE rowid=old.id;
+         END;",
+    )?;
+    Ok(())
+}
+
 pub(super) fn insert(
     conn: &Connection,
     id: i64,
@@ -100,17 +163,29 @@ pub(super) fn insert(
 ) -> Result<()> {
     let grams = terms(content);
     if !grams.is_empty() {
-        conn.prepare_cached(
-            "INSERT INTO messages_fts_short(rowid,grams,session_id,seq) VALUES (?1,?2,?3,?4)",
-        )?
-        .execute(rusqlite::params![id, grams, session_id, seq])?;
+        let rebuild: bool = conn.query_row(
+            "SELECT phase='rebuild' FROM background_job_state WHERE job=?1",
+            [JOB],
+            |r| r.get(0),
+        )?;
+        if rebuild {
+            conn.prepare_cached(
+                "INSERT INTO messages_fts_short(rowid,grams,session_id,seq) VALUES (?1,?2,?3,?4)",
+            )?
+            .execute(rusqlite::params![id, grams, session_id, seq])?;
+            conn.prepare_cached("INSERT INTO messages_fts_short_next(rowid,grams) VALUES (?1,?2)")?
+                .execute(rusqlite::params![id, grams])?;
+        } else {
+            conn.prepare_cached("INSERT INTO messages_fts_short(rowid,grams) VALUES (?1,?2)")?
+                .execute(rusqlite::params![id, grams])?;
+        }
     }
     Ok(())
 }
 
 pub(super) fn ready(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT phase='done' FROM background_job_state WHERE job=?1",
+        "SELECT phase IN ('rebuild','done') FROM background_job_state WHERE job=?1",
         [JOB],
         |r| r.get(0),
     )?)
@@ -118,7 +193,11 @@ pub(super) fn ready(conn: &Connection) -> Result<bool> {
 
 impl Store {
     pub(crate) fn short_index_backfill_pending(&self) -> Result<bool> {
-        Ok(!ready(&self.conn)?)
+        Ok(self.conn.query_row(
+            "SELECT phase!='done' FROM background_job_state WHERE job=?1",
+            [JOB],
+            |r| r.get(0),
+        )?)
     }
 
     pub(crate) fn backfill_short_index_batch(&self) -> Result<bool> {
@@ -132,19 +211,30 @@ impl Store {
         if phase == "done" {
             return Ok(false);
         }
-        anyhow::ensure!(phase == "backfill", "invalid short index backfill phase");
-        let rows: Vec<(i64, String, u32, String)> = {
+        anyhow::ensure!(
+            phase == "backfill" || phase == "rebuild",
+            "invalid short index backfill phase"
+        );
+        let table =
+            if phase == "rebuild" { "messages_fts_short_next" } else { "messages_fts_short" };
+        let rows: Vec<(i64, String)> = {
             let mut stmt = tx.prepare(
-                "SELECT id,session_id,seq,content FROM messages
+                "SELECT id,content FROM messages
                  WHERE id>?1 AND id<=?2 ORDER BY id LIMIT 128",
             )?;
-            stmt.query_map([cursor, end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            stmt.query_map([cursor, end], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?
         };
-        if let Some((last, _, _, _)) = rows.last() {
-            for (id, session_id, seq, content) in &rows {
-                tx.execute("DELETE FROM messages_fts_short WHERE rowid=?1", [id])?;
-                insert(&tx, *id, session_id, *seq, content)?;
+        if let Some((last, _)) = rows.last() {
+            let mut delete = tx.prepare(&format!("DELETE FROM {table} WHERE rowid=?1"))?;
+            let mut insert =
+                tx.prepare(&format!("INSERT INTO {table}(rowid,grams) VALUES (?1,?2)"))?;
+            for (id, content) in &rows {
+                delete.execute([id])?;
+                let grams = terms(content);
+                if !grams.is_empty() {
+                    insert.execute(rusqlite::params![id, grams])?;
+                }
             }
             tx.execute(
                 "UPDATE background_job_state SET detail=json_set(detail,'$.cursor',?2),
@@ -152,8 +242,18 @@ impl Store {
                 rusqlite::params![JOB, last],
             )?;
         } else {
+            if phase == "rebuild" {
+                tx.execute_batch(
+                    "DROP TRIGGER IF EXISTS messages_short_ad;
+                     DROP TABLE messages_fts_short;
+                     DROP TABLE IF EXISTS messages_fts_short_content;
+                     ALTER TABLE messages_fts_short_next RENAME TO messages_fts_short;",
+                )?;
+                create_delete_trigger(&tx)?;
+            }
             tx.execute(
-                "UPDATE background_job_state SET phase='done',updated_at=unixepoch()*1000 WHERE job=?1",
+                "UPDATE background_job_state SET phase='done',detail=json_set(detail,'$.layout','lean'),
+                 updated_at=unixepoch()*1000 WHERE job=?1",
                 [JOB],
             )?;
         }
