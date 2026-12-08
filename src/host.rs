@@ -257,3 +257,41 @@ pub(crate) fn locations(
     })?
     .collect()
 }
+
+pub(crate) fn locations_batch(
+    conn: &rusqlite::Connection,
+    session_ids: &[&str],
+) -> rusqlite::Result<std::collections::HashMap<String, Vec<Location>>> {
+    let ids: Vec<_> = session_ids
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut locations: std::collections::HashMap<String, Vec<Location>> =
+        std::collections::HashMap::new();
+    for ids in ids.chunks(900) {
+        let placeholders = std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT l.session_id, h.id, h.name, h.revision, l.directory, l.source_file_path, l.observed_at
+             FROM session_locations l JOIN hosts h ON h.id = l.host_id
+             WHERE l.session_id IN ({placeholders}) ORDER BY l.session_id, h.name, h.id"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(ids), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Location {
+                    host: Host { id: row.get(1)?, name: row.get(2)?, revision: row.get(3)? },
+                    directory: row.get(4)?,
+                    source_file_path: row.get(5)?,
+                    observed_at: row.get(6)?,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (id, location) = row?;
+            locations.entry(id).or_default().push(location);
+        }
+    }
+    Ok(locations)
+}

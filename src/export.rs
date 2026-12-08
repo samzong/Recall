@@ -15,7 +15,6 @@ use crate::types::{
 
 pub(crate) const RECORD_SCHEMA_VERSION: u32 = 7;
 const RECORD_TYPE: &str = "session";
-const EXPORT_IN_MEMORY_DB_LIMIT: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ExportIncludes {
@@ -258,48 +257,29 @@ pub(crate) fn write_jsonl_with_policy<W: Write>(
     with_scope: bool,
 ) -> Result<()> {
     let snapshot = store.conn.unchecked_transaction()?;
-    let sessions = if options.session_ids.is_empty() {
-        store.list_export_sessions(
-            options.sources.as_deref(),
-            options.time_range,
-            &options.scope,
-            options.thread_role,
-            options.limit,
-        )?
+    let mut spool = BufWriter::new(tempfile::tempfile()?);
+    let mut counted = if options.includes.usage_ownership {
+        let mut ids = HashSet::new();
+        visit_export_sessions(store, options, |session| {
+            ids.insert(session.id);
+            Ok(())
+        })?;
+        store.counted_usage_event_keys(&ids.iter().map(String::as_str).collect())?
     } else {
-        let mut sessions = Vec::with_capacity(options.session_ids.len());
-        for session_id in &options.session_ids {
-            let session = store
-                .get_session_by_id(session_id)?
-                .ok_or_else(|| anyhow!("session not found: {session_id}"))?;
-            sessions.push(session);
-        }
-        sessions
+        HashMap::new()
     };
-
-    let (records, mut spool) = collect_session_records(
-        store,
-        sessions,
-        options.includes,
-        !options.session_ids.is_empty(),
-        reject_secrets,
-    )?;
-    if let Some(spool) = spool.as_mut() {
-        spool.flush()?;
-    }
+    visit_export_sessions(store, options, |session| {
+        let keys = counted.remove(&session.id).unwrap_or_default();
+        write_streamed_session(store, &mut spool, session, options.includes, &keys, reject_secrets)
+    })?;
+    spool.flush()?;
     snapshot.commit()?;
     if with_scope {
         write_scope_record(options, &mut writer)?;
     }
-    if let Some(spool) = spool {
-        let mut file = spool.into_inner()?;
-        file.rewind()?;
-        std::io::copy(&mut file, &mut writer)?;
-    } else {
-        for record in records {
-            write_session_record(&mut writer, &record)?;
-        }
-    }
+    let mut file = spool.into_inner()?;
+    file.rewind()?;
+    std::io::copy(&mut file, &mut writer)?;
     Ok(())
 }
 
@@ -319,80 +299,221 @@ pub(crate) fn session_record_value(
     ))?)
 }
 
-fn collect_session_records(
+fn visit_export_sessions(
     store: &Store,
-    sessions: Vec<Session>,
-    includes: ExportIncludes,
-    force_spool: bool,
-    reject_secrets: bool,
-) -> Result<(Vec<ExportSessionRecord>, Option<BufWriter<std::fs::File>>)> {
-    let page_count: usize = store.conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
-    let page_size: usize = store.conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
-    let mut records = Vec::new();
-    let mut spool = (force_spool
-        || page_count.saturating_mul(page_size) > EXPORT_IN_MEMORY_DB_LIMIT)
-        .then(|| tempfile::tempfile().map(BufWriter::new))
-        .transpose()?;
-    let mut counted = if includes.usage_ownership && !sessions.is_empty() {
-        store.counted_usage_event_keys(
-            &sessions.iter().map(|session| session.id.as_str()).collect::<HashSet<_>>(),
-        )?
+    options: &ExportOptions,
+    mut visit: impl FnMut(Session) -> Result<()>,
+) -> Result<()> {
+    if options.session_ids.is_empty() {
+        store.visit_indexed_sessions(
+            options.sources.as_deref(),
+            options.time_range,
+            &options.scope,
+            options.thread_role,
+            options.limit,
+            0,
+            crate::db::store::SessionListSort::Newest,
+            visit,
+        )
     } else {
-        HashMap::new()
-    };
-    for session in sessions {
-        if reject_secrets {
-            crate::share::secrets::refuse(
-                &crate::share::secrets::scan_session(
-                    &session,
-                    &store.get_messages(&session.id)?,
-                    &store.list_session_events_for_session(&session.id)?,
-                    None,
-                ),
-                None,
-            )?;
+        for id in &options.session_ids {
+            let session =
+                store.get_session_by_id(id)?.ok_or_else(|| anyhow!("session not found: {id}"))?;
+            visit(session)?;
         }
-        let topology = store.session_topology(&session.id)?;
-        let messages =
-            if includes.messages { store.get_messages(&session.id)? } else { Vec::new() };
-        let usage_events = if includes.usage {
-            store.list_usage_events_for_session(&session.id)?
-        } else {
-            Vec::new()
-        };
-        let events = if includes.events {
-            store.list_session_events_for_session(&session.id)?
-        } else {
-            Vec::new()
-        };
-        let keys = counted.remove(&session.id).unwrap_or_default();
-        let mut record = build_session_record(session, topology, messages, usage_events, events);
-        if includes.usage_ownership {
-            for usage in &mut record.usage_events {
-                usage.is_counted = Some(keys.contains(&usage.event.event_key));
-            }
-        }
-        if reject_secrets {
-            crate::share::secrets::refuse(
-                &crate::share::secrets::scan_json_output(
-                    &record.session.id,
-                    &serde_json::to_value(&record)?,
-                ),
-                None,
-            )?;
-        }
-        if let Some(file) = spool.as_mut() {
-            write_session_record(file, &record)?;
-        } else {
-            records.push(record);
-        }
+        Ok(())
     }
-    Ok((records, spool))
 }
 
-fn write_session_record<W: Write>(mut writer: W, record: &ExportSessionRecord) -> Result<()> {
-    serde_json::to_writer(&mut writer, record)?;
-    writer.write_all(b"\n")?;
+fn scan_export_value(session_id: &str, value: &impl Serialize, reject_secrets: bool) -> Result<()> {
+    if reject_secrets {
+        crate::share::secrets::refuse(
+            &crate::share::secrets::scan_json_output(session_id, &serde_json::to_value(value)?),
+            None,
+        )?;
+    }
+    Ok(())
+}
+
+fn visit_export_messages(
+    store: &Store,
+    session_id: &str,
+    mut visit: impl FnMut(Message) -> Result<()>,
+) -> Result<()> {
+    let mut stmt = store.conn.prepare(
+        "SELECT role,content,timestamp,seq FROM messages WHERE session_id = ?1 ORDER BY seq",
+    )?;
+    let rows = stmt.query_map([session_id], |row| {
+        Ok(Message {
+            session_id: session_id.to_string(),
+            role: row.get::<_, String>(0)?.parse().unwrap_or(crate::types::Role::User),
+            content: row.get(1)?,
+            timestamp: row.get(2)?,
+            seq: row.get(3)?,
+        })
+    })?;
+    for row in rows {
+        visit(row?)?;
+    }
+    Ok(())
+}
+
+fn visit_export_events(
+    store: &Store,
+    session_id: &str,
+    mut visit: impl FnMut(SessionEventRecord) -> Result<()>,
+) -> Result<()> {
+    let mut stmt = store.conn.prepare(
+        "SELECT event_seq,timestamp,kind,actor,name,status,target,message_seq,summary,
+                source_path,source_event_id,tool_call_id,is_meta,visibility,attrs_json,parser_version,
+                (SELECT json_group_array(json(evidence_json)) FROM
+                    (SELECT evidence_json FROM event_files WHERE event_id = session_events.id ORDER BY position)),
+                command_evidence_status
+         FROM session_events WHERE session_id = ?1 ORDER BY event_seq ASC"
+    )?;
+    let rows = stmt.query_map([session_id], |row| {
+        Ok(SessionEventRecord {
+            command_evidence_status: row
+                .get::<_, Option<String>>(17)?
+                .as_deref()
+                .and_then(crate::types::CommandEvidenceStatus::parse),
+            files: serde_json::from_str(&row.get::<_, String>(16)?).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    16,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?,
+            event_seq: row.get(0)?,
+            timestamp: row.get(1)?,
+            kind: row.get(2)?,
+            actor: row.get(3)?,
+            name: row.get(4)?,
+            status: row.get(5)?,
+            target: row.get(6)?,
+            message_seq: row.get(7)?,
+            summary: row.get(8)?,
+            source_path: row.get(9)?,
+            source_event_id: row.get(10)?,
+            tool_call_id: row.get(11)?,
+            is_meta: row.get(12)?,
+            visibility: row
+                .get::<_, Option<String>>(13)?
+                .as_deref()
+                .and_then(crate::types::EvidenceVisibility::parse),
+            attrs_json: row.get(14)?,
+            parser_version: row.get(15)?,
+        })
+    })?;
+    for row in rows {
+        visit(row?)?;
+    }
+    Ok(())
+}
+
+fn write_array_item(
+    writer: &mut impl Write,
+    value: &impl Serialize,
+    first: &mut bool,
+) -> Result<()> {
+    if !*first {
+        writer.write_all(b",")?;
+    }
+    *first = false;
+    serde_json::to_writer(writer, value)?;
+    Ok(())
+}
+
+fn write_streamed_session(
+    store: &Store,
+    writer: &mut impl Write,
+    session: Session,
+    includes: ExportIncludes,
+    counted: &HashSet<String>,
+    reject_secrets: bool,
+) -> Result<()> {
+    let id = session.id.clone();
+    if reject_secrets {
+        crate::share::secrets::refuse(
+            &crate::share::secrets::scan_session(&session, &[], &[], None),
+            None,
+        )?;
+        if !includes.messages {
+            visit_export_messages(store, &id, |message| {
+                crate::share::secrets::refuse(
+                    &crate::share::secrets::scan_session(&session, &[message], &[], None),
+                    None,
+                )
+            })?;
+        }
+        if !includes.events {
+            visit_export_events(store, &id, |event| {
+                crate::share::secrets::refuse(
+                    &crate::share::secrets::scan_session(&session, &[], &[event], None),
+                    None,
+                )
+            })?;
+        }
+    }
+    let topology = store.session_topology(&id)?;
+    let metadata = export_session(session.clone(), topology);
+    scan_export_value(&id, &metadata, reject_secrets)?;
+    write!(
+        writer,
+        "{{\"schema_version\":{},\"record_type\":\"{}\",\"session\":",
+        RECORD_SCHEMA_VERSION, RECORD_TYPE
+    )?;
+    serde_json::to_writer(&mut *writer, &metadata)?;
+    writer.write_all(b",\"messages\":[")?;
+    let mut first = true;
+    if includes.messages {
+        visit_export_messages(store, &id, |message| {
+            if reject_secrets {
+                crate::share::secrets::refuse(
+                    &crate::share::secrets::scan_session(
+                        &session,
+                        std::slice::from_ref(&message),
+                        &[],
+                        None,
+                    ),
+                    None,
+                )?;
+            }
+            let message = ExportMessage::from(message);
+            scan_export_value(&id, &message, reject_secrets)?;
+            write_array_item(writer, &message, &mut first)
+        })?;
+    }
+    writer.write_all(b"],\"usage_events\":[")?;
+    first = true;
+    if includes.usage {
+        store.visit_usage_events_for_session(&id, |event| {
+            let is_counted = includes.usage_ownership.then(|| counted.contains(&event.event_key));
+            let usage = ExportUsageEvent { event, is_counted };
+            scan_export_value(&id, &usage, reject_secrets)?;
+            write_array_item(writer, &usage, &mut first)
+        })?;
+    }
+    writer.write_all(b"],\"events\":[")?;
+    first = true;
+    if includes.events {
+        visit_export_events(store, &id, |event| {
+            if reject_secrets {
+                crate::share::secrets::refuse(
+                    &crate::share::secrets::scan_session(
+                        &session,
+                        &[],
+                        std::slice::from_ref(&event),
+                        None,
+                    ),
+                    None,
+                )?;
+            }
+            scan_export_value(&id, &event, reject_secrets)?;
+            write_array_item(writer, &event, &mut first)
+        })?;
+    }
+    writer.write_all(b"]}\n")?;
     Ok(())
 }
 
