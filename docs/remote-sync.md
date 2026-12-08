@@ -176,17 +176,16 @@ selection is retained when concurrent descendants prevent a unique update. A new
 replica uses digest ordering for its initial display selection; this does not
 rank correctness or recency. Network revisions never overwrite a confirmed native scanner binding.
 
-Every synchronization starts a full paginated enumeration of `v1/revisions/` and
-`v1/metadata/`. Core lists the two prefixes in parallel and follows empty pages
-that carry a continuation cursor. Repeated cursors and malformed or unsupported
-objects under these prefixes fail the operation. Core ignores keys outside these
-prefixes. Core maps each listed key to its digest. If the library holds more
-than one encoding of a revision, core downloads only one of them. It prefers a
-form that does not need a parent. A delta whose parent is not cached locally
-waits for the parent in the same synchronization. If a delta still lacks its
-base after downloads finish, synchronization fails.
-There is no high-water mark or remote deletion. Missing objects
-within the upload scope are restored from the retained local bytes.
+Full synchronization enumerates `v1/revisions/` and `v1/metadata/`. Core lists
+the two prefixes in parallel and follows empty pages that carry a continuation
+cursor. Repeated cursors and malformed or unsupported objects under these
+prefixes fail the operation. Core ignores keys outside these prefixes. Core maps
+each listed key to its digest. If the library holds more than one encoding of a
+revision, core downloads only one of them. It prefers a form that does not need
+a parent. A delta whose parent is not cached locally waits for the parent in the
+same synchronization. If a delta still lacks its base after downloads finish,
+synchronization fails. There is no remote deletion. Missing objects within the
+upload scope are restored from the retained local bytes during full enumeration.
 
 Core records which local sessions changed since the last synchronization. It
 rebuilds snapshots and merges revisions only for those sessions. When the remote
@@ -205,9 +204,9 @@ deadline.
 
 Downloaded objects are verified before caching; applying revisions and metadata
 is transactional. A failed transfer may leave verified cached objects or
-completed immutable uploads. Retrying resumes through full enumeration and
-idempotent puts. No native harness files, credentials, user configuration, or
-embedding vectors are uploaded.
+completed immutable uploads. Retrying resumes through journal discovery or full
+enumeration, pending journal state, and idempotent puts. No native harness
+files, credentials, user configuration, or embedding vectors are uploaded.
 
 ### Journal discovery
 
@@ -224,15 +223,23 @@ key with different bytes, Recall allocates a new writer UUID and starts at `1`.
 The writer UUID is independent of the host display name.
 
 Readers follow each writer sequence until the provider explicitly reports a
-missing object. They commit the cursor with verified cached payloads and pending
-merge work. Invalid records, broken chains, unavailable payloads, and transport
-errors leave the affected cursor unchanged and use full enumeration.
-Normal `recall remote sync` still enumerates both `v1/revisions/` and
-`v1/metadata/` every time. Writes from older clients remain visible on the next
-sync. Enumeration keeps parallel payload downloads. Both discovery paths reuse
-verified cached payloads without downloading them again. Journal readers remove
-temporary payload files after each chunk. The `v1` payload format, digests, and
-transport protocol stay unchanged.
+missing object. They commit the cursor with verified cached payloads, remote
+presence for downloaded entries, and pending merge work. Invalid records, broken
+chains, unavailable payloads, and transport errors leave the affected cursor
+unchanged and fall back to full enumeration in the same sync.
+
+Within an initialized remote epoch and matching path-exclusion set, normal
+`recall remote sync` uses journal discovery for 24 hours after a completed full
+enumeration, skipping full `v1/revisions/` and `v1/metadata/` listing when at
+least one writer is registered under `v1-index/writers/`. Fast-path uploads reuse
+confirmed remote presence to skip duplicate uploads and keep parent delta
+compression. A new or rotated remote epoch, excluded-path change or session
+purge, empty writer registry, journal error, or 24-hour reconciliation interval
+runs full enumeration to reconcile missing objects and writes from pre-journal
+clients. Enumeration keeps parallel payload downloads.
+Both discovery paths reuse verified cached payloads without downloading them
+again. Journal readers remove temporary payload files after each chunk. The `v1`
+payload format, digests, and transport protocol stay unchanged.
 
 Schema 31 stores writer state, reader cursors, and a rebuildable local scan
 cache. On macOS, Codex scans replay persistent FSEvents before reusing cached

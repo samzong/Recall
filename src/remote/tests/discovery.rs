@@ -75,6 +75,7 @@ impl Cloud {
             store,
             &Connection { provider: "r2".into(), scope: ProjectScope::Global },
             None,
+            "",
             &mut crate::sync_progress::SyncProgress::disabled(),
             &|op| self.invoke(op),
         )
@@ -239,6 +240,7 @@ fn failed_payload_retry_cannot_bypass_a_later_exclusion() {
         &writer,
         &Connection { provider: "r2".into(), scope: ProjectScope::Global },
         Some(&excluded),
+        &excluded_paths_digest(&["/synthetic/project".to_string()]).unwrap(),
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|op| cloud.invoke(op),
     )
@@ -287,15 +289,27 @@ fn journal_chunks_resume_at_the_same_bytes_after_an_interrupted_second_chunk() {
     *cloud.fail_put.lock().unwrap() =
         Some(format!("v1-index/journal/{}/00000000000000000002.json", first.writer));
     assert!(
-        crate::remote::journal::publish(&writer, &epoch, &|op| cloud.invoke(op), directory.path())
-            .is_err()
+        crate::remote::journal::publish(
+            &writer,
+            &epoch,
+            &HashSet::new(),
+            &|op| cloud.invoke(op),
+            directory.path(),
+        )
+        .is_err()
     );
     assert_eq!(cloud.incremental(&reader).unwrap(), 256);
     let pending = writer.freeze_journal(&epoch).unwrap().unwrap();
     assert_eq!(pending.seq, 2);
     *cloud.fail_put.lock().unwrap() = None;
-    crate::remote::journal::publish(&writer, &epoch, &|op| cloud.invoke(op), directory.path())
-        .unwrap();
+    crate::remote::journal::publish(
+        &writer,
+        &epoch,
+        &HashSet::new(),
+        &|op| cloud.invoke(op),
+        directory.path(),
+    )
+    .unwrap();
     assert_eq!(cloud.incremental(&reader).unwrap(), 44);
     assert_eq!(reader.cached_sizes().unwrap().len(), 300);
     assert_eq!(cloud.staged_peak.load(Ordering::SeqCst), 0);
@@ -356,4 +370,127 @@ fn upgraded_writer_delta_dependencies_need_no_legacy_lists() {
     cloud.operations.lock().unwrap().clear();
     assert_eq!(cloud.incremental(&reader).unwrap(), 3);
     assert!(!cloud.operations.lock().unwrap().iter().any(|op| op.starts_with("list:v1/")));
+}
+
+#[test]
+fn journal_fast_path_skips_v1_lists_heals_lost_writer_and_recovers_on_exclusion_or_error() {
+    let cloud = Cloud::default();
+    let writer = Store::open_in_memory().unwrap();
+    let reader = Store::open_in_memory().unwrap();
+    let id = seed(&writer, "fast path initial message", true);
+    cloud.sync(&writer).unwrap();
+    cloud.sync(&reader).unwrap();
+    assert_eq!(reader.stats().unwrap().0, 1);
+
+    cloud.operations.lock().unwrap().clear();
+    let w_noop = cloud.sync(&writer).unwrap();
+    assert_eq!((w_noop.downloaded, w_noop.uploaded), (0, 0));
+    let ops = cloud.operations.lock().unwrap().clone();
+    assert!(!ops.iter().any(|op| op.starts_with("list:v1/")));
+    assert!(!ops.iter().any(|op| op.starts_with("get:v1-index/writers/")));
+    assert!(!ops.iter().any(|op| op.ends_with("00000000000000000001.json")));
+
+    cloud.operations.lock().unwrap().clear();
+    let r_noop = cloud.sync(&reader).unwrap();
+    assert_eq!((r_noop.downloaded, r_noop.uploaded), (0, 0));
+    let ops = cloud.operations.lock().unwrap().clone();
+    assert!(!ops.iter().any(|op| op.starts_with("list:v1/")));
+    assert!(!ops.iter().any(|op| op.starts_with("get:v1-index/writers/")));
+
+    writer
+        .conn
+        .execute(
+            "UPDATE messages SET content = 'fast path second revision' WHERE session_id = ?1",
+            [&id],
+        )
+        .unwrap();
+    cloud.operations.lock().unwrap().clear();
+    let w_inc = cloud.sync(&writer).unwrap();
+    assert_eq!(w_inc.uploaded, 1);
+    let ops = cloud.operations.lock().unwrap().clone();
+    assert!(!ops.iter().any(|op| op.starts_with("list:v1/")));
+    assert!(!ops.iter().any(|op| op.starts_with("put:v1-index/writers/")));
+    assert!(ops.iter().any(|op| op.ends_with("00000000000000000002.json")));
+
+    cloud.operations.lock().unwrap().clear();
+    let r_inc = cloud.sync(&reader).unwrap();
+    assert_eq!((r_inc.downloaded, r_inc.uploaded), (1, 0));
+    let ops = cloud.operations.lock().unwrap().clone();
+    assert!(!ops.iter().any(|op| op.starts_with("list:v1/")));
+    let r_session = reader.list_recent_sessions(10).unwrap().pop().unwrap();
+    assert_eq!(reader.get_messages(&r_session.id).unwrap()[0].content, "fast path second revision");
+
+    cloud.operations.lock().unwrap().clear();
+    let r_after = cloud.sync(&reader).unwrap();
+    assert_eq!((r_after.downloaded, r_after.uploaded), (0, 0));
+    assert!(!cloud.operations.lock().unwrap().iter().any(|op| op.starts_with("list:v1/")));
+
+    let writer_key = cloud
+        .objects
+        .lock()
+        .unwrap()
+        .keys()
+        .find(|key| key.starts_with("v1-index/writers/"))
+        .unwrap()
+        .clone();
+    cloud.objects.lock().unwrap().remove(&writer_key);
+    let dummy_id = uuid::Uuid::new_v4().to_string();
+    cloud.objects.lock().unwrap().insert(
+        format!("v1-index/writers/{dummy_id}.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "writer_epoch": dummy_id,
+            "initial_seq": 1
+        }))
+        .unwrap(),
+    );
+    writer
+        .conn
+        .execute(
+            "UPDATE messages SET content = 'healed writer registration' WHERE session_id = ?1",
+            [&id],
+        )
+        .unwrap();
+    cloud.operations.lock().unwrap().clear();
+    assert_eq!(cloud.sync(&writer).unwrap().uploaded, 1);
+    assert!(cloud.operations.lock().unwrap().iter().any(|op| op == &format!("put:{writer_key}")));
+    assert_eq!(cloud.sync(&reader).unwrap().downloaded, 1);
+    assert_eq!(
+        reader.get_messages(&r_session.id).unwrap()[0].content,
+        "healed writer registration"
+    );
+
+    let excluded = globset::GlobSetBuilder::new()
+        .add(globset::Glob::new("/synthetic/project").unwrap())
+        .build()
+        .unwrap();
+    let ex_digest = excluded_paths_digest(&["/synthetic/project".to_string()]).unwrap();
+    exchange(
+        &reader,
+        &Connection { provider: "r2".into(), scope: ProjectScope::Global },
+        Some(&excluded),
+        &ex_digest,
+        &mut crate::sync_progress::SyncProgress::disabled(),
+        &|op| cloud.invoke(op),
+    )
+    .unwrap();
+    assert_eq!(reader.stats().unwrap().0, 0);
+    cloud.operations.lock().unwrap().clear();
+    cloud.sync(&reader).unwrap();
+    assert!(cloud.operations.lock().unwrap().iter().any(|op| op.starts_with("list:v1/revisions/")));
+    assert_eq!(reader.stats().unwrap().0, 1);
+
+    let writer_id = writer_key
+        .strip_prefix("v1-index/writers/")
+        .unwrap()
+        .strip_suffix(".json")
+        .unwrap()
+        .to_string();
+    cloud.objects.lock().unwrap().insert(
+        format!("v1-index/journal/{writer_id}/00000000000000000004.json"),
+        b"corrupt".to_vec(),
+    );
+    cloud.operations.lock().unwrap().clear();
+    cloud.sync(&reader).unwrap();
+    assert!(cloud.operations.lock().unwrap().iter().any(|op| op.starts_with("list:v1/revisions/")));
 }

@@ -115,6 +115,7 @@ fn remote_delta_without_its_base_waits_until_the_base_is_restored() {
     );
     assert_eq!(c.stats().unwrap().0, 0);
 
+    a.expire_remote_full_scan().unwrap();
     assert_eq!(transfer(&a, &mut cloud).unwrap().uploaded, 1);
     assert_eq!(cloud[&base], lost);
     assert_eq!(transfer(&c, &mut cloud).unwrap().downloaded, 2);

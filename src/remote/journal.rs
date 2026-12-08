@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -79,26 +79,27 @@ fn put(transport: Transport<'_>, key: String, body: &[u8], dir: &Path) -> Result
 pub(super) fn publish(
     store: &Store,
     epoch: &str,
+    observed_writers: &HashSet<String>,
     transport: Transport<'_>,
     dir: &Path,
 ) -> Result<()> {
     let mut rotations = 0;
+    let mut registered_this_sync = observed_writers.clone();
     while let Some(pending) = store.freeze_journal(epoch)? {
-        let writer = serde_json::to_vec(&Writer {
-            version: 1,
-            writer_epoch: pending.writer.clone(),
-            initial_seq: 1,
-        })?;
-        let result =
+        let needs_registration =
+            !(pending.writer_registered && registered_this_sync.contains(&pending.writer));
+        let chunk_key = format!("v1-index/journal/{}/{:020}.json", pending.writer, pending.seq);
+        let result = if needs_registration {
+            let writer = serde_json::to_vec(&Writer {
+                version: 1,
+                writer_epoch: pending.writer.clone(),
+                initial_seq: 1,
+            })?;
             put(transport, format!("v1-index/writers/{}.json", pending.writer), &writer, dir)
-                .and_then(|()| {
-                    put(
-                        transport,
-                        format!("v1-index/journal/{}/{:020}.json", pending.writer, pending.seq),
-                        &pending.body,
-                        dir,
-                    )
-                });
+                .and_then(|()| put(transport, chunk_key, &pending.body, dir))
+        } else {
+            put(transport, chunk_key, &pending.body, dir)
+        };
         match result {
             Err(error) if is_error(&error, ErrorCode::Conflict) && rotations < 3 => {
                 store.rotate_journal_writer(epoch)?;
@@ -106,6 +107,7 @@ pub(super) fn publish(
             }
             result => {
                 result?;
+                registered_this_sync.insert(pending.writer.clone());
                 store.confirm_journal(epoch, &pending)?;
             }
         }
@@ -119,10 +121,11 @@ pub(super) fn discover(
     transport: Transport<'_>,
     dir: &Path,
     downloaded: &mut usize,
-) -> Result<()> {
+) -> Result<HashSet<String>> {
     let (sender, pages) = std::sync::mpsc::channel();
     list_pages(transport, "v1-index/writers/", &sender)?;
     drop(sender);
+    let mut observed_writers = HashSet::new();
     for page in pages {
         for object in page? {
             let id = object
@@ -131,17 +134,21 @@ pub(super) fn discover(
                 .and_then(|s| s.strip_suffix(".json"))
                 .context("invalid writer registration key")?;
             ensure!(writer_id(id) && object.size <= 4096, "invalid writer registration");
-            let body = get(transport, &object.key, 4096, dir)?
-                .context("writer registration disappeared")?;
-            let writer: Writer = serde_json::from_slice(&body)?;
-            ensure!(
-                writer.version == 1 && writer.writer_epoch == id && writer.initial_seq == 1,
-                "invalid writer registration"
-            );
+            observed_writers.insert(id.to_string());
+            let (seq, _) = store.journal_cursor(epoch, id)?;
+            if seq == 1 {
+                let body = get(transport, &object.key, 4096, dir)?
+                    .context("writer registration disappeared")?;
+                let writer: Writer = serde_json::from_slice(&body)?;
+                ensure!(
+                    writer.version == 1 && writer.writer_epoch == id && writer.initial_seq == 1,
+                    "invalid writer registration"
+                );
+            }
             read_writer(store, epoch, id, transport, dir, downloaded)?;
         }
     }
-    Ok(())
+    Ok(observed_writers)
 }
 
 fn validate_entry(entry: &JournalEntry) -> Result<object::Name> {

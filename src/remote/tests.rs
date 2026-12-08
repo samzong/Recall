@@ -65,6 +65,7 @@ fn transfer_observing(
         store,
         &Connection { provider: "r2".into(), scope: ProjectScope::Global },
         None,
+        "",
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|operation| {
             if let Operation::Get { key, output_path, .. } = operation {
@@ -144,6 +145,7 @@ fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
     assert_eq!(transfer(&b, &mut cloud).unwrap().uploaded, 0);
     let key = cloud.iter().max_by_key(|(_, body)| body.len()).unwrap().0.clone();
     let lost = cloud.remove(&key).unwrap();
+    b.expire_remote_full_scan().unwrap();
     assert_eq!(transfer(&b, &mut cloud).unwrap().uploaded, 1);
     assert_eq!(cloud[&key], lost);
 }
@@ -189,6 +191,7 @@ fn remote_roundtrip_updates_replicas_without_native_ownership_and_recovers_objec
     assert_eq!(transfer(&b, &mut cloud).unwrap().uploaded, 0);
     let lost = cloud.keys().find(|key| key.starts_with("v1/revisions/")).unwrap().clone();
     let expected = cloud.remove(&lost).unwrap();
+    b.expire_remote_full_scan().unwrap();
     assert_eq!(transfer(&b, &mut cloud).unwrap().uploaded, 1);
     assert_eq!(cloud[&lost], expected);
     assert_eq!(b.stats().unwrap().0, 1);
@@ -315,6 +318,7 @@ fn remote_concurrent_revisions_keep_one_projection_and_all_full_snapshots() {
         let body = serde_json::to_vec(&revision).unwrap();
         cloud.insert(format!("v1/revisions/{}.json", digest(&body)), body);
     }
+    receiver.expire_remote_full_scan().unwrap();
     assert_eq!(transfer(&receiver, &mut cloud).unwrap().sessions_with_alternatives, 1);
     let session = receiver.list_recent_sessions(10).unwrap().pop().unwrap();
     assert_eq!(receiver.stats().unwrap().0, 1);
