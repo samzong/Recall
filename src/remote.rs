@@ -264,6 +264,7 @@ fn exchange(
     let epoch = store
         .bind_remote_epoch(&crate::db::remote_store::digest(&serde_json::to_vec(connection)?))?;
     purge_excluded_sessions(store, excluded, false)?;
+    store.run_bounded_sync_projection(std::time::Duration::from_secs(2))?;
     progress.phase("Preparing sessions");
     store.prepare_remote(&connection.scope, &mut |done, total| {
         progress.detail(format!("Preparing sessions {done}/{total}"))

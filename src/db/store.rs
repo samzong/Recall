@@ -65,6 +65,7 @@ pub(crate) fn hydrate_sessions(
 
 pub(crate) struct Store {
     pub(crate) conn: Connection,
+    maintenance_cursor: std::cell::Cell<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,16 +226,41 @@ impl Store {
     }
 
     pub(crate) fn run_pending_maintenance_step_locked(&self) -> Result<bool> {
-        if self.backfill_short_index_batch()? {
-            return Ok(true);
+        let start = self.maintenance_cursor.get() % 4;
+        for offset in 0..4 {
+            let slot = (start + offset) % 4;
+            let progressed = match slot {
+                0 => self.backfill_sync_projection_batch()?,
+                1 => self.backfill_short_index_batch()?,
+                2 => self.run_pending_index_maintenance_step_locked()?,
+                _ => self.backfill_event_payload_compression_batch()?,
+            };
+            if progressed {
+                self.maintenance_cursor.set((slot + 1) % 4);
+                return Ok(true);
+            }
         }
-        if self.run_pending_index_maintenance_step_locked()? {
-            return Ok(true);
+        Ok(false)
+    }
+
+    pub(crate) fn run_bounded_maintenance_locked(&self, budget: std::time::Duration) -> Result<()> {
+        let started = std::time::Instant::now();
+        while self.run_pending_maintenance_step_locked()? {
+            if started.elapsed() >= budget {
+                break;
+            }
         }
-        if self.backfill_event_payload_compression_batch()? {
-            return Ok(true);
+        Ok(())
+    }
+
+    pub(crate) fn run_bounded_sync_projection(&self, budget: std::time::Duration) -> Result<()> {
+        let started = std::time::Instant::now();
+        while self.backfill_sync_projection_batch()? {
+            if started.elapsed() >= budget {
+                break;
+            }
         }
-        self.backfill_sync_projection_batch()
+        Ok(())
     }
 
     pub(crate) fn checkpoint_wal_truncate(&self) {
@@ -276,6 +302,10 @@ impl Store {
         Ok(store)
     }
 
+    pub(crate) fn from_connection(conn: Connection) -> Self {
+        Self { conn, maintenance_cursor: std::cell::Cell::new(0) }
+    }
+
     pub(crate) fn open_read_only_at(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -289,7 +319,7 @@ impl Store {
             "PRAGMA query_only=ON;
              PRAGMA foreign_keys=ON;",
         )?;
-        Ok(Store { conn })
+        Ok(Self::from_connection(conn))
     }
 
     pub(crate) fn open_in_memory() -> Result<Self> {
@@ -297,7 +327,7 @@ impl Store {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         crate::db::schema::init(&conn)?;
-        Ok(Store { conn })
+        Ok(Self::from_connection(conn))
     }
 
     pub(crate) fn open_at(path: &Path) -> Result<Self> {
@@ -314,7 +344,7 @@ impl Store {
         )?;
         backup_before_remote_migration(&conn, path)?;
         crate::db::schema::init(&conn)?;
-        Ok(Store { conn })
+        Ok(Self::from_connection(conn))
     }
 }
 

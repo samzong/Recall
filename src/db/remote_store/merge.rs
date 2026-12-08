@@ -207,7 +207,11 @@ impl Store {
     }
 
     fn merge_metadata(&self) -> Result<()> {
-        let legacy = self.sync_projection_pending()?;
+        let legacy: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_objects INDEXED BY idx_sync_objects_unprojected WHERE kind IS NULL)",
+            [],
+            |r| r.get(0),
+        )?;
         for associations in [true, false] {
             let mut cursor = String::new();
             loop {

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Clone)]
@@ -18,6 +19,16 @@ impl ScanFile {
             UNIX_EPOCH.checked_add(Duration::from_nanos(self.mtime_ns.try_into().ok()?))?,
             self.size,
         ))
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.mtime_ns < 0
+    }
+
+    pub(crate) fn mark_dirty(&mut self) {
+        self.mtime_ns = -1;
+        self.size = 0;
+        self.ino = 0;
     }
 }
 
@@ -38,9 +49,33 @@ pub(crate) struct ScanPlan {
     pub(crate) changed_sources: HashSet<String>,
     pub(crate) issues: Vec<super::InventoryIssue>,
     pub(crate) force: bool,
+    pub(crate) dirty_sources: Mutex<HashSet<String>>,
 }
 
 impl ScanPlan {
+    pub(crate) fn record_dirty_source(&self, source_id: &str) {
+        self.dirty_sources
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(source_id.to_string());
+    }
+
+    pub(crate) fn persisted_roots(&self) -> Vec<ScanRoot> {
+        let dirty = self.dirty_sources.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut roots = self.roots.clone();
+        if dirty.is_empty() {
+            return roots;
+        }
+        for root in &mut roots {
+            for file in &mut root.files {
+                if file.source_ids.iter().any(|id| dirty.contains(id)) {
+                    file.mark_dirty();
+                }
+            }
+        }
+        roots
+    }
+
     pub(crate) fn reconcile(&self) -> super::ReconcilePlan {
         if self.issues.is_empty() {
             super::ReconcilePlan::CompleteLiveSet(

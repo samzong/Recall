@@ -296,3 +296,128 @@ fn remote_merge_clears_pending_heads_without_remote_identity() {
     assert_eq!(count(&store, "sync_pending_heads"), 0);
     assert_eq!(count(&store, "sessions"), 2);
 }
+
+#[test]
+fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recall.db");
+    let store = Store::open_at(&path).unwrap();
+    seed(&store, 2);
+    let host = crate::host::Host {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: "test host".into(),
+        revision: 1,
+    };
+    host.observe(&store.conn, "codex", "batch-0000").unwrap();
+    host.observe(&store.conn, "codex", "batch-0001").unwrap();
+    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    let session_id: String = store
+        .conn
+        .query_row("SELECT id FROM sessions WHERE source_id = 'batch-0000'", [], |r| r.get(0))
+        .unwrap();
+    let extra_messages: Vec<crate::types::Message> = (1..=300)
+        .map(|seq| crate::types::Message {
+            session_id: session_id.clone(),
+            role: crate::types::Role::User,
+            content: format!("短词会话 {seq}"),
+            timestamp: Some(100 + seq as i64),
+            seq,
+        })
+        .collect();
+    store.insert_messages(&extra_messages).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO session_events(session_id, source, source_id, event_seq, kind, actor, attrs_json, summary, created_at, payload_state)
+             VALUES (?1, 'codex', 'batch-0000', 0, 'tool_call', 'assistant', '{\"k\":\"v\"}', 'legacy summary', 100, 0)",
+            [&session_id],
+        )
+        .unwrap();
+    store
+        .conn
+        .execute_batch(
+            "UPDATE background_job_state SET phase='done' WHERE job='short_index';
+             PRAGMA user_version=31;",
+        )
+        .unwrap();
+    drop(store);
+
+    let store = Store::open_at(&path).unwrap();
+    assert!(store.short_index_backfill_pending().unwrap());
+    let obj_digests: Vec<String> = store
+        .conn
+        .prepare("SELECT digest FROM sync_objects ORDER BY digest")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(obj_digests.len() >= 2);
+    let projected_obj = &obj_digests[0];
+    let unprojected_obj = &obj_digests[1];
+    let projected_rev: String = store
+        .conn
+        .query_row("SELECT digest FROM sync_revisions ORDER BY digest LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+
+    store
+        .conn
+        .execute("UPDATE sync_objects SET kind = NULL WHERE digest = ?1", [unprojected_obj])
+        .unwrap();
+    store
+        .conn
+        .execute_batch(
+            "INSERT OR REPLACE INTO background_job_state(job, phase, detail, updated_at)
+             VALUES ('sync_projection', 'running', '{}', 0),
+                    ('event_payload_compression', 'running', '{\"cursor\":0}', 0);",
+        )
+        .unwrap();
+    assert!(store.sync_projection_pending().unwrap());
+    assert!(store.event_payload_compression_pending().unwrap());
+
+    BODY_READS.with(|reads| reads.set((0, 0)));
+    let _ = store.metadata_selection(projected_obj).unwrap();
+    assert!(store.revision_summary(&projected_rev).unwrap().is_some());
+    assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
+
+    for _ in 0..4 {
+        assert!(store.run_pending_maintenance_step_locked().unwrap());
+    }
+    assert!(!store.sync_projection_pending().unwrap());
+    assert!(!store.event_payload_compression_pending().unwrap());
+    let short_cursor: i64 = store
+        .conn
+        .query_row(
+            "SELECT json_extract(detail, '$.cursor') FROM background_job_state WHERE job = 'short_index'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(short_cursor >= 128);
+    assert!(store.short_index_backfill_pending().unwrap());
+    let compressed_payloads: i64 = store
+        .conn
+        .query_row("SELECT COUNT(*) FROM session_event_payloads", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(compressed_payloads, 1);
+
+    store.merge_remote().unwrap();
+    store
+        .conn
+        .execute(
+            "UPDATE sync_revisions SET record_fingerprint = NULL WHERE digest = ?1",
+            [&projected_rev],
+        )
+        .unwrap();
+    store
+        .conn
+        .execute(
+            "UPDATE background_job_state SET phase = 'backfill' WHERE job = 'sync_projection'",
+            [],
+        )
+        .unwrap();
+    assert!(store.sync_projection_pending().unwrap());
+    BODY_READS.with(|reads| reads.set((0, 0)));
+    store.merge_remote().unwrap();
+    assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
+}

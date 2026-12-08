@@ -333,7 +333,7 @@ pub(crate) fn scan_rollouts(
             continue;
         };
         if let Some(raw) =
-            parse_codex_session_for_components(&entry, components, mtime_ms, true, dialect)?
+            parse_codex_session_for_components(&entry, components, mtime_ms, true, dialect, None)?
         {
             sessions.push(raw);
         }
@@ -419,6 +419,7 @@ pub(crate) fn scan_rollouts_for_sync(
                 mtime_ms,
                 include_events,
                 dialect,
+                context.scan_plan(),
             )?
             else {
                 return Ok(None);
@@ -556,6 +557,7 @@ fn parse_codex_session_for_components(
     mtime_ms: i64,
     include_events: bool,
     dialect: RolloutDialect,
+    scan_plan: Option<&super::scan_cache::ScanPlan>,
 ) -> anyhow::Result<Option<RawSession>> {
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
     let mut raw = match parse_rollout_components(components, include_events, dialect) {
@@ -567,6 +569,9 @@ fn parse_codex_session_for_components(
                 dialect.source(),
                 entry.stat_target.display()
             );
+            if let Some(plan) = scan_plan {
+                plan.record_dirty_source(&entry.session_id);
+            }
             return Ok(None);
         }
     };

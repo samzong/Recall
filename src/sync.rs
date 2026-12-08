@@ -380,9 +380,7 @@ impl SyncJob {
             self.reconcile_source(source_id, label, reconcile, &mut existing)?;
         }
 
-        if scan.unstable_sessions == 0
-            && scan.parsed as usize == found
-            && let Some(plan) = scan_plan
+        if let Some(plan) = scan_plan
             && plan.issues.is_empty()
         {
             self.store.save_scan_plan(source_id, &plan)?;
