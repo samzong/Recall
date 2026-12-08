@@ -1,6 +1,14 @@
 # Changelog
 
 
+## [1.0.0-rc.9](https://github.com/samzong/Recall/compare/v1.0.0-rc.8...v1.0.0-rc.9) (2026-12-08)
+
+
+### Performance
+
+* **remote:** use journal fast path between daily full enumerations ([#481](https://github.com/samzong/Recall/issues/481))
+
+
 ## [1.0.0-rc.8](https://github.com/samzong/Recall/compare/v1.0.0-rc.7...v1.0.0-rc.8) (2026-12-08)
 
 
