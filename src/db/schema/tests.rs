@@ -465,7 +465,8 @@ fn v25_removes_vec0_shadow_tables_and_preserves_v24_data() {
 fn sync_projection_migration_is_idempotent_and_fresh_state_is_done() {
     let store = Store::open_in_memory().unwrap();
     super::sync_projection::migrate_v30(&store.conn).unwrap();
-    assert_eq!(schema_version(&store.conn).unwrap(), 30);
+    init(&store.conn).unwrap();
+    assert_eq!(schema_version(&store.conn).unwrap(), 31);
     let phase: String = store
         .conn
         .query_row(

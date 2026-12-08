@@ -31,6 +31,10 @@ def remove_cold_payload_projection(connection):
         "INSERT INTO sync_pending_snapshots VALUES (NEW.session_id) ON CONFLICT DO NOTHING; END;"
     )
 
+def remove_discovery_cache(connection):
+    for name in ("scan_file_sessions", "scan_files", "scan_roots", "remote_journal_outbox", "remote_reader_state", "remote_writer_state"):
+        connection.execute("DROP TABLE " + name)
+
 def remove_sync_projection(connection):
     for (name,) in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'sync_metadata_*'"
@@ -52,8 +56,9 @@ def seed_legacy_index(home, env, database, record, run):
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 30, current_version
+        assert current_version == 31, current_version
         remove_short_projection(connection)
+        remove_discovery_cache(connection)
         remove_sync_projection(connection)
         remove_cold_payload_projection(connection)
         connection.execute("ALTER TABLE usage_events DROP COLUMN effort")

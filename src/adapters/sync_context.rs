@@ -17,6 +17,7 @@ pub(crate) struct AdapterSyncContext<'a> {
     event_state: HashMap<String, ParserStateMeta>,
     metadata_state: HashMap<String, ParserStateMeta>,
     usage_only: bool,
+    scan_plan: Option<std::sync::Arc<super::scan_cache::ScanPlan>>,
     session_sink: Option<RefCell<&'a mut super::SessionSink<'a>>>,
 }
 
@@ -54,8 +55,21 @@ impl<'a> AdapterSyncContext<'a> {
             event_state,
             metadata_state,
             usage_only: false,
+            scan_plan: None,
             session_sink: None,
         }
+    }
+
+    pub(crate) fn with_scan_plan(
+        mut self,
+        plan: std::sync::Arc<super::scan_cache::ScanPlan>,
+    ) -> Self {
+        self.scan_plan = Some(plan);
+        self
+    }
+
+    pub(crate) fn scan_plan(&self) -> Option<&super::scan_cache::ScanPlan> {
+        self.scan_plan.as_deref()
     }
 
     pub(crate) fn with_usage_only(mut self, usage_only: bool) -> Self {
@@ -96,6 +110,10 @@ impl<'a> AdapterSyncContext<'a> {
 
     pub(crate) fn target_source_id(&self) -> Option<&str> {
         self.target_source_id.as_deref()
+    }
+
+    pub(crate) fn imported_source_ids(&self) -> &HashSet<String> {
+        &self.imported_ids
     }
 
     pub(crate) fn session_meta(&self) -> &HashMap<String, IndexedSessionMeta> {

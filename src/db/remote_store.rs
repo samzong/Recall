@@ -11,6 +11,7 @@ use crate::types::Session;
 mod batches;
 mod codec;
 mod compression;
+pub(crate) mod journal;
 mod merge;
 mod objects;
 mod prepare;

@@ -1,3 +1,4 @@
+mod journal;
 mod object;
 mod transfer;
 
@@ -269,12 +270,12 @@ fn exchange(
     })?;
     progress.phase("Enumerating remote objects");
     let mut summary = SyncSummary::default();
+    let temporary = tempfile::tempdir()?;
     let cached = store.cached_sizes()?;
     let mut remote_keys = HashSet::new();
     let mut presence = Vec::new();
     let mut downloads = BTreeMap::new();
     let mut listed = 0;
-    let temporary = tempfile::tempdir()?;
     std::thread::scope(|scope| -> Result<()> {
         let (sender, pages) = std::sync::mpsc::channel();
         for prefix in REMOTE_PREFIXES {
@@ -324,7 +325,7 @@ fn exchange(
         Ok(())
     })?;
     progress.phase("Downloading objects");
-    summary.downloaded = download_objects(
+    summary.downloaded += download_objects(
         store,
         progress,
         transport,
@@ -332,14 +333,23 @@ fn exchange(
         temporary.path(),
     )?;
     store.reconcile_remote_presence(&epoch, &presence)?;
+    match journal::discover(store, &epoch, transport, temporary.path(), &mut summary.downloaded) {
+        Ok(()) => {}
+        Err(error) => tracing::debug!("journal discovery fell back to enumeration: {error:#}"),
+    }
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;
     purge_excluded_sessions(store, excluded, true)?;
-    let uploads = store.remote_uploads(&connection.scope, &remote_keys)?;
+    let mut listed_for_upload = remote_keys.clone();
+    for key in store.journal_retries(&epoch)? {
+        listed_for_upload.remove(&key);
+    }
+    let uploads = store.remote_uploads(&connection.scope, &listed_for_upload)?;
     store.queue_remote_uploads(&epoch, &uploads)?;
     progress.phase("Uploading objects");
     summary.uploaded =
         upload_objects(store, progress, transport, uploads, &remote_keys, temporary.path())?;
+    journal::publish(store, &epoch, transport, temporary.path())?;
     Ok(summary)
 }
 

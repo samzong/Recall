@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{Context, Result, ensure};
-#[cfg(test)]
 use rusqlite::OptionalExtension;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -44,7 +43,6 @@ pub(super) fn validate_identity(value: &str) -> Result<()> {
 }
 
 impl Store {
-    #[cfg(test)]
     pub(crate) fn cached_remote_size(&self, key: &str) -> Result<Option<u64>> {
         let (table, hash) = object_parts(key)?;
         Ok(self

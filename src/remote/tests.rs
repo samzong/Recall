@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod discovery;
 mod objects;
 mod parents;
 
@@ -26,8 +27,11 @@ fn seed(store: &Store, text: &str, native: bool) -> String {
 
 fn raw_objects(cloud: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
     let mut raw = BTreeMap::new();
-    let mut pending: Vec<_> =
-        cloud.iter().map(|(key, body)| (object::Name::parse(key).unwrap(), body)).collect();
+    let mut pending: Vec<_> = cloud
+        .iter()
+        .filter(|(key, _)| key.starts_with("v1/"))
+        .map(|(key, body)| (object::Name::parse(key).unwrap(), body))
+        .collect();
     while !pending.is_empty() {
         let before = pending.len();
         pending.retain(|(name, body)| {
@@ -90,7 +94,11 @@ fn transfer_observing(
                     }
                 }
                 Operation::Get { key, output_path, .. } => {
-                    let body = cloud.get(key).context("synthetic object missing")?;
+                    let body =
+                        cloud.get(key).ok_or_else(|| crate::extension::transport::RemoteError {
+                            code: crate::extension::transport::ErrorCode::ObjectMissing,
+                            message: "synthetic object missing".into(),
+                        })?;
                     std::fs::write(output_path, body)?;
                     Reply::Downloaded(body.len() as u64)
                 }
@@ -206,10 +214,10 @@ fn remote_downloads_overlap_retry_transient_gets_and_stop_on_a_failed_get() {
         Ok(())
     })
     .unwrap();
-    assert_eq!(summary.downloaded, cloud.len());
+    assert_eq!(summary.downloaded, raw_objects(&cloud).len());
     assert!(peak.load(Ordering::SeqCst) > 1);
 
-    let broken = cloud.keys().next().unwrap().clone();
+    let broken = cloud.keys().find(|key| key.starts_with("v1/")).unwrap().clone();
     let transient = || {
         anyhow::Error::from(crate::extension::transport::RemoteError {
             code: crate::extension::transport::ErrorCode::Transient,
@@ -226,7 +234,7 @@ fn remote_downloads_overlap_retry_transient_gets_and_stop_on_a_failed_get() {
         Ok(())
     })
     .unwrap();
-    assert_eq!(summary.downloaded, cloud.len());
+    assert_eq!(summary.downloaded, raw_objects(&cloud).len());
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
 
     attempts.store(0, Ordering::SeqCst);
