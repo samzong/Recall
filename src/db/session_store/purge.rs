@@ -57,5 +57,6 @@ fn purge_session_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
             AND NOT EXISTS (SELECT 1 FROM sync_aliases WHERE sync_id = ?1)
             AND digest NOT IN (SELECT current_revision FROM session_sync WHERE current_revision IS NOT NULL)", [&identity])?;
     }
+    tx.execute("DELETE FROM sync_state WHERE key = 'remote_full_scan'", [])?;
     Ok(())
 }

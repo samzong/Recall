@@ -1,10 +1,11 @@
+mod connect;
 mod journal;
 mod object;
 mod transfer;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
-use std::io::{IsTerminal, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -130,7 +131,7 @@ impl Settings {
 pub(crate) fn run(command: RemoteCommands) -> Result<()> {
     match command {
         RemoteCommands::Connect { provider, project, host_name, provider_args } => {
-            connect(provider, project, host_name, &provider_args)
+            connect::connect(provider, project, host_name, &provider_args)
         }
         RemoteCommands::Status { format } => status(format),
         RemoteCommands::Disconnect => {
@@ -203,10 +204,19 @@ fn synchronize(format: crate::info::InfoFormat) -> Result<()> {
     progress.phase("Scanning sources");
     crate::sync::scan_remote_scope(connection.scope.clone())?;
     let store = Store::open()?;
-    let excluded = crate::config::AppConfig::load()?.build_path_excluder()?;
-    let summary = exchange(&store, &connection, excluded.as_ref(), &mut progress, &|operation| {
-        crate::extension::transport::invoke(&binary, operation, transport_budget(operation))
-    })?;
+    let config = crate::config::AppConfig::load()?;
+    let excluded = config.build_path_excluder()?;
+    let excluded_digest = excluded_paths_digest(&config.excluded_paths)?;
+    let summary = exchange(
+        &store,
+        &connection,
+        excluded.as_ref(),
+        &excluded_digest,
+        &mut progress,
+        &|operation| {
+            crate::extension::transport::invoke(&binary, operation, transport_budget(operation))
+        },
+    )?;
     progress.finish();
     match format {
         crate::info::InfoFormat::Json => println!("{}", serde_json::to_string(&summary)?),
@@ -254,10 +264,21 @@ fn list_pages(
     }
 }
 
+fn excluded_paths_digest(paths: &[String]) -> Result<String> {
+    if paths.is_empty() {
+        return Ok(String::new());
+    }
+    let mut sorted = paths.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    Ok(crate::db::remote_store::digest(&serde_json::to_vec(&sorted)?))
+}
+
 fn exchange(
     store: &Store,
     connection: &Connection,
     excluded: Option<&globset::GlobSet>,
+    excluded_digest: &str,
     progress: &mut crate::sync_progress::SyncProgress,
     transport: &(dyn Fn(&Operation) -> Result<Reply> + Sync),
 ) -> Result<SyncSummary> {
@@ -269,78 +290,124 @@ fn exchange(
     store.prepare_remote(&connection.scope, &mut |done, total| {
         progress.detail(format!("Preparing sessions {done}/{total}"))
     })?;
-    progress.phase("Enumerating remote objects");
     let mut summary = SyncSummary::default();
     let temporary = tempfile::tempdir()?;
-    let cached = store.cached_sizes()?;
-    let mut remote_keys = HashSet::new();
-    let mut presence = Vec::new();
-    let mut downloads = BTreeMap::new();
-    let mut listed = 0;
-    std::thread::scope(|scope| -> Result<()> {
-        let (sender, pages) = std::sync::mpsc::channel();
-        for prefix in REMOTE_PREFIXES {
-            let sender = sender.clone();
-            scope.spawn(move || list_prefix(transport, prefix, &sender));
-        }
-        drop(sender);
-        for page in pages {
-            for object in page? {
-                ensure!(
-                    object.size <= crate::db::remote_store::OBJECT_LIMIT as u64,
-                    "remote object exceeds 512 MiB"
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut observed_writers = HashSet::new();
+    let mut fast_remote_keys: Option<HashSet<String>> = None;
+    if store.remote_full_scan_fresh(&epoch, excluded_digest, now_ms)? {
+        progress.phase("Reading remote journal");
+        match journal::discover(store, &epoch, transport, temporary.path(), &mut summary.downloaded)
+        {
+            Ok(writers) if !writers.is_empty() => {
+                observed_writers = writers;
+                fast_remote_keys = Some(store.remote_presence_keys(&epoch)?);
+            }
+            Ok(_) => {
+                tracing::debug!(
+                    "journal discovery found no writers; falling back to full enumeration"
                 );
-                listed += 1;
-                let name = object::Name::parse(&object.key)?;
-                presence.push((
-                    name.canonical.clone(),
-                    object.key.clone(),
-                    object.size,
-                    name.base()
-                        .and_then(|s| s.strip_prefix("v1/revisions/"))
-                        .and_then(|s| s.strip_suffix(".json"))
-                        .map(str::to_string),
-                ));
-                remote_keys.insert(name.canonical.clone());
-                if let Some(size) = cached.get(&name.canonical) {
-                    ensure!(
-                        name.encoding != object::Encoding::Raw || *size == object.size,
-                        "remote object size differs from its cached content"
-                    );
-                    continue;
+            }
+            Err(error) => {
+                tracing::debug!("journal discovery fell back to enumeration: {error:#}");
+            }
+        }
+    }
+    let did_full_scan = fast_remote_keys.is_none();
+    let remote_keys = match fast_remote_keys {
+        Some(keys) => keys,
+        None => {
+            progress.phase("Enumerating remote objects");
+            let cached = store.cached_sizes()?;
+            let mut remote_keys = HashSet::new();
+            let mut presence = Vec::new();
+            let mut downloads = BTreeMap::new();
+            let mut listed = 0;
+            std::thread::scope(|scope| -> Result<()> {
+                let (sender, pages) = std::sync::mpsc::channel();
+                for prefix in REMOTE_PREFIXES {
+                    let sender = sender.clone();
+                    scope.spawn(move || list_prefix(transport, prefix, &sender));
                 }
-                let full = name.base().is_none();
-                match downloads.entry(name.canonical) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(object);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        if full && object::Name::parse(&entry.get().key)?.base().is_some() {
-                            entry.insert(object);
+                drop(sender);
+                for page in pages {
+                    for object in page? {
+                        ensure!(
+                            object.size <= crate::db::remote_store::OBJECT_LIMIT as u64,
+                            "remote object exceeds 512 MiB"
+                        );
+                        listed += 1;
+                        let name = object::Name::parse(&object.key)?;
+                        presence.push((
+                            name.canonical.clone(),
+                            object.key.clone(),
+                            object.size,
+                            name.base()
+                                .and_then(|s| s.strip_prefix("v1/revisions/"))
+                                .and_then(|s| s.strip_suffix(".json"))
+                                .map(str::to_string),
+                        ));
+                        remote_keys.insert(name.canonical.clone());
+                        if let Some(size) = cached.get(&name.canonical) {
+                            ensure!(
+                                name.encoding != object::Encoding::Raw || *size == object.size,
+                                "remote object size differs from its cached content"
+                            );
+                            continue;
+                        }
+                        let full = name.base().is_none();
+                        match downloads.entry(name.canonical) {
+                            std::collections::btree_map::Entry::Vacant(entry) => {
+                                entry.insert(object);
+                            }
+                            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                                if full && object::Name::parse(&entry.get().key)?.base().is_some() {
+                                    entry.insert(object);
+                                }
+                            }
                         }
                     }
+                    progress.detail(format!(
+                        "Remote objects: {listed} listed, {} new",
+                        downloads.len()
+                    ));
+                }
+                Ok(())
+            })?;
+            progress.phase("Downloading objects");
+            summary.downloaded += download_objects(
+                store,
+                progress,
+                transport,
+                downloads.into_values().collect(),
+                temporary.path(),
+            )?;
+            store.reconcile_remote_presence(&epoch, &presence)?;
+            match journal::discover(
+                store,
+                &epoch,
+                transport,
+                temporary.path(),
+                &mut summary.downloaded,
+            ) {
+                Ok(writers) => observed_writers = writers,
+                Err(error) => {
+                    tracing::debug!("journal discovery fell back to enumeration: {error:#}")
                 }
             }
-            progress.detail(format!("Remote objects: {listed} listed, {} new", downloads.len()));
+            remote_keys
         }
-        Ok(())
-    })?;
-    progress.phase("Downloading objects");
-    summary.downloaded += download_objects(
-        store,
-        progress,
-        transport,
-        downloads.into_values().collect(),
-        temporary.path(),
-    )?;
-    store.reconcile_remote_presence(&epoch, &presence)?;
-    match journal::discover(store, &epoch, transport, temporary.path(), &mut summary.downloaded) {
-        Ok(()) => {}
-        Err(error) => tracing::debug!("journal discovery fell back to enumeration: {error:#}"),
-    }
+    };
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;
     purge_excluded_sessions(store, excluded, true)?;
+    if did_full_scan {
+        store.mark_remote_full_scan(
+            &epoch,
+            excluded_digest,
+            chrono::Utc::now().timestamp_millis(),
+        )?;
+    }
     let mut listed_for_upload = remote_keys.clone();
     for key in store.journal_retries(&epoch)? {
         listed_for_upload.remove(&key);
@@ -350,7 +417,7 @@ fn exchange(
     progress.phase("Uploading objects");
     summary.uploaded =
         upload_objects(store, progress, transport, uploads, &remote_keys, temporary.path())?;
-    journal::publish(store, &epoch, transport, temporary.path())?;
+    journal::publish(store, &epoch, &observed_writers, transport, temporary.path())?;
     Ok(summary)
 }
 
@@ -378,113 +445,6 @@ fn purge_excluded_sessions(
         }
     }
     Ok(())
-}
-
-fn connect(
-    provider: Option<String>,
-    project: Option<String>,
-    host_name: Option<String>,
-    provider_args: &[OsString],
-) -> Result<()> {
-    let provider = provider.unwrap_or_else(|| "r2".into());
-    let binary = crate::extension::remote_binary(&provider)?;
-    let _lock = crate::utils::acquire_sync_lock()?;
-    let existing = load_settings()?;
-    let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
-    eprintln!("Storage: {provider}");
-    let project = match project {
-        Some(project) => project,
-        None => {
-            ensure!(interactive, "non-interactive connect requires --project");
-            prompt("Upload scope (path, owner/repo, remote URL, or all)", None)?
-        }
-    };
-    ensure!(!project.trim().is_empty(), "choose an explicit upload scope");
-    let store = Store::open()?;
-    let mut scope = store.resolve_cli_project_selector(&project)?;
-    if let ProjectScope::Directory(path) = &mut scope {
-        *path = std::path::absolute(&*path)?.to_string_lossy().into_owned();
-    }
-    validate_scope(&scope)?;
-    let name = match host_name {
-        Some(name) => name,
-        None => {
-            ensure!(interactive, "non-interactive connect requires --host-name");
-            let suggested = existing
-                .as_ref()
-                .map(|settings| settings.host.name.clone())
-                .unwrap_or_else(suggested_host_name);
-            prompt("This machine's name", Some(&suggested))?
-        }
-    };
-    let mut host = existing.map(|settings| settings.host).unwrap_or_else(|| Host {
-        id: uuid::Uuid::new_v4().to_string(),
-        name: name.clone(),
-        revision: 1,
-    });
-    if host.name != name {
-        host.revision = host.revision.checked_add(1).context("host revision overflow")?;
-        host.name = name;
-    }
-    host.validate()?;
-    if interactive {
-        eprintln!("Upload scope: {}\nThis machine: {}", scope.value().unwrap_or("all"), host.name);
-        let answer = prompt("Continue to destination setup? [y/N]", None)?;
-        ensure!(
-            matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"),
-            "connection cancelled"
-        );
-    }
-    let mut settings = Settings { host, connection: None };
-    let path = settings_path()?;
-    store.rotate_remote_epoch()?;
-    settings.save_to(&path)?;
-    let configured = std::process::Command::new(&binary)
-        .arg("--recall-remote-configure")
-        .args(provider_args)
-        .status()
-        .context("cannot start provider configuration; remote remains disconnected")?;
-    ensure!(configured.success(), "provider configuration failed; remote remains disconnected");
-    ensure!(
-        crate::extension::transport::invoke(&binary, &Operation::Probe, Duration::from_secs(30))
-            .context("remote probe failed; remote remains disconnected")?
-            == Reply::Readable,
-        "provider is not readable; remote remains disconnected"
-    );
-    settings.connection = Some(Connection { provider, scope });
-    settings.save_to(&path)?;
-    eprintln!(
-        "Remote configured. No sessions were uploaded; run recall remote sync to synchronize."
-    );
-    Ok(())
-}
-
-fn prompt(label: &str, default: Option<&str>) -> Result<String> {
-    if let Some(default) = default {
-        eprint!("{label} [{default}]: ");
-    } else {
-        eprint!("{label}: ");
-    }
-    std::io::stderr().flush()?;
-    let mut line = String::new();
-    ensure!(std::io::stdin().read_line(&mut line)? > 0, "connection cancelled");
-    let line = line.trim();
-    Ok(if line.is_empty() { default.unwrap_or_default().to_string() } else { line.to_string() })
-}
-
-fn suggested_host_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .or_else(|| {
-            std::process::Command::new("hostname")
-                .output()
-                .ok()
-                .filter(|output| output.status.success())
-                .and_then(|output| String::from_utf8(output.stdout).ok())
-                .map(|name| name.trim().to_string())
-        })
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "this-machine".into())
 }
 
 #[cfg(test)]

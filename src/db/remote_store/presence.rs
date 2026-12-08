@@ -1,11 +1,17 @@
 use super::*;
 
+const REMOTE_FULL_SCAN_KEY: &str = "remote_full_scan";
+const REMOTE_FULL_SCAN_INTERVAL_MS: i64 = 86_400_000;
+
 impl Store {
     pub(crate) fn rotate_remote_epoch(&self) -> Result<String> {
         let epoch = uuid::Uuid::new_v4().to_string();
         let tx = self.conn.unchecked_transaction()?;
         self.mark_sync_state("remote_epoch", &epoch)?;
-        tx.execute("DELETE FROM sync_state WHERE key='remote_connection'", [])?;
+        tx.execute(
+            "DELETE FROM sync_state WHERE key IN ('remote_connection', ?1)",
+            [REMOTE_FULL_SCAN_KEY],
+        )?;
         tx.execute("UPDATE sync_revisions SET payload_state='FULL_UNCONFIRMED' WHERE payload_state='FULL_ACKED'",[])?;
         tx.execute("DELETE FROM remote_outbox", [])?;
         tx.commit()?;
@@ -124,6 +130,68 @@ impl Store {
             params![epoch, canonical],
         )?;
         tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn remote_full_scan_fresh(
+        &self,
+        epoch: &str,
+        excluded_digest: &str,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM sync_state WHERE key = ?1", [REMOTE_FULL_SCAN_KEY], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(raw) = raw else { return Ok(false) };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return Ok(false);
+        };
+        let Some(saved_epoch) = value.get("epoch").and_then(serde_json::Value::as_str) else {
+            return Ok(false);
+        };
+        let Some(saved_excluded) = value.get("excluded").and_then(serde_json::Value::as_str) else {
+            return Ok(false);
+        };
+        let Some(at_ms) = value.get("at_ms").and_then(serde_json::Value::as_i64) else {
+            return Ok(false);
+        };
+        Ok(saved_epoch == epoch
+            && saved_excluded == excluded_digest
+            && now_ms >= at_ms
+            && now_ms - at_ms < REMOTE_FULL_SCAN_INTERVAL_MS)
+    }
+
+    pub(crate) fn mark_remote_full_scan(
+        &self,
+        epoch: &str,
+        excluded_digest: &str,
+        now_ms: i64,
+    ) -> Result<()> {
+        let payload = serde_json::json!({
+            "epoch": epoch,
+            "excluded": excluded_digest,
+            "at_ms": now_ms,
+        })
+        .to_string();
+        self.mark_sync_state(REMOTE_FULL_SCAN_KEY, &payload)
+    }
+
+    pub(crate) fn remote_presence_keys(&self, epoch: &str) -> Result<HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT canonical_key FROM remote_presence WHERE remote_epoch = ?1")?;
+        let keys = stmt
+            .query_map([epoch], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<HashSet<_>>>()?;
+        Ok(keys)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire_remote_full_scan(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM sync_state WHERE key = ?1", [REMOTE_FULL_SCAN_KEY])?;
         Ok(())
     }
 }
