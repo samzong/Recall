@@ -218,6 +218,7 @@ fn upload_wave(
     let transferred = AtomicU64::new(0);
     let aborted = AtomicBool::new(false);
     let failure = Mutex::new(None);
+    let confirmations = Mutex::new(Vec::new());
     let line = |done: usize, bytes: u64| {
         format!(
             "Uploading objects {done}/{pending} ({})",
@@ -237,7 +238,7 @@ fn upload_wave(
                         }
                         let published = (|| -> Result<()> {
                             let reply = transport(&Operation::Put {
-                                key: upload.key,
+                                key: upload.key.clone(),
                                 input_path: upload.path.clone(),
                                 size: upload.size,
                                 sha256: upload.sha256,
@@ -251,6 +252,10 @@ fn upload_wave(
                         })();
                         match published {
                             Ok(()) => {
+                                confirmations
+                                    .lock()
+                                    .expect("upload confirmations")
+                                    .push((upload.key.clone(), upload.size));
                                 uploaded.fetch_add(1, Ordering::Relaxed);
                                 transferred.fetch_add(upload.size, Ordering::Relaxed);
                             }
@@ -296,6 +301,14 @@ fn upload_wave(
         }
         for handle in handles {
             handle.join().map_err(|_| anyhow::anyhow!("upload worker panicked"))?;
+        }
+        for (physical, size) in confirmations.lock().expect("upload confirmations").drain(..) {
+            let name = Name::parse(&physical)?;
+            let base = name
+                .base()
+                .and_then(|s| s.strip_prefix("v1/revisions/"))
+                .and_then(|s| s.strip_suffix(".json"));
+            store.confirm_remote_upload(&name.canonical, &physical, size, base)?;
         }
         staging?;
         if let Some(error) = failure.lock().expect("upload failure").take() {

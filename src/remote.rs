@@ -134,6 +134,7 @@ pub(crate) fn run(command: RemoteCommands) -> Result<()> {
         RemoteCommands::Status { format } => status(format),
         RemoteCommands::Disconnect => {
             let _lock = crate::utils::acquire_sync_lock()?;
+            Store::open()?.rotate_remote_epoch()?;
             if let Some(mut settings) = load_settings()? {
                 settings.connection = None;
                 settings.save_to(&settings_path()?)?;
@@ -259,6 +260,8 @@ fn exchange(
     progress: &mut crate::sync_progress::SyncProgress,
     transport: &(dyn Fn(&Operation) -> Result<Reply> + Sync),
 ) -> Result<SyncSummary> {
+    let epoch = store
+        .bind_remote_epoch(&crate::db::remote_store::digest(&serde_json::to_vec(connection)?))?;
     purge_excluded_sessions(store, excluded, false)?;
     progress.phase("Preparing sessions");
     store.prepare_remote(&connection.scope, &mut |done, total| {
@@ -268,6 +271,7 @@ fn exchange(
     let mut summary = SyncSummary::default();
     let cached = store.cached_sizes()?;
     let mut remote_keys = HashSet::new();
+    let mut presence = Vec::new();
     let mut downloads = BTreeMap::new();
     let mut listed = 0;
     let temporary = tempfile::tempdir()?;
@@ -286,6 +290,15 @@ fn exchange(
                 );
                 listed += 1;
                 let name = object::Name::parse(&object.key)?;
+                presence.push((
+                    name.canonical.clone(),
+                    object.key.clone(),
+                    object.size,
+                    name.base()
+                        .and_then(|s| s.strip_prefix("v1/revisions/"))
+                        .and_then(|s| s.strip_suffix(".json"))
+                        .map(str::to_string),
+                ));
                 remote_keys.insert(name.canonical.clone());
                 if let Some(size) = cached.get(&name.canonical) {
                     ensure!(
@@ -318,10 +331,12 @@ fn exchange(
         downloads.into_values().collect(),
         temporary.path(),
     )?;
+    store.reconcile_remote_presence(&epoch, &presence)?;
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;
     purge_excluded_sessions(store, excluded, true)?;
     let uploads = store.remote_uploads(&connection.scope, &remote_keys)?;
+    store.queue_remote_uploads(&epoch, &uploads)?;
     progress.phase("Uploading objects");
     summary.uploaded =
         upload_objects(store, progress, transport, uploads, &remote_keys, temporary.path())?;
@@ -411,6 +426,7 @@ fn connect(
     }
     let mut settings = Settings { host, connection: None };
     let path = settings_path()?;
+    store.rotate_remote_epoch()?;
     settings.save_to(&path)?;
     let configured = std::process::Command::new(&binary)
         .arg("--recall-remote-configure")

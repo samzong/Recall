@@ -189,10 +189,12 @@ There is no high-water mark or remote deletion. Missing objects
 within the upload scope are restored from the retained local bytes.
 
 Core records which local sessions changed since the last synchronization. It
-rebuilds snapshots and merges revisions only for those sessions. After an
-upgrade, the first synchronization rebuilds snapshots for every session in the
-upload scope and merges every session. After a change of the upload scope, it
-rebuilds snapshots for every session in the new scope.
+rebuilds snapshots and merges revisions only for those sessions. When the remote
+snapshot format changes, the first synchronization rebuilds snapshots for every
+session in the upload scope. When the remote merge format
+changes, it merges every session. A routine binary upgrade does not trigger
+either operation. After a change of the upload scope, it rebuilds snapshots
+for every session in the new scope.
 Each data object is limited to 512 MiB. Sync downloads and uploads run up to 16
 objects at a time. Each sync transport operation has a 120-second deadline plus
 one second per 64 KiB of the object it transfers. This allows each of 16

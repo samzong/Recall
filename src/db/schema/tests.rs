@@ -460,3 +460,28 @@ fn v25_removes_vec0_shadow_tables_and_preserves_v24_data() {
     init(&upgraded.conn).unwrap();
     assert_eq!(schema_version(&upgraded.conn).unwrap(), SCHEMA_VERSION);
 }
+
+#[test]
+fn sync_projection_migration_is_idempotent_and_fresh_state_is_done() {
+    let store = Store::open_in_memory().unwrap();
+    super::sync_projection::migrate_v30(&store.conn).unwrap();
+    assert_eq!(schema_version(&store.conn).unwrap(), 30);
+    let phase: String = store
+        .conn
+        .query_row(
+            "SELECT phase FROM background_job_state WHERE job='sync_projection'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(phase, "done");
+    for table in ["sync_pending_metadata", "remote_presence", "remote_outbox"] {
+        assert_eq!(
+            store
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

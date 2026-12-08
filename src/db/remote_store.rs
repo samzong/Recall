@@ -14,6 +14,8 @@ mod compression;
 mod merge;
 mod objects;
 mod prepare;
+mod presence;
+mod projection;
 
 #[cfg(test)]
 mod tests;
@@ -31,6 +33,18 @@ const PREPARE_STATE: &str = "prepare_version";
 const MERGE_STATE: &str = "merge_version";
 const REMOTE_PREPARE_FORMAT_VERSION: &str = "1";
 const REMOTE_MERGE_FORMAT_VERSION: &str = "1";
+
+#[cfg(test)]
+thread_local! { static BODY_READS: std::cell::Cell<(usize,usize)> = const { std::cell::Cell::new((0,0)) }; }
+
+fn decode_revision_body(body: Vec<u8>) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    BODY_READS.with(|reads| {
+        let (metadata, revisions) = reads.get();
+        reads.set((metadata, revisions + 1));
+    });
+    decode_stored(body)
+}
 
 pub(crate) fn decode_stored(body: Vec<u8>) -> Result<Vec<u8>> {
     if body.starts_with(&ZSTD_MAGIC) { decode_zstd(&body, None) } else { Ok(body) }
@@ -114,7 +128,7 @@ impl Store {
                 row.get(0)
             })
             .optional()?;
-        body.map(|body| Ok(serde_json::from_slice(&decode_stored(body)?)?)).transpose()
+        body.map(|body| Ok(serde_json::from_slice(&decode_revision_body(body)?)?)).transpose()
     }
 
     pub(crate) fn cached_remote(&self, key: &str) -> Result<Option<Vec<u8>>> {
@@ -131,10 +145,12 @@ impl Store {
             .optional()?)
     }
 
+    #[cfg(test)]
     pub(crate) fn session_revisions(&self, id: &str) -> Result<BTreeMap<String, Revision>> {
         self.session_revisions_with_bytes(id).map(|(revisions, _)| revisions)
     }
 
+    #[cfg(test)]
     fn session_revisions_with_bytes(
         &self,
         id: &str,
@@ -156,7 +172,7 @@ impl Store {
     }
 
     pub(crate) fn revision_summaries(&self, id: &str) -> Result<Vec<Value>> {
-        let revisions = self.session_revisions(id)?;
+        let revisions = self.session_revision_summaries(id)?;
         let current: Option<String> = self
             .conn
             .query_row(
@@ -179,8 +195,8 @@ impl Store {
                 serde_json::json!({
                     "digest": hash, "current": Some(hash) == current.as_ref(),
                     "parent": revisions[hash].parent,
-                    "message_count": revisions[hash].record["session"]["message_count"],
-                    "updated_at": revisions[hash].record["session"]["updated_at"],
+                    "message_count": revisions[hash].message_count,
+                    "updated_at": revisions[hash].updated_at,
                 })
             })
             .collect())
@@ -218,7 +234,7 @@ impl Store {
             owners.insert(hash, sync_id);
         }
         let owned = |hash: &str| owners.get(hash).is_some_and(|id| identities.contains(id));
-        let mut stmt = self.conn.prepare("SELECT digest, body FROM sync_objects")?;
+        let mut stmt = self.conn.prepare("SELECT digest FROM sync_objects")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let hash: String = row.get(0)?;
@@ -226,7 +242,7 @@ impl Store {
             if listed.contains(&key) {
                 continue;
             }
-            let include = match serde_json::from_slice(&decode_stored(row.get(1)?)?)? {
+            let include = match self.metadata_selection(&hash)? {
                 Metadata::Locations { sync_id, .. } => identities.contains(&sync_id),
                 Metadata::Association { left, right, .. } => owned(&left) && owned(&right),
             };

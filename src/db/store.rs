@@ -201,7 +201,8 @@ impl Store {
             || self.usage_index_backfill_pending()?
             || self.skill_usage_backfill_pending()?
             || self.revision_compression_pending()?
-            || self.event_payload_compression_pending()?)
+            || self.event_payload_compression_pending()?
+            || self.sync_projection_pending()?)
     }
 
     fn run_pending_index_maintenance_step_locked(&self) -> Result<bool> {
@@ -228,7 +229,10 @@ impl Store {
         if self.run_pending_index_maintenance_step_locked()? {
             return Ok(true);
         }
-        self.backfill_event_payload_compression_batch()
+        if self.backfill_event_payload_compression_batch()? {
+            return Ok(true);
+        }
+        self.backfill_sync_projection_batch()
     }
 
     pub(crate) fn checkpoint_wal_truncate(&self) {
@@ -244,6 +248,7 @@ impl Store {
             did_maintenance = true;
         }
         did_maintenance |= self.backfill_event_payload_compression_batch()?;
+        did_maintenance |= self.backfill_sync_projection_batch()?;
         if did_maintenance {
             self.checkpoint_wal_truncate();
         }
