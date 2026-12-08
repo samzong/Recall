@@ -1,6 +1,31 @@
 # Changelog
 
 
+## [1.0.0-rc.7](https://github.com/samzong/Recall/compare/v1.0.0-rc.6...v1.0.0-rc.7) (2026-12-08)
+
+
+### Features
+
+* **sync:** cache file scans and publish remote journals ([#476](https://github.com/samzong/Recall/issues/476))
+
+
+### Performance
+
+* **search:** index short terms before reading message bodies ([#467](https://github.com/samzong/Recall/issues/467))
+* **remote:** bound format upgrades and prepare pending sessions ([#470](https://github.com/samzong/Recall/issues/470))
+* **search:** batch hydration and stream session exports ([#471](https://github.com/samzong/Recall/issues/471))
+* **db:** index sessions by activity time ([#472](https://github.com/samzong/Recall/issues/472))
+* **db:** write session event changes incrementally ([#473](https://github.com/samzong/Recall/issues/473))
+* **db:** move event payloads into compressed cold rows ([#474](https://github.com/samzong/Recall/issues/474))
+* **db:** project remote synchronization metadata ([#475](https://github.com/samzong/Recall/issues/475))
+* **db:** rebuild the short index with lean storage ([#477](https://github.com/samzong/Recall/issues/477))
+
+
+### Refactors
+
+* **sync:** skip unchanged host observation writes ([#469](https://github.com/samzong/Recall/issues/469))
+
+
 ## [1.0.0-rc.6](https://github.com/samzong/Recall/compare/v1.0.0-rc.5...v1.0.0-rc.6) (2026-12-04)
 
 
