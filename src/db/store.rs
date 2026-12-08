@@ -169,6 +169,14 @@ impl Store {
     }
 
     pub(crate) fn compaction_plan(&self) -> Result<Option<CompactionPlan>> {
+        let active_jobs: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE phase != 'done')",
+            [],
+            |row| row.get(0),
+        )?;
+        if active_jobs {
+            return Ok(None);
+        }
         let page_size = self.pragma_u64("page_size")?;
         let page_count = self.pragma_u64("page_count")?;
         let freelist = self.pragma_u64("freelist_count")?;
@@ -234,14 +242,7 @@ impl Store {
     }
 
     pub(crate) fn open() -> Result<Self> {
-        let store = Self::open_at(&Self::default_db_path()?)?;
-        if !cfg!(test)
-            && store.background_maintenance_pending()?
-            && let Some(_lock) = crate::utils::try_acquire_sync_lock()?
-        {
-            store.run_pending_maintenance_locked()?;
-        }
-        Ok(store)
+        Self::open_at(&Self::default_db_path()?)
     }
 
     pub(crate) fn open_event_preview_at(path: &Path) -> Result<Self> {
