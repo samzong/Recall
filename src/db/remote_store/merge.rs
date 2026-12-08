@@ -1,4 +1,20 @@
+use super::batches::{PAYLOAD_BATCH, ReadVersion, Work, busy};
+use super::objects::CachedObject;
 use super::*;
+use rusqlite::{Transaction, TransactionBehavior};
+
+struct Projection {
+    revision: Revision,
+    data: crate::import::DecodedSession,
+}
+
+struct Heads {
+    id: String,
+    alternatives: usize,
+    count: usize,
+    chosen: Option<(String, Projection)>,
+    bytes: usize,
+}
 use crate::db::session_store::{
     clear_session_contents_tx, persist_session_with_usage_and_events_tx,
 };
@@ -33,17 +49,22 @@ impl Store {
         Ok(if matches.len() == 1 { matches.pop() } else { None })
     }
 
-    fn write_remote_projection(
-        &self,
-        tx: &rusqlite::Transaction<'_>,
-        id: &str,
-        revision: &Revision,
-    ) -> Result<()> {
-        ensure!(!self.has_native_binding(id)?, "remote cannot replace a native session");
+    fn read_projection(revision: Revision, id: &str) -> Result<Projection> {
         let data = crate::import::decode_remote(revision.record.clone(), id.to_string())?;
         for event in &data.usage_events {
             crate::db::usage_store::validate_usage_event(event)?;
         }
+        Ok(Projection { revision, data })
+    }
+
+    fn write_remote_projection(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        projection: &Projection,
+    ) -> Result<()> {
+        ensure!(!self.has_native_binding(id)?, "remote cannot replace a native session");
+        let Projection { revision, data } = projection;
         clear_session_contents_tx(tx, id)?;
         persist_session_with_usage_and_events_tx(
             tx,
@@ -87,152 +108,246 @@ impl Store {
     }
 
     pub(crate) fn merge_remote(&self) -> Result<usize> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
+        self.merge_aliases()?;
+        self.merge_metadata()?;
+        self.merge_heads()?;
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM session_sync WHERE head_count > 1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn merge_aliases(&self) -> Result<()> {
+        let mut cursor = String::new();
+        loop {
+            let hash: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT digest FROM sync_revisions r
+                 WHERE digest > ?1 AND NOT EXISTS (SELECT 1 FROM sync_aliases a WHERE a.sync_id = r.sync_id)
+                 ORDER BY digest LIMIT 1",
+                    [&cursor],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(hash) = hash else {
+                return Ok(());
+            };
+            cursor = hash.clone();
+            let mut retries = 0;
+            loop {
+                let read = self.conn.unchecked_transaction()?;
+                let version = ReadVersion::read(self)?;
+                let revision = self.remote_revision(&hash)?.context("missing cached revision")?;
+                if self.alias_session(&revision.sync_id)?.is_some() {
+                    break;
+                }
+                let matched = self.legacy_match(&revision)?;
+                let id = matched.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let association = if matched.is_some() {
+                    let old: Option<String> = self
+                        .conn
+                        .query_row(
+                            "SELECT current_revision FROM session_sync WHERE session_id = ?1",
+                            [&id],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .flatten();
+                    old.map(|old| -> Result<CachedObject> {
+                        let body = serde_json::to_vec(&Metadata::Association {
+                            version: 1,
+                            left: old,
+                            right: hash.clone(),
+                        })?;
+                        CachedObject::read(
+                            &format!("v1/metadata/{}.json", digest(&body)),
+                            &body,
+                            None,
+                        )
+                    })
+                    .transpose()?
+                } else {
+                    None
+                };
+                let sync_id = revision.sync_id.clone();
+                let projection = if matched.is_none() {
+                    Some(Self::read_projection(revision, &id)?)
+                } else {
+                    None
+                };
+                read.commit()?;
+                let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+                if !version.unchanged(self)? {
+                    retries += 1;
+                    if retries >= 8 {
+                        return Err(busy());
+                    }
+                    continue;
+                }
+                if let Some(association) = association {
+                    association.insert(self)?;
+                }
+                if let Some(projection) = projection {
+                    self.write_remote_projection(&tx, &id, &projection)?;
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO session_sync(session_id, sync_id) VALUES (?1, ?2)",
+                    params![id, sync_id],
+                )?;
+                tx.execute(
+                    "INSERT INTO sync_aliases(sync_id, session_id) VALUES (?1, ?2)",
+                    params![sync_id, id],
+                )?;
+                tx.commit()?;
+                break;
+            }
+        }
+    }
+
+    fn merge_metadata(&self) -> Result<()> {
+        for associations in [true, false] {
+            let mut cursor = String::new();
+            loop {
+                let next: Option<(String, Vec<u8>)> = self.conn.query_row(
+                    "SELECT digest, body FROM sync_objects WHERE digest > ?1 ORDER BY digest LIMIT 1",
+                    [&cursor], |row| Ok((row.get(0)?, row.get(1)?)),
+                ).optional()?;
+                let Some((hash, body)) = next else {
+                    break;
+                };
+                let metadata = serde_json::from_slice(&decode_stored(body)?)?;
+                match metadata {
+                    Metadata::Association { left, right, .. } if associations => {
+                        let tx =
+                            Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+                        self.apply_association(&tx, &left, &right)?;
+                        tx.commit()?;
+                    }
+                    Metadata::Locations { sync_id, locations, .. } if !associations => {
+                        let tx =
+                            Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+                        if let Some(id) = self.alias_session(&sync_id)? {
+                            for location in locations {
+                                crate::host::merge_location(&tx, &id, &location)?;
+                            }
+                        }
+                        tx.commit()?;
+                    }
+                    _ => {}
+                }
+                cursor = hash;
+            }
+        }
+        Ok(())
+    }
+
+    fn merge_heads(&self) -> Result<()> {
+        let work = Work::Merge;
+        let mut upgrade = work.start(self, REMOTE_MERGE_FORMAT_VERSION)?;
+        let mut retries = 0;
+        loop {
+            let read = self.conn.unchecked_transaction()?;
+            let version = ReadVersion::read(self)?;
+            let ids = work.candidates(self, &upgrade)?;
+            let mut heads = Vec::new();
+            let mut bytes = 0;
+            for id in ids {
+                let head = self.read_heads(&id)?;
+                if !heads.is_empty() && bytes + head.bytes > PAYLOAD_BATCH {
+                    break;
+                }
+                bytes += head.bytes;
+                heads.push(head);
+            }
+            read.commit()?;
+            if heads.is_empty() {
+                if work.finish_scan(self, &mut upgrade)? {
+                    return Ok(());
+                }
+                continue;
+            }
+            let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+            if !work.current(self, &upgrade)? {
+                return Err(busy());
+            }
+            if !version.unchanged(self)? {
+                retries += 1;
+                if retries >= 8 {
+                    return Err(busy());
+                }
+                continue;
+            }
+            let last = heads.last().unwrap().id.clone();
+            for head in heads {
+                tx.execute("UPDATE session_sync SET alternative_versions = ?2, head_count = ?3 WHERE session_id = ?1", params![head.id, head.alternatives, head.count])?;
+                if let Some((chosen, projection)) = head.chosen {
+                    self.write_remote_projection(&tx, &head.id, &projection)?;
+                    tx.execute("UPDATE session_sync SET current_revision = ?2, alternative_versions = ?3 WHERE session_id = ?1", params![head.id, chosen, head.count.saturating_sub(1)])?;
+                }
+                tx.execute("DELETE FROM sync_pending_heads WHERE session_id = ?1", [&head.id])?;
+            }
+            work.advance(self, &mut upgrade, &last)?;
+            crate::db::usage_store::flush_dirty_usage_tx(&tx)?;
+            crate::db::skill_audit_store::flush_dirty_skill_tx(&tx)?;
+            tx.commit()?;
+            retries = 0;
+        }
+    }
+
+    fn read_heads(&self, id: &str) -> Result<Heads> {
+        let current: Option<String> = self.conn.query_row(
+            "SELECT current_revision FROM session_sync WHERE session_id = ?1",
+            [id],
+            |r| r.get(0),
         )?;
-        let hashes = self
-            .conn
-            .prepare(
-                "SELECT digest FROM sync_revisions r
-                 WHERE NOT EXISTS (SELECT 1 FROM sync_aliases a WHERE a.sync_id = r.sync_id)
-                 ORDER BY digest",
-            )?
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for hash in &hashes {
-            let revision = self.remote_revision(hash)?.context("missing cached revision")?;
-            if self.alias_session(&revision.sync_id)?.is_some() {
-                continue;
-            }
-            let id = if let Some(id) = self.legacy_match(&revision)? {
-                let old: Option<String> = tx
-                    .query_row(
-                        "SELECT current_revision FROM session_sync WHERE session_id = ?1",
-                        [&id],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .flatten();
-                if let Some(old) = old {
-                    self.cache_metadata(&Metadata::Association {
-                        version: 1,
-                        left: old,
-                        right: hash.clone(),
-                    })?;
-                }
-                id
-            } else {
-                let id = uuid::Uuid::new_v4().to_string();
-                self.write_remote_projection(&tx, &id, &revision)?;
-                id
-            };
-            tx.execute(
-                "INSERT OR IGNORE INTO session_sync(session_id, sync_id) VALUES (?1, ?2)",
-                params![id, revision.sync_id],
-            )?;
-            tx.execute(
-                "INSERT INTO sync_aliases(sync_id, session_id) VALUES (?1, ?2)",
-                params![revision.sync_id, id],
-            )?;
-        }
-        let metadata = self
-            .conn
-            .prepare("SELECT body FROM sync_objects ORDER BY digest")?
-            .query_map([], |row| row.get::<_, Vec<u8>>(0))?
-            .map(|body| decode_stored(body?))
-            .collect::<Result<Vec<_>>>()?;
-        for body in &metadata {
-            if let Metadata::Association { left, right, .. } = serde_json::from_slice(body)? {
-                self.apply_association(&tx, &left, &right)?;
-            }
-        }
-        for body in &metadata {
-            if let Metadata::Locations { sync_id, locations, .. } = serde_json::from_slice(body)?
-                && let Some(id) = self.alias_session(&sync_id)?
+        let (revisions, bytes) = self.session_revisions_with_bytes(id)?;
+        let session = self.get_session_by_id(id)?.context("missing remote session")?;
+        for revision in revisions.values() {
+            ensure!(
+                revision.record["session"]["source"].as_str() == Some(&session.source)
+                    && revision.record["session"]["source_id"].as_str() == Some(&session.source_id),
+                "remote identity contains different native session IDs"
+            );
+            if let Some(parent) = &revision.parent
+                && let Some(parent_revision) = self.remote_revision(parent)?
             {
-                for location in locations {
-                    crate::host::merge_location(&tx, &id, &location)?;
-                }
-            }
-        }
-        let sql = if self.sync_state_current(MERGE_STATE, env!("CARGO_PKG_VERSION"))? {
-            "SELECT s.session_id, s.current_revision FROM session_sync s
-             JOIN sync_pending_heads p ON p.session_id = s.session_id"
-        } else {
-            "SELECT session_id, current_revision FROM session_sync"
-        };
-        let sessions = tx
-            .prepare(sql)?
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (id, current) in sessions {
-            let revisions = self.session_revisions(&id)?;
-            let session = self.get_session_by_id(&id)?.context("missing remote session")?;
-            for revision in revisions.values() {
                 ensure!(
-                    revision.record["session"]["source"].as_str() == Some(&session.source)
-                        && revision.record["session"]["source_id"].as_str()
-                            == Some(&session.source_id),
-                    "remote identity contains different native session IDs"
+                    self.alias_session(&parent_revision.sync_id)?.as_deref() == Some(id),
+                    "remote parent belongs to another session"
                 );
-                if let Some(parent) = &revision.parent
-                    && let Some(parent_revision) = self.remote_revision(parent)?
-                {
-                    ensure!(
-                        self.alias_session(&parent_revision.sync_id)?.as_deref() == Some(&id),
-                        "remote parent belongs to another session"
-                    );
-                }
-            }
-            let heads = revision_heads(&revisions);
-            let alternatives = heads
-                .iter()
-                .filter(|head| {
-                    current
-                        .as_ref()
-                        .and_then(|hash| revisions.get(hash))
-                        .is_none_or(|selected| selected.record != revisions[**head].record)
-                })
-                .count();
-            tx.execute(
-                "UPDATE session_sync SET alternative_versions = ?2, head_count = ?3 WHERE session_id = ?1",
-                params![id, alternatives, heads.len()],
-            )?;
-            if self.has_native_binding(&id)? {
-                continue;
-            }
-            let chosen = if let Some(current) = current.as_ref() {
-                let descendants: Vec<_> =
-                    heads.iter().filter(|head| descends_from(head, current, &revisions)).collect();
-                if descendants.len() == 1 { Some((*descendants[0]).clone()) } else { None }
-            } else {
-                heads.first().map(|head| (*head).clone())
-            };
-            if let Some(chosen) = chosen
-                && Some(&chosen) != current.as_ref()
-            {
-                self.write_remote_projection(&tx, &id, &revisions[&chosen])?;
-                tx.execute(
-                    "UPDATE session_sync SET current_revision = ?2 WHERE session_id = ?1",
-                    params![id, chosen],
-                )?;
-                tx.execute(
-                    "UPDATE session_sync SET alternative_versions = ?2 WHERE session_id = ?1",
-                    params![id, heads.len().saturating_sub(1)],
-                )?;
             }
         }
-        tx.execute("DELETE FROM sync_pending_heads", [])?;
-        self.mark_sync_state(MERGE_STATE, env!("CARGO_PKG_VERSION"))?;
-        let conflicts =
-            tx.query_row("SELECT COUNT(*) FROM session_sync WHERE head_count > 1", [], |row| {
-                row.get(0)
-            })?;
-        crate::db::usage_store::flush_dirty_usage_tx(&tx)?;
-        crate::db::skill_audit_store::flush_dirty_skill_tx(&tx)?;
-        tx.commit()?;
-        Ok(conflicts)
+        let hashes = revision_heads(&revisions);
+        let alternatives = hashes
+            .iter()
+            .filter(|head| {
+                current
+                    .as_ref()
+                    .and_then(|hash| revisions.get(hash))
+                    .is_none_or(|selected| selected.record != revisions[**head].record)
+            })
+            .count();
+        let count = hashes.len();
+        let chosen = if self.has_native_binding(id)? {
+            None
+        } else if let Some(current) = &current {
+            let descendants: Vec<_> =
+                hashes.iter().filter(|head| descends_from(head, current, &revisions)).collect();
+            if descendants.len() == 1 { Some((*descendants[0]).clone()) } else { None }
+        } else {
+            hashes.first().map(|head| (*head).clone())
+        };
+        let mut revisions = revisions;
+        let chosen = chosen
+            .filter(|hash| Some(hash) != current.as_ref())
+            .map(|hash| -> Result<_> {
+                let revision = revisions.remove(&hash).context("missing cached revision")?;
+                Ok((hash, Self::read_projection(revision, id)?))
+            })
+            .transpose()?;
+        Ok(Heads { id: id.to_string(), alternatives, count, chosen, bytes })
     }
 
     fn apply_association(

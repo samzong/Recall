@@ -87,7 +87,7 @@ fn excluded_replica_purge_preserves_other_session_and_referenced_revisions() {
 }
 
 #[test]
-fn remote_snapshot_holds_write_lock_before_reading_sessions() {
+fn remote_snapshot_retries_after_concurrent_session_change() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("recall.db");
     let store = Store::open_at(&path).unwrap();
@@ -101,14 +101,26 @@ fn remote_snapshot_holds_write_lock_before_reading_sessions() {
         )
         .unwrap();
     other.conn.busy_timeout(std::time::Duration::from_millis(30)).unwrap();
-    let mut contention = None;
-    let result = store.prepare_remote(&ProjectScope::Global, &mut |_, _| {
-        contention = Some(
-            other.conn.execute("UPDATE sessions SET title = 'Concurrent' WHERE id = 's1'", []),
-        );
-    });
-    assert!(result.is_ok(), "{result:?}");
-    assert!(
-        matches!(contention.unwrap(), Err(rusqlite::Error::SqliteFailure(err, _)) if err.code == rusqlite::ErrorCode::DatabaseBusy)
+    let mut changed = false;
+    store
+        .prepare_remote(&ProjectScope::Global, &mut |_, _| {
+            if !changed {
+                other
+                    .conn
+                    .execute("UPDATE sessions SET title = 'Concurrent' WHERE id = 's1'", [])
+                    .unwrap();
+                changed = true;
+            }
+        })
+        .unwrap();
+    let hash: String = store
+        .conn
+        .query_row("SELECT current_revision FROM session_sync WHERE session_id = 's1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(
+        store.remote_revision(&hash).unwrap().unwrap().record["session"]["title"],
+        "Concurrent"
     );
 }
