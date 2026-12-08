@@ -214,9 +214,6 @@ impl Store {
         if self.backfill_skill_usage_batch()? {
             return Ok(true);
         }
-        if self.backfill_short_index_batch()? {
-            return Ok(true);
-        }
         if self.backfill_trigram_batch()? {
             return Ok(true);
         }
@@ -228,6 +225,9 @@ impl Store {
     }
 
     pub(crate) fn run_pending_maintenance_step_locked(&self) -> Result<bool> {
+        if self.backfill_short_index_batch()? {
+            return Ok(true);
+        }
         if self.run_pending_index_maintenance_step_locked()? {
             return Ok(true);
         }
@@ -249,6 +249,7 @@ impl Store {
         while self.run_pending_index_maintenance_step_locked()? {
             did_maintenance = true;
         }
+        did_maintenance |= self.backfill_short_index_batch()?;
         did_maintenance |= self.backfill_event_payload_compression_batch()?;
         did_maintenance |= self.backfill_sync_projection_batch()?;
         if did_maintenance {

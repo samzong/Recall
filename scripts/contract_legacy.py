@@ -4,15 +4,15 @@ import sqlite3
 
 
 def remove_short_projection(connection):
-    connection.execute('DROP TRIGGER messages_short_ad')
+    connection.execute('DROP TRIGGER IF EXISTS messages_short_ad')
     tables = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'messages_fts_short_*'"
+        "SELECT name FROM sqlite_master WHERE type='table' AND rootpage != 0 AND name GLOB 'messages_fts_short*'"
     ).fetchall()
     connection.execute('PRAGMA writable_schema=ON')
-    connection.execute("DELETE FROM sqlite_master WHERE name='messages_fts_short'")
+    connection.execute("DELETE FROM sqlite_master WHERE name IN ('messages_fts_short','messages_fts_short_next')")
     connection.execute('PRAGMA writable_schema=RESET')
     for (name,) in tables:
-        connection.execute('DROP TABLE "' + name.replace('"', '""') + '"')
+        connection.execute('DROP TABLE IF EXISTS "' + name.replace('"', '""') + '"')
     connection.execute("DELETE FROM background_job_state WHERE job='short_index'")
 
 def remove_cold_payload_projection(connection):
@@ -56,7 +56,7 @@ def seed_legacy_index(home, env, database, record, run):
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 31, current_version
+        assert current_version == 32, current_version
         remove_short_projection(connection)
         remove_discovery_cache(connection)
         remove_sync_projection(connection)
