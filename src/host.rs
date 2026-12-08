@@ -2,6 +2,126 @@ use anyhow::{Result, ensure};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
+pub(crate) struct HostObservationState {
+    host: Option<Host>,
+    natives: std::collections::HashMap<String, NativeObservation>,
+}
+
+struct NativeObservation {
+    session_id: String,
+    confirmed: bool,
+    location: Option<ObservedLocation>,
+}
+
+struct ObservedLocation {
+    directory: Option<String>,
+    source_file_path: Option<String>,
+    observed_at: i64,
+}
+
+impl HostObservationState {
+    pub(crate) fn load(conn: &rusqlite::Connection, source: &str, host: &Host) -> Result<Self> {
+        use rusqlite::OptionalExtension;
+        let stored_host = conn
+            .query_row("SELECT id, name, revision FROM hosts WHERE id = ?1", [&host.id], |row| {
+                Ok(Host { id: row.get(0)?, name: row.get(1)?, revision: row.get(2)? })
+            })
+            .optional()?;
+        let mut stmt = conn.prepare(
+            "SELECT n.source_id, n.session_id, n.confirmed, l.directory,
+                    l.source_file_path, l.observed_at
+             FROM native_bindings n LEFT JOIN session_locations l
+               ON l.session_id = n.session_id AND l.host_id = ?2
+             WHERE n.source = ?1",
+        )?;
+        let natives = stmt
+            .query_map(rusqlite::params![source, host.id], |row| {
+                let observed_at: Option<i64> = row.get(5)?;
+                Ok((
+                    row.get(0)?,
+                    NativeObservation {
+                        session_id: row.get(1)?,
+                        confirmed: row.get(2)?,
+                        location: observed_at
+                            .map(|observed_at| {
+                                Ok::<_, rusqlite::Error>(ObservedLocation {
+                                    directory: row.get(3)?,
+                                    source_file_path: row.get(4)?,
+                                    observed_at,
+                                })
+                            })
+                            .transpose()?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { host: stored_host, natives })
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        source_id: &str,
+        location: Option<&(String, Location)>,
+        confirm: bool,
+    ) {
+        let Some(native) = self.natives.get_mut(source_id) else {
+            return;
+        };
+        native.confirmed |= confirm;
+        if let Some((_, location)) = location {
+            if self.host.as_ref().is_none_or(|host| location.host.revision > host.revision) {
+                self.host = Some(location.host.clone());
+            }
+            if native.location.as_ref().is_none_or(|old| location.observed_at >= old.observed_at) {
+                native.location = Some(ObservedLocation {
+                    directory: location.directory.clone(),
+                    source_file_path: location.source_file_path.clone(),
+                    observed_at: location.observed_at,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn changed_location(
+        &self,
+        host: &Host,
+        source_id: &str,
+        directory: &Option<String>,
+        source_file_path: &Option<String>,
+        confirm: bool,
+    ) -> Result<Option<(String, Location)>> {
+        let Some(native) = self.natives.get(source_id) else {
+            return Ok(None);
+        };
+        if !native.confirmed && !confirm {
+            return Ok(None);
+        }
+        host.validate()?;
+        let same_location = native.location.as_ref().filter(|location| {
+            location.directory == *directory && location.source_file_path == *source_file_path
+        });
+        let same_host = self
+            .host
+            .as_ref()
+            .is_some_and(|stored| stored.name == host.name && stored.revision >= host.revision);
+        if same_host && same_location.is_some() {
+            return Ok(None);
+        }
+        Ok(Some((
+            native.session_id.clone(),
+            Location {
+                host: host.clone(),
+                directory: directory.clone(),
+                source_file_path: source_file_path.clone(),
+                observed_at: same_location.map_or_else(
+                    || chrono::Utc::now().timestamp_millis(),
+                    |location| location.observed_at,
+                ),
+            },
+        )))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub(crate) struct Host {
     pub(crate) id: String,

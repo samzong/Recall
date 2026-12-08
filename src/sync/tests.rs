@@ -1531,3 +1531,233 @@ fn independent_scan_timestamp_survives_full_and_partial_syncs() {
         assert_eq!(steady.stats.skipped_sessions, 1);
     }
 }
+
+std::thread_local! {
+    static OBSERVATION_TRANSACTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn trace_observation_transactions(conn: &rusqlite::Connection) {
+    unsafe extern "C" fn trace(
+        _: std::ffi::c_uint,
+        _: *mut std::ffi::c_void,
+        _: *mut std::ffi::c_void,
+        sql: *mut std::ffi::c_void,
+    ) -> std::ffi::c_int {
+        let sql = unsafe { std::ffi::CStr::from_ptr(sql.cast()) };
+        if sql.to_bytes().starts_with(b"BEGIN IMMEDIATE") {
+            OBSERVATION_TRANSACTIONS.with(|count| count.set(count.get() + 1));
+        }
+        0
+    }
+    OBSERVATION_TRANSACTIONS.with(|count| count.set(0));
+    let status = unsafe {
+        rusqlite::ffi::sqlite3_trace_v2(
+            conn.handle(),
+            rusqlite::ffi::SQLITE_TRACE_STMT,
+            Some(trace),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(status, rusqlite::ffi::SQLITE_OK);
+}
+
+fn observation_count() -> usize {
+    OBSERVATION_TRANSACTIONS.with(std::cell::Cell::get)
+}
+
+#[test]
+fn observation_diff_preserves_binding_and_host_semantics() {
+    let mut job = global_job(&[]);
+    let host = crate::host::Host {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: "test host".to_string(),
+        revision: 1,
+    };
+    job.host = Some(host.clone());
+    for id in ["confirmed", "unconfirmed", "imported", "missing"] {
+        let mut raw = session(id, "test", id);
+        raw.directory = Some("/repo".into());
+        raw.source_file_path = Some(format!("/{id}.jsonl"));
+        raw.is_import = id == "imported";
+        job.store.insert_session(&raw).unwrap();
+    }
+    job.store
+        .conn
+        .execute("UPDATE native_bindings SET confirmed = 0 WHERE source_id = 'unconfirmed'", [])
+        .unwrap();
+    job.store.conn.execute("DELETE FROM native_bindings WHERE source_id = 'missing'", []).unwrap();
+    host.observe(&job.store.conn, "test", "confirmed").unwrap();
+    let before = crate::host::locations(&job.store.conn, "confirmed").unwrap()[0].clone();
+    let context = job.load_adapter_sync_context("test").unwrap();
+    let mut existing = job.prepare_existing_state("test", context).unwrap();
+    let observations = || {
+        ["confirmed", "unconfirmed", "imported", "missing"]
+            .into_iter()
+            .map(|id| SourceObservation {
+                source_id: id.to_string(),
+                source_file_path: Some(format!("/{id}.jsonl")),
+            })
+            .collect()
+    };
+    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    assert!(crate::host::locations(&job.store.conn, "unconfirmed").unwrap().is_empty());
+    assert!(crate::host::locations(&job.store.conn, "missing").unwrap().is_empty());
+    assert_eq!(crate::host::locations(&job.store.conn, "imported").unwrap().len(), 1);
+    assert!(!job.store.get_native_session("test", "imported").unwrap().unwrap().is_import);
+    trace_observation_transactions(&job.store.conn);
+    let changes = job.store.conn.total_changes();
+    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    assert_eq!(observation_count(), 0);
+    assert_eq!(job.store.conn.total_changes(), changes);
+    assert_eq!(crate::host::locations(&job.store.conn, "confirmed").unwrap()[0], before);
+    job.host.as_mut().unwrap().revision = 2;
+    job.host.as_mut().unwrap().name = "renamed host".into();
+    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    let renamed = crate::host::locations(&job.store.conn, "confirmed").unwrap()[0].clone();
+    assert_eq!(renamed.observed_at, before.observed_at);
+    assert_eq!(renamed.host.revision, 2);
+    assert_eq!(renamed.host.name, "renamed host");
+    job.host = Some(host);
+    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    assert_eq!(crate::host::locations(&job.store.conn, "confirmed").unwrap()[0], renamed);
+    job.host.as_mut().unwrap().name.clear();
+    assert!(job.apply_source_observations("test", observations(), &mut existing).is_err());
+}
+
+#[test]
+#[ignore]
+fn observation_diff_scale_probe() {
+    let root = std::env::var_os("RECALL_W1A_SCRATCH").expect("isolated scratch is required");
+    let root = std::path::Path::new(&root);
+    let path = root.join("observations.db");
+    let count = 359_000;
+    let mut job = global_job(&[]);
+    job.store = Store::open_at(&path).unwrap();
+    let host = crate::host::Host {
+        id: "8cdf621d-80d8-46a9-b68a-652a90e5775a".into(),
+        name: "scale host".into(),
+        revision: 1,
+    };
+    job.host = Some(host.clone());
+    job.store.conn.execute_batch(&format!(
+        "BEGIN IMMEDIATE;
+         WITH RECURSIVE ids(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM ids WHERE i + 1 < {count})
+         INSERT INTO sessions(id, source, source_id, title, directory, source_file_path, started_at)
+         SELECT CAST(i AS TEXT), 'test', CAST(i AS TEXT), 'scale', '/repo', '/' || i || '.jsonl', 1 FROM ids;
+         INSERT INTO native_bindings SELECT 'test', source_id, id, 1 FROM sessions;
+         INSERT INTO hosts VALUES ('{host_id}', 'scale host', 1);
+         INSERT INTO session_locations SELECT id, '{host_id}', directory, source_file_path, 100 FROM sessions;
+         DELETE FROM sync_pending_snapshots;
+         DELETE FROM sync_pending_heads;
+         COMMIT;
+         PRAGMA wal_checkpoint(TRUNCATE);", host_id = host.id
+    )).unwrap();
+    let observations = || {
+        (0..count)
+            .map(|id| SourceObservation {
+                source_id: id.to_string(),
+                source_file_path: Some(format!("/{id}.jsonl")),
+            })
+            .collect::<Vec<_>>()
+    };
+    trace_observation_transactions(&job.store.conn);
+    let started = std::time::Instant::now();
+    for id in 0..count {
+        host.observe(&job.store.conn, "test", &id.to_string()).unwrap();
+    }
+    let baseline_seconds = started.elapsed().as_secs_f64();
+    assert_eq!(observation_count(), count);
+    let context = job.load_adapter_sync_context("test").unwrap();
+    let mut existing = job.prepare_existing_state("test", context).unwrap();
+    let input = observations();
+    job.store.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    let wal = path.with_extension("db-wal");
+    let wal_bytes = || std::fs::metadata(&wal).map_or(0, |meta| meta.len());
+    let before_wal = wal_bytes();
+    let before_changes = job.store.conn.total_changes();
+    trace_observation_transactions(&job.store.conn);
+    let started = std::time::Instant::now();
+    job.apply_source_observations("test", input, &mut existing).unwrap();
+    let unchanged_seconds = started.elapsed().as_secs_f64();
+    assert_eq!(observation_count(), 0);
+    assert_eq!(wal_bytes(), before_wal);
+    assert_eq!(job.store.conn.total_changes(), before_changes);
+    let pending: i64 = job
+        .store
+        .conn
+        .query_row("SELECT COUNT(*) FROM sync_pending_snapshots", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(pending, 0);
+    assert!(baseline_seconds / unchanged_seconds >= 5.0);
+    let mut changed = observations();
+    for id in [1, 179_500, 358_999] {
+        changed[id].source_file_path = Some(format!("/moved/{id}.jsonl"));
+    }
+    trace_observation_transactions(&job.store.conn);
+    job.apply_source_observations("test", changed, &mut existing).unwrap();
+    assert_eq!(observation_count(), 1);
+    let persisted: i64 = job.store.conn.query_row(
+        "SELECT COUNT(*) FROM sessions s JOIN session_locations l ON l.session_id = s.id
+         WHERE s.id IN ('1', '179500', '358999') AND s.source_file_path = '/moved/' || s.id || '.jsonl'
+           AND l.source_file_path = s.source_file_path AND l.directory = '/repo' AND l.observed_at > 100",
+        [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(persisted, 3);
+    let pending: Vec<String> = job
+        .store
+        .conn
+        .prepare("SELECT session_id FROM sync_pending_snapshots ORDER BY session_id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(pending, ["1", "179500", "358999"]);
+    let unchanged_timestamps: i64 = job
+        .store
+        .conn
+        .query_row("SELECT COUNT(*) FROM session_locations WHERE observed_at = 100", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(unchanged_timestamps, count as i64 - 3);
+    println!(
+        "{}",
+        serde_json::json!({
+            "bindings": count, "baseline_transactions": count, "baseline_seconds": baseline_seconds,
+            "unchanged_transactions": 0, "unchanged_seconds": unchanged_seconds,
+            "speedup": baseline_seconds / unchanged_seconds, "wal_growth": 0, "unchanged_pending": 0,
+            "changed_transactions": 1, "changed_locations": persisted, "pending_ids": pending,
+            "database": path, "pid": std::process::id(), "os": std::env::consts::OS,
+        })
+    );
+}
+
+#[test]
+fn observation_diff_preserves_repeated_observation_order() {
+    let mut job = global_job(&[]);
+    let host = crate::host::Host {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: "test host".into(),
+        revision: 1,
+    };
+    job.host = Some(host.clone());
+    let mut raw = session("repeated", "test", "repeated");
+    raw.source_file_path = Some("/original.jsonl".into());
+    job.store.insert_session(&raw).unwrap();
+    host.observe(&job.store.conn, "test", "repeated").unwrap();
+    let context = job.load_adapter_sync_context("test").unwrap();
+    let mut existing = job.prepare_existing_state("test", context).unwrap();
+    let observations = ["/moved.jsonl", "/original.jsonl"]
+        .map(|path| SourceObservation {
+            source_id: "repeated".into(),
+            source_file_path: Some(path.into()),
+        })
+        .into_iter()
+        .collect();
+    job.apply_source_observations("test", observations, &mut existing).unwrap();
+    let stored = job.store.get_native_session("test", "repeated").unwrap().unwrap();
+    assert_eq!(stored.source_file_path.as_deref(), Some("/original.jsonl"));
+    let locations = crate::host::locations(&job.store.conn, "repeated").unwrap();
+    assert_eq!(locations[0].source_file_path, stored.source_file_path);
+}
