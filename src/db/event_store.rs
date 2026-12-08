@@ -247,7 +247,13 @@ fn diff_session_events(
     for event in events {
         anyhow::ensure!(
             incoming.insert(event.event_seq, event).is_none(),
-            "duplicate event sequence"
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE),
+                Some(
+                    "UNIQUE constraint failed: session_events.session_id, session_events.event_seq"
+                        .into()
+                ),
+            )
         );
     }
     let mut unchanged = HashSet::with_capacity(events.len());
@@ -311,7 +317,7 @@ fn row_matches(row: &rusqlite::Row<'_>, values: &[&dyn rusqlite::ToSql]) -> Resu
         let expected = match &value {
             rusqlite::types::ToSqlOutput::Borrowed(value) => *value,
             rusqlite::types::ToSqlOutput::Owned(value) => value.into(),
-            _ => anyhow::bail!("unsupported event value"),
+            _ => return Err(rusqlite::Error::InvalidQuery.into()),
         };
         if row.get_ref(index + 2)? != expected {
             return Ok(false);
