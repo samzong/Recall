@@ -368,10 +368,12 @@ fn visit_export_events(
                 source_path,source_event_id,tool_call_id,is_meta,visibility,attrs_json,parser_version,
                 (SELECT json_group_array(json(evidence_json)) FROM
                     (SELECT evidence_json FROM event_files WHERE event_id = session_events.id ORDER BY position)),
-                command_evidence_status
+                command_evidence_status, id
          FROM session_events WHERE session_id = ?1 ORDER BY event_seq ASC"
     )?;
     let rows = stmt.query_map([session_id], |row| {
+        let (attrs_json, summary) =
+            crate::db::event_store::payload::read(&store.conn, row.get(18)?)?;
         Ok(SessionEventRecord {
             command_evidence_status: row
                 .get::<_, Option<String>>(17)?
@@ -392,7 +394,7 @@ fn visit_export_events(
             status: row.get(5)?,
             target: row.get(6)?,
             message_seq: row.get(7)?,
-            summary: row.get(8)?,
+            summary,
             source_path: row.get(9)?,
             source_event_id: row.get(10)?,
             tool_call_id: row.get(11)?,
@@ -401,7 +403,7 @@ fn visit_export_events(
                 .get::<_, Option<String>>(13)?
                 .as_deref()
                 .and_then(crate::types::EvidenceVisibility::parse),
-            attrs_json: row.get(14)?,
+            attrs_json,
             parser_version: row.get(15)?,
         })
     })?;

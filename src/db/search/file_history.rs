@@ -197,7 +197,7 @@ impl SearchEngine<'_> {
         }
         parameters.push(Box::new((limit + 1) as i64));
         let sql = format!(
-            "SELECT {}, e.kind, e.name, substr(e.target, 1, 201), e.event_seq, substr(e.summary, 1, 201), e.timestamp, e.id, e.actor, e.status, e.message_seq, e.tool_call_id, e.source_event_id, e.parser_version, e.visibility, e.command_evidence_status, length(e.target) > 200, e.is_meta FROM session_events e NOT INDEXED JOIN sessions s ON s.id = e.session_id WHERE {filter} ORDER BY (e.timestamp IS NULL), COALESCE(e.timestamp, 0) DESC, e.id DESC LIMIT ?{}",
+            "SELECT {}, e.kind, e.name, substr(e.target, 1, 201), e.event_seq, NULL AS summary, e.timestamp, e.id, e.actor, e.status, e.message_seq, e.tool_call_id, e.source_event_id, e.parser_version, e.visibility, e.command_evidence_status, length(e.target) > 200, e.is_meta FROM session_events e NOT INDEXED JOIN sessions s ON s.id = e.session_id WHERE {filter} ORDER BY (e.timestamp IS NULL), COALESCE(e.timestamp, 0) DESC, e.id DESC LIMIT ?{}",
             qualified_session_columns(),
             parameters.len()
         );
@@ -269,6 +269,12 @@ impl SearchEngine<'_> {
         }
         let has_more = rows.len() > limit;
         rows.truncate(limit);
+        for (event_id, row) in &mut rows {
+            row.hit.summary =
+                crate::db::event_store::payload::read(&tx, *event_id)?.1.map(|value| {
+                    value.split('\0').next().unwrap_or_default().chars().take(201).collect()
+                });
+        }
         let next_cursor = if has_more {
             let (id, last) =
                 rows.last().ok_or_else(|| anyhow::anyhow!("missing file history continuation"))?;

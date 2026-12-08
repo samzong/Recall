@@ -5,6 +5,8 @@ use chrono::Utc;
 use rusqlite::OptionalExtension;
 
 use super::store::{ParserStateMeta, Store};
+
+pub(crate) mod payload;
 use crate::types::{
     CommandEvidenceStatus, EvidenceVisibility, RawSessionEvent, SessionEventRecord,
 };
@@ -64,6 +66,11 @@ impl Store {
         &self,
         session_id: &str,
     ) -> Result<Vec<SessionEventRecord>> {
+        let _snapshot =
+            self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
+        let has_payload_state: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_events') WHERE name='payload_state')", [], |row| row.get(0),
+        )?;
         let has_files: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_files')",
             [], |row| row.get(0),
@@ -87,12 +94,17 @@ impl Store {
             "SELECT event_seq, timestamp, kind, actor, name, status, target,
                     message_seq, summary, source_path, source_event_id, tool_call_id,
                     is_meta, visibility, attrs_json, parser_version,
-                    {files_sql}, {command_status_sql}
+                    {files_sql}, {command_status_sql}, id
              FROM session_events
              WHERE session_id = ?1
              ORDER BY event_seq ASC",
         ))?;
         let rows = stmt.query_map(rusqlite::params![session_id], |row| {
+            let (attrs_json, summary) = if has_payload_state {
+                payload::read(&self.conn, row.get(18)?)?
+            } else {
+                (row.get(14)?, row.get(8)?)
+            };
             Ok(SessionEventRecord {
                 command_evidence_status: row
                     .get::<_, Option<String>>(17)?
@@ -113,7 +125,7 @@ impl Store {
                 status: row.get(5)?,
                 target: row.get(6)?,
                 message_seq: row.get(7)?,
-                summary: row.get(8)?,
+                summary,
                 source_path: row.get(9)?,
                 source_event_id: row.get(10)?,
                 tool_call_id: row.get(11)?,
@@ -122,7 +134,7 @@ impl Store {
                     .get::<_, Option<String>>(13)?
                     .as_deref()
                     .and_then(EvidenceVisibility::parse),
-                attrs_json: row.get(14)?,
+                attrs_json,
                 parser_version: row.get(15)?,
             })
         })?;
@@ -148,11 +160,11 @@ pub(crate) fn replace_session_events(
             session_id, source, source_id, event_seq, timestamp,
             kind, actor, name, status, target, message_seq, summary,
             source_path, source_event_id, tool_call_id, is_meta, visibility,
-            attrs_json, parser_version, created_at, command_evidence_status
+            attrs_json, parser_version, created_at, command_evidence_status, payload_state
          )
          VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-            ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21
+            ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, 1
          )",
     )?;
     let mut file_stmt = tx.prepare(
@@ -174,18 +186,23 @@ pub(crate) fn replace_session_events(
             event.status,
             event.target,
             event.message_seq,
-            event.summary,
+            Option::<String>::None,
             event.source_path,
             event.source_event_id,
             event.tool_call_id,
             event.is_meta,
             event.visibility.map(EvidenceVisibility::as_str),
-            event.attrs_json,
+            Option::<String>::None,
             event.parser_version,
             created_at,
             event.command_evidence_status.map(CommandEvidenceStatus::as_str),
         ])?;
         let event_id = tx.last_insert_rowid();
+        payload::insert(
+            tx,
+            event_id,
+            &payload::encode(event.attrs_json.as_deref(), event.summary.as_deref())?,
+        )?;
         for (position, file) in event.files.iter().enumerate() {
             anyhow::ensure!(!file.path.trim().is_empty(), "file evidence requires a path");
             file_stmt.execute(rusqlite::params![
@@ -293,7 +310,11 @@ fn diff_session_events(
                 event.parser_version,
                 event.command_evidence_status.map(CommandEvidenceStatus::as_str),
             ];
-            row_matches(row, values)? && files_match(&mut files, id, &event.files)?
+            let (attrs, summary) = payload::read(tx, id)?;
+            attrs == event.attrs_json
+                && summary == event.summary
+                && row_matches(row, values)?
+                && files_match(&mut files, id, &event.files)?
         } else {
             false
         };
@@ -313,6 +334,9 @@ fn diff_session_events(
 
 fn row_matches(row: &rusqlite::Row<'_>, values: &[&dyn rusqlite::ToSql]) -> Result<bool> {
     for (index, value) in values.iter().enumerate() {
+        if matches!(index + 2, 11 | 17) {
+            continue;
+        }
         let value = value.to_sql()?;
         let expected = match &value {
             rusqlite::types::ToSqlOutput::Borrowed(value) => *value,

@@ -170,7 +170,7 @@ impl Store {
 
     pub(crate) fn compaction_plan(&self) -> Result<Option<CompactionPlan>> {
         let active_jobs: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE phase != 'done')",
+            "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE phase != 'done' OR job = 'event_payload_compression')",
             [],
             |row| row.get(0),
         )?;
@@ -200,10 +200,11 @@ impl Store {
             || self.trigram_backfill_pending()?
             || self.usage_index_backfill_pending()?
             || self.skill_usage_backfill_pending()?
-            || self.revision_compression_pending()?)
+            || self.revision_compression_pending()?
+            || self.event_payload_compression_pending()?)
     }
 
-    pub(crate) fn run_pending_maintenance_step_locked(&self) -> Result<bool> {
+    fn run_pending_index_maintenance_step_locked(&self) -> Result<bool> {
         if self.backfill_usage_index_batch()? {
             return Ok(true);
         }
@@ -223,6 +224,13 @@ impl Store {
         self.backfill_revision_compression_batch()
     }
 
+    pub(crate) fn run_pending_maintenance_step_locked(&self) -> Result<bool> {
+        if self.run_pending_index_maintenance_step_locked()? {
+            return Ok(true);
+        }
+        self.backfill_event_payload_compression_batch()
+    }
+
     pub(crate) fn checkpoint_wal_truncate(&self) {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
@@ -232,9 +240,10 @@ impl Store {
             return Ok(());
         }
         let mut did_maintenance = false;
-        while self.run_pending_maintenance_step_locked()? {
+        while self.run_pending_index_maintenance_step_locked()? {
             did_maintenance = true;
         }
+        did_maintenance |= self.backfill_event_payload_compression_batch()?;
         if did_maintenance {
             self.checkpoint_wal_truncate();
         }

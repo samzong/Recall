@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
 
+mod event_payloads;
 mod legacy;
 mod remote_pending;
 mod trigram;
@@ -8,7 +9,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 28;
+pub(crate) const SCHEMA_VERSION: i64 = 29;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
@@ -94,6 +95,9 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     }
     if version < 28 {
         migrate_v28(conn)?;
+    }
+    if version < 29 {
+        event_payloads::migrate_v29(conn)?;
     }
     Ok(())
 }

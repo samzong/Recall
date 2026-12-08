@@ -115,10 +115,13 @@ fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
     let b = Store::open_in_memory().unwrap();
     let id = seed(&a, "large event snapshot", true);
     let attrs = serde_json::json!({"payload": "x".repeat(64 * 1024 * 1024 + 1)}).to_string();
+    let payload =
+        crate::db::event_store::payload::encode(Some(&attrs), Some("event summary")).unwrap();
     a.conn
         .execute(
-            "UPDATE session_events SET attrs_json = ?1 WHERE session_id = ?2",
-            rusqlite::params![attrs, id],
+            "UPDATE session_event_payloads SET body=?1,raw_bytes=?2,raw_digest=?3
+         WHERE event_id IN (SELECT id FROM session_events WHERE session_id=?4)",
+            rusqlite::params![payload.body, payload.raw_bytes, payload.raw_digest, id],
         )
         .unwrap();
     let mut cloud = BTreeMap::new();
@@ -127,14 +130,8 @@ fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
     assert!(cloud.values().all(|body| body.len() < 1024 * 1024));
     transfer(&b, &mut cloud).unwrap();
     let received = b.list_recent_sessions(1).unwrap().pop().unwrap();
-    let actual: String = b
-        .conn
-        .query_row(
-            "SELECT attrs_json FROM session_events WHERE session_id = ?1",
-            [&received.id],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let actual =
+        b.list_session_events_for_session(&received.id).unwrap()[0].attrs_json.clone().unwrap();
     assert_eq!(actual, attrs);
     assert_eq!(transfer(&b, &mut cloud).unwrap().uploaded, 0);
     let key = cloud.iter().max_by_key(|(_, body)| body.len()).unwrap().0.clone();
@@ -350,9 +347,17 @@ fn remote_incremental_passes_match_a_forced_full_pass() {
     let revisions = |store: &Store| -> i64 {
         store.conn.query_row("SELECT COUNT(*) FROM sync_revisions", [], |row| row.get(0)).unwrap()
     };
+    let edited_payload =
+        crate::db::event_store::payload::encode(Some("{}"), Some("edited event")).unwrap();
+    let event_edit = format!(
+        "UPDATE session_event_payloads SET body=X'{}',raw_bytes={},raw_digest=X'{}' WHERE event_id IN (SELECT id FROM session_events WHERE session_id=?1)",
+        edited_payload.body.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        edited_payload.raw_bytes,
+        edited_payload.raw_digest.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+    );
     let edits = [
         "UPDATE usage_events SET output_tokens = output_tokens + 1 WHERE session_id = ?1",
-        "UPDATE session_events SET summary = 'edited event' WHERE session_id = ?1",
+        event_edit.as_str(),
         "UPDATE sessions SET title = 'edited title' WHERE id = ?1",
         "DELETE FROM usage_events WHERE session_id = ?1",
     ];
