@@ -39,6 +39,7 @@ pub(crate) mod pi;
 mod pi_session;
 pub(crate) mod prime_agent;
 mod raw_session;
+pub(crate) mod scan_cache;
 pub(crate) mod senpi;
 pub(crate) use raw_session::RawSession;
 pub(crate) mod qoder;

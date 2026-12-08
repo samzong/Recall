@@ -15,7 +15,7 @@ fn excluded_unscanned_native_session_cannot_reach_uploads() {
     assert!(store.get_session_by_id(&id).unwrap().is_none());
 }
 
-fn offline_chain(store: &Store) -> Vec<String> {
+pub(super) fn offline_chain(store: &Store) -> Vec<String> {
     let id = seed(store, &"offline revision payload ".repeat(512), true);
     let mut keys = Vec::new();
     for step in 0..3 {

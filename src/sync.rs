@@ -2,6 +2,7 @@ mod backfill;
 mod entry;
 mod persist;
 mod reconcile;
+mod scan_cache;
 mod scope;
 mod single_session;
 pub(crate) use entry::{
@@ -299,7 +300,11 @@ impl SyncJob {
             self.stats.excluded_out += n;
         }
 
-        let context = self.load_adapter_sync_context(source_id)?;
+        let scan_plan = self.prepare_scan_plan(source_id)?;
+        let mut context = self.load_adapter_sync_context(source_id)?;
+        if let Some(plan) = &scan_plan {
+            context = context.with_scan_plan(plan.clone());
+        }
         let (mut existing, repo_backfill) =
             self.resolve_existing_state_parts(context.clone_parts())?;
         let settings = self.scan_settings(label);
@@ -375,6 +380,13 @@ impl SyncJob {
             self.reconcile_source(source_id, label, reconcile, &mut existing)?;
         }
 
+        if scan.unstable_sessions == 0
+            && scan.parsed as usize == found
+            && let Some(plan) = scan_plan
+            && plan.issues.is_empty()
+        {
+            self.store.save_scan_plan(source_id, &plan)?;
+        }
         self.record_source_run(label, started, touched_before, out_of_scope_before, found, scan);
         info!("{label} done");
         Ok(())

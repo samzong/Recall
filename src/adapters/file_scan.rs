@@ -54,6 +54,10 @@ pub(crate) struct FileMetadataSnapshot {
 }
 
 impl FileMetadataSnapshot {
+    pub(crate) fn from_cached(modified: SystemTime, len: u64) -> Self {
+        Self { modified, len }
+    }
+
     pub(crate) fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
         Some(Self { modified: metadata.modified().ok()?, len: metadata.len() })
     }

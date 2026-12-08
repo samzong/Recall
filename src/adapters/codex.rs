@@ -85,6 +85,36 @@ impl SourceAdapter for CodexAdapter {
         scan_rollouts(&codex_dir, RolloutDialect::Codex)
     }
 
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<super::SyncScanOutput>> {
+        if let Some(plan) = context.scan_plan() {
+            let Some(root) = resolve_codex_dir()? else { return Ok(None) };
+            let scan = scan_rollouts_for_sync(
+                &root,
+                RolloutDialect::Codex,
+                context,
+                since_ts,
+                include_events,
+            )?;
+            let mut reconcile = plan.reconcile();
+            if let super::ReconcilePlan::CompleteLiveSet(live) = &mut reconcile {
+                live.extend(context.imported_source_ids().iter().cloned());
+            }
+            return Ok(Some(super::SyncScanOutput { scan, reconcile: Some(reconcile) }));
+        }
+        if force {
+            return Ok(None);
+        }
+        Ok(self
+            .scan_for_sync(context, since_ts, include_events)?
+            .map(|scan| super::SyncScanOutput { scan, reconcile: None }))
+    }
+
     fn scan_for_sync(
         &self,
         context: &AdapterSyncContext,
@@ -103,7 +133,7 @@ fn codex_thread_url(source_id: &str) -> String {
     format!("codex://threads/{source_id}")
 }
 
-fn resolve_codex_dir() -> anyhow::Result<Option<PathBuf>> {
+pub(crate) fn resolve_codex_dir() -> anyhow::Result<Option<PathBuf>> {
     if let Some(dir) = paths::env_path_dir("CODEX_HOME") {
         if dir.is_dir() {
             return Ok(Some(dir));
@@ -327,8 +357,33 @@ pub(crate) fn scan_rollouts_for_sync(
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
-    let (entries, groups) =
-        collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect);
+    let (entries, groups) = if dialect == RolloutDialect::Codex {
+        match context.scan_plan() {
+            Some(plan) => group_rollout_components(
+                plan.roots
+                    .iter()
+                    .flat_map(|root| &root.files)
+                    .filter_map(|file| {
+                        let (stem, priority) = rollout_filename_parts(&file.path)?;
+                        let (session_id, segment_id) = extract_rollout_ids(stem, dialect)?;
+                        Some(RolloutComponent {
+                            session_id,
+                            segment_id,
+                            priority,
+                            metadata: file.snapshot(),
+                            path: file.path.clone(),
+                        })
+                    })
+                    .collect(),
+            ),
+            None => collect_rollout_groups(
+                &[&root.join("sessions"), &root.join("archived_sessions")],
+                dialect,
+            ),
+        }
+    } else {
+        collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect)
+    };
     file_scan::run_file_scan_with_cached_snapshot(
         context,
         since_ts,
@@ -341,9 +396,19 @@ pub(crate) fn scan_rollouts_for_sync(
         entries,
         |entry| {
             let components = groups.get(&entry.session_id)?;
-            rollout_group_snapshot(components, true)
+            rollout_group_snapshot(components, true).map(|snapshot| {
+                snapshot.requiring_parse(context.scan_plan().is_some_and(|plan| {
+                    plan.force || plan.changed_sources.contains(&entry.session_id)
+                }))
+            })
         },
-        |entry| rollout_group_snapshot(groups.get(&entry.session_id)?, false),
+        |entry| {
+            rollout_group_snapshot(groups.get(&entry.session_id)?, false).map(|snapshot| {
+                snapshot.requiring_parse(context.scan_plan().is_some_and(|plan| {
+                    plan.force || plan.changed_sources.contains(&entry.session_id)
+                }))
+            })
+        },
         |entry, mtime_ms| {
             let Some(components) = groups.get(&entry.session_id) else {
                 return Ok(None);
@@ -430,6 +495,12 @@ fn collect_rollout_groups(
             });
         }
     }
+    group_rollout_components(components)
+}
+
+fn group_rollout_components(
+    mut components: Vec<RolloutComponent>,
+) -> (Vec<FileScanEntry>, HashMap<String, Vec<RolloutComponent>>) {
     components.sort_unstable_by(|left, right| {
         left.session_id
             .cmp(&right.session_id)
@@ -503,6 +574,19 @@ fn parse_codex_session_for_components(
     raw.updated_at = Some(mtime_ms);
     raw.source_file_path = source_file_path;
     Ok(Some(raw))
+}
+
+pub(crate) fn scan_parser_signature() -> String {
+    format!(
+        "codex-components-1:{USAGE_PARSER_VERSION}:{EVENT_PARSER_VERSION}:{METADATA_PARSER_VERSION}"
+    )
+}
+
+pub(crate) fn scan_source_ids(path: &Path) -> Vec<String> {
+    rollout_filename_parts(path)
+        .and_then(|(stem, _)| extract_rollout_ids(stem, RolloutDialect::Codex))
+        .map(|(id, _)| vec![id])
+        .unwrap_or_default()
 }
 
 fn rollout_filename_parts(path: &Path) -> Option<(&str, u8)> {

@@ -209,6 +209,40 @@ completed immutable uploads. Retrying resumes through full enumeration and
 idempotent puts. No native harness files, credentials, user configuration, or
 embedding vectors are uploaded.
 
+### Journal discovery
+
+Recall also writes immutable discovery records under `v1-index/`:
+
+- `v1-index/writers/<writer_epoch>.json` registers a random writer UUID and initial sequence `1`.
+- `v1-index/journal/<writer_epoch>/<sequence_20_digits>.json` records up to 256 published payloads within 1 MiB of JSON.
+- Each journal record contains its sequence, previous record digest, physical payload keys, canonical digests, sizes, and delta bases.
+
+The writer saves pending work locally before publication. It publishes payloads
+before the writer registration and journal record. An interrupted publication
+retries the same sequence and bytes. If a restored database reuses an immutable
+key with different bytes, Recall allocates a new writer UUID and starts at `1`.
+The writer UUID is independent of the host display name.
+
+Readers follow each writer sequence until the provider explicitly reports a
+missing object. They commit the cursor with verified cached payloads and pending
+merge work. Invalid records, broken chains, unavailable payloads, and transport
+errors leave the affected cursor unchanged and use full enumeration.
+Normal `recall remote sync` still enumerates both `v1/revisions/` and
+`v1/metadata/` every time. Writes from older clients remain visible on the next
+sync. Enumeration keeps parallel payload downloads. Both discovery paths reuse
+verified cached payloads without downloading them again. Journal readers remove
+temporary payload files after each chunk. The `v1` payload format, digests, and
+transport protocol stay unchanged.
+
+Schema 31 stores writer state, reader cursors, and a rebuildable local scan
+cache. On macOS, Codex scans replay persistent FSEvents before reusing cached
+file metadata. The cache includes every rollout component and its session IDs.
+Dirty directories are scanned again, and complete inventories include cached
+members from unchanged directories. A missing event history, changed volume or
+root identity, parser change, forced scan, or 24-hour reconciliation interval
+requires a full scan. Incomplete inventories cannot delete indexed sessions or
+advance the scan cursor. Linux and Windows use full directory scans.
+
 ### Local database upgrade
 
 Schema 17 preserves existing query UUIDs and their indexed data while moving

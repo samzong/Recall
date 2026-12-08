@@ -62,7 +62,12 @@ fn remote_revisions_upload_compressed_parent_deltas_and_decode_out_of_order() {
     assert!(cloud[&delta].len() * 4 < zstd::encode_all(&raw[&canonical][..], 3).unwrap().len());
     assert!(
         raw.values().map(Vec::len).sum::<usize>()
-            > cloud.values().map(Vec::len).sum::<usize>() * 10
+            > cloud
+                .iter()
+                .filter(|(key, _)| key.starts_with("v1/"))
+                .map(|(_, body)| body.len())
+                .sum::<usize>()
+                * 10
     );
 
     let b = Store::open_in_memory().unwrap();
@@ -73,7 +78,7 @@ fn remote_revisions_upload_compressed_parent_deltas_and_decode_out_of_order() {
         Ok(())
     })
     .unwrap();
-    assert_eq!((summary.downloaded, summary.uploaded), (cloud.len(), 0));
+    assert_eq!((summary.downloaded, summary.uploaded), (raw_objects(&cloud).len(), 0));
     let session = b.list_recent_sessions(1).unwrap().pop().unwrap();
     assert!(b.get_messages(&session.id).unwrap()[0].content.starts_with("updated synthetic"));
     for (key, body) in &raw {

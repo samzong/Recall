@@ -1,3 +1,5 @@
+#[path = "scan_cache.rs"]
+mod scan_cache;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
