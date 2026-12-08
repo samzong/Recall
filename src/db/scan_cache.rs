@@ -39,8 +39,8 @@ impl Store {
 
     pub(crate) fn save_scan_plan(&self, source: &str, plan: &ScanPlan) -> Result<()> {
         anyhow::ensure!(plan.issues.is_empty(), "incomplete scan cache inventory");
-        let previous: Vec<ScanRoot> = plan
-            .roots
+        let roots = plan.persisted_roots();
+        let previous: Vec<ScanRoot> = roots
             .iter()
             .map(|root| self.scan_root(source, &root.path))
             .collect::<Result<Vec<_>>>()?
@@ -54,11 +54,11 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?
         };
         for (id, path) in stale {
-            if !plan.roots.iter().any(|root| root.path.to_str() == Some(path.as_str())) {
+            if !roots.iter().any(|root| root.path.to_str() == Some(path.as_str())) {
                 tx.execute("DELETE FROM scan_roots WHERE id=?1", [id])?;
             }
         }
-        for root in &plan.roots {
+        for root in &roots {
             let old = previous.iter().find(|old| old.path == root.path);
             if old.is_none() {
                 tx.execute(

@@ -117,16 +117,14 @@ impl Store {
     }
 
     pub(super) fn revision_summary(&self, hash: &str) -> Result<Option<RevisionSummary>> {
-        if !self.sync_projection_pending()? {
-            let projected = self.conn.query_row(
-                "SELECT sync_id,parent,parent_sessions_json,record_fingerprint,source,source_id,message_count,updated_at,raw_size
-                 FROM sync_revisions WHERE digest=?1 AND record_fingerprint IS NOT NULL
-                 AND parent_sessions_json IS NOT NULL AND source IS NOT NULL AND source_id IS NOT NULL AND raw_size IS NOT NULL",
-                [hash], |r| Ok(RevisionSummary {sync_id:r.get(0)?,parent:r.get(1)?,parent_sessions_json:r.get(2)?,record_fingerprint:r.get(3)?,source:r.get(4)?,source_id:r.get(5)?,message_count:r.get(6)?,updated_at:r.get(7)?,raw_size:r.get(8)?})
-            ).optional()?;
-            if projected.is_some() {
-                return Ok(projected);
-            }
+        let projected = self.conn.query_row(
+            "SELECT sync_id,parent,parent_sessions_json,record_fingerprint,source,source_id,message_count,updated_at,raw_size
+             FROM sync_revisions WHERE digest=?1 AND record_fingerprint IS NOT NULL
+             AND parent_sessions_json IS NOT NULL AND source IS NOT NULL AND source_id IS NOT NULL AND raw_size IS NOT NULL",
+            [hash], |r| Ok(RevisionSummary {sync_id:r.get(0)?,parent:r.get(1)?,parent_sessions_json:r.get(2)?,record_fingerprint:r.get(3)?,source:r.get(4)?,source_id:r.get(5)?,message_count:r.get(6)?,updated_at:r.get(7)?,raw_size:r.get(8)?})
+        ).optional()?;
+        if projected.is_some() {
+            return Ok(projected);
         }
         let body: Option<Vec<u8>> = self
             .conn
@@ -155,22 +153,20 @@ impl Store {
     }
 
     pub(super) fn metadata_selection(&self, hash: &str) -> Result<Metadata> {
-        if !self.sync_projection_pending()? {
-            let projected = self.conn.query_row(
-                "SELECT kind,sync_id,left_digest,right_digest,metadata_format FROM sync_objects WHERE digest=?1",
-                [hash], |r| Ok((r.get::<_,Option<String>>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u32>>(4)?))
-            ).optional()?;
-            match projected {
-                Some((Some(kind), Some(sync_id), _, _, Some(version))) if kind == "locations" => {
-                    return Ok(Metadata::Locations { version, sync_id, locations: Vec::new() });
-                }
-                Some((Some(kind), _, Some(left), Some(right), Some(version)))
-                    if kind == "association" =>
-                {
-                    return Ok(Metadata::Association { version, left, right });
-                }
-                _ => {}
+        let projected = self.conn.query_row(
+            "SELECT kind,sync_id,left_digest,right_digest,metadata_format FROM sync_objects WHERE digest=?1",
+            [hash], |r| Ok((r.get::<_,Option<String>>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u32>>(4)?))
+        ).optional()?;
+        match projected {
+            Some((Some(kind), Some(sync_id), _, _, Some(version))) if kind == "locations" => {
+                return Ok(Metadata::Locations { version, sync_id, locations: Vec::new() });
             }
+            Some((Some(kind), _, Some(left), Some(right), Some(version)))
+                if kind == "association" =>
+            {
+                return Ok(Metadata::Association { version, left, right });
+            }
+            _ => {}
         }
         self.metadata_body(hash)
     }

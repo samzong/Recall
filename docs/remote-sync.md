@@ -238,7 +238,9 @@ Schema 31 stores writer state, reader cursors, and a rebuildable local scan
 cache. On macOS, Codex scans replay persistent FSEvents before reusing cached
 file metadata. The cache includes every rollout component and its session IDs.
 Dirty directories are scanned again, and complete inventories include cached
-members from unchanged directories. A missing event history, changed volume or
+members from unchanged directories. Files from active or failed session parses
+stay marked dirty in the cache so the next scan rechecks them while unchanged
+directories remain cached. A missing event history, changed volume or
 root identity, parser change, forced scan, or 24-hour reconciliation interval
 requires a full scan. Incomplete inventories cannot delete indexed sessions or
 advance the scan cursor. Linux and Windows use full directory scans.

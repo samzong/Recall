@@ -213,6 +213,9 @@ where
         stats.candidates += 1;
         let Some(snapshot) = snapshot_fn(&entry) else {
             stats.rejected_before_parse += 1;
+            if let Some(plan) = context.scan_plan() {
+                plan.record_dirty_source(&entry.session_id);
+            }
             continue;
         };
         let mtime_ms = snapshot.effective_mtime_ms();
@@ -260,9 +263,13 @@ where
         }
 
         stats.parsed += 1;
+        let session_id = entry.session_id.clone();
         let (raw, stable) = parse_fn(entry, mtime_ms, snapshot)?;
         if !stable {
             stats.unstable_sessions += 1;
+            if let Some(plan) = context.scan_plan() {
+                plan.record_dirty_source(&session_id);
+            }
             continue;
         }
         if let Some(mut raw) = raw {

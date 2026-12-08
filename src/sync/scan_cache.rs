@@ -24,6 +24,14 @@ impl SyncJob {
             return Ok(None);
         }
         let Some(base) = codex::resolve_codex_dir()? else { return Ok(None) };
+        self.prepare_scan_plan_for_dir(source, &base)
+    }
+
+    pub(super) fn prepare_scan_plan_for_dir(
+        &self,
+        source: &str,
+        base: &Path,
+    ) -> Result<Option<Arc<ScanPlan>>> {
         let mut plan = ScanPlan { force: self.options.force, ..Default::default() };
         let signature = codex::scan_parser_signature();
         let mut sampled = HashSet::new();
@@ -122,16 +130,20 @@ impl SyncJob {
                 sampled.extend(root.files.iter().map(|file| file.path.clone()));
                 tracing::debug!(root=%path.display(),files=root.files.len(),"scan cache full enumeration");
             }
-            for file in &root.files {
-                if old_files.get(&file.path).is_none_or(|old| {
-                    old.mtime_ns != file.mtime_ns || old.size != file.size || old.ino != file.ino
-                }) {
+            if cached.is_some() {
+                for file in &root.files {
+                    if old_files.get(&file.path).is_none_or(|old| {
+                        old.mtime_ns != file.mtime_ns
+                            || old.size != file.size
+                            || old.ino != file.ino
+                    }) {
+                        plan.changed_sources.extend(file.source_ids.iter().cloned());
+                    }
+                }
+                let live: HashSet<_> = root.files.iter().map(|f| &f.path).collect();
+                for file in old_files.values().filter(|f| !live.contains(&f.path)) {
                     plan.changed_sources.extend(file.source_ids.iter().cloned());
                 }
-            }
-            let live: HashSet<_> = root.files.iter().map(|f| &f.path).collect();
-            for file in old_files.values().filter(|f| !live.contains(&f.path)) {
-                plan.changed_sources.extend(file.source_ids.iter().cloned());
             }
             if let Ok(current) = std::fs::metadata(&path) {
                 if identity(&path, &current)
@@ -151,27 +163,42 @@ impl SyncJob {
             plan.roots.push(root);
         }
         for root in &mut plan.roots {
-            for file in &mut root.files {
-                if !sampled.contains(&file.path)
-                    && file.source_ids.iter().any(|id| plan.changed_sources.contains(id))
-                {
-                    match std::fs::metadata(&file.path)
-                        .and_then(|meta| file_record(&file.path, &meta))
+            let mut i = 0;
+            while i < root.files.len() {
+                let was_dirty = root.files[i].is_dirty();
+                let needs_refresh = !sampled.contains(&root.files[i].path)
+                    && (was_dirty
+                        || root.files[i]
+                            .source_ids
+                            .iter()
+                            .any(|id| plan.changed_sources.contains(id)));
+                if needs_refresh {
+                    match std::fs::metadata(&root.files[i].path)
+                        .and_then(|meta| file_record(&root.files[i].path, &meta))
                     {
                         Ok(Some(current)) => {
-                            sampled.insert(file.path.clone());
-                            *file = current
+                            if was_dirty {
+                                plan.changed_sources.extend(current.source_ids.iter().cloned());
+                            }
+                            sampled.insert(current.path.clone());
+                            root.files[i] = current;
                         }
                         Ok(None) => plan.issues.push(InventoryIssue {
-                            path: file.path.clone(),
+                            path: root.files[i].path.clone(),
                             category: std::io::ErrorKind::InvalidData,
                         }),
+                        Err(error) if was_dirty && error.kind() == std::io::ErrorKind::NotFound => {
+                            let removed = root.files.swap_remove(i);
+                            plan.changed_sources.extend(removed.source_ids);
+                            continue;
+                        }
                         Err(error) => plan.issues.push(InventoryIssue {
-                            path: file.path.clone(),
+                            path: root.files[i].path.clone(),
                             category: error.kind(),
                         }),
                     }
                 }
+                i += 1;
             }
         }
         tracing::debug!(

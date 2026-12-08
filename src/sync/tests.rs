@@ -1761,3 +1761,112 @@ fn observation_diff_preserves_repeated_observation_order() {
     let locations = crate::host::locations(&job.store.conn, "repeated").unwrap();
     assert_eq!(locations[0].source_file_path, stored.source_file_path);
 }
+
+#[test]
+fn codex_scan_cache_seeds_with_empty_and_dirty_files_and_retries_dirty() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions/2026/12/08");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let fixture = include_bytes!("../../tests/fixtures/codex-archive.jsonl");
+    let clean_id = "019b0000-0000-7000-8000-000000000001";
+    let empty_id = "019b0000-0000-7000-8000-000000000002";
+    let dirty_id = "019b0000-0000-7000-8000-000000000003";
+    let clean_path = sessions.join(format!("rollout-2026-12-08T01-00-00-{clean_id}.jsonl"));
+    let empty_path = sessions.join(format!("rollout-2026-12-08T01-00-00-{empty_id}.jsonl"));
+    let dirty_path = sessions.join(format!("rollout-2026-12-08T01-00-00-{dirty_id}.jsonl.zst"));
+    std::fs::write(&clean_path, fixture).unwrap();
+    std::fs::write(
+        &empty_path,
+        format!(
+            r#"{{"timestamp":"2026-12-08T01:00:00Z","type":"session_meta","payload":{{"id":"{empty_id}","cwd":"/tmp"}}}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(&dirty_path, b"invalid zstd").unwrap();
+
+    let mut job = global_job(&[]);
+    let initial_ctx = job.load_adapter_sync_context("codex").unwrap();
+    let (mut existing, _) = job.resolve_existing_state_parts(initial_ctx.clone_parts()).unwrap();
+    let mut purged = HashSet::new();
+    let initial_scan = crate::adapters::codex::scan_rollouts_for_sync(
+        root.path(),
+        crate::adapters::codex::RolloutDialect::Codex,
+        &initial_ctx,
+        None,
+        true,
+    )
+    .unwrap();
+    assert_eq!(initial_scan.sessions.len(), 1);
+    for raw in initial_scan.sessions {
+        job.process_raw_session("codex", raw, &mut existing, &mut purged).unwrap();
+    }
+
+    let plan1 = job.prepare_scan_plan_for_dir("codex", root.path()).unwrap().unwrap();
+    assert!(plan1.changed_sources.is_empty());
+    let ctx1 = job.load_adapter_sync_context("codex").unwrap().with_scan_plan(plan1.clone());
+    let scan1 = crate::adapters::codex::scan_rollouts_for_sync(
+        root.path(),
+        crate::adapters::codex::RolloutDialect::Codex,
+        &ctx1,
+        None,
+        true,
+    )
+    .unwrap();
+    assert_eq!(scan1.stats.skipped_sessions, 1);
+    assert!(scan1.sessions.is_empty());
+    assert!(plan1.issues.is_empty());
+    job.store.save_scan_plan("codex", &plan1).unwrap();
+
+    let roots_count: i64 =
+        job.store.conn.query_row("SELECT COUNT(*) FROM scan_roots", [], |r| r.get(0)).unwrap();
+    let files_count: i64 =
+        job.store.conn.query_row("SELECT COUNT(*) FROM scan_files", [], |r| r.get(0)).unwrap();
+    let dirty_paths: Vec<String> = job
+        .store
+        .conn
+        .prepare("SELECT rel_or_abs_path FROM scan_files WHERE mtime_ns < 0")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(roots_count, 1);
+    assert_eq!(files_count, 3);
+    assert_eq!(dirty_paths.len(), 1);
+    assert!(dirty_paths[0].ends_with(&format!("rollout-2026-12-08T01-00-00-{dirty_id}.jsonl.zst")));
+
+    std::fs::write(&dirty_path, zstd::stream::encode_all(&fixture[..], 0).unwrap()).unwrap();
+    let plan2 = job.prepare_scan_plan_for_dir("codex", root.path()).unwrap().unwrap();
+    assert!(plan2.changed_sources.contains(dirty_id));
+    let ctx2 = job.load_adapter_sync_context("codex").unwrap().with_scan_plan(plan2.clone());
+    let scan2 = crate::adapters::codex::scan_rollouts_for_sync(
+        root.path(),
+        crate::adapters::codex::RolloutDialect::Codex,
+        &ctx2,
+        None,
+        true,
+    )
+    .unwrap();
+    assert_eq!(scan2.stats.skipped_sessions, 1);
+    assert_eq!(scan2.sessions.len(), 1);
+    assert_eq!(scan2.sessions[0].source_id, dirty_id);
+    job.store.save_scan_plan("codex", &plan2).unwrap();
+    let remaining_dirty: i64 = job
+        .store
+        .conn
+        .query_row("SELECT COUNT(*) FROM scan_files WHERE mtime_ns < 0", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_dirty, 0);
+
+    job.store
+        .conn
+        .execute(
+            "UPDATE scan_files SET mtime_ns = -1, size = 0, ino = 0 WHERE rel_or_abs_path LIKE ?1",
+            [format!("%{dirty_id}.jsonl.zst")],
+        )
+        .unwrap();
+    std::fs::remove_file(&dirty_path).unwrap();
+    let plan3 = job.prepare_scan_plan_for_dir("codex", root.path()).unwrap().unwrap();
+    assert!(plan3.issues.is_empty());
+    assert!(plan3.changed_sources.contains(dirty_id));
+}
