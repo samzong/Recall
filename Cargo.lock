@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "recall"
-version = "1.0.0-rc.9"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "chrono",

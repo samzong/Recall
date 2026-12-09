@@ -1,6 +1,117 @@
 # Changelog
 
 
+## [1.0.0](https://github.com/samzong/Recall/compare/v0.7.0...v1.0.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** remove deprecated --repo flag and legacy source config ([#417](https://github.com/samzong/Recall/issues/417))
+* remove semantic search and background worker ([#452](https://github.com/samzong/Recall/issues/452))
+
+
+### Features
+
+* **calibrate:** add compaction window advice extension ([#352](https://github.com/samzong/Recall/issues/352))
+* **export:** expose core scope and multi-source selection ([#357](https://github.com/samzong/Recall/issues/357))
+* **adapters:** index antigravity desktop sessions ([#362](https://github.com/samzong/Recall/issues/362))
+* **mcp:** bound inline response bytes and harden input parsing ([#364](https://github.com/samzong/Recall/issues/364))
+* **usage:** add per-project usage, over-time charts, and wrapped cards ([#370](https://github.com/samzong/Recall/issues/370))
+* **share:** bundle related subagent and peer sessions ([#372](https://github.com/samzong/Recall/issues/372))
+* **usage:** collect antigravity desktop, cli, and acp token usage ([#376](https://github.com/samzong/Recall/issues/376))
+* **codex:** decode .jsonl.zst archived rollouts ([#381](https://github.com/samzong/Recall/issues/381))
+* **usage:** index effort and report context buckets in calibrate ([#410](https://github.com/samzong/Recall/issues/410))
+* **adapters:** index openclaude sessions ([#421](https://github.com/samzong/Recall/issues/421))
+* **adapters:** add Prime Agent sessions ([#422](https://github.com/samzong/Recall/issues/422))
+* **adapters:** index codewhale sessions ([#432](https://github.com/samzong/Recall/issues/432))
+* **adapters:** add gajae-code sessions ([#433](https://github.com/samzong/Recall/issues/433))
+* **adapters:** index cherry studio agent sessions ([#434](https://github.com/samzong/Recall/issues/434))
+* **adapters:** add Kimchi sessions ([#435](https://github.com/samzong/Recall/issues/435))
+* **adapters:** add senpi sessions ([#436](https://github.com/samzong/Recall/issues/436))
+* **adapters:** add mistral vibe sessions ([#420](https://github.com/samzong/Recall/issues/420))
+* **adapters:** add observed token usage for chat and task adapters ([#440](https://github.com/samzong/Recall/issues/440))
+* **tui:** preview session bundles from search preview and detail ([#460](https://github.com/samzong/Recall/issues/460))
+* **sync:** cache file scans and publish remote journals ([#476](https://github.com/samzong/Recall/issues/476))
+
+
+### Fixes
+
+* **extensions:** declare r2 transport version in catalog ([#356](https://github.com/samzong/Recall/issues/356))
+* **usage:** centralize deduplication in store ([#358](https://github.com/samzong/Recall/issues/358))
+* **db:** migrate trigram schema before background backfill ([#359](https://github.com/samzong/Recall/issues/359))
+* **calibrate:** use opt-in core usage ownership ([#361](https://github.com/samzong/Recall/issues/361))
+* **adapters:** log missing kimi-code session directories at debug ([#369](https://github.com/samzong/Recall/issues/369))
+* **adapters:** index subagent transcripts, hierarchy, and titles ([#371](https://github.com/samzong/Recall/issues/371))
+* **usage:** eliminate query latency and sync contention ([#373](https://github.com/samzong/Recall/issues/373))
+* **usage:** harden ownership dedup, overflow safety, copilot reasoning, and v22 schema ([#378](https://github.com/samzong/Recall/issues/378))
+* **antigravity,gemini:** guard null gen_metadata, display_label, and GEMINI_CLI_HOME ([#380](https://github.com/samzong/Recall/issues/380))
+* **grok:** prefer logs/unified.jsonl and preserve compaction-drop usage ([#382](https://github.com/samzong/Recall/issues/382))
+* **adapters:** prevent auxiliary metadata errors from dropping usage sessions ([#384](https://github.com/samzong/Recall/issues/384))
+* **usage:** check cursor WAL mtime, infer qoder provider, and clarify usage docs ([#383](https://github.com/samzong/Recall/issues/383))
+* **grok:** extract turn_completed usage and reconcile unified logs ([#387](https://github.com/samzong/Recall/issues/387))
+* **codex:** reconcile fork prefixes, continuation segments, and compaction usage ([#388](https://github.com/samzong/Recall/issues/388))
+* **mcp:** enforce inline byte budgets and preserve index errors ([#389](https://github.com/samzong/Recall/issues/389))
+* **cli:** enforce action json purity and session list pagination guards ([#390](https://github.com/samzong/Recall/issues/390))
+* **tui:** bound popups and discard stale search responses ([#391](https://github.com/samzong/Recall/issues/391))
+* **release:** harden builds, extension metadata, and host ([#393](https://github.com/samzong/Recall/issues/393))
+* **adapters:** restore session timestamps and guard malformed input ([#392](https://github.com/samzong/Recall/issues/392))
+* **core:** isolate git identity and validate usage and imports ([#397](https://github.com/samzong/Recall/issues/397))
+* **db:** serialize writes and reject stale embeddings ([#394](https://github.com/samzong/Recall/issues/394))
+* **sync:** purge excluded sessions and order remote delta uploads ([#404](https://github.com/samzong/Recall/issues/404))
+* **share:** gate credentials and sanitize rendered paths ([#403](https://github.com/samzong/Recall/issues/403))
+* **adapters:** restore Amp sync and current session resolution ([#406](https://github.com/samzong/Recall/issues/406))
+* **tui:** load conversations asynchronously and defer previews ([#408](https://github.com/samzong/Recall/issues/408))
+* **extensions:** align manifests and Chinese scope signals ([#407](https://github.com/samzong/Recall/issues/407))
+* **search:** recover filtered vectors and CJK matches ([#405](https://github.com/samzong/Recall/issues/405))
+* **cli:** preserve indexes and enforce boundary contracts ([#411](https://github.com/samzong/Recall/issues/411))
+* **semantic:** restore automatic upgrades of older indexes ([#412](https://github.com/samzong/Recall/issues/412))
+* **tui:** clear stuck semantic status when embeddings fail ([#414](https://github.com/samzong/Recall/issues/414))
+* preserve full antigravity logs and preview mermaid ([#418](https://github.com/samzong/Recall/issues/418))
+* **adapters:** preserve vibe legacy child usage and document gate limits ([#439](https://github.com/samzong/Recall/issues/439))
+* **ci:** probe extensions/bin in local release smoke ([#443](https://github.com/samzong/Recall/issues/443))
+* **schedule:** wait for launchd teardown before reloading ([#445](https://github.com/samzong/Recall/issues/445))
+* preserve read budgets and report partial sync failures ([#447](https://github.com/samzong/Recall/issues/447))
+* **adapters:** isolate source failures and decode workspace paths ([#446](https://github.com/samzong/Recall/issues/446))
+* **share:** scan public fields and decoded credentials ([#448](https://github.com/samzong/Recall/issues/448))
+* **release:** align docs and stable changelog generation ([#449](https://github.com/samzong/Recall/issues/449))
+* **share,cursor:** harden credential scan and isolate workspaceStorage ([#454](https://github.com/samzong/Recall/issues/454))
+* **skill:** upgrade kitup to 0.1.6 and align skill audit roots ([#456](https://github.com/samzong/Recall/issues/456))
+* **share:** unwrap non-web markdown links in rendered html ([#458](https://github.com/samzong/Recall/issues/458))
+* **tui:** fit session list titles within pane width ([#459](https://github.com/samzong/Recall/issues/459))
+
+
+### Performance
+
+* **search:** index short terms before reading message bodies ([#467](https://github.com/samzong/Recall/issues/467))
+* **remote:** bound format upgrades and prepare pending sessions ([#470](https://github.com/samzong/Recall/issues/470))
+* **search:** batch hydration and stream session exports ([#471](https://github.com/samzong/Recall/issues/471))
+* **db:** index sessions by activity time ([#472](https://github.com/samzong/Recall/issues/472))
+* **db:** write session event changes incrementally ([#473](https://github.com/samzong/Recall/issues/473))
+* **db:** move event payloads into compressed cold rows ([#474](https://github.com/samzong/Recall/issues/474))
+* **db:** project remote synchronization metadata ([#475](https://github.com/samzong/Recall/issues/475))
+* **db:** rebuild the short index with lean storage ([#477](https://github.com/samzong/Recall/issues/477))
+* **sync:** cache scans with active sessions and interleave backfills ([#479](https://github.com/samzong/Recall/issues/479))
+* **remote:** use journal fast path between daily full enumerations ([#481](https://github.com/samzong/Recall/issues/481))
+
+
+### Refactors
+
+* **remote:** match parent links by stable keys ([#355](https://github.com/samzong/Recall/issues/355))
+* remove dead helpers, duplicate checks, and dual-truth state ([#415](https://github.com/samzong/Recall/issues/415))
+* **extensions:** move official packages to recall-org ([#462](https://github.com/samzong/Recall/issues/462))
+* **sync:** skip unchanged host observation writes ([#469](https://github.com/samzong/Recall/issues/469))
+
+
+### Documentation
+
+* **calibrate:** scope magpie notice to ported code ([#354](https://github.com/samzong/Recall/issues/354))
+* **cli:** document multi-source filters ([#360](https://github.com/samzong/Recall/issues/360))
+* **skill:** inline recall mcp signatures and 8.8 kb budgets ([#363](https://github.com/samzong/Recall/issues/363))
+* **readme:** list prime agent in supported sources ([#437](https://github.com/samzong/Recall/issues/437))
+* **readme:** list gjc, kimchi, and senpi in supported sources ([#438](https://github.com/samzong/Recall/issues/438))
+* **remote-transport:** align standalone release boundary ([#464](https://github.com/samzong/Recall/issues/464))
+
+
 ## [1.0.0-rc.9](https://github.com/samzong/Recall/compare/v1.0.0-rc.8...v1.0.0-rc.9) (2026-12-08)
 
 
