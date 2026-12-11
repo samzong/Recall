@@ -378,9 +378,28 @@ pub(super) fn cmd_session_handoff(
 ) -> Result<()> {
     let store = Store::open()?;
     let sources = adapters::source_labels();
-    let session = resolve_session_ref(&store, &sources, selector)?;
+    let (session, messages) = match resolve_session_ref(&store, &sources, selector) {
+        Ok(session) => {
+            let messages = store.get_messages(&session.id)?;
+            (session, messages)
+        }
+        Err(error) => {
+            let id = match (
+                selector.id.as_deref(),
+                selector.source.as_deref(),
+                selector.source_id.as_deref(),
+            ) {
+                (Some(id), None, None) => id,
+                _ => return Err(error),
+            };
+            let Some((hit, answer)) = crate::team_federation::get_session(id) else {
+                return Err(error);
+            };
+            answer.emit_notice();
+            (hit.to_session(), hit.to_messages())
+        }
+    };
     let target = handoff::target_for(target)?;
-    let messages = store.get_messages(&session.id)?;
     let prompt = handoff::build_prompt(&session, &messages);
 
     if print_prompt {

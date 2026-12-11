@@ -31,6 +31,14 @@ def remove_cold_payload_projection(connection):
         "INSERT INTO sync_pending_snapshots VALUES (NEW.session_id) ON CONFLICT DO NOTHING; END;"
     )
 
+def remove_team_lineage(connection):
+    connection.execute('DROP TRIGGER IF EXISTS sessions_mutation_insert')
+    connection.execute('DROP TRIGGER IF EXISTS sessions_mutation_update')
+    connection.execute('DROP INDEX IF EXISTS idx_sessions_mutation_seq')
+    connection.execute('DROP TABLE IF EXISTS local_counters')
+    for name in ('git_branch', 'head_commit', 'team_retracted', 'mutation_seq'):
+        connection.execute('ALTER TABLE sessions DROP COLUMN ' + name)
+
 def remove_discovery_cache(connection):
     for name in ("scan_file_sessions", "scan_files", "scan_roots", "remote_journal_outbox", "remote_reader_state", "remote_writer_state"):
         connection.execute("DROP TABLE " + name)
@@ -56,11 +64,12 @@ def seed_legacy_index(home, env, database, record, run):
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 32, current_version
+        assert current_version == 33, current_version
         remove_short_projection(connection)
         remove_discovery_cache(connection)
         remove_sync_projection(connection)
         remove_cold_payload_projection(connection)
+        remove_team_lineage(connection)
         connection.execute("ALTER TABLE usage_events DROP COLUMN effort")
         connection.execute("PRAGMA user_version = 23")
     return current_version

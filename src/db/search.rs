@@ -139,7 +139,7 @@ struct Hit {
     message_id: i64,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct MessageHit {
     pub(crate) session_id: String,
     pub(crate) source_session_id: String,

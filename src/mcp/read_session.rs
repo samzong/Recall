@@ -128,6 +128,9 @@ pub(super) fn get_ready(
     let Some(session) =
         store.get_session_by_id(&args.session_id).map_err(|error| error.to_string())?
     else {
+        if let Some(detail) = team::session_detail(&args.session_id) {
+            return Ok(detail);
+        }
         let message = if store_is_empty(store) {
             EMPTY_INDEX.to_string()
         } else {

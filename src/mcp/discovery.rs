@@ -94,6 +94,7 @@ pub(super) fn search_ready(
 ) -> std::result::Result<HitList, String> {
     let (scope, sources) = resolve_filters(store, args.project.as_deref(), args.source.as_deref())?;
     let limit = clamp_limit(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
+    let repo_hint = crate::team_federation::scope_repo_remote(&scope).map(str::to_string);
     let filters = SearchFilters {
         sources,
         time_range: TimeRange::All,
@@ -104,13 +105,27 @@ pub(super) fn search_ready(
     let results = SearchEngine::new(&store.conn)
         .search(&args.query, &filters, limit)
         .map_err(|error| error.to_string())?;
+    let answer = crate::team_federation::search_sessions(
+        &args.query,
+        args.source.as_deref(),
+        repo_hint.as_deref(),
+        limit as u32,
+    );
+    let local_ids: Vec<&str> = results.iter().map(|result| result.session.id.as_str()).collect();
+    let team = team::session_hits(answer.hits, &local_ids);
+    let budget = inline_page_budget(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
     if results.is_empty() {
         let message = if store_is_empty(store) { EMPTY_INDEX } else { SEARCH_EMPTY };
-        return Ok(HitList {
-            message: Some(message.to_string()),
+        let message = match answer.notice {
+            Some(notice) => format!("{message} {notice}"),
+            None => message.to_string(),
+        };
+        let list = HitList {
+            message: Some(message),
             hits: Vec::new(),
             current_session: current_session.clone(),
-        });
+        };
+        return team::merge_session_hits(list, team, limit, budget);
     }
     let list = HitList {
         message: None,
@@ -126,7 +141,20 @@ pub(super) fn search_ready(
             })
             .collect(),
     };
-    fit_hit_list(list, inline_page_budget(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX))
+    fit_with_team(list, team, limit, budget)
+}
+
+fn fit_with_team(
+    list: HitList,
+    team: Vec<SessionHit>,
+    limit: usize,
+    budget: usize,
+) -> std::result::Result<HitList, String> {
+    let reserved = team::serialized_len(&team);
+    match fit_hit_list(list.clone(), budget.saturating_sub(reserved)) {
+        Ok(local) => team::merge_session_hits(local, team, limit, budget),
+        Err(_) => fit_hit_list(list, budget),
+    }
 }
 
 pub(super) fn list_ready(
@@ -136,6 +164,7 @@ pub(super) fn list_ready(
 ) -> std::result::Result<HitList, String> {
     let (scope, sources) = resolve_filters(store, args.project.as_deref(), args.source.as_deref())?;
     let limit = clamp_limit(args.limit, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX);
+    let repo_hint = crate::team_federation::scope_repo_remote(&scope).map(str::to_string);
     let sessions = store
         .list_recent_sessions_for_search_scope(
             sources.as_deref(),
@@ -145,13 +174,22 @@ pub(super) fn list_ready(
             limit,
         )
         .map_err(|error| error.to_string())?;
+    let answer = crate::team_federation::list_sessions(repo_hint.as_deref(), limit as u32);
+    let local_ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+    let team = team::session_hits(answer.hits, &local_ids);
+    let budget = inline_page_budget(args.limit, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX);
     if sessions.is_empty() {
         let message = if store_is_empty(store) { EMPTY_INDEX } else { SEARCH_EMPTY };
-        return Ok(HitList {
-            message: Some(message.to_string()),
+        let message = match answer.notice {
+            Some(notice) => format!("{message} {notice}"),
+            None => message.to_string(),
+        };
+        let list = HitList {
+            message: Some(message),
             hits: Vec::new(),
             current_session: current_session.clone(),
-        });
+        };
+        return team::merge_session_hits(list, team, limit, budget);
     }
     let list = HitList {
         message: None,
@@ -167,7 +205,7 @@ pub(super) fn list_ready(
             })
             .collect(),
     };
-    fit_hit_list(list, inline_page_budget(args.limit, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX))
+    fit_with_team(list, team, limit, budget)
 }
 
 fn fit_hit_list(mut list: HitList, budget: usize) -> Result<HitList, String> {

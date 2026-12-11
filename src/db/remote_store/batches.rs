@@ -14,7 +14,7 @@ pub(super) struct Upgrade {
 
 #[derive(Clone, Copy)]
 pub(super) enum Work<'a> {
-    Prepare(&'a ProjectScope),
+    Prepare(&'a ProjectScope, &'a [String]),
     Merge,
 }
 
@@ -45,21 +45,21 @@ pub(super) fn busy() -> anyhow::Error {
 impl Work<'_> {
     fn state_key(self) -> &'static str {
         match self {
-            Self::Prepare(_) => PREPARE_STATE,
+            Self::Prepare(..) => PREPARE_STATE,
             Self::Merge => MERGE_STATE,
         }
     }
 
     fn job_key(self) -> &'static str {
         match self {
-            Self::Prepare(_) => "prepare_upgrade",
+            Self::Prepare(..) => "prepare_upgrade",
             Self::Merge => "merge_upgrade",
         }
     }
 
     pub(super) fn pending_table(self) -> &'static str {
         match self {
-            Self::Prepare(_) => "sync_pending_snapshots",
+            Self::Prepare(..) => "sync_pending_snapshots",
             Self::Merge => "sync_pending_heads",
         }
     }
@@ -86,11 +86,15 @@ impl Work<'_> {
         store.sync_state_current(self.job_key(), &serde_json::to_string(upgrade)?)
     }
 
-    fn selection(self, upgrade: &Upgrade) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
+    fn selection(
+        self,
+        store: &Store,
+        upgrade: &Upgrade,
+    ) -> Result<(String, Vec<Box<dyn rusqlite::ToSql>>)> {
         let mut sql = match self {
-            Self::Prepare(_) if upgrade.scanning =>
+            Self::Prepare(..) if upgrade.scanning =>
                 "SELECT s.id FROM sessions s WHERE s.id > ?1".to_string(),
-            Self::Prepare(_) =>
+            Self::Prepare(..) =>
                 "SELECT s.id FROM sessions s WHERE s.id > ?1 AND s.id IN (
                     SELECT session_id FROM sync_pending_snapshots
                     UNION SELECT s.id FROM sessions s LEFT JOIN session_sync y ON y.session_id = s.id
@@ -103,14 +107,35 @@ impl Work<'_> {
         };
         let mut values: Vec<Box<dyn rusqlite::ToSql>> =
             vec![Box::new(if upgrade.scanning { upgrade.cursor.clone() } else { String::new() })];
-        if let Self::Prepare(scope) = self {
+        if let Self::Prepare(scope, excluded_remotes) = self {
             super::super::project_store::apply_project_scope(&mut sql, &mut values, &mut 2, scope);
+            if !excluded_remotes.is_empty() {
+                let remotes: Vec<String> = store
+                    .conn
+                    .prepare(
+                        "SELECT DISTINCT repo_remote FROM sessions WHERE repo_remote IS NOT NULL",
+                    )?
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+                    .into_iter()
+                    .filter(|remote| {
+                        crate::config::is_remote_excluded(Some(remote), excluded_remotes)
+                    })
+                    .collect();
+                if !remotes.is_empty() {
+                    sql.push_str(&format!(
+                        " AND (s.repo_remote IS NULL OR s.repo_remote NOT IN (SELECT value FROM json_each(?{})))",
+                        values.len() + 1
+                    ));
+                    values.push(Box::new(serde_json::to_string(&remotes)?));
+                }
+            }
         }
-        (sql, values)
+        Ok((sql, values))
     }
 
     pub(super) fn candidate_count(self, store: &Store, upgrade: &Upgrade) -> Result<usize> {
-        let (sql, values) = self.selection(upgrade);
+        let (sql, values) = self.selection(store, upgrade)?;
         let refs: Vec<&dyn rusqlite::ToSql> = values.iter().map(|v| v.as_ref()).collect();
         Ok(store.conn.query_row(
             &format!("SELECT COUNT(*) FROM ({sql})"),
@@ -120,9 +145,9 @@ impl Work<'_> {
     }
 
     pub(super) fn candidates(self, store: &Store, upgrade: &Upgrade) -> Result<Vec<String>> {
-        let (mut sql, values) = self.selection(upgrade);
+        let (mut sql, values) = self.selection(store, upgrade)?;
         sql.push_str(match self {
-            Self::Prepare(_) => " ORDER BY s.id ASC",
+            Self::Prepare(..) => " ORDER BY s.id ASC",
             Self::Merge => " ORDER BY session_id ASC",
         });
         sql.push_str(&format!(" LIMIT {SESSION_BATCH}"));
@@ -157,7 +182,7 @@ impl Work<'_> {
             return Ok(false);
         }
         let owners = match self {
-            Self::Prepare(_) => "SELECT id FROM sessions",
+            Self::Prepare(..) => "SELECT id FROM sessions",
             Self::Merge => "SELECT session_id FROM session_sync",
         };
         tx.execute(

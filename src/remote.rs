@@ -206,11 +206,13 @@ fn synchronize(format: crate::info::InfoFormat) -> Result<()> {
     let store = Store::open()?;
     let config = crate::config::AppConfig::load()?;
     let excluded = config.build_path_excluder()?;
-    let excluded_digest = excluded_paths_digest(&config.excluded_paths)?;
+    let excluded_remotes = config.effective_excluded_remotes()?;
+    let excluded_digest = excluded_digest(&config.excluded_paths, &excluded_remotes)?;
     let summary = exchange(
         &store,
         &connection,
         excluded.as_ref(),
+        &excluded_remotes,
         &excluded_digest,
         &mut progress,
         &|operation| {
@@ -274,20 +276,37 @@ fn excluded_paths_digest(paths: &[String]) -> Result<String> {
     Ok(crate::db::remote_store::digest(&serde_json::to_vec(&sorted)?))
 }
 
+fn excluded_digest(paths: &[String], remotes: &[String]) -> Result<String> {
+    if remotes.is_empty() {
+        return excluded_paths_digest(paths);
+    }
+    let mut paths = paths.to_vec();
+    paths.sort();
+    paths.dedup();
+    let mut remotes = remotes.to_vec();
+    remotes.sort();
+    remotes.dedup();
+    Ok(crate::db::remote_store::digest(&serde_json::to_vec(&serde_json::json!({
+        "paths": paths,
+        "remotes": remotes,
+    }))?))
+}
+
 fn exchange(
     store: &Store,
     connection: &Connection,
     excluded: Option<&globset::GlobSet>,
+    excluded_remotes: &[String],
     excluded_digest: &str,
     progress: &mut crate::sync_progress::SyncProgress,
     transport: &(dyn Fn(&Operation) -> Result<Reply> + Sync),
 ) -> Result<SyncSummary> {
     let epoch = store
         .bind_remote_epoch(&crate::db::remote_store::digest(&serde_json::to_vec(connection)?))?;
-    purge_excluded_sessions(store, excluded, false)?;
+    purge_excluded_sessions(store, excluded, excluded_remotes, false)?;
     store.run_bounded_sync_projection(std::time::Duration::from_secs(2))?;
     progress.phase("Preparing sessions");
-    store.prepare_remote(&connection.scope, &mut |done, total| {
+    store.prepare_remote(&connection.scope, excluded_remotes, &mut |done, total| {
         progress.detail(format!("Preparing sessions {done}/{total}"))
     })?;
     let mut summary = SyncSummary::default();
@@ -400,7 +419,7 @@ fn exchange(
     };
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;
-    purge_excluded_sessions(store, excluded, true)?;
+    purge_excluded_sessions(store, excluded, excluded_remotes, true)?;
     if did_full_scan {
         store.mark_remote_full_scan(
             &epoch,
@@ -412,7 +431,7 @@ fn exchange(
     for key in store.journal_retries(&epoch)? {
         listed_for_upload.remove(&key);
     }
-    let uploads = store.remote_uploads(&connection.scope, &listed_for_upload)?;
+    let uploads = store.remote_uploads(&connection.scope, excluded_remotes, &listed_for_upload)?;
     store.queue_remote_uploads(&epoch, &uploads)?;
     progress.phase("Uploading objects");
     summary.uploaded =
@@ -424,11 +443,12 @@ fn exchange(
 fn purge_excluded_sessions(
     store: &Store,
     excluded: Option<&globset::GlobSet>,
+    excluded_remotes: &[String],
     preserve_native: bool,
 ) -> Result<()> {
-    let Some(excluded) = excluded else {
+    if excluded.is_none() && excluded_remotes.is_empty() {
         return Ok(());
-    };
+    }
     for session in store.list_export_sessions(
         None,
         crate::db::search::TimeRange::All,
@@ -436,11 +456,16 @@ fn purge_excluded_sessions(
         None,
         None,
     )? {
-        let matches = session.directory.as_deref().is_some_and(|path| excluded.is_match(path))
-            || session.source_file_path.as_deref().is_some_and(|path| {
-                std::path::Path::new(path).ancestors().any(|path| excluded.is_match(path))
-            });
-        if matches && (!preserve_native || !store.has_native_binding(&session.id)?) {
+        let path_matches = excluded.is_some_and(|excluded| {
+            session.directory.as_deref().is_some_and(|path| excluded.is_match(path))
+                || session.source_file_path.as_deref().is_some_and(|path| {
+                    std::path::Path::new(path).ancestors().any(|path| excluded.is_match(path))
+                })
+        });
+        let remote_matches =
+            crate::config::is_remote_excluded(session.repo_remote.as_deref(), excluded_remotes);
+        let native = store.has_native_binding(&session.id)?;
+        if (path_matches && (!preserve_native || !native)) || (remote_matches && !native) {
             store.purge_excluded_session_id(&session.id)?;
         }
     }

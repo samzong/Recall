@@ -22,12 +22,14 @@ mod detail;
 mod export;
 mod list;
 pub(crate) mod related;
+mod retract;
 
 use actions::*;
 use detail::*;
 pub(crate) use export::write_file_atomically;
 use export::*;
 pub(crate) use list::run_session_list;
+use retract::cmd_session_retract;
 
 pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
     match command {
@@ -107,6 +109,7 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
         SessionCommands::Open { selector, print_command, format } => {
             cmd_session_command(&selector, print_command, format, SessionAction::OpenApp)
         }
+        SessionCommands::Retract { selector, format } => cmd_session_retract(&selector, format),
         SessionCommands::Handoff { selector, to, print_prompt } => {
             cmd_session_handoff(&selector, &to, print_prompt)
         }

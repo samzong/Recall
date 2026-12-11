@@ -75,6 +75,7 @@ impl Cloud {
             store,
             &Connection { provider: "r2".into(), scope: ProjectScope::Global },
             None,
+            &[],
             "",
             &mut crate::sync_progress::SyncProgress::disabled(),
             &|op| self.invoke(op),
@@ -129,7 +130,7 @@ fn default_mixed_reader_finds_legacy_only_payload_on_the_next_sync() {
     cloud.sync(&reader).unwrap();
     let legacy = Store::open_in_memory().unwrap();
     seed(&legacy, "legacy only fixture", true);
-    legacy.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    legacy.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     for key in legacy.cached_sizes().unwrap().keys() {
         cloud
             .objects
@@ -240,6 +241,7 @@ fn failed_payload_retry_cannot_bypass_a_later_exclusion() {
         &writer,
         &Connection { provider: "r2".into(), scope: ProjectScope::Global },
         Some(&excluded),
+        &[],
         &excluded_paths_digest(&["/synthetic/project".to_string()]).unwrap(),
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|op| cloud.invoke(op),
@@ -469,6 +471,7 @@ fn journal_fast_path_skips_v1_lists_heals_lost_writer_and_recovers_on_exclusion_
         &reader,
         &Connection { provider: "r2".into(), scope: ProjectScope::Global },
         Some(&excluded),
+        &[],
         &ex_digest,
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|op| cloud.invoke(op),

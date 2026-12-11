@@ -4,6 +4,7 @@ mod discovery;
 mod file_history;
 mod input;
 mod read_session;
+mod team;
 
 use budget::*;
 use current_session::*;
@@ -405,10 +406,14 @@ fn search_message_matches(
         IndexState::Ready(store) => store,
         IndexState::Unavailable { message, .. } => return Err(message.clone()),
     };
+    let mut team_only = false;
     if let Some(id) = args.session_id.as_deref()
         && store.get_session_by_id(id).map_err(|e| e.to_string())?.is_none()
     {
-        return Err(format!("{SESSION_NOT_FOUND} {id}"));
+        if !crate::team_federation::is_installed() {
+            return Err(format!("{SESSION_NOT_FOUND} {id}"));
+        }
+        team_only = true;
     }
     let current = context.resolve(store, args.search.invocation_nonce.as_deref());
     let (scope, sources) =
@@ -424,48 +429,86 @@ fn search_message_matches(
             None
         },
     };
-    let mut matches = SearchEngine::new(&store.conn)
-        .search_messages(
-            &args.search.query,
-            &filters,
-            args.session_id.as_deref(),
-            clamp_limit(args.search.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX),
-        )
-        .map_err(|e| e.to_string())?;
+    let limit = clamp_limit(args.search.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
+    let mut matches = if team_only {
+        Vec::new()
+    } else {
+        SearchEngine::new(&store.conn)
+            .search_messages(&args.search.query, &filters, args.session_id.as_deref(), limit)
+            .map_err(|e| e.to_string())?
+    };
     for hit in &mut matches {
         hit.excerpt = sanitize_lossy_text(&hit.excerpt);
     }
-    let budget = inline_page_budget(args.search.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
+    let team_answer = crate::team_federation::search_messages(
+        &args.search.query,
+        args.session_id.as_deref(),
+        limit as u32,
+    );
+    let team_matches = team::message_hits(team_answer.hits);
+    if team_only && team_matches.is_empty() {
+        return Err(format!(
+            "{SESSION_NOT_FOUND} {}",
+            args.session_id.as_deref().unwrap_or_default()
+        ));
+    }
+    let full_budget = inline_page_budget(args.search.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
+    let reserved = team::serialized_len(&team_matches);
+    let fit_local = |local_matches: Vec<MessageHit>,
+                     target: usize|
+     -> Result<Vec<MessageHit>, String> {
+        let mut payload = MessageMatchList {
+            matches: local_matches,
+            current_session: &current,
+            current_session_excluded: filters.excluded_session_id.is_some(),
+        };
+        if serde_json::to_vec(&payload).map_or(0, |bytes| bytes.len()) > target {
+            let mut excerpts: Vec<String> =
+                payload.matches.iter_mut().map(|hit| std::mem::take(&mut hit.excerpt)).collect();
+            let mut skeleton = serde_json::to_vec(&payload).map_or(target, |bytes| bytes.len());
+            if skeleton.saturating_add(4_400) > target {
+                for hit in &mut payload.matches {
+                    hit.title = truncate_json_bytes(&sanitize_lossy_text(&hit.title), 160);
+                }
+                skeleton = serde_json::to_vec(&payload).map_or(target, |bytes| bytes.len());
+            }
+            if skeleton > target {
+                for hit in &mut payload.matches {
+                    hit.title = truncate_json_bytes(&hit.title, 48);
+                }
+                skeleton = serde_json::to_vec(&payload).map_or(target, |bytes| bytes.len());
+            }
+            water_fill_strings(&mut excerpts, target.saturating_sub(skeleton));
+            for (hit, excerpt) in payload.matches.iter_mut().zip(excerpts) {
+                hit.excerpt = excerpt;
+            }
+        }
+        while payload.matches.len() > 1 && enforce_inline_budget(&payload, target).is_err() {
+            payload.matches.pop();
+        }
+        enforce_inline_budget(&payload, target)?;
+        Ok(payload.matches)
+    };
+    let fitted = if reserved > 0 {
+        fit_local(matches.clone(), full_budget.saturating_sub(reserved))
+            .or_else(|_| fit_local(matches, full_budget))?
+    } else {
+        fit_local(matches, full_budget)?
+    };
     let mut payload = MessageMatchList {
-        matches,
+        matches: fitted,
         current_session: &current,
         current_session_excluded: filters.excluded_session_id.is_some(),
     };
-    if serde_json::to_vec(&payload).map_or(0, |bytes| bytes.len()) > budget {
-        let mut excerpts: Vec<String> =
-            payload.matches.iter_mut().map(|hit| std::mem::take(&mut hit.excerpt)).collect();
-        let mut skeleton = serde_json::to_vec(&payload).map_or(budget, |bytes| bytes.len());
-        if skeleton.saturating_add(4_400) > budget {
-            for hit in &mut payload.matches {
-                hit.title = truncate_json_bytes(&sanitize_lossy_text(&hit.title), 160);
-            }
-            skeleton = serde_json::to_vec(&payload).map_or(budget, |bytes| bytes.len());
-        }
-        if skeleton > budget {
-            for hit in &mut payload.matches {
-                hit.title = truncate_json_bytes(&hit.title, 48);
-            }
-            skeleton = serde_json::to_vec(&payload).map_or(budget, |bytes| bytes.len());
-        }
-        water_fill_strings(&mut excerpts, budget.saturating_sub(skeleton));
-        for (hit, excerpt) in payload.matches.iter_mut().zip(excerpts) {
-            hit.excerpt = excerpt;
-        }
-    }
-    while payload.matches.len() > 1 && enforce_inline_budget(&payload, budget).is_err() {
+    let local_count = payload.matches.len();
+    payload.matches.extend(team_matches);
+    payload.matches.truncate(limit.max(local_count.min(1)));
+    while payload.matches.len() > local_count
+        && enforce_inline_budget(&payload, full_budget).is_err()
+    {
         payload.matches.pop();
     }
-    enforce_inline_budget(&payload, budget)?;
+    enforce_inline_budget(&payload, full_budget)?;
     serde_json::to_value(&payload).map_err(|e| e.to_string())
 }
 

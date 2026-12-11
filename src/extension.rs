@@ -1,18 +1,21 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{Cursor, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use anyhow::{Context, Result, anyhow, bail};
-use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
+mod archive;
 mod catalog;
 pub(crate) mod transport;
 
+#[cfg(test)]
+pub(crate) use archive::install_from_archive_with_root;
+pub(crate) use archive::run_install_from_archive;
+use archive::{find_unpacked_binary, unpack_archive, verify_sha256};
 use catalog::{fetch_catalog, select_latest, select_latest_from_extension};
 
 pub(crate) fn remote_binary(provider: &str) -> Result<PathBuf> {
@@ -50,6 +53,21 @@ fn remote_binary_with_root(provider: &str, root: &Path) -> Result<PathBuf> {
 }
 
 const EMPTY_INSTALLED_HELP: &str = "\nExtensions:\n  none\n";
+
+pub(crate) fn installed_extension_binary(name: &str) -> Option<PathBuf> {
+    installed_extension_binary_with_root(name, &extension_root().ok()?)
+}
+
+pub(crate) fn installed_extension_binary_with_root(name: &str, root: &Path) -> Option<PathBuf> {
+    validate_extension_name(name).ok()?;
+    if !installed_path(root).exists() {
+        return None;
+    }
+    let state = load_installed_state(root).ok()?;
+    let recorded = state.extensions.get(name)?;
+    let path = installed_binary_path(root, name, &recorded.version);
+    is_executable_file(&path).then_some(path)
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 struct ExtensionManifest {
@@ -314,25 +332,43 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
         &manifest,
     )?;
 
+    commit_install(
+        root,
+        name,
+        &selected.version,
+        &selected.description,
+        &unpacked_binary,
+        &manifest,
+    )?;
+    println!("Installed {name} {}", selected.version);
+    Ok(())
+}
+
+fn commit_install(
+    root: &Path,
+    name: &str,
+    version: &str,
+    description: &str,
+    unpacked_binary: &Path,
+    manifest: &ExtensionManifest,
+) -> Result<()> {
+    fs::create_dir_all(root.join("bin"))?;
+    let package_binary = package_binary_path(root, name, version);
     let package_dir = package_binary.parent().expect("package binary directory");
     fs::create_dir_all(package_dir)?;
-    replace_binary(&unpacked_binary, &package_binary)?;
+    replace_binary(unpacked_binary, &package_binary)?;
     let mut manifest_file = tempfile::NamedTempFile::new_in(package_dir)?;
-    manifest_file.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
+    manifest_file.write_all(&serde_json::to_vec_pretty(manifest)?)?;
     manifest_file.as_file().sync_all()?;
     manifest_file.persist(package_dir.join("manifest.json"))?;
 
     let mut state = load_installed_state(root)?;
     state.extensions.insert(
         name.to_string(),
-        InstalledExtension {
-            version: selected.version.clone(),
-            description: selected.description.clone(),
-        },
+        InstalledExtension { version: version.to_string(), description: description.to_string() },
     );
     save_installed_state(root, &state)?;
-    replace_binary(&package_binary, &bin_path)?;
-    println!("Installed {name} {}", selected.version);
+    replace_binary(&package_binary, &managed_binary_path(root, name))?;
     Ok(())
 }
 
@@ -433,40 +469,6 @@ fn read_manifest(path: &Path) -> Result<ExtensionManifest> {
     let manifest: ExtensionManifest =
         serde_json::from_slice(&output).context("invalid extension manifest JSON")?;
     Ok(manifest)
-}
-
-fn verify_sha256(bytes: &[u8], expected: &str) -> Result<()> {
-    let actual = format!("{:x}", Sha256::digest(bytes));
-    if actual != expected {
-        bail!("sha256 mismatch: expected {expected}, got {actual}");
-    }
-    Ok(())
-}
-
-fn unpack_archive(bytes: &[u8], url: &str, destination: &Path) -> Result<()> {
-    if url.ends_with(".zip") {
-        let cursor = Cursor::new(bytes);
-        let mut archive = zip::ZipArchive::new(cursor).context("invalid zip archive")?;
-        archive.extract(destination).context("failed to extract zip archive")?;
-        return Ok(());
-    }
-    if url.ends_with(".tar.gz") {
-        let decoder = GzDecoder::new(Cursor::new(bytes));
-        let mut archive = tar::Archive::new(decoder);
-        archive.unpack(destination).context("failed to extract tar.gz archive")?;
-        return Ok(());
-    }
-    bail!("unsupported extension archive type: {url}");
-}
-
-fn find_unpacked_binary(root: &Path, binary_name: &str) -> Result<PathBuf> {
-    for entry in walkdir::WalkDir::new(root) {
-        let entry = entry?;
-        if entry.file_type().is_file() && entry.file_name() == binary_name {
-            return Ok(entry.into_path());
-        }
-    }
-    bail!("extension archive did not contain {binary_name}");
 }
 
 fn target_triple() -> Result<String> {

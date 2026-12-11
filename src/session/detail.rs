@@ -42,7 +42,20 @@ pub(super) fn cmd_session_show(
 ) -> Result<()> {
     let store = Store::open()?;
     let sources = adapters::source_labels();
-    let session = resolve_session_ref(&store, &sources, selector)?;
+    let session = match resolve_session_ref(&store, &sources, selector) {
+        Ok(session) => session,
+        Err(error) => {
+            return show_team_session(
+                selector,
+                error,
+                messages_flag,
+                include,
+                &window,
+                role,
+                format,
+            );
+        }
+    };
     let includes = parse_session_includes(include, messages_flag, format)?;
     let revisions = store.revision_summaries(&session.id)?;
     window.validate()?;
@@ -133,6 +146,83 @@ pub(super) fn cmd_session_show(
     Ok(())
 }
 
+fn show_team_session(
+    selector: &SessionSelector,
+    error: anyhow::Error,
+    messages_flag: bool,
+    include: Option<&str>,
+    window: &MessageWindow,
+    role: SessionRoleFilter,
+    format: SessionDetailFormat,
+) -> Result<()> {
+    let id =
+        match (selector.id.as_deref(), selector.source.as_deref(), selector.source_id.as_deref()) {
+            (Some(id), None, None) => id,
+            _ => return Err(error),
+        };
+    let Some((hit, answer)) = crate::team_federation::get_session(id) else {
+        return Err(error);
+    };
+    answer.emit_notice();
+    let includes = parse_session_includes(include, messages_flag, format)?;
+    let session = hit.to_session();
+    let mut messages = hit.to_messages();
+    let role = match role {
+        SessionRoleFilter::All => None,
+        SessionRoleFilter::User => Some("user"),
+        SessionRoleFilter::Assistant => Some("assistant"),
+    };
+    messages.retain(|message| {
+        let in_role = role.is_none_or(|role| message.role.as_str() == role);
+        let in_window = match window.around_seq {
+            Some(anchor) => {
+                let before = window.before.unwrap_or(3);
+                let after = window.after.unwrap_or(3);
+                message.seq >= anchor.saturating_sub(before)
+                    && message.seq <= anchor.saturating_add(after)
+            }
+            None => {
+                window.from_seq.is_none_or(|from| message.seq >= from)
+                    && window.to_seq.is_none_or(|to| message.seq <= to)
+            }
+        };
+        in_role && in_window
+    });
+    match format {
+        SessionDetailFormat::Text => {
+            println!("Host: {}", crate::host::label(&session.locations));
+            print!("{}", transcript::render_plain(&session, &messages));
+        }
+        SessionDetailFormat::Json | SessionDetailFormat::Jsonl => {
+            let locations = serde_json::to_value(&session.locations)?;
+            let messages = if includes.messages { messages } else { Vec::new() };
+            let topology = crate::types::SessionTopology { thread_role: None, parents: Vec::new() };
+            let mut value = crate::export::session_record_value(
+                session,
+                topology,
+                messages,
+                Vec::new(),
+                Vec::new(),
+            )?;
+            value["session"]["locations"] = locations;
+            value["session"]["topology"]["children"] = serde_json::json!([]);
+            value["related"] = serde_json::json!([]);
+            value["team"] = serde_json::json!({
+                "author": hit.author,
+                "outcome_badge": hit.outcome_badge,
+                "web_url": hit.web_url,
+            });
+            let output = if matches!(format, SessionDetailFormat::Json) {
+                serde_json::to_string_pretty(&value)?
+            } else {
+                serde_json::to_string(&value)?
+            };
+            println!("{output}");
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_session_show_value(
     store: &Store,
@@ -184,6 +274,20 @@ fn build_session_show_value(
         crate::export::session_record_value(session, topology, messages, usage_events, events)?;
     value["session"]["locations"] = locations;
     value["session"]["topology"]["children"] = serde_json::to_value(children)?;
+    let meta = store.team_meta(&target_id)?;
+    if let Some(branch) = meta.git_branch {
+        value["session"]["git_branch"] = serde_json::json!(branch);
+    }
+    if let Some(commit) = meta.head_commit {
+        value["session"]["head_commit"] = serde_json::json!(commit);
+    }
+    if meta.team_retracted {
+        value["session"]["local_only"] = serde_json::json!(true);
+    }
+    let observations = store.git_observations(&target_id)?;
+    if !observations.is_empty() {
+        value["session"]["git_observations"] = serde_json::to_value(observations)?;
+    }
     value["related"] = serde_json::to_value(related)?;
     if !revisions.is_empty() {
         value["revisions"] = serde_json::to_value(revisions)?;

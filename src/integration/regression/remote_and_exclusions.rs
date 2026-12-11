@@ -17,7 +17,7 @@ fn excluded_native_purge_removes_recovery_state_without_changing_missing_file_se
             None,
         )
         .unwrap();
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     assert!(count_rows(&store, "SELECT COUNT(*) FROM sync_revisions") > 0);
     store.delete_session_data("codex", "purged-id").unwrap();
     assert!(store.get_session_by_id(&session.id).unwrap().unwrap().is_import);
@@ -56,7 +56,7 @@ fn excluded_replica_purge_preserves_other_session_and_referenced_revisions() {
             None,
         )
         .unwrap();
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     let other = make_session("retained-replica", "codex", "different-native-id", "retained");
     store
         .persist_session_with_usage(
@@ -103,7 +103,7 @@ fn remote_snapshot_retries_after_concurrent_session_change() {
     other.conn.busy_timeout(std::time::Duration::from_millis(30)).unwrap();
     let mut changed = false;
     store
-        .prepare_remote(&ProjectScope::Global, &mut |_, _| {
+        .prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {
             if !changed {
                 other
                     .conn

@@ -147,7 +147,7 @@ fn projection_upgrade_preserves_merge_at_zero_half_and_full_backfill() {
         assert_eq!(summaries.len(), 2);
         let session = store.get_session_by_id(id).unwrap().unwrap();
         assert_eq!(session.locations.len(), 1);
-        let uploads = store.remote_uploads(&ProjectScope::Global, &HashSet::new()).unwrap();
+        let uploads = store.remote_uploads(&ProjectScope::Global, &[], &HashSet::new()).unwrap();
         store.conn.execute_batch("PRAGMA query_only=ON").unwrap();
         assert_eq!(summaries, store.revision_summaries(id).unwrap());
         assert_eq!(
@@ -296,7 +296,7 @@ fn projection_steady_state_reads_no_cached_bodies_even_when_heads_are_dirty() {
     BODY_READS.with(|reads| reads.set((0, 0)));
     store.merge_remote().unwrap();
     store.revision_summaries(&id).unwrap();
-    store.remote_uploads(&ProjectScope::Global, &HashSet::new()).unwrap();
+    store.remote_uploads(&ProjectScope::Global, &[], &HashSet::new()).unwrap();
     assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
     store
         .conn

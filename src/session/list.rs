@@ -71,6 +71,8 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
             .collect::<Vec<_>>()
     };
 
+    let rows = merge_team_rows(rows, query, &scope, source_filter, args, effective_limit);
+
     match format {
         SessionListFormat::Table => print_session_list_table(&rows, &sources),
         SessionListFormat::Json => print_session_list_json(&store, &rows, &sources, args, &scope)?,
@@ -84,6 +86,61 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn merge_team_rows(
+    rows: Vec<SessionListRow>,
+    query: Option<&str>,
+    scope: &ProjectScope,
+    source_filter: Option<&str>,
+    args: &SessionListArgs,
+    effective_limit: Option<usize>,
+) -> Vec<SessionListRow> {
+    if args.offset > 0
+        || args.thread_role == Some(crate::db::search::ThreadRoleFilter::Subagent)
+        || (query.is_none() && args.sort == Some(SessionSort::Oldest))
+    {
+        return rows;
+    }
+    let repo_hint = crate::team_federation::scope_repo_remote(scope);
+    let team_limit = effective_limit.map_or(200, |limit| limit.min(200)) as u32;
+    let answer = match query {
+        Some(query) => {
+            crate::team_federation::search_sessions(query, source_filter, repo_hint, team_limit)
+        }
+        None => crate::team_federation::list_sessions(repo_hint, team_limit),
+    };
+    answer.emit_notice();
+    let local_ids: Vec<&str> = rows.iter().map(|row| row.session.id.as_str()).collect();
+    let unseen = crate::team_federation::merge_unseen(&local_ids, answer.hits);
+    if unseen.is_empty() {
+        return rows;
+    }
+    let team_rows: Vec<SessionListRow> = unseen
+        .iter()
+        .map(|hit| SessionListRow { session: hit.to_session(), snippet: hit.excerpt.clone() })
+        .collect();
+    let mut merged = if query.is_some() {
+        crate::team_federation::interleave(rows, team_rows)
+    } else {
+        let mut merged = rows;
+        merged.extend(team_rows);
+        let updated = args.sort == Some(SessionSort::Updated);
+        merged.sort_by_key(|row| {
+            let session = &row.session;
+            let stamp = if updated {
+                session.updated_at.unwrap_or(session.started_at)
+            } else {
+                session.started_at
+            };
+            std::cmp::Reverse((stamp, session.started_at))
+        });
+        merged
+    };
+    if let Some(limit) = effective_limit {
+        merged.truncate(limit);
+    }
+    merged
 }
 
 fn print_session_list_table(rows: &[SessionListRow], sources: &[(String, String)]) {
@@ -153,7 +210,8 @@ fn session_list_row_json(
 ) -> Result<serde_json::Value> {
     let session = &row.session;
     let topology = store.session_topology(&session.id)?;
-    Ok(serde_json::json!({
+    let meta = store.team_meta(&session.id)?;
+    let mut value = serde_json::json!({
         "id": session.id,
         "source": session.source,
         "source_label": source_label_for(&session.source, sources),
@@ -176,7 +234,17 @@ fn session_list_row_json(
         "alternative_versions": session.alternative_versions,
         "topology": topology,
         "snippet": row.snippet
-    }))
+    });
+    if let Some(branch) = meta.git_branch {
+        value["git_branch"] = serde_json::json!(branch);
+    }
+    if let Some(commit) = meta.head_commit {
+        value["head_commit"] = serde_json::json!(commit);
+    }
+    if meta.team_retracted {
+        value["local_only"] = serde_json::json!(true);
+    }
+    Ok(value)
 }
 
 fn session_sort_label(sort: SessionSort) -> &'static str {

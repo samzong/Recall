@@ -153,6 +153,15 @@ pub(crate) enum SessionCommands {
         #[arg(long, value_enum, default_value_t = SessionActionFormat::Text)]
         format: SessionActionFormat,
     },
+    #[command(
+        about = "Keep one local session out of team sharing and ask the team service to hide it"
+    )]
+    Retract {
+        #[command(flatten)]
+        selector: SessionSelector,
+        #[arg(long, value_enum, default_value_t = SessionActionFormat::Text)]
+        format: SessionActionFormat,
+    },
     #[command(about = "Handoff one selected session to a new target agent session")]
     Handoff {
         #[command(flatten)]

@@ -9,3 +9,6 @@ mod roundtrip_conformance;
 
 #[cfg(test)]
 mod rx_agent;
+
+#[cfg(test)]
+mod team_seams;

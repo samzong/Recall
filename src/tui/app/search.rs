@@ -52,12 +52,33 @@ impl App {
 
         match response.result {
             Ok(mut results) => {
+                let previous = response
+                    .preserve_selection
+                    .then(|| {
+                        self.results
+                            .get(self.selected_index)
+                            .map(|result| result.session.id.clone())
+                    })
+                    .flatten();
+                let scroll = self.result_scroll_offset;
                 self.apply_sort(&mut results);
                 self.results = results;
-                self.selected_index = 0;
-                self.result_scroll_offset = 0;
-                self.panel_focus = PanelFocus::SessionList;
-                self.load_preview(store);
+                let restored = previous
+                    .as_deref()
+                    .and_then(|id| self.results.iter().position(|result| result.session.id == id));
+                match restored {
+                    Some(index) => {
+                        self.selected_index = index;
+                        self.result_scroll_offset =
+                            scroll.min(self.results.len().saturating_sub(1));
+                    }
+                    None => {
+                        self.selected_index = 0;
+                        self.result_scroll_offset = 0;
+                        self.panel_focus = PanelFocus::SessionList;
+                        self.load_preview(store);
+                    }
+                }
                 self.search_feedback = None;
             }
             Err(error) => {
@@ -149,6 +170,7 @@ mod race_tests {
                 id: request_id,
                 query: String::new(),
                 result: Err("stale response".into()),
+                preserve_selection: false,
             },
         );
         assert_eq!(app.status_message, None);

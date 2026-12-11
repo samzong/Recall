@@ -33,6 +33,7 @@ impl SyncJob {
         }
 
         let repo_identity = self.repo_cache.resolve(raw.directory.as_deref())?;
+        let git_head = self.repo_cache.resolve_git_head(raw.directory.as_deref())?;
         if !self
             .options
             .scope
@@ -257,11 +258,17 @@ impl SyncJob {
             }
         };
 
+        let mut raw_messages = raw.messages;
+        for message in &mut raw_messages {
+            message.content =
+                crate::ephemeral::strip_ephemeral_no_ingest(&message.content).into_owned();
+        }
+
         let title = raw
             .custom_title
             .clone()
             .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| generate_title(&raw.messages));
+            .unwrap_or_else(|| generate_title(&raw_messages));
 
         let session = Session {
             id: session_uuid.clone(),
@@ -277,7 +284,9 @@ impl SyncJob {
             message_count: msg_count,
             entrypoint: raw.entrypoint,
             custom_title: raw.custom_title,
-            summary: raw.summary,
+            summary: raw
+                .summary
+                .map(|summary| crate::ephemeral::strip_ephemeral_no_ingest(&summary).into_owned()),
             duration_minutes: raw.duration_minutes,
             source_file_path: raw.source_file_path,
             is_import: false,
@@ -285,8 +294,7 @@ impl SyncJob {
             alternative_versions: 0,
         };
 
-        let messages: Vec<Message> = raw
-            .messages
+        let messages: Vec<Message> = raw_messages
             .into_iter()
             .enumerate()
             .map(|(i, m)| Message {
@@ -300,7 +308,13 @@ impl SyncJob {
 
         let persist_events = !self.options.usage_only || self.options.backfill_events;
         let (events, event_parser_version) = if persist_events {
-            (raw.events, raw.event_parser_version)
+            let mut events = raw.events;
+            for event in &mut events {
+                if let Some(summary) = event.summary.as_mut() {
+                    *summary = crate::ephemeral::strip_ephemeral_no_ingest(summary).into_owned();
+                }
+            }
+            (events, raw.event_parser_version)
         } else {
             (Vec::new(), None)
         };
@@ -323,6 +337,13 @@ impl SyncJob {
             &topology,
             source_updated_at,
         )?;
+        if git_head.branch.is_some() || git_head.head_commit.is_some() {
+            self.store.set_git_head(
+                &session.id,
+                git_head.branch.as_deref(),
+                git_head.head_commit.as_deref(),
+            )?;
+        }
         if let Some(host) = &self.host {
             host.observe(&self.store.conn, source_id, &raw_source_id)?;
         }

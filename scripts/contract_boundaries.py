@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from contract_schedule_git import check_schedule_git
-from contract_legacy import remove_discovery_cache, remove_sync_projection, remove_short_projection, remove_cold_payload_projection, seed_legacy_index
+from contract_legacy import remove_discovery_cache, remove_sync_projection, remove_short_projection, remove_cold_payload_projection, remove_team_lineage, seed_legacy_index
 
 
 def check_boundaries(binary, root, inherited):
@@ -119,6 +119,7 @@ def check_isolated_boundaries(binary, root, inherited):
         remove_discovery_cache(connection)
         remove_sync_projection(connection)
         remove_cold_payload_projection(connection)
+        remove_team_lineage(connection)
         connection.executescript(
             "CREATE TABLE message_vec_info (key TEXT PRIMARY KEY, value ANY);"
             "CREATE TABLE message_vec_chunks (chunk_id INTEGER PRIMARY KEY AUTOINCREMENT, size INTEGER NOT NULL, validity BLOB NOT NULL, rowids BLOB NOT NULL);"
@@ -144,7 +145,7 @@ def check_isolated_boundaries(binary, root, inherited):
             f"PRAGMA user_version = 24;"
         )
     info = json.loads(run(env, home, "info", "--format", "json").stdout)
-    assert info["schemas"]["database"] == 32, info
+    assert info["schemas"]["database"] == 33, info
     with sqlite3.connect(database) as connection:
         with contextlib.closing(sqlite3.connect(":memory:")) as integrity_copy:
             connection.backup(integrity_copy)
@@ -157,7 +158,7 @@ def check_isolated_boundaries(binary, root, inherited):
         assert leftovers == 0, leftovers
         count, = connection.execute("SELECT COUNT(*) FROM sessions WHERE source_id = 'import-contract'").fetchone()
         assert count == 1, "v25 migration lost session"
-    print("PASS: info upgraded schema 24 with vec0 shadow tables to 32. Session preserved")
+    print("PASS: info upgraded schema 24 with vec0 shadow tables to 33. Session preserved")
 
     home, env, _, _ = environment("git-hook")
     repositories = [home / name for name in ("session-repo", "hook-repo")]

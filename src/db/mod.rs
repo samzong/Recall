@@ -10,5 +10,6 @@ pub(crate) mod short_index;
 mod short_index_tests;
 pub(crate) mod skill_audit_store;
 pub(crate) mod store;
+pub(crate) mod team_store;
 pub(crate) mod topology_store;
 pub(crate) mod usage_store;
