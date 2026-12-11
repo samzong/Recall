@@ -472,7 +472,9 @@ Scroll sideways to view the full diagram. [Open SVG ↗](./assets/recall-file-hi
 
 FACTS STAY SEPARATE FROM CLAIMS
 
-A complete command scan means Recall inspected every matching log, not that the command succeeded. Event counts are not code-edit counts.
+Scan complete ≠ Command succeeded Event count ≠ Code edit count
+
+Recall reports what logs recorded without guessing whether a shell command passed.
 
 14 · PERSONAL MOBILITY
 

@@ -183,3 +183,28 @@
   border-color: #cbd5e1;
   color: #334155;
 }
+
+.callout-box.caution {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 18px 24px;
+}
+
+.callout-box.caution .callout-label {
+  margin-bottom: 0;
+  color: var(--caution-heading);
+}
+
+.callout-box.caution .ui-strip {
+  justify-content: center;
+  margin: 0;
+  gap: 10px;
+}
+
+.callout-box.caution p {
+  font-size: 14px;
+  max-width: 72ch;
+}

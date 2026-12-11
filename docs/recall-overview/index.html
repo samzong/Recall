@@ -648,7 +648,11 @@ $ make check</code></pre>
 
         <div class="callout-box caution">
           <div class="callout-label" data-copy="fhCallLabel">FACTS STAY SEPARATE FROM CLAIMS</div>
-          <p data-copy="fhCallBody">A complete command scan means Recall inspected every matching log, not that the command succeeded. Event counts are not code-edit counts.</p>
+          <div class="ui-strip">
+            <span class="ui-chip is-warn" data-copy="fhChip1">Scan complete ≠ Command succeeded</span>
+            <span class="ui-chip is-warn" data-copy="fhChip2">Event count ≠ Code edit count</span>
+          </div>
+          <p data-copy="fhCallBody">Recall reports what logs recorded without guessing whether a shell command passed.</p>
         </div>
       </div>
     </section>

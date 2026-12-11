@@ -258,7 +258,9 @@ window.__RECALL_ZH_LOCALE__ = {
     fhMobileHint: "可左右滑动查看完整取证流程图。",
     fhOpenSvg: "打开 SVG ↗",
     fhCallLabel: "事实与结论不混为一谈",
-    fhCallBody: "“命令扫描完成”只代表 Recall 查完了所有日志，不代表那条命令当时执行成功；一条工具事件也不等同于一次有效代码修改。",
+    fhChip1: "扫描完成 ≠ 命令执行成功",
+    fhChip2: "工具事件数 ≠ 代码修改次数",
+    fhCallBody: "Recall 只如实汇报日志里查到的记录，绝不替命令推断执行是否成功。",
 
     rsEyebrow: "14 · 个人资产流转",
     rsTitle: "用自己的桶做多机同步，发静态分享前离线拦密钥",
