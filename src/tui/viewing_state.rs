@@ -1,9 +1,8 @@
 use crate::db::store::Store;
 use crate::db::usage_store::SessionUsage;
-use crate::session::related::RelatedSessionGraph;
 use crate::share::BundledSessionInput;
 use crate::tui::layout::MessagePane;
-use crate::tui::share_state::{SharePickerItem, SharePickerState};
+use crate::tui::share_state::SharePickerItem;
 use crate::tui::text_layout::wrap_visual_rows;
 use crate::tui::viewing_usage_worker::{
     ViewingUsageRequest, ViewingUsageResponse, ViewingUsageWorker,
@@ -105,8 +104,9 @@ pub(crate) struct ViewingState {
     pub(crate) search_status: Option<String>,
     pub(crate) lines: Vec<Vec<SanitizedLine>>,
     pub(crate) matches: Vec<usize>,
-    pub(crate) local_preview: Option<Result<tempfile::NamedTempFile, String>>,
-    preview_session_id: Option<String>,
+    pub(crate) local_preview: Option<Result<std::sync::Arc<tempfile::NamedTempFile>, String>>,
+    pub(crate) preview_session_id: Option<String>,
+    pub(crate) preview_generation: u64,
     pub(crate) loading: bool,
     pub(crate) load_error: Option<String>,
     usage_events: Vec<SessionUsageEventRecord>,
@@ -336,10 +336,12 @@ impl ViewingState {
     }
 
     pub(crate) fn invalidate_preview(&mut self) {
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         self.local_preview = None;
         self.preview_session_id = None;
     }
 
+    #[cfg(test)]
     pub(crate) fn ensure_preview(&mut self, store: &Store) {
         if self.loading || self.load_error.is_some() {
             return;
@@ -359,10 +361,12 @@ impl ViewingState {
                 session,
                 Some((&self.messages, &self.events, &self.usage_events)),
             )
+            .map(std::sync::Arc::new)
             .map_err(|error| error.to_string()),
         );
     }
 
+    #[cfg(test)]
     pub(crate) fn ensure_preview_for_session(&mut self, store: &Store, session: &Session) {
         if self.local_preview.is_some()
             && self.preview_session_id.as_deref() == Some(session.id.as_str())
@@ -372,6 +376,7 @@ impl ViewingState {
         self.preview_session_id = Some(session.id.clone());
         self.local_preview = Some(
             build_session_or_bundle_preview(store, session, None)
+                .map(std::sync::Arc::new)
                 .map_err(|error| error.to_string()),
         );
     }
@@ -427,6 +432,7 @@ impl ViewingState {
         *self = Self {
             local_preview: self.local_preview.take(),
             preview_session_id: self.preview_session_id.take(),
+            preview_generation: self.preview_generation.wrapping_add(1),
             worker: self.worker.take(),
             request_id: self.request_id.checked_add(1).expect("viewing request ID exhausted"),
             usage_worker: self.usage_worker.take(),
@@ -500,27 +506,13 @@ pub(crate) fn load_bundled_inputs_from_store(
     Ok(inputs)
 }
 
+#[cfg(test)]
 fn build_session_or_bundle_preview(
     store: &Store,
     session: &Session,
     preloaded: Option<(&[Message], &[SessionEventRecord], &[SessionUsageEventRecord])>,
 ) -> anyhow::Result<tempfile::NamedTempFile> {
-    if let Ok(graph) = RelatedSessionGraph::for_session(store, session) {
-        let picker = SharePickerState::from_graph(graph);
-        let selected: Vec<SharePickerItem> =
-            picker.items.into_iter().filter(|item| item.checked).collect();
-        if selected.len() >= 2 {
-            let inputs = load_bundled_inputs_from_store(store, &selected)?;
-            return crate::share::create_bundle_preview_for(&inputs, Some(&session.id));
-        }
-    }
-    if let Some((messages, events, usage_events)) = preloaded {
-        return crate::share::create_session_preview(session, messages, events, usage_events);
-    }
-    let messages = store.get_messages(&session.id)?;
-    let events = store.list_session_events_for_session(&session.id)?;
-    let usage_events = store.list_usage_events_for_session(&session.id)?;
-    crate::share::create_session_preview(session, &messages, &events, &usage_events)
+    crate::tui::share_state::load_session_preview_input(store, session, preloaded)?.render()
 }
 
 #[cfg(test)]

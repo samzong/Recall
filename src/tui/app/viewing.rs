@@ -4,9 +4,11 @@ use super::*;
 use crate::session::related::RelatedSessionGraph;
 use crate::share::{BundledSessionInput, ShareRenderOptions};
 use crate::tui::share_state::{
-    SharePickerItem, SharePickerState, SharePublishOutcome, SharePublishResponse,
+    PreviewResponse, PreviewTarget, SharePickerItem, SharePickerState, SharePublishOutcome,
+    SharePublishResponse, load_session_preview_input,
 };
 use crate::tui::viewing_state::load_bundled_inputs_from_store;
+use std::sync::Arc;
 
 impl App {
     pub(crate) fn poll_viewing(&mut self, store: &Store) {
@@ -106,33 +108,153 @@ impl App {
     }
 
     pub(super) fn preview_current_session(&mut self, store: &Store) {
-        let started = Instant::now();
+        if self.viewing.loading || self.viewing.load_error.is_some() {
+            return;
+        }
+        let Some(session) = self.viewing.session.clone() else {
+            return;
+        };
         self.viewing.search_status = None;
-        self.viewing.ensure_preview(store);
-        self.status_message = Some(match self.viewing.local_preview.as_ref() {
-            Some(Ok(file)) => match crate::share::open_preview_file(file.path()) {
-                Ok(()) => format!("Opened preview in {} ms", started.elapsed().as_millis()),
-                Err(error) => format!("Preview failed: {error}"),
-            },
-            Some(Err(error)) => format!("Preview failed: {error}"),
-            None => "Preview unavailable".to_string(),
-        });
+        self.dispatch_session_preview(store, session);
     }
 
     pub(super) fn preview_selected_search_session(&mut self, store: &Store) {
         let Some(session) = self.results.get(self.selected_index).map(|r| r.session.clone()) else {
             return;
         };
-        let started = Instant::now();
-        self.viewing.ensure_preview_for_session(store, &session);
-        self.status_message = Some(match self.viewing.local_preview.as_ref() {
-            Some(Ok(file)) => match crate::share::open_preview_file(file.path()) {
-                Ok(()) => format!("Opened preview in {} ms", started.elapsed().as_millis()),
-                Err(error) => format!("Preview failed: {error}"),
-            },
-            Some(Err(error)) => format!("Preview failed: {error}"),
-            None => "Preview unavailable".to_string(),
+        self.dispatch_session_preview(store, session);
+    }
+
+    fn dispatch_session_preview(&mut self, store: &Store, session: crate::types::Session) {
+        let cached = self.viewing.local_preview.as_ref().and_then(|file| {
+            (self.viewing.preview_session_id.as_deref() == Some(session.id.as_str()))
+                .then(|| file.as_ref().ok().cloned())
+                .flatten()
         });
+        let db_path = store.conn.path().filter(|p| !p.is_empty()).map(PathBuf::from);
+        let preloaded = if cached.is_none() && db_path.is_none() {
+            Some(
+                load_session_preview_input(store, &session, None)
+                    .map_err(|error| error.to_string()),
+            )
+        } else {
+            None
+        };
+        let target = PreviewTarget::Session {
+            session_id: session.id.clone(),
+            generation: self.viewing.preview_generation,
+        };
+        self.dispatch_preview(target, move || {
+            if let Some(file) = cached {
+                return Ok(file);
+            }
+            match db_path {
+                Some(path) => Store::open_read_only_at(&path)
+                    .and_then(|store| load_session_preview_input(&store, &session, None))
+                    .and_then(|input| input.render())
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string()),
+                None => {
+                    preloaded.unwrap_or_else(|| Err("Preview unavailable".to_string())).and_then(
+                        |input| input.render().map(Arc::new).map_err(|error| error.to_string()),
+                    )
+                }
+            }
+        });
+    }
+
+    fn dispatch_preview(
+        &mut self,
+        target: PreviewTarget,
+        build: impl FnOnce() -> Result<Arc<tempfile::NamedTempFile>, String> + Send + 'static,
+    ) {
+        self.preview_request_id = self.preview_request_id.wrapping_add(1);
+        let request_id = self.preview_request_id;
+        self.status_message = Some("Opening preview...".to_string());
+        let started = Instant::now();
+        let tx = self
+            .preview_tx
+            .get_or_insert_with(|| {
+                let (tx, rx) = mpsc::channel();
+                self.preview_rx = Some(rx);
+                tx
+            })
+            .clone();
+        std::thread::spawn(move || {
+            let built = build();
+            let (file, result) = match built {
+                Ok(file) => {
+                    let result = crate::share::open_preview_file(file.path())
+                        .map_err(|error| error.to_string());
+                    (Some(file), result)
+                }
+                Err(error) => (None, Err(error)),
+            };
+            let _ = tx.send(PreviewResponse {
+                request_id,
+                target,
+                elapsed_ms: started.elapsed().as_millis(),
+                file,
+                result,
+            });
+        });
+    }
+
+    pub(crate) fn poll_preview(&mut self) {
+        let Some(rx) = self.preview_rx.take() else {
+            return;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok(response) => {
+                    if let Some(file) = response.file {
+                        if self
+                            .last_opened_preview
+                            .as_ref()
+                            .is_none_or(|(id, _)| response.request_id.wrapping_sub(*id) < (1 << 63))
+                        {
+                            self.last_opened_preview =
+                                Some((response.request_id, Arc::clone(&file)));
+                        }
+                        if response.request_id == self.preview_request_id
+                            && let PreviewTarget::Session { session_id, generation } =
+                                &response.target
+                            && *generation == self.viewing.preview_generation
+                            && match self.mode {
+                                AppMode::Search => self
+                                    .results
+                                    .get(self.selected_index)
+                                    .is_some_and(|result| result.session.id == *session_id),
+                                _ => self
+                                    .viewing
+                                    .session
+                                    .as_ref()
+                                    .is_some_and(|session| session.id == *session_id),
+                            }
+                        {
+                            self.viewing.local_preview = Some(Ok(file));
+                            self.viewing.preview_session_id = Some(session_id.clone());
+                        }
+                    }
+                    if response.request_id == self.preview_request_id {
+                        self.status_message = Some(match response.result {
+                            Ok(()) => format!("Opened preview in {} ms", response.elapsed_ms),
+                            Err(error) => format!("Preview failed: {error}"),
+                        });
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.preview_rx = Some(rx);
+                    break;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.preview_tx = None;
+                    self.status_message =
+                        Some("Preview worker stopped before finishing".to_string());
+                    break;
+                }
+            }
+        }
     }
 
     pub(super) fn share_current_session(&mut self, store: &Store) {
@@ -193,28 +315,31 @@ impl App {
         let Some(picker) = self.share_picker.as_mut() else {
             return;
         };
+        if let Some(file) = picker.local_preview.take() {
+            self.last_opened_preview = Some((self.preview_request_id, Arc::new(file)));
+        }
         let selected: Vec<SharePickerItem> =
             picker.items.iter().filter(|item| item.checked).cloned().collect();
         if selected.is_empty() {
             return;
         }
-        let started = Instant::now();
-        let result = load_bundled_inputs_from_store(store, &selected)
-            .and_then(|inputs| crate::share::create_bundle_preview(&inputs))
-            .and_then(|file| {
-                crate::share::open_preview_file(file.path())?;
-                Ok(file)
-            });
-        match result {
-            Ok(file) => {
-                picker.local_preview = Some(file);
-                self.status_message =
-                    Some(format!("Opened preview in {} ms", started.elapsed().as_millis()));
-            }
-            Err(error) => {
-                self.status_message = Some(format!("Preview failed: {error}"));
-            }
-        }
+        let db_path = store.conn.path().filter(|p| !p.is_empty()).map(PathBuf::from);
+        let preloaded = if db_path.is_none() {
+            Some(load_bundled_inputs_from_store(store, &selected).map_err(|e| e.to_string()))
+        } else {
+            None
+        };
+        self.dispatch_preview(PreviewTarget::SharePicker, move || {
+            let inputs = match db_path {
+                Some(path) => Store::open_read_only_at(&path)
+                    .and_then(|store| load_bundled_inputs_from_store(&store, &selected))
+                    .map_err(|error| error.to_string()),
+                None => preloaded.unwrap_or_else(|| Err("Preview unavailable".to_string())),
+            }?;
+            crate::share::create_bundle_preview(&inputs)
+                .map(Arc::new)
+                .map_err(|error| error.to_string())
+        });
     }
 
     fn confirm_share_picker(&mut self, store: &Store) {

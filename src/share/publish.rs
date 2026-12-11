@@ -153,14 +153,26 @@ fn write_temp_preview_html(html: &str) -> Result<tempfile::NamedTempFile> {
 pub(crate) fn open_preview_file(path: &Path) -> Result<()> {
     let path_arg = path.as_os_str();
     let status = if cfg!(target_os = "macos") {
-        Command::new("open").arg(path_arg).stdout(Stdio::null()).status()
+        Command::new("open")
+            .arg(path_arg)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
     } else if cfg!(target_os = "windows") {
         Command::new("cmd")
             .args(["/C", "start", "", &path.to_string_lossy()])
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status()
     } else {
-        Command::new("xdg-open").arg(path_arg).stdout(Stdio::null()).status()
+        Command::new("xdg-open")
+            .arg(path_arg)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
     }
     .map_err(|e| anyhow!("failed to open browser for {}: {e}", path.display()))?;
     if status.success() {
