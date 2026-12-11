@@ -1,6 +1,31 @@
 # Changelog
 
 
+## [1.1.0-rc.1](https://github.com/samzong/Recall/compare/v1.0.0...v1.1.0-rc.1) (2026-12-11)
+
+
+### Features
+
+* **team:** add core additive seams and offline archive install ([#496](https://github.com/samzong/Recall/issues/496))
+
+
+### Fixes
+
+* **usage:** reject fractional and out-of-range token counts ([#487](https://github.com/samzong/Recall/issues/487))
+* **sync:** commit event backfill and metadata invalidation atomically ([#489](https://github.com/samzong/Recall/issues/489))
+* **mcp:** preserve unrelated host errors during uninstall ([#490](https://github.com/samzong/Recall/issues/490))
+* **tui:** open HTML previews without blocking input ([#492](https://github.com/samzong/Recall/issues/492))
+* **share:** redact equivalent local path representations ([#491](https://github.com/samzong/Recall/issues/491))
+* **extension:** commit active versions before executable mirrors ([#493](https://github.com/samzong/Recall/issues/493))
+* **export:** write plain-text session exports atomically ([#486](https://github.com/samzong/Recall/issues/486))
+* **copilot-chat:** reject corrupt replay and sparse arrays ([#488](https://github.com/samzong/Recall/issues/488))
+
+
+### Documentation
+
+* **extensions:** align dispatch and install diagrams with single-authority state ([#494](https://github.com/samzong/Recall/issues/494))
+
+
 ## [1.0.0](https://github.com/samzong/Recall/compare/v0.7.0...v1.0.0) (2026-12-09)
 
 
