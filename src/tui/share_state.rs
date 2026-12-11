@@ -6,6 +6,7 @@ use crate::share::{BundleDiff, MAX_BUNDLE_SESSIONS};
 use crate::tui::viewing_state::load_bundled_inputs_from_store;
 use crate::types::Session;
 use crate::types::{Message, SessionEventRecord, SessionUsageEventRecord};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PendingCommandAction {
@@ -231,4 +232,18 @@ pub(crate) fn load_session_preview_input(
         events,
         usage_events,
     })
+}
+
+#[derive(Clone)]
+pub(crate) enum PreviewTarget {
+    Session { session_id: String, generation: u64 },
+    SharePicker,
+}
+
+pub(crate) struct PreviewResponse {
+    pub(crate) request_id: u64,
+    pub(crate) target: PreviewTarget,
+    pub(crate) elapsed_ms: u128,
+    pub(crate) file: Option<Arc<tempfile::NamedTempFile>>,
+    pub(crate) result: Result<(), String>,
 }

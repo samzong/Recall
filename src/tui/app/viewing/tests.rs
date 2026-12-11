@@ -79,7 +79,7 @@ fn stale_preview_response_cannot_replace_status_or_session_cache() {
     for (request_id, session_id) in [(1, "current"), (2, "previous")] {
         tx.send(PreviewResponse {
             request_id,
-            target: PreviewTarget::Session { session_id: session_id.into() },
+            target: PreviewTarget::Session { session_id: session_id.into(), generation: 0 },
             elapsed_ms: 12,
             file: Some(Arc::new(tempfile::NamedTempFile::new().unwrap())),
             result: Ok(()),
@@ -96,7 +96,10 @@ fn stale_preview_response_cannot_replace_status_or_session_cache() {
 #[test]
 fn preview_file_survives_picker_close_and_session_switch() {
     let store = Store::open_in_memory().unwrap();
-    for target in [PreviewTarget::SharePicker, PreviewTarget::Session { session_id: "a".into() }] {
+    for target in [
+        PreviewTarget::SharePicker,
+        PreviewTarget::Session { session_id: "a".into(), generation: 0 },
+    ] {
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         app.mode = AppMode::Viewing;
         app.viewing.session = Some(session("a"));
@@ -131,7 +134,7 @@ fn preview_file_survives_navigation_before_worker_response() {
     app.viewing.clear();
     tx.send(PreviewResponse {
         request_id: 2,
-        target: PreviewTarget::Session { session_id: "departed".into() },
+        target: PreviewTarget::Session { session_id: "departed".into(), generation: 0 },
         elapsed_ms: 10,
         file: Some(file),
         result: Ok(()),
@@ -139,5 +142,55 @@ fn preview_file_survives_navigation_before_worker_response() {
     .unwrap();
     app.poll_preview();
     assert!(app.viewing.local_preview.is_none());
+    assert!(path.exists());
+}
+
+#[test]
+fn invalidation_rejects_in_flight_preview_cache() {
+    let store = Store::open_in_memory().unwrap();
+    let mut app = App::new(&store, Vec::new(), AppConfig::default());
+    app.mode = AppMode::Viewing;
+    app.viewing.session = Some(session("current"));
+    let tx = preview_response_channel(&mut app);
+    let target = PreviewTarget::Session { session_id: "current".into(), generation: 0 };
+    app.viewing.invalidate_preview();
+    tx.send(PreviewResponse {
+        request_id: 2,
+        target,
+        elapsed_ms: 10,
+        file: Some(Arc::new(tempfile::NamedTempFile::new().unwrap())),
+        result: Ok(()),
+    })
+    .unwrap();
+    app.poll_preview();
+    assert!(app.viewing.local_preview.is_none());
+    assert!(app.last_opened_preview.is_some());
+}
+
+#[test]
+fn late_older_preview_keeps_newest_file_alive() {
+    let store = Store::open_in_memory().unwrap();
+    let mut app = App::new(&store, Vec::new(), AppConfig::default());
+    let tx = preview_response_channel(&mut app);
+    let newest = Arc::new(tempfile::NamedTempFile::new().unwrap());
+    let path = newest.path().to_path_buf();
+    tx.send(PreviewResponse {
+        request_id: 2,
+        target: PreviewTarget::SharePicker,
+        elapsed_ms: 10,
+        file: Some(newest),
+        result: Ok(()),
+    })
+    .unwrap();
+    app.poll_preview();
+    tx.send(PreviewResponse {
+        request_id: 1,
+        target: PreviewTarget::SharePicker,
+        elapsed_ms: 20,
+        file: Some(Arc::new(tempfile::NamedTempFile::new().unwrap())),
+        result: Ok(()),
+    })
+    .unwrap();
+    app.poll_preview();
     assert!(path.exists());
 }

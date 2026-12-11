@@ -23,8 +23,8 @@ use crate::tui::search_state::{
 };
 use crate::tui::search_worker::{SearchRequest, SearchResponse, SearchWorker};
 use crate::tui::share_state::{
-    AppMode, PendingCommandAction, PendingResume, ResumeOrigin, SharePickerState, SharePopup,
-    SharePublishResponse,
+    AppMode, PendingCommandAction, PendingResume, PreviewResponse, ResumeOrigin, SharePickerState,
+    SharePopup, SharePublishResponse,
 };
 use crate::tui::sync_worker::SyncRequest;
 use crate::tui::text_layout::wrap_visual_rows;
@@ -33,7 +33,6 @@ use crate::tui::usage_worker::{UsageRequest, UsageResponse};
 use crate::tui::viewing_state::ViewingState;
 use crate::types::{Message, SearchResult};
 use crate::usage::UsageStart;
-use viewing::PreviewResponse;
 
 const SEARCH_DEBOUNCE_MS: u64 = 250;
 
@@ -85,7 +84,7 @@ pub(crate) struct App {
     preview_request_id: u64,
     preview_rx: Option<mpsc::Receiver<PreviewResponse>>,
     preview_tx: Option<mpsc::Sender<PreviewResponse>>,
-    last_opened_preview: Option<std::sync::Arc<tempfile::NamedTempFile>>,
+    last_opened_preview: Option<(u64, std::sync::Arc<tempfile::NamedTempFile>)>,
     pub(crate) exec_on_exit: Option<(ResumeCommand, Option<String>)>,
     pub(crate) project_directories: Vec<ProjectDirectory>,
     pub(crate) search_initialized: bool,

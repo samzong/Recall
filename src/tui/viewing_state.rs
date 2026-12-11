@@ -106,6 +106,7 @@ pub(crate) struct ViewingState {
     pub(crate) matches: Vec<usize>,
     pub(crate) local_preview: Option<Result<std::sync::Arc<tempfile::NamedTempFile>, String>>,
     pub(crate) preview_session_id: Option<String>,
+    pub(crate) preview_generation: u64,
     pub(crate) loading: bool,
     pub(crate) load_error: Option<String>,
     usage_events: Vec<SessionUsageEventRecord>,
@@ -335,6 +336,7 @@ impl ViewingState {
     }
 
     pub(crate) fn invalidate_preview(&mut self) {
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         self.local_preview = None;
         self.preview_session_id = None;
     }
@@ -430,6 +432,7 @@ impl ViewingState {
         *self = Self {
             local_preview: self.local_preview.take(),
             preview_session_id: self.preview_session_id.take(),
+            preview_generation: self.preview_generation.wrapping_add(1),
             worker: self.worker.take(),
             request_id: self.request_id.checked_add(1).expect("viewing request ID exhausted"),
             usage_worker: self.usage_worker.take(),

@@ -4,25 +4,11 @@ use super::*;
 use crate::session::related::RelatedSessionGraph;
 use crate::share::{BundledSessionInput, ShareRenderOptions};
 use crate::tui::share_state::{
-    SharePickerItem, SharePickerState, SharePublishOutcome, SharePublishResponse,
-    load_session_preview_input,
+    PreviewResponse, PreviewTarget, SharePickerItem, SharePickerState, SharePublishOutcome,
+    SharePublishResponse, load_session_preview_input,
 };
 use crate::tui::viewing_state::load_bundled_inputs_from_store;
 use std::sync::Arc;
-
-#[derive(Clone)]
-pub(super) enum PreviewTarget {
-    Session { session_id: String },
-    SharePicker,
-}
-
-pub(super) struct PreviewResponse {
-    pub(super) request_id: u64,
-    pub(super) target: PreviewTarget,
-    pub(super) elapsed_ms: u128,
-    pub(super) file: Option<Arc<tempfile::NamedTempFile>>,
-    pub(super) result: Result<(), String>,
-}
 
 impl App {
     pub(crate) fn poll_viewing(&mut self, store: &Store) {
@@ -154,7 +140,10 @@ impl App {
         } else {
             None
         };
-        let target = PreviewTarget::Session { session_id: session.id.clone() };
+        let target = PreviewTarget::Session {
+            session_id: session.id.clone(),
+            generation: self.viewing.preview_generation,
+        };
         self.dispatch_preview(target, move || {
             if let Some(file) = cached {
                 return Ok(file);
@@ -219,9 +208,18 @@ impl App {
             match rx.try_recv() {
                 Ok(response) => {
                     if let Some(file) = response.file {
-                        self.last_opened_preview = Some(Arc::clone(&file));
+                        if self
+                            .last_opened_preview
+                            .as_ref()
+                            .is_none_or(|(id, _)| response.request_id.wrapping_sub(*id) < (1 << 63))
+                        {
+                            self.last_opened_preview =
+                                Some((response.request_id, Arc::clone(&file)));
+                        }
                         if response.request_id == self.preview_request_id
-                            && let PreviewTarget::Session { session_id } = &response.target
+                            && let PreviewTarget::Session { session_id, generation } =
+                                &response.target
+                            && *generation == self.viewing.preview_generation
                             && match self.mode {
                                 AppMode::Search => self
                                     .results
@@ -318,7 +316,7 @@ impl App {
             return;
         };
         if let Some(file) = picker.local_preview.take() {
-            self.last_opened_preview = Some(Arc::new(file));
+            self.last_opened_preview = Some((self.preview_request_id, Arc::new(file)));
         }
         let selected: Vec<SharePickerItem> =
             picker.items.iter().filter(|item| item.checked).cloned().collect();
