@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
@@ -25,7 +25,7 @@ fn remote_binary_with_root(provider: &str, root: &Path) -> Result<PathBuf> {
     let recorded = installed.extensions.get(provider).with_context(|| {
         format!("remote provider '{provider}' is not installed from the official Recall extension catalog. Run recall ext install {provider}")
     })?;
-    let path = managed_binary_path(root, provider);
+    let path = installed_binary_path(root, provider, &recorded.version);
     if !is_executable_file(&path) {
         bail!("remote provider is not installed; run recall ext install {provider}");
     }
@@ -128,14 +128,18 @@ pub(crate) fn run_install(name: &str) -> Result<()> {
 pub(crate) fn run_remove(name: &str) -> Result<()> {
     validate_extension_name(name)?;
     let root = extension_root()?;
-    let mut state = load_installed_state(&root)?;
+    run_remove_with_root(name, &root)
+}
+
+fn run_remove_with_root(name: &str, root: &Path) -> Result<()> {
+    let mut state = load_installed_state(root)?;
     if state.extensions.remove(name).is_none() {
         bail!("extension is not installed: {name}");
     }
 
-    remove_if_exists(&managed_binary_path(&root, name))?;
+    save_installed_state(root, &state)?;
+    remove_if_exists(&managed_binary_path(root, name))?;
     remove_dir_if_exists(&root.join("packages").join(name))?;
-    save_installed_state(&root, &state)?;
     println!("Removed {name}");
     Ok(())
 }
@@ -245,7 +249,15 @@ fn run_external_with_root(args: Vec<OsString>, root: &Path) -> Result<ExitStatus
         bail!("extension name must be valid UTF-8");
     };
     validate_extension_name(name)?;
-    let path = managed_binary_path(root, name);
+    let path = if installed_path(root).exists() {
+        let state = load_installed_state(root)?;
+        let recorded = state.extensions.get(name).with_context(|| {
+            format!("unknown recall command '{name}' and official extension is not installed")
+        })?;
+        installed_binary_path(root, name, &recorded.version)
+    } else {
+        managed_binary_path(root, name)
+    };
     if !is_executable_file(&path) {
         bail!("unknown recall command '{name}' and official extension is not installed");
     }
@@ -259,10 +271,19 @@ fn run_external_with_root(args: Vec<OsString>, root: &Path) -> Result<ExitStatus
 
 fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Result<()> {
     let state = load_installed_state(root)?;
+    let package_binary = package_binary_path(root, name, &selected.version);
+    let bin_path = managed_binary_path(root, name);
     if state.extensions.get(name).map(|extension| extension.version.as_str())
         == Some(selected.version.as_str())
-        && is_executable_file(&managed_binary_path(root, name))
+        && is_executable_file(&package_binary)
     {
+        if !is_executable_file(&bin_path)
+            || !read_manifest(&bin_path)
+                .is_ok_and(|manifest| manifest.name == name && manifest.version == selected.version)
+        {
+            fs::create_dir_all(root.join("bin"))?;
+            replace_binary(&package_binary, &bin_path)?;
+        }
         println!("{name} {} is already installed", selected.version);
         return Ok(());
     }
@@ -293,19 +314,13 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
         &manifest,
     )?;
 
-    let package_dir = root.join("packages").join(name).join(&selected.version);
-    remove_dir_if_exists(&package_dir)?;
-    fs::create_dir_all(&package_dir)?;
-    let package_binary = package_dir.join(&binary_name);
-    fs::copy(&unpacked_binary, &package_binary)
-        .with_context(|| format!("failed to install {}", package_binary.display()))?;
-    make_executable(&package_binary)?;
-    fs::write(package_dir.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
-
-    let bin_path = managed_binary_path(root, name);
-    fs::copy(&package_binary, &bin_path)
-        .with_context(|| format!("failed to install {}", bin_path.display()))?;
-    make_executable(&bin_path)?;
+    let package_dir = package_binary.parent().expect("package binary directory");
+    fs::create_dir_all(package_dir)?;
+    replace_binary(&unpacked_binary, &package_binary)?;
+    let mut manifest_file = tempfile::NamedTempFile::new_in(package_dir)?;
+    manifest_file.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
+    manifest_file.as_file().sync_all()?;
+    manifest_file.persist(package_dir.join("manifest.json"))?;
 
     let mut state = load_installed_state(root)?;
     state.extensions.insert(
@@ -316,6 +331,7 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
         },
     );
     save_installed_state(root, &state)?;
+    replace_binary(&package_binary, &bin_path)?;
     println!("Installed {name} {}", selected.version);
     Ok(())
 }
@@ -404,10 +420,11 @@ fn load_installed_state(root: &Path) -> Result<InstalledState> {
 fn save_installed_state(root: &Path, state: &InstalledState) -> Result<()> {
     fs::create_dir_all(root)?;
     let path = installed_path(root);
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, serde_json::to_vec_pretty(state)?)
-        .with_context(|| format!("failed to write {}", temp.display()))?;
-    fs::rename(&temp, &path).with_context(|| format!("failed to write {}", path.display()))?;
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    temp.write_all(&serde_json::to_vec_pretty(state)?)
+        .with_context(|| format!("failed to write {}", path.display()))?;
+    temp.as_file().sync_all()?;
+    temp.persist(&path).with_context(|| format!("failed to write {}", path.display()))?;
     Ok(())
 }
 
@@ -491,6 +508,30 @@ fn installed_path(root: &Path) -> PathBuf {
 
 fn managed_binary_path(root: &Path, name: &str) -> PathBuf {
     root.join("bin").join(binary_name(name))
+}
+
+fn package_binary_path(root: &Path, name: &str, version: &str) -> PathBuf {
+    root.join("packages").join(name).join(version).join(binary_name(name))
+}
+
+fn installed_binary_path(root: &Path, name: &str, version: &str) -> PathBuf {
+    let package_binary = package_binary_path(root, name, version);
+    if is_executable_file(&package_binary) {
+        package_binary
+    } else {
+        managed_binary_path(root, name)
+    }
+}
+
+fn replace_binary(source: &Path, destination: &Path) -> Result<()> {
+    let parent = destination.parent().context("extension binary directory is missing")?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut fs::File::open(source)?, temp.as_file_mut())?;
+    make_executable(temp.path())?;
+    temp.as_file().sync_all()?;
+    temp.persist(destination)
+        .with_context(|| format!("failed to install {}", destination.display()))?;
+    Ok(())
 }
 
 fn binary_name(name: &str) -> String {

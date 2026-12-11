@@ -341,3 +341,174 @@ fn installed_state_round_trips() {
     assert_eq!(loaded.extensions["probe"].description, "Probe extension");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(unix)]
+fn install_probe(root: &Path, version: &str) -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let manifest = serde_json::json!({"name":"probe", "version":version,
+        "protocol":1, "min_recall":"0.2.10", "transport_version":1});
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --recall-extension-manifest ]; then\nprintf '%s' '{manifest}'\nelse\nprintf '%s\\n' '{version}'\nfi\n"
+    );
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut archive = tar::Builder::new(encoder);
+    let mut header = tar::Header::new_gnu();
+    header.set_size(script.len() as u64);
+    header.set_mode(0o755);
+    header.set_cksum();
+    archive.append_data(&mut header, "recall-probe", script.as_bytes()).unwrap();
+    let bytes = archive.into_inner().unwrap().finish().unwrap();
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server_stop = stop.clone();
+    let server = std::thread::spawn(move || {
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if server_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let mut request = [0; 4096];
+        assert!(stream.read(&mut request).unwrap() > 0);
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        )
+        .unwrap();
+        stream.write_all(&bytes).unwrap();
+    });
+    let result = super::install_selected(
+        root,
+        "probe",
+        &super::SelectedExtension {
+            version: version.into(),
+            description: "Probe extension".into(),
+            protocol: 1,
+            min_recall: "0.2.10".into(),
+            transport_version: Some(1),
+            target: CatalogTarget {
+                url: format!("http://{address}/probe-{version}.tar.gz"),
+                sha256,
+            },
+        },
+    );
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    server.join().unwrap();
+    result
+}
+
+#[cfg(target_os = "macos")]
+struct ImmutableState(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl ImmutableState {
+    fn new(root: &Path) -> Self {
+        let path = root.join("installed.json");
+        assert!(
+            std::process::Command::new("chflags")
+                .arg("uchg")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        Self(path)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for ImmutableState {
+    fn drop(&mut self) {
+        assert!(
+            std::process::Command::new("chflags")
+                .arg("nouchg")
+                .arg(&self.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn failed_upgrade_preserves_active_package_and_remove_preserves_state() {
+    let root = tempfile::tempdir().unwrap();
+    install_probe(root.path(), "0.1.0").unwrap();
+    let guard = ImmutableState::new(root.path());
+    assert!(install_probe(root.path(), "0.2.0").is_err());
+    assert_eq!(load_installed_state(root.path()).unwrap().extensions["probe"].version, "0.1.0");
+    let remote = super::remote_binary_with_root("probe", root.path()).unwrap();
+    assert_eq!(super::read_manifest(&remote).unwrap().version, "0.1.0");
+    assert_eq!(
+        super::read_manifest(&managed_binary_path(root.path(), "probe")).unwrap().version,
+        "0.1.0"
+    );
+    assert!(super::run_remove_with_root("probe", root.path()).is_err());
+    assert_eq!(super::read_manifest(&remote).unwrap().version, "0.1.0");
+    assert!(managed_binary_path(root.path(), "probe").is_file());
+    drop(guard);
+    install_probe(root.path(), "0.2.0").unwrap();
+    assert_eq!(
+        super::read_manifest(&super::remote_binary_with_root("probe", root.path()).unwrap())
+            .unwrap()
+            .version,
+        "0.2.0"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn committed_package_runs_after_mirror_failure_and_install_repairs_it() {
+    let root = tempfile::tempdir().unwrap();
+    install_probe(root.path(), "0.1.0").unwrap();
+    let mirror = managed_binary_path(root.path(), "probe");
+    fs::remove_file(&mirror).unwrap();
+    fs::create_dir(&mirror).unwrap();
+    assert!(install_probe(root.path(), "0.2.0").is_err());
+    assert_eq!(load_installed_state(root.path()).unwrap().extensions["probe"].version, "0.2.0");
+    let remote = super::remote_binary_with_root("probe", root.path()).unwrap();
+    assert_eq!(super::read_manifest(&remote).unwrap().version, "0.2.0");
+    assert!(run_external_with_root(vec!["probe".into()], root.path()).unwrap().success());
+    fs::remove_dir(&mirror).unwrap();
+    let selected = super::SelectedExtension {
+        version: "0.2.0".into(),
+        description: "Probe extension".into(),
+        protocol: 1,
+        min_recall: "0.2.10".into(),
+        transport_version: Some(1),
+        target: CatalogTarget {
+            url: "http://127.0.0.1:0/unavailable.tar.gz".into(),
+            sha256: String::new(),
+        },
+    };
+    super::install_selected(root.path(), "probe", &selected).unwrap();
+    assert_eq!(super::read_manifest(&mirror).unwrap().version, "0.2.0");
+    write_executable(
+        &mirror,
+        "#!/bin/sh\nprintf '%s' '{\"name\":\"probe\",\"version\":\"0.1.0\",\"protocol\":1,\"min_recall\":\"0.2.10\"}'\n",
+    );
+    super::install_selected(root.path(), "probe", &selected).unwrap();
+    assert_eq!(super::read_manifest(&mirror).unwrap().version, "0.2.0");
+    fs::remove_file(super::package_binary_path(root.path(), "probe", "0.2.0")).unwrap();
+    install_probe(root.path(), "0.2.0").unwrap();
+    assert!(super::package_binary_path(root.path(), "probe", "0.2.0").is_file());
+    super::run_remove_with_root("probe", root.path()).unwrap();
+    write_executable(&mirror, "#!/bin/sh\nexit 0\n");
+    assert!(run_external_with_root(vec!["probe".into()], root.path()).is_err());
+    assert!(super::remote_binary_with_root("probe", root.path()).is_err());
+}
