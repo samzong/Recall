@@ -8,7 +8,7 @@ use tracing::warn;
 
 use crate::adapters::events::{self, EventContext};
 use crate::adapters::file_scan::{self, FileMetadataSnapshot, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::{json_i64, jsonl_indexed};
+use crate::adapters::json_util::{json_i64, jsonl_indexed, usage_json_i64};
 use crate::adapters::paths;
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
@@ -19,7 +19,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, 
 
 pub(crate) struct JunieAdapter;
 
-const USAGE_PARSER_VERSION: u32 = 2;
+const USAGE_PARSER_VERSION: u32 = 3;
 const EVENT_PARSER_VERSION: u32 = 1;
 
 type Fingerprint = Vec<(PathBuf, Option<FileMetadataSnapshot>)>;
@@ -538,7 +538,7 @@ fn parse_usage(
     let ts = ts?;
     if !["inputTokens", "outputTokens", "cacheInputTokens", "cacheCreateTokens"]
         .iter()
-        .any(|key| json_i64(tokens.get(*key)).is_some())
+        .any(|key| usage_json_i64(tokens.get(*key)).is_some())
     {
         return None;
     }

@@ -30,7 +30,7 @@ pub(super) use paths::push_existing_unique_dir;
 use crate::types::EvidenceVisibility;
 
 pub(super) const METADATA_PARSER_VERSION: u32 = 2;
-pub(super) const USAGE_PARSER_VERSION: u32 = 4;
+pub(super) const USAGE_PARSER_VERSION: u32 = 5;
 pub(super) const EVENT_PARSER_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

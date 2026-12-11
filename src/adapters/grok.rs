@@ -19,7 +19,7 @@ use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, RawUsageEvent, Role,
 };
 
-const USAGE_PARSER_VERSION: u32 = 4;
+const USAGE_PARSER_VERSION: u32 = 5;
 const METADATA_PARSER_VERSION: u32 = 4;
 const EVENT_PARSER_VERSION: u32 = 3;
 
@@ -1130,7 +1130,7 @@ fn track_prompt_tokens(
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
         })?;
-    let total_tokens = meta.and_then(|m| json_i64(m.get("totalTokens")));
+    let total_tokens = meta.and_then(|m| usage_json_i64(m.get("totalTokens"))).filter(|n| *n >= 0);
     let index = match prompt_index.get(prompt_id) {
         Some(index) => *index,
         None => {

@@ -6,7 +6,7 @@ use serde_json::Value;
 use tracing::warn;
 
 use crate::adapters::events::{self, EventContext};
-use crate::adapters::json_util::{json_i64, rfc3339_ms};
+use crate::adapters::json_util::{rfc3339_ms, usage_json_count};
 use crate::adapters::{
     AdapterSyncContext, RawMessage, RawSession, RawUsageEvent, ResumeCommand, SourceAdapter,
     SyncScanResult, SyncScanStats,
@@ -16,7 +16,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, Role};
 
 pub(crate) struct DevinAdapter;
 
-const USAGE_PARSER_VERSION: u32 = 3;
+const USAGE_PARSER_VERSION: u32 = 4;
 const EVENT_PARSER_VERSION: u32 = 1;
 
 struct SessionRow {
@@ -497,10 +497,10 @@ fn session_usage(
         if !seen_ids.insert(message_id) {
             continue;
         }
-        let input = json_i64(metrics.get("input_tokens")).unwrap_or(0).max(0);
-        let output = json_i64(metrics.get("output_tokens")).unwrap_or(0).max(0);
-        let cache_read = json_i64(metrics.get("cache_read_tokens")).unwrap_or(0).max(0);
-        let cache_write = json_i64(metrics.get("cache_creation_tokens")).unwrap_or(0).max(0);
+        let input = usage_json_count(metrics, &["input_tokens"]);
+        let output = usage_json_count(metrics, &["output_tokens"]);
+        let cache_read = usage_json_count(metrics, &["cache_read_tokens"]);
+        let cache_write = usage_json_count(metrics, &["cache_creation_tokens"]);
         if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 {
             continue;
         }

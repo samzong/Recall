@@ -24,7 +24,7 @@ use wire::parse_kimi_wire;
 
 pub(crate) struct KimiCodeAdapter;
 
-pub(super) const USAGE_PARSER_VERSION: u32 = 1;
+pub(super) const USAGE_PARSER_VERSION: u32 = 2;
 pub(super) const EVENT_PARSER_VERSION: u32 = 1;
 
 fn kimi_scan_options(include_events: bool) -> file_scan::FileScanOptions {

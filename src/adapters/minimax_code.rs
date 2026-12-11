@@ -26,7 +26,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, 
 
 pub(crate) struct MinimaxCodeAdapter;
 
-const USAGE_PARSER_VERSION: u32 = 1;
+const USAGE_PARSER_VERSION: u32 = 2;
 const EVENT_PARSER_VERSION: u32 = 1;
 const METADATA_PARSER_VERSION: u32 = 1;
 const RUNTIME_DB: &str = "runtime-state.sqlite";
