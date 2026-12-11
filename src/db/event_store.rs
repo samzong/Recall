@@ -24,6 +24,7 @@ impl Store {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn persist_session_events_for_existing_session(
         &self,
         source: &str,
@@ -31,6 +32,25 @@ impl Store {
         session_events: &[RawSessionEvent],
         event_parser_version: u32,
         source_updated_at: Option<i64>,
+    ) -> Result<bool> {
+        self.persist_session_events_for_existing_session_with_metadata_invalidation(
+            source,
+            source_id,
+            session_events,
+            event_parser_version,
+            source_updated_at,
+            false,
+        )
+    }
+
+    pub(crate) fn persist_session_events_for_existing_session_with_metadata_invalidation(
+        &self,
+        source: &str,
+        source_id: &str,
+        session_events: &[RawSessionEvent],
+        event_parser_version: u32,
+        source_updated_at: Option<i64>,
+        invalidate_metadata: bool,
     ) -> Result<bool> {
         let session_id = self
             .conn
@@ -58,6 +78,9 @@ impl Store {
             )?;
         }
         super::skill_audit_store::flush_dirty_skill_tx(&tx)?;
+        if invalidate_metadata {
+            super::session_store::invalidate_metadata_parser_state_tx(&tx, &session_id)?;
+        }
         tx.commit()?;
         Ok(true)
     }

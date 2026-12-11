@@ -497,6 +497,48 @@ fn usage_only_can_backfill_events_without_refresh() {
 }
 
 #[test]
+fn event_backfill_rolls_back_when_metadata_invalidation_fails() {
+    for usage_only in [false, true] {
+        let mut job = global_job(&[]);
+        job.store.insert_session(&session("atomic", "test", "atomic")).unwrap();
+        job.store
+            .conn
+            .execute_batch(
+                "UPDATE sessions SET metadata_parser_version = 1;
+             CREATE TRIGGER fail_meta_invalidation
+             BEFORE UPDATE OF metadata_parser_version ON sessions
+             WHEN NEW.metadata_parser_version IS NULL
+             BEGIN SELECT RAISE(ABORT, 'injected metadata invalidation failure'); END;",
+            )
+            .unwrap();
+        job.options.usage_only = usage_only;
+        if !usage_only {
+            job.event_backfill = Some(super::EventBackfillReport::default());
+        }
+        let context = job.load_adapter_sync_context("test").unwrap();
+        let mut existing = job.prepare_existing_state("test", context).unwrap();
+        let mut raw = RawSession::search_only("atomic", None, 0, Some(1), None, Vec::new())
+            .with_events(vec![crate::types::test_support::session_event("file_write")], 2);
+        let plan = BackfillPlan { usage: false, events: true, metadata: false };
+        assert!(
+            job.apply_backfill("test", "atomic", &mut raw, plan, false, &mut existing).is_err()
+        );
+        assert!(job.store.event_state_meta_map("test").unwrap().is_empty());
+        assert!(job.store.list_session_events_for_session("atomic").unwrap().is_empty());
+        assert!(existing.event_meta.is_empty());
+        assert!(existing.metadata_meta.contains_key("atomic"));
+        assert!(job.store.metadata_state_meta_map("test").unwrap().contains_key("atomic"));
+        job.store.conn.execute_batch("DROP TRIGGER fail_meta_invalidation").unwrap();
+        job.apply_backfill("test", "atomic", &mut raw, plan, false, &mut existing).unwrap();
+        assert_eq!(job.store.event_state_meta_map("test").unwrap()["atomic"].parser_version, 2);
+        assert_eq!(job.store.list_session_events_for_session("atomic").unwrap().len(), 1);
+        assert_eq!(existing.event_meta["atomic"].parser_version, 2);
+        assert!(existing.metadata_meta.is_empty());
+        assert!(job.store.metadata_state_meta_map("test").unwrap().is_empty());
+    }
+}
+
+#[test]
 fn event_maintenance_preserves_discussions_and_is_resumable() {
     struct HistoryAdapter;
     impl SourceAdapter for HistoryAdapter {

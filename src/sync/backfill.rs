@@ -156,14 +156,17 @@ impl SyncJob {
             );
             reprocessed = true;
         }
+        let invalidate_metadata =
+            (self.event_backfill.is_some() || self.options.usage_only) && plan.events;
         if plan.events
             && let Some(parser_version) = raw.event_parser_version
-            && self.store.persist_session_events_for_existing_session(
+            && self.store.persist_session_events_for_existing_session_with_metadata_invalidation(
                 source_id,
                 raw_source_id,
                 &raw.events,
                 parser_version,
                 source_updated_at,
+                invalidate_metadata,
             )?
         {
             existing.event_meta.insert(
@@ -171,10 +174,9 @@ impl SyncJob {
                 ParserStateMeta { parser_version, source_updated_at },
             );
             reprocessed = true;
-        }
-        if (self.event_backfill.is_some() || self.options.usage_only) && plan.events {
-            self.store.invalidate_metadata_parser_state(source_id, raw_source_id)?;
-            existing.metadata_meta.remove(raw_source_id);
+            if invalidate_metadata {
+                existing.metadata_meta.remove(raw_source_id);
+            }
         }
         if plan.metadata
             && let Some(parser_version) = raw.metadata_parser_version
