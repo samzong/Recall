@@ -171,6 +171,7 @@
 }
 
 .diagram-caption a {
+  margin-left: auto;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
