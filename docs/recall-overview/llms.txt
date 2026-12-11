@@ -6,11 +6,11 @@ Recall / OVERVIEW
 
 # One local memory layer for every AI coding agent on your machine
 
-Recall indexes sessions from 44 AI coding tools into one local SQLite database. Engineers query it through TUI and CLI, agents read it through MCP, and official extensions build on its CLI JSON protocol.
+Recall indexes sessions from 40+ AI coding tools into one local SQLite database. Engineers query it through TUI and CLI, agents read it through MCP, and official extensions build on its CLI JSON protocol.
 
 LICENSE MIT · Local-First Open Source
 
-COVERAGE 44 registered source adapters
+COVERAGE 40+ registered source adapters
 
 RUNTIME Single Rust binary · Dual FTS5
 
@@ -26,7 +26,7 @@ Developers switch between Claude Code, Codex, Cursor, and Antigravity inside one
 
 FRAGMENTED LOGS
 
-### 44 incompatible local formats
+### Dozens of incompatible local formats
 
 JSONL logs, SQLite databases, and nested directories live under separate dotfiles. Finding a root cause from last week means guessing which tool ran the session.
 
@@ -52,7 +52,7 @@ STAGE 01
 
 ### Collect
 
-44 read-only adapters normalize native logs into one session model.
+40+ read-only adapters normalize native logs into one session model.
 
 recall sync
 
@@ -128,7 +128,7 @@ Recall
 
 05 Extend
 
-Unifies 44 local tools into one structured SQLite index with stable human, MCP, and extension contracts.
+Unifies 40+ local tools into one structured SQLite index with stable human, MCP, and extension contracts.
 
 04 · SYSTEM ARCHITECTURE
 
@@ -136,13 +136,13 @@ Unifies 44 local tools into one structured SQLite index with stable human, MCP, 
 
 Recall Core is the sole SQLite writer. Source adapters scan external stores read-only, while TUI, MCP, and external extensions consume versioned query and transport contracts.
 
-[Recall four-plane local-first system architecture showing 44 read-only adapters, core sync and SQLite with dual FTS5, and human, MCP, and extension surfaces]
+[Recall four-plane local-first system architecture showing 40+ read-only adapters, core sync and SQLite with dual FTS5, and human, MCP, and extension surfaces]
 
 Standalone Blueprint SVG verified for contrast, bounds, and text separation. Scroll sideways to view the full diagram. [Open full SVG diagram ↗](./assets/recall-architecture.svg)
 
 05 · COLLECTION & NORMALIZATION
 
-## 44 read-only adapters with decoupled parser versions
+## 40+ read-only adapters with decoupled parser versions
 
 Adding a new tool registers one SourceAdapter with zero schema changes. Messages, token usage, and structured tool events parse independently so upgrades backfill selectively.
 
@@ -158,7 +158,19 @@ Adding a new tool registers one SourceAdapter with zero schema changes. Messages
 
 [Copilot]Copilot
 
+[Copilot Chat]Copilot Chat
+
 [OpenCode]OpenCode
+
+[Pi]Pi
+
+[Droid]Droid
+
+[ZCode]ZCode
+
+[MiMo Code]MiMo Code
+
+[Muse Code]Muse Code
 
 [Grok]Grok
 
@@ -202,7 +214,9 @@ Adding a new tool registers one SourceAdapter with zero schema changes. Messages
 
 [OpenHands]OpenHands
 
-+ 16 MORE ADAPTERS Antigravity Desktop · Copilot Chat · OpenClaude · CodeWhale · Droid · Crush · MiMo Code · Muse Code · ZCode · Pi · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi
++ More
+
+ALSO INCLUDED Antigravity Desktop · OpenClaude · CodeWhale · Crush · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi
 
 ### Read-only source scans
 
@@ -390,25 +404,25 @@ Share scans titles, messages, events, and TL;DR offline and refuses output on cr
 
 10 · HUMAN WORKFLOW
 
-## Sub-10ms terminal search with exact context windows
+## Sub-10ms terminal search with anchored split-pane preview
 
-Launch the Ratatui TUI for interactive browsing, or pipe message-level FTS hits and sequence windows directly in your shell.
+Launch the Ratatui TUI to filter sessions across tools, inspect matched turns in context, and act in one keystroke.
 
 [Recall Ratatui TUI terminal mockup showing search box, source/project/time filters, multi-agent hit list, and anchored message preview]
 
-Interactive Ratatui TUI with live filter chips, multi-tool ranked hits, and anchored --around-seq preview. Scroll sideways to view the full terminal preview. [Open full SVG ↗](./assets/recall-tui-preview.svg)
+Interactive Ratatui TUI with live filter chips, multi-tool ranked hits, and anchored split-pane preview. Scroll sideways to view the full terminal preview. [Open full SVG ↗](./assets/recall-tui-preview.svg)
 
-### Multi-source filtering in one flag
+### Live multi-dimensional filters
 
-Pass comma-separated sources such as --source codex,claude-code alongside --time 7d and --thread-role primary|subagent.
+Press Ctrl+F to slice hits by source, repository, time window, and sort order inside the same terminal view.
 
-### Anchored context instead of full dumps
+### Anchored split-pane preview
 
---around-seq reads the matching message plus configurable before/after turns, keeping terminal reads fast even on 500-turn transcripts.
+The right pane opens directly on the matched turn with surrounding context, branch metadata, and worktree identity.
 
-### Deterministic stdout for scripts
+### One-key session actions
 
-Every machine-output flag emits valid JSON or JSONL on stdout while keeping progress and warnings isolated on stderr.
+Press r to resume in the original CLI, h to hand off to another agent, or u to jump straight to the usage dashboard.
 
 11 · CROSS-AGENT CONTINUITY
 
@@ -509,10 +523,9 @@ The boundary is data-plane ownership. Capabilities that write the SQLite index o
 | Mechanism | Verdict | Engineering Rationale |
 | --- | --- | --- |
 | External subcommand binaries recall-<name> (Cargo / Git / gh model) | Chosen | Zero ABI risk, language-agnostic, crash-isolated, and ships on its own release cadence without bloating Core. |
-| Rust dylib plugins libloading / abi_stable | Rejected | Rust has no stable ABI. unsafe extern "C" shims and per-platform symbol mismatches create permanent maintenance debt. |
+| Rust dylib plugins libloading / abi_stable | Not chosen | Rust has no stable ABI. unsafe extern "C" shims and per-platform symbol mismatches create permanent maintenance debt. |
 | WASM sandbox runtime Extism / Zellij model | Deferred | Solves untrusted third-party code execution. Recall currently solves product boundaries and optional official distribution. |
 | Long-lived protocol subprocess Nushell / Terraform model | Future seam | Current extensions are command-shaped. If a live web UI hits spawn latency, Core can add a serve mode on the same JSON protocol. |
-| Cargo feature flags --features ... | Orthogonal | Trims compile-time binaries rather than enabling user-installable optional capabilities. |
 
 EXPLICITLY UNSTABLE INTERNALS
 
@@ -604,7 +617,7 @@ Mobility & Safety
 
 Protocol & Host
 
-44 Adapters
+40+ Adapters
 
 CLI, IDE, and desktop sources
 
@@ -722,7 +735,7 @@ Browse compatible packages from the official registry and install outside PATH.
 
 Inspect the Rust implementation, contribute a new adapter, or build on the stable CLI JSON protocol. If Recall saves you time across coding tools, star the repository on GitHub.
 
-MIT LICENSE RUST SINGLE BINARY MACOS · LINUX · WINDOWS 44 ADAPTERS
+MIT LICENSE RUST SINGLE BINARY MACOS · LINUX · WINDOWS 40+ ADAPTERS
 
 [Recall logo]
 

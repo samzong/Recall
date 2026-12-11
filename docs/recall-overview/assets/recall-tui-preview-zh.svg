@@ -44,7 +44,7 @@
 
   <g data-bp-node="filter-bar" data-bp-label="来源、项目、时间与排序筛选栏">
     <text x="30" y="134" class="meta">源:</text>
-    <text x="54" y="134" class="chip">[全部 44]</text>
+    <text x="54" y="134" class="chip">[全部]</text>
     <text x="140" y="134" class="meta">仓:</text>
     <text x="164" y="134" class="chip">[acme/payments-api]</text>
     <text x="328" y="134" class="meta">窗:</text>

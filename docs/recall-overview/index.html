@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Recall Overview</title>
-  <meta name="description" content="Local-first memory layer, SQLite FTS5 index, MCP server, and extension host for 44 AI coding agents in one Rust binary.">
+  <meta name="description" content="Local-first memory layer, SQLite FTS5 index, MCP server, and extension host for 40+ AI coding agents in one Rust binary.">
   <meta property="og:title" content="Recall Overview">
-  <meta property="og:description" content="Unified local index, structured event history, MCP tools, and process-isolated extensions across 44 AI coding tools.">
+  <meta property="og:description" content="Unified local index, structured event history, MCP tools, and process-isolated extensions across 40+ AI coding tools.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="alternate" type="text/markdown" title="LLMs Summary" href="./llms.txt">
@@ -45,7 +45,7 @@
         </div>
 
         <h1 data-copy="coverTitle">One local memory layer for every AI coding agent on your machine</h1>
-        <p class="lede"><span data-copy="coverLede1">Recall indexes sessions from </span><strong class="lede-focus" data-copy="coverLede2">44 AI coding tools</strong><span data-copy="coverLede3"> into one local SQLite database. Engineers query it through </span><strong class="lede-focus" data-copy="coverLede4">TUI and CLI</strong><span data-copy="coverLede5">, agents read it through </span><strong class="lede-focus" data-copy="coverLede6">MCP</strong><span data-copy="coverLede7">, and official extensions build on its </span><strong class="lede-focus" data-copy="coverLede8">CLI JSON protocol</strong><span data-copy="coverLede9">.</span></p>
+        <p class="lede"><span data-copy="coverLede1">Recall indexes sessions from </span><strong class="lede-focus" data-copy="coverLede2">40+ AI coding tools</strong><span data-copy="coverLede3"> into one local SQLite database. Engineers query it through </span><strong class="lede-focus" data-copy="coverLede4">TUI and CLI</strong><span data-copy="coverLede5">, agents read it through </span><strong class="lede-focus" data-copy="coverLede6">MCP</strong><span data-copy="coverLede7">, and official extensions build on its </span><strong class="lede-focus" data-copy="coverLede8">CLI JSON protocol</strong><span data-copy="coverLede9">.</span></p>
 
         <div class="cover-meta">
           <div>
@@ -54,7 +54,7 @@
           </div>
           <div>
             <span data-copy="metaAdapLabel">COVERAGE</span>
-            <span data-copy="metaAdapVal">44 registered source adapters</span>
+            <span data-copy="metaAdapVal">40+ registered source adapters</span>
           </div>
           <div>
             <span data-copy="metaEngLabel">RUNTIME</span>
@@ -85,7 +85,7 @@
         <div class="pillar-grid">
           <article class="brief-card">
             <span class="role-tag role-b" data-copy="prob1Tag">FRAGMENTED LOGS</span>
-            <h3 data-copy="prob1Title">44 incompatible local formats</h3>
+            <h3 data-copy="prob1Title">Dozens of incompatible local formats</h3>
             <p data-copy="prob1Body">JSONL logs, SQLite databases, and nested directories live under separate dotfiles. Finding a root cause from last week means guessing which tool ran the session.</p>
           </article>
           <article class="brief-card">
@@ -112,7 +112,7 @@
           <article class="stage-card tone-3 is-owned">
             <div class="stage-num">STAGE 01</div>
             <h3 data-copy="st1Title">Collect</h3>
-            <p data-copy="st1Body">44 read-only adapters normalize native logs into one session model.</p>
+            <p data-copy="st1Body">40+ read-only adapters normalize native logs into one session model.</p>
             <div class="stage-out">recall sync</div>
           </article>
           <article class="stage-card tone-3 is-owned">
@@ -182,7 +182,7 @@
                   <div class="seg on accent" data-copy="covSeg4">04 Move</div>
                   <div class="seg on accent" data-copy="covSeg5">05 Extend</div>
                 </div>
-                <p class="coverage-caption" data-copy="cov3Cap">Unifies 44 local tools into one structured SQLite index with stable human, MCP, and extension contracts.</p>
+                <p class="coverage-caption" data-copy="cov3Cap">Unifies 40+ local tools into one structured SQLite index with stable human, MCP, and extension contracts.</p>
               </div>
             </div>
           </div>
@@ -198,7 +198,7 @@
 
         <figure class="diagram-shell">
           <div class="diagram-scroll" tabindex="0" role="region" aria-label="Recall system architecture diagram" data-label="archRegionLabel">
-            <img id="arch-diagram-img" class="arch-svg" src="./assets/recall-architecture.svg" width="1360" height="820" alt="Recall four-plane local-first system architecture showing 44 read-only adapters, core sync and SQLite with dual FTS5, and human, MCP, and extension surfaces">
+            <img id="arch-diagram-img" class="arch-svg" src="./assets/recall-architecture.svg" width="1360" height="820" alt="Recall four-plane local-first system architecture showing 40+ read-only adapters, core sync and SQLite with dual FTS5, and human, MCP, and extension surfaces">
           </div>
           <figcaption class="diagram-caption">
             <span>
@@ -211,10 +211,10 @@
       </div>
     </section>
 
-    <section id="adapters" class="chapter tinted" data-rail-title="44 Adapters" data-rail-key="railAdapters">
+    <section id="adapters" class="chapter tinted" data-rail-title="40+ Adapters" data-rail-key="railAdapters">
       <div class="chapter-inner">
         <div class="eyebrow" data-copy="adapEyebrow">05 · COLLECTION &amp; NORMALIZATION</div>
-        <h2 data-copy="adapTitle">44 read-only adapters with decoupled parser versions</h2>
+        <h2 data-copy="adapTitle">40+ read-only adapters with decoupled parser versions</h2>
         <p class="lede"><span data-copy="adapLede1">Adding a new tool registers one </span><strong class="lede-focus" data-copy="adapLede2">SourceAdapter</strong><span data-copy="adapLede3"> with zero schema changes. Messages, token usage, and structured tool events parse independently so </span><mark class="lede-accent" data-copy="adapLede4">upgrades backfill selectively</mark><span data-copy="adapLede5">.</span></p>
 
         <div class="logo-wall" role="list" aria-label="Major supported AI coding agents" data-label="logoWallLabel">
@@ -224,36 +224,44 @@
           <div class="logo-tile" role="listitem"><img src="./assets/logos/antigravity.svg" width="20" height="20" alt="Antigravity"><span>Antigravity</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/gemini.svg" width="20" height="20" alt="Gemini"><span>Gemini</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/copilot.svg" width="20" height="20" alt="Copilot"><span>Copilot</span></div>
-          <div class="logo-tile" role="listitem"><img src="./assets/logos/opencode.svg" width="20" height="20" alt="OpenCode"><span>OpenCode</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/copilot-chat.svg" width="20" height="20" alt="Copilot Chat"><span>Copilot Chat</span></div>
 
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/opencode.svg" width="20" height="20" alt="OpenCode"><span>OpenCode</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/pi.svg" width="20" height="20" alt="Pi"><span>Pi</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/droid.svg" width="20" height="20" alt="Droid"><span>Droid</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/zcode.svg" width="20" height="20" alt="ZCode"><span>ZCode</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/mimo.svg" width="20" height="20" alt="MiMo Code"><span>MiMo Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/muse.svg" width="20" height="20" alt="Muse Code"><span>Muse Code</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/grok.svg" width="20" height="20" alt="Grok"><span>Grok</span></div>
+
           <div class="logo-tile" role="listitem"><img src="./assets/logos/deepseek.svg" width="20" height="20" alt="DeepSeek"><span>DeepSeek</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/kimi.svg" width="20" height="20" alt="Kimi Code"><span>Kimi Code</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/qwen.svg" width="20" height="20" alt="Qwen Code"><span>Qwen Code</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/mistral.svg" width="20" height="20" alt="Mistral Vibe"><span>Mistral Vibe</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/minimax.svg" width="20" height="20" alt="MiniMax Code"><span>MiniMax Code</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/cline.svg" width="20" height="20" alt="Cline"><span>Cline</span></div>
-
           <div class="logo-tile" role="listitem"><img src="./assets/logos/roo.svg" width="20" height="20" alt="Roo"><span>Roo</span></div>
+
           <div class="logo-tile" role="listitem"><img src="./assets/logos/kilo.svg" width="20" height="20" alt="Kilo Code"><span>Kilo Code</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/trae.svg" width="20" height="20" alt="TRAE CLI"><span>TRAE CLI</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/qoder.svg" width="20" height="20" alt="Qoder CLI"><span>Qoder CLI</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/codebuddy.svg" width="20" height="20" alt="CodeBuddy"><span>CodeBuddy</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/cherrystudio.svg" width="20" height="20" alt="Cherry Studio"><span>Cherry Studio</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/zed.svg" width="20" height="20" alt="Zed"><span>Zed</span></div>
-
           <div class="logo-tile" role="listitem"><img src="./assets/logos/warp.svg" width="20" height="20" alt="Warp"><span>Warp</span></div>
+
           <div class="logo-tile" role="listitem"><img src="./assets/logos/jetbrains.svg" width="20" height="20" alt="JetBrains Junie"><span>Junie</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/kiro.svg" width="20" height="20" alt="Kiro"><span>Kiro</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/goose.svg" width="20" height="20" alt="Goose"><span>Goose</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/amp.svg" width="20" height="20" alt="Amp"><span>Amp</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/devin.svg" width="20" height="20" alt="Devin"><span>Devin</span></div>
           <div class="logo-tile" role="listitem"><img src="./assets/logos/openhands.svg" width="20" height="20" alt="OpenHands"><span>OpenHands</span></div>
+          <div class="logo-tile is-more" role="listitem"><span data-copy="logoTileMore">+ More</span></div>
         </div>
 
         <div class="logo-more-bar">
-          <span class="logo-more-tag" data-copy="logoMoreTag">+ 16 MORE ADAPTERS</span>
-          <span>Antigravity Desktop · Copilot Chat · OpenClaude · CodeWhale · Droid · Crush · MiMo Code · Muse Code · ZCode · Pi · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi</span>
+          <span class="logo-more-tag" data-copy="logoMoreTag">ALSO INCLUDED</span>
+          <span>Antigravity Desktop · OpenClaude · CodeWhale · Crush · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi</span>
         </div>
 
         <div class="invariant-strip">
@@ -457,8 +465,8 @@ recall usage --card --period month --project .</code></pre>
     <section id="human-search" class="chapter" data-rail-title="TUI & Search" data-rail-key="railHuman">
       <div class="chapter-inner">
         <div class="eyebrow" data-copy="humEyebrow">10 · HUMAN WORKFLOW</div>
-        <h2 data-copy="humTitle">Sub-10ms terminal search with exact context windows</h2>
-        <p class="lede"><span data-copy="humLede1">Launch the </span><strong class="lede-focus" data-copy="humLede2">Ratatui TUI</strong><span data-copy="humLede3"> for interactive browsing, or pipe </span><mark class="lede-accent" data-copy="humLede4">message-level FTS hits and sequence windows</mark><span data-copy="humLede5"> directly in your shell.</span></p>
+        <h2 data-copy="humTitle">Sub-10ms terminal search with anchored split-pane preview</h2>
+        <p class="lede"><span data-copy="humLede1">Launch the </span><strong class="lede-focus" data-copy="humLede2">Ratatui TUI</strong><span data-copy="humLede3"> to filter sessions across tools, inspect </span><mark class="lede-accent" data-copy="humLede4">matched turns in context</mark><span data-copy="humLede5">, and act in one keystroke.</span></p>
 
         <figure class="diagram-shell is-compact is-dark-frame">
           <div class="diagram-scroll" tabindex="0" role="region" aria-label="Recall Ratatui terminal interface preview" data-label="tuiRegionLabel">
@@ -466,7 +474,7 @@ recall usage --card --period month --project .</code></pre>
           </div>
           <figcaption class="diagram-caption">
             <span>
-              <span data-copy="tuiCaption">Interactive Ratatui TUI with live filter chips, multi-tool ranked hits, and anchored --around-seq preview.</span>
+              <span data-copy="tuiCaption">Interactive Ratatui TUI with live filter chips, multi-tool ranked hits, and anchored split-pane preview.</span>
               <span class="mobile-only-hint" data-copy="tuiMobileHint">Scroll sideways to view the full terminal preview.</span>
             </span>
             <a id="tui-diagram-link" href="./assets/recall-tui-preview.svg" target="_blank" rel="noopener noreferrer" data-copy="tuiOpenSvg">Open full SVG ↗</a>
@@ -475,16 +483,16 @@ recall usage --card --period month --project .</code></pre>
 
         <div class="notes-row-3">
           <div class="stack-note">
-            <h3 data-copy="humNote1Title">Multi-source filtering in one flag</h3>
-            <p data-copy="humNote1Body">Pass comma-separated sources such as --source codex,claude-code alongside --time 7d and --thread-role primary|subagent.</p>
+            <h3 data-copy="humNote1Title">Live multi-dimensional filters</h3>
+            <p data-copy="humNote1Body">Press Ctrl+F to slice hits by source, repository, time window, and sort order inside the same terminal view.</p>
           </div>
           <div class="stack-note">
-            <h3 data-copy="humNote2Title">Anchored context instead of full dumps</h3>
-            <p data-copy="humNote2Body">--around-seq reads the matching message plus configurable before/after turns, keeping terminal reads fast even on 500-turn transcripts.</p>
+            <h3 data-copy="humNote2Title">Anchored split-pane preview</h3>
+            <p data-copy="humNote2Body">The right pane opens directly on the matched turn with surrounding context, branch metadata, and worktree identity.</p>
           </div>
           <div class="stack-note">
-            <h3 data-copy="humNote3Title">Deterministic stdout for scripts</h3>
-            <p data-copy="humNote3Body">Every machine-output flag emits valid JSON or JSONL on stdout while keeping progress and warnings isolated on stderr.</p>
+            <h3 data-copy="humNote3Title">One-key session actions</h3>
+            <p data-copy="humNote3Body">Press r to resume in the original CLI, h to hand off to another agent, or u to jump straight to the usage dashboard.</p>
           </div>
         </div>
       </div>
@@ -665,7 +673,7 @@ recall share unpublish &lt;share-id&gt; --yes</code></pre>
                   <span data-copy="emR2Name">Rust dylib plugins</span>
                   <span class="matrix-cmd">libloading / abi_stable</span>
                 </th>
-                <td><span class="badge-none" data-copy="emR2St">Rejected</span></td>
+                <td><span class="badge-reject" data-copy="emR2St">Not chosen</span></td>
                 <td><span class="matrix-note" data-copy="emR2Why">Rust has no stable ABI. unsafe extern "C" shims and per-platform symbol mismatches create permanent maintenance debt.</span></td>
               </tr>
               <tr>
@@ -673,7 +681,7 @@ recall share unpublish &lt;share-id&gt; --yes</code></pre>
                   <span data-copy="emR3Name">WASM sandbox runtime</span>
                   <span class="matrix-cmd">Extism / Zellij model</span>
                 </th>
-                <td><span class="badge-none" data-copy="emR3St">Deferred</span></td>
+                <td><span class="badge-defer" data-copy="emR3St">Deferred</span></td>
                 <td><span class="matrix-note" data-copy="emR3Why">Solves untrusted third-party code execution. Recall currently solves product boundaries and optional official distribution.</span></td>
               </tr>
               <tr>
@@ -683,14 +691,6 @@ recall share unpublish &lt;share-id&gt; --yes</code></pre>
                 </th>
                 <td><span class="badge-part" data-copy="emR4St">Future seam</span></td>
                 <td><span class="matrix-note" data-copy="emR4Why">Current extensions are command-shaped. If a live web UI hits spawn latency, Core can add a serve mode on the same JSON protocol.</span></td>
-              </tr>
-              <tr>
-                <th>
-                  <span data-copy="emR5Name">Cargo feature flags</span>
-                  <span class="matrix-cmd">--features ...</span>
-                </th>
-                <td><span class="badge-none" data-copy="emR5St">Orthogonal</span></td>
-                <td><span class="matrix-note" data-copy="emR5Why">Trims compile-time binaries rather than enabling user-installable optional capabilities.</span></td>
               </tr>
             </tbody>
           </table>
@@ -825,7 +825,7 @@ recall share unpublish &lt;share-id&gt; --yes</code></pre>
 
         <div class="cap-matrix">
           <div class="cap-cell tone-blue">
-            <div class="cap-head"><span class="cap-name" data-copy="cap01T">44 Adapters</span></div>
+            <div class="cap-head"><span class="cap-name" data-copy="cap01T">40+ Adapters</span></div>
             <div class="cap-sub" data-copy="cap01S">CLI, IDE, and desktop sources</div>
           </div>
           <div class="cap-cell tone-blue">
@@ -947,7 +947,7 @@ recall share unpublish &lt;share-id&gt; --yes</code></pre>
               <span class="oss-pill">MIT LICENSE</span>
               <span class="oss-pill">RUST SINGLE BINARY</span>
               <span class="oss-pill">MACOS · LINUX · WINDOWS</span>
-              <span class="oss-pill">44 ADAPTERS</span>
+              <span class="oss-pill">40+ ADAPTERS</span>
             </div>
             <div class="oss-repo-head">
               <img class="oss-repo-logo" src="./assets/favicon.svg" width="36" height="36" alt="Recall logo">

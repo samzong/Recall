@@ -44,7 +44,7 @@
 
   <g data-bp-node="filter-bar" data-bp-label="Source, Project, Time, and Sort Filters">
     <text x="30" y="134" class="meta">S:</text>
-    <text x="48" y="134" class="chip">[All 44]</text>
+    <text x="48" y="134" class="chip">[All]</text>
     <text x="128" y="134" class="meta">P:</text>
     <text x="146" y="134" class="chip">[acme/payments-api]</text>
     <text x="310" y="134" class="meta">T:</text>

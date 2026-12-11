@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 820" role="img" aria-labelledby="rc-arch-en-title rc-arch-en-desc" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', system-ui, sans-serif" text-rendering="geometricPrecision">
   <title id="rc-arch-en-title">Recall System Architecture</title>
-  <desc id="rc-arch-en-desc">Four-plane local-first architecture showing 44 read-only source adapters, incremental sync with parser versioning and ReconcilePlan, single-authority SQLite storage with five domain stores and dual FTS5 indexes, and three output planes for humans, AI agents, and external subcommand extensions.</desc>
+  <desc id="rc-arch-en-desc">Four-plane local-first architecture showing 40+ read-only source adapters, incremental sync with parser versioning and ReconcilePlan, single-authority SQLite storage with five domain stores and dual FTS5 indexes, and three output planes for humans, AI agents, and external subcommand extensions.</desc>
   <defs>
     <pattern id="rc-en-dots" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
@@ -44,9 +44,9 @@
   <text x="36" y="82" class="title">Unidirectional local data plane with strict protocol boundaries</text>
   <text x="36" y="106" class="subtitle">Read-only source adapters feed core sync and SQLite; humans, MCP agents, and extensions consume stable interfaces only</text>
 
-  <g id="plane-sources" data-bp-node="sources" data-bp-label="44 Local AI Coding Sources (Read-Only)">
+  <g id="plane-sources" data-bp-node="sources" data-bp-label="40+ Local AI Coding Sources (Read-Only)">
     <rect x="36" y="128" width="1288" height="114" rx="14" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>
-    <text x="56" y="154" class="plane-title">1. Local Session Sources (44 Registered Adapters · External Stores Opened Read-Only)</text>
+    <text x="56" y="154" class="plane-title">1. Local Session Sources (40+ Registered Adapters · External Stores Opened Read-Only)</text>
 
     <rect x="56" y="168" width="388" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
     <text x="72" y="190" class="sub-h">CLI Agents</text>
