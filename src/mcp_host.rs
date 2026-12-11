@@ -407,12 +407,33 @@ fn run_host(program: &str, args: &[String]) -> Result<HostOutput> {
 }
 
 fn looks_like_not_found(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("not found")
-        || lower.contains("does not exist")
-        || lower.contains("not registered")
-        || lower.contains("not configured")
-        || lower.contains("no mcp server")
+    text.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        if [
+            "command not found",
+            "directory not found",
+            "file not found",
+            "path not found",
+            "no such file",
+            "unknown command",
+            "unrecognized",
+            "subcommand",
+        ]
+        .iter()
+        .any(|error| lower.contains(error))
+        {
+            return false;
+        }
+        lower.contains("no mcp server")
+            || (lower
+                .split(|ch: char| {
+                    !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '-' | '/' | '\\' | '.')
+                })
+                .any(|token| token == SERVER_NAME)
+                && ["not found", "does not exist", "not registered", "not configured"]
+                    .iter()
+                    .any(|error| lower.contains(error)))
+    })
 }
 
 fn display_command(program: &str, args: &[String]) -> String {
@@ -432,191 +453,4 @@ fn quote_arg(arg: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        Host, HostAction, HostOutput, SERVER_ARG, SERVER_NAME, add_args, looks_like_not_found,
-        read_cursor_config, remove_args, remove_cursor_config, resolve_bin, resolve_hosts,
-        run_host_command, write_cursor_config, write_cursor_config_file,
-    };
-    use std::fs;
-    use std::path::PathBuf;
-
-    #[test]
-    fn install_preserves_user_owned_server_fields() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mcp.json");
-        write_cursor_config_file(
-            &path,
-            &serde_json::json!({
-                "mcpServers": {
-                    "other": { "command": "other-bin" },
-                    SERVER_NAME: {
-                        "command": "/opt/recall",
-                        "args": [SERVER_ARG],
-                        "env": { "RECALL_DB": "/data/recall.db" }
-                    }
-                }
-            }),
-        )
-        .unwrap();
-
-        write_cursor_config(&path, "/usr/local/bin/recall").unwrap();
-
-        let parsed = read_cursor_config(&path).unwrap();
-        assert_eq!(parsed["mcpServers"][SERVER_NAME]["command"], "/usr/local/bin/recall");
-        assert_eq!(parsed["mcpServers"][SERVER_NAME]["type"], "stdio");
-        assert_eq!(parsed["mcpServers"][SERVER_NAME]["env"]["RECALL_DB"], "/data/recall.db");
-        assert_eq!(parsed["mcpServers"]["other"]["command"], "other-bin");
-    }
-
-    #[test]
-    fn remote_server_is_never_mutated() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mcp.json");
-        write_cursor_config_file(
-            &path,
-            &serde_json::json!({
-                "mcpServers": {
-                    SERVER_NAME: {
-                        "type": "http",
-                        "url": "https://example.com/mcp",
-                        "headers": { "Authorization": "Bearer preserved" }
-                    }
-                }
-            }),
-        )
-        .unwrap();
-        let before = fs::read_to_string(&path).unwrap();
-
-        assert!(write_cursor_config(&path, "/usr/local/bin/recall").is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        assert!(remove_cursor_config(&path).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), before);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cursor_config_write_preserves_symlink() {
-        use std::os::unix::fs::symlink;
-
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("owned-mcp.json");
-        let path = dir.path().join("mcp.json");
-        write_cursor_config_file(&target, &serde_json::json!({ "owner": "user" })).unwrap();
-        symlink(&target, &path).unwrap();
-
-        write_cursor_config_file(&path, &serde_json::json!({ "owner": "recall" })).unwrap();
-
-        assert!(path.is_symlink());
-        assert_eq!(read_cursor_config(&target).unwrap()["owner"], "recall");
-    }
-
-    #[test]
-    fn failed_install_keeps_existing_registration() {
-        let mut registered = true;
-        let args = add_args(Host::Claude, "recall").unwrap();
-        let action = HostAction::Install { bin: "recall".into() };
-        let error =
-            run_host_command(Host::Claude, &args, false, &action, &mut |_, args| match args[1]
-                .as_str()
-            {
-                "add" if registered => Ok(HostOutput {
-                    success: false,
-                    stdout: String::new(),
-                    stderr: "MCP server recall already exists".into(),
-                }),
-                "add" => Ok(HostOutput {
-                    success: false,
-                    stdout: String::new(),
-                    stderr: "simulated transient add failure".into(),
-                }),
-                "remove" => {
-                    registered = false;
-                    Ok(HostOutput { success: true, stdout: String::new(), stderr: String::new() })
-                }
-                action => panic!("unexpected host action: {action}"),
-            })
-            .unwrap_err();
-
-        assert!(registered, "existing registration was removed: {error}");
-    }
-
-    #[test]
-    fn resolve_bin_rejects_missing_absolute_file() {
-        let error = resolve_bin(Some(PathBuf::from("/definitely-missing-recall-bin"))).unwrap_err();
-        assert!(error.to_string().contains("is not a file"));
-    }
-
-    #[test]
-    fn cursor_config_read_write() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mcp.json");
-        assert_eq!(read_cursor_config(&path).unwrap()["mcpServers"], serde_json::json!({}));
-
-        write_cursor_config_file(
-            &path,
-            &serde_json::json!({
-                "mcpServers": {
-                    SERVER_NAME: { "command": "/tmp/recall", "args": [SERVER_ARG] }
-                }
-            }),
-        )
-        .unwrap();
-        let parsed = read_cursor_config(&path).unwrap();
-        assert_eq!(parsed["mcpServers"][SERVER_NAME]["command"], "/tmp/recall");
-        assert_eq!(parsed["mcpServers"][SERVER_NAME]["args"], serde_json::json!([SERVER_ARG]));
-    }
-
-    #[test]
-    fn host_error_text_classifies_missing() {
-        assert!(looks_like_not_found("MCP server recall not found"));
-        assert!(!looks_like_not_found("connection refused"));
-    }
-
-    #[test]
-    fn remove_args_match_host_clis() {
-        assert_eq!(remove_args(Host::Claude).unwrap(), ["mcp", "remove", "recall", "-s", "user"]);
-        assert_eq!(remove_args(Host::Codex).unwrap(), ["mcp", "remove", "recall"]);
-        assert_eq!(remove_args(Host::Antigravity).unwrap(), ["mcp", "remove", "recall"]);
-        assert_eq!(
-            remove_args(Host::Grok).unwrap(),
-            ["mcp", "remove", "--scope", "user", "recall"]
-        );
-        assert!(remove_args(Host::Cursor).is_none());
-    }
-
-    #[test]
-    fn resolve_bin_defaults_to_path_name() {
-        assert_eq!(resolve_bin(None).unwrap(), "recall");
-        assert_eq!(resolve_bin(Some(PathBuf::from("recall"))).unwrap(), "recall");
-    }
-
-    #[test]
-    fn resolve_hosts_accepts_aliases_and_dedups() {
-        assert_eq!(
-            resolve_hosts(&["claude-code".into(), "CLAUDE".into(), "codex".into()]).unwrap(),
-            vec![Host::Claude, Host::Codex]
-        );
-        assert_eq!(
-            resolve_hosts(&["cursor".into(), "cursor-agent".into()]).unwrap(),
-            vec![Host::Cursor]
-        );
-        assert_eq!(
-            resolve_hosts(&["agy".into(), "antigravity".into(), "antigravity-cli".into()]).unwrap(),
-            vec![Host::Antigravity]
-        );
-        assert_eq!(resolve_hosts(&["grok".into(), "GROK".into()]).unwrap(), vec![Host::Grok]);
-    }
-
-    #[test]
-    fn resolve_hosts_defaults_to_all() {
-        assert_eq!(resolve_hosts(&[]).unwrap(), Host::ALL.to_vec());
-        assert_eq!(resolve_hosts(&["*".into()]).unwrap(), Host::ALL.to_vec());
-    }
-
-    #[test]
-    fn resolve_hosts_rejects_unknown() {
-        let error = resolve_hosts(&["pi".into()]).unwrap_err().to_string();
-        assert!(error.contains("unknown MCP host 'pi'"));
-    }
-}
+mod tests;
