@@ -33,6 +33,7 @@ use crate::tui::usage_worker::{UsageRequest, UsageResponse};
 use crate::tui::viewing_state::ViewingState;
 use crate::types::{Message, SearchResult};
 use crate::usage::UsageStart;
+use viewing::PreviewResponse;
 
 const SEARCH_DEBOUNCE_MS: u64 = 250;
 
@@ -81,6 +82,10 @@ pub(crate) struct App {
     pub(crate) share_popup: Option<SharePopup>,
     pub(crate) share_request_id: u64,
     pub(crate) share_publish_rx: Option<mpsc::Receiver<SharePublishResponse>>,
+    preview_request_id: u64,
+    preview_rx: Option<mpsc::Receiver<PreviewResponse>>,
+    preview_tx: Option<mpsc::Sender<PreviewResponse>>,
+    last_opened_preview: Option<std::sync::Arc<tempfile::NamedTempFile>>,
     pub(crate) exec_on_exit: Option<(ResumeCommand, Option<String>)>,
     pub(crate) project_directories: Vec<ProjectDirectory>,
     pub(crate) search_initialized: bool,
@@ -194,6 +199,10 @@ impl App {
             share_popup: None,
             share_request_id: 0,
             share_publish_rx: None,
+            preview_request_id: 0,
+            preview_rx: None,
+            preview_tx: None,
+            last_opened_preview: None,
             exec_on_exit: None,
             project_directories: Vec::new(),
             search_initialized: true,

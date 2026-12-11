@@ -99,6 +99,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
 
     loop {
         app.poll_share_publish();
+        app.poll_preview();
         app.poll_viewing(&store);
         app.viewing.poll_usage();
         while let Some(response) = search_worker.try_recv() {

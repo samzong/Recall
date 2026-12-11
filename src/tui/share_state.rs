@@ -1,7 +1,11 @@
 use crate::adapters::ResumeCommand;
+use crate::db::store::Store;
 use crate::session::related::{RelatedRelation, RelatedSessionGraph, format_related_title};
+use crate::share::BundledSessionInput;
 use crate::share::{BundleDiff, MAX_BUNDLE_SESSIONS};
+use crate::tui::viewing_state::load_bundled_inputs_from_store;
 use crate::types::Session;
+use crate::types::{Message, SessionEventRecord, SessionUsageEventRecord};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PendingCommandAction {
@@ -167,4 +171,64 @@ pub(crate) struct SharePublishOutcome {
 pub(crate) struct SharePublishResponse {
     pub(crate) request_id: u64,
     pub(crate) result: Result<SharePublishOutcome, String>,
+}
+
+pub(crate) enum SessionPreviewInput {
+    Single {
+        session: Box<Session>,
+        messages: Vec<Message>,
+        events: Vec<SessionEventRecord>,
+        usage_events: Vec<SessionUsageEventRecord>,
+    },
+    Bundle {
+        inputs: Vec<BundledSessionInput>,
+        session_id: String,
+    },
+}
+
+impl SessionPreviewInput {
+    pub(crate) fn render(self) -> anyhow::Result<tempfile::NamedTempFile> {
+        match self {
+            Self::Single { session, messages, events, usage_events } => {
+                crate::share::create_session_preview(&session, &messages, &events, &usage_events)
+            }
+            Self::Bundle { inputs, session_id } => {
+                crate::share::create_bundle_preview_for(&inputs, Some(&session_id))
+            }
+        }
+    }
+}
+
+pub(crate) fn load_session_preview_input(
+    store: &Store,
+    session: &Session,
+    preloaded: Option<(&[Message], &[SessionEventRecord], &[SessionUsageEventRecord])>,
+) -> anyhow::Result<SessionPreviewInput> {
+    if let Ok(graph) = RelatedSessionGraph::for_session(store, session) {
+        let picker = SharePickerState::from_graph(graph);
+        let selected: Vec<SharePickerItem> =
+            picker.items.into_iter().filter(|item| item.checked).collect();
+        if selected.len() >= 2 {
+            return Ok(SessionPreviewInput::Bundle {
+                inputs: load_bundled_inputs_from_store(store, &selected)?,
+                session_id: session.id.clone(),
+            });
+        }
+    }
+    let (messages, events, usage_events) = match preloaded {
+        Some((messages, events, usage_events)) => {
+            (messages.to_vec(), events.to_vec(), usage_events.to_vec())
+        }
+        None => (
+            store.get_messages(&session.id)?,
+            store.list_session_events_for_session(&session.id)?,
+            store.list_usage_events_for_session(&session.id)?,
+        ),
+    };
+    Ok(SessionPreviewInput::Single {
+        session: Box::new(session.clone()),
+        messages,
+        events,
+        usage_events,
+    })
 }
