@@ -116,6 +116,16 @@ pub(crate) fn write_file_atomically(
 ) -> Result<()> {
     ensure_parent_dir(path)?;
     let target = resolve_output_target(path)?;
+    let existing_file = match fs::OpenOptions::new().write(true).open(path) {
+        Ok(mut file) => {
+            if !file.metadata()?.is_file() {
+                return write(&mut file);
+            }
+            Some(file)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
     let path = target.as_path();
     let parent = path
         .parent()
@@ -126,22 +136,38 @@ pub(crate) fn write_file_atomically(
     #[cfg(not(unix))]
     let builder = tempfile::Builder::new();
     #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     #[cfg(unix)]
-    let existing_permissions = match fs::metadata(path) {
-        Ok(metadata) => Some(fs::Permissions::from_mode(metadata.permissions().mode() & 0o777)),
+    let existing_metadata = match fs::metadata(path) {
+        Ok(metadata) => Some(metadata),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
     #[cfg(unix)]
-    if existing_permissions.is_none() {
+    if let Some(metadata) = &existing_metadata {
+        let opened = existing_file
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("output target changed: {}", path.display()))?
+            .metadata()?;
+        anyhow::ensure!(
+            opened.dev() == metadata.dev() && opened.ino() == metadata.ino(),
+            "output target changed: {}",
+            path.display()
+        );
+    }
+    #[cfg(not(unix))]
+    drop(existing_file);
+    #[cfg(unix)]
+    if existing_metadata.is_none() {
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
     let mut temp = builder.tempfile_in(parent)?;
     write(temp.as_file_mut())?;
     #[cfg(unix)]
-    if let Some(permissions) = existing_permissions {
-        temp.as_file().set_permissions(permissions)?;
+    if let Some(metadata) = existing_metadata {
+        std::os::unix::fs::fchown(temp.as_file(), Some(metadata.uid()), Some(metadata.gid()))?;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(metadata.permissions().mode() & 0o777))?;
     }
     temp.as_file().sync_all()?;
     temp.persist(path).map_err(|error| error.error)?;
