@@ -7,7 +7,7 @@
   <meta name="description" content="Unified local index, structured event history, MCP tools, and process-isolated extensions for AI coding agents.">
   <meta name="recall-snapshot-commit" content="79cc9912fd12afc010c28a17b097ebd4f2c1d9a4">
   <meta property="og:title" content="Recall Overview">
-  <meta property="og:description" content="One local memory layer for every AI coding agent on your machine.">
+  <meta property="og:description" content="One local context layer for every AI coding agent on your machine.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="alternate" type="text/markdown" title="LLMs Summary" href="./llms.txt">
@@ -21,6 +21,7 @@
   <style>@layer runtime, theme;</style>
   <link rel="stylesheet" href="./assets/theme/theme.css">
   <link rel="stylesheet" href="./assets/custom.css">
+  <link rel="stylesheet" href="./assets/ui-blocks.css">
   <script src="./locales/zh-CN.js" defer></script>
   <script src="./assets/overview.js" defer></script>
   <script src="./assets/theme/theme.js" defer></script>
@@ -45,7 +46,7 @@
           </div>
         </div>
 
-        <h1 data-copy="coverTitle">One local memory layer for every AI coding agent on your machine</h1>
+        <h1 data-copy="coverTitle">One local context layer for every AI coding agent on your machine</h1>
         <p class="lede"><span data-copy="coverLede1">Index sessions across coding tools into one SQLite database. Search in milliseconds, feed context back to agents, and extend cleanly through stable CLI contracts.</span></p>
 
         <div class="cover-meta">
@@ -87,17 +88,33 @@
           <article class="brief-card">
             <span class="role-tag role-b" data-copy="prob1Tag">FRAGMENTED LOGS</span>
             <h3 data-copy="prob1Title">Dozens of incompatible formats</h3>
-            <p data-copy="prob1Body">JSONL transcripts, SQLite stores, and dotfiles scatter across disk. Finding a past root cause starts with guessing which tool ran.</p>
+            <div class="ui-strip" aria-hidden="true">
+              <span class="ui-chip">JSONL</span>
+              <span class="ui-break">✕</span>
+              <span class="ui-chip">SQLite</span>
+              <span class="ui-break">✕</span>
+              <span class="ui-chip">.dotfiles</span>
+            </div>
+            <p data-copy="prob1Body">Finding a past root cause starts with guessing which tool ran.</p>
           </article>
           <article class="brief-card">
-            <span class="role-tag role-b" data-copy="prob2Tag">AGENT AMNESIA</span>
+            <span class="role-tag role-b" data-copy="prob2Tag">CONTEXT BREAK</span>
             <h3 data-copy="prob2Title">Fresh windows repeat solved dead ends</h3>
-            <p data-copy="prob2Body">New sessions cannot read what another tool rejected yesterday. Developers waste turns pasting old terminal excerpts by hand.</p>
+            <div class="ui-strip">
+              <span class="ui-chip" data-copy="prob2From">Yesterday</span>
+              <span class="ui-break" aria-hidden="true">─✕→</span>
+              <span class="ui-chip is-no" data-copy="prob2To">New window</span>
+            </div>
+            <p data-copy="prob2Body">Switching tools drops rejected options, forcing manual copy-paste.</p>
           </article>
           <article class="brief-card">
             <span class="role-tag role-b" data-copy="prob3Tag">MISSING LINEAGE</span>
             <h3 data-copy="prob3Title">Diffs show patches, rarely trade-offs</h3>
-            <p data-copy="prob3Body">Git keeps the final change. Rejected locks, failing tests, and command evidence vanish inside unindexed transcripts.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok">✓ Git Diff</span>
+              <span class="ui-chip is-no" data-copy="prob3Lost">✕ Trade-offs &amp; errors</span>
+            </div>
+            <p data-copy="prob3Body">Final code lands in Git. Failed tests and rejected designs disappear.</p>
           </article>
         </div>
       </div>
@@ -263,16 +280,25 @@
 
         <div class="invariant-strip">
           <div class="invariant-card">
-            <h3 data-copy="inv1Title">Strict read isolation</h3>
-            <p data-copy="inv1Body">Opens external tool databases read-only, skips broken log lines, and never edits native tool files.</p>
+            <div class="inv-head">
+              <span class="inv-badge" aria-hidden="true">RO</span>
+              <h3 data-copy="inv1Title">Strict read isolation</h3>
+            </div>
+            <p data-copy="inv1Body">Read-only tool scans, bad lines skipped, native files untouched.</p>
           </div>
           <div class="invariant-card">
-            <h3 data-copy="inv2Title">Selective backfill</h3>
-            <p data-copy="inv2Body">Parser upgrades re-extract only the changed slice (usage or events) without re-parsing chat text.</p>
+            <div class="inv-head">
+              <span class="inv-badge" aria-hidden="true">Δ</span>
+              <h3 data-copy="inv2Title">Selective backfill</h3>
+            </div>
+            <p data-copy="inv2Body">Upgrades re-extract usage or events without re-parsing chat text.</p>
           </div>
           <div class="invariant-card">
-            <h3 data-copy="inv3Title">Safe deletion pruning</h3>
-            <p data-copy="inv3Body">Removes deleted tool logs from the index only after a full sync finishes without errors.</p>
+            <div class="inv-head">
+              <span class="inv-badge" aria-hidden="true">✓</span>
+              <h3 data-copy="inv3Title">Safe deletion pruning</h3>
+            </div>
+            <p data-copy="inv3Body">Deleted logs prune only after an error-free full sync.</p>
           </div>
         </div>
       </div>
@@ -352,21 +378,38 @@ $ make check</code></pre>
           <div class="spotlight-node">
             <div class="k" data-copy="stNode1K">01 · DUAL INDEX</div>
             <div class="v" data-copy="stNode1V">unicode61 + trigram</div>
-            <div class="spotlight-sub" data-copy="stNode1Sub">unicode61 ranks English words and code symbols. trigram matches CJK phrases and error substrings.</div>
+            <div class="ui-kv-list">
+              <div class="ui-kv-row"><span class="ui-chip is-ok">unicode61</span><span data-copy="st1Row1">English &amp; code symbols</span></div>
+              <div class="ui-kv-row"><span class="ui-chip is-ok">trigram</span><span data-copy="st1Row2">CJK phrases &amp; error snippets</span></div>
+            </div>
             <div class="spotlight-cmd">SQLite FTS5</div>
           </div>
           <div class="spotlight-arrow" aria-hidden="true">+</div>
           <div class="spotlight-node">
             <div class="k" data-copy="stNode2K">02 · ISOLATED STORAGE</div>
-            <div class="v" data-copy="stNode2V">5 storage domains + lossless upgrades</div>
-            <div class="spotlight-sub" data-copy="stNode2Sub">Sessions, messages, events, usage, and remote sync live in separate stores. New versions upgrade old indexes automatically without rebuilds.</div>
+            <div class="v" data-copy="stNode2V">5 domains + lossless upgrades</div>
+            <div class="ui-strip">
+              <span class="ui-chip">session</span>
+              <span class="ui-chip">message</span>
+              <span class="ui-chip">event</span>
+              <span class="ui-chip">usage</span>
+              <span class="ui-chip">remote</span>
+              <span class="ui-chip is-ok" data-copy="st2Row1">↑ Auto upgrade, zero rebuild</span>
+            </div>
             <div class="spotlight-cmd">SQLite PRAGMA user_version</div>
           </div>
           <div class="spotlight-arrow" aria-hidden="true">+</div>
           <div class="spotlight-node">
             <div class="k" data-copy="stNode3K">03 · NON-BLOCKING TUI</div>
-            <div class="v" data-copy="stNode3V">Async search + stale result guard</div>
-            <div class="spotlight-sub" data-copy="stNode3Sub">Typing never freezes the screen. Each keystroke carries a request ID, so slow old replies never overwrite newer results.</div>
+            <div class="v" data-copy="stNode3V">Async search + stale guard</div>
+            <div class="ui-strip">
+              <span class="ui-chip" data-copy="st3Step1">Keystroke</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip">Worker</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip is-ok" data-copy="st3Step2">#ID match</span>
+              <span class="ui-chip is-no" data-copy="st3Step3">✕ Drop stale</span>
+            </div>
             <div class="spotlight-cmd">Background search worker</div>
           </div>
         </div>
@@ -387,13 +430,23 @@ $ make check</code></pre>
           <article class="brief-card">
             <span class="role-tag role-accent" data-copy="su1Tag">REPOSITORY SCOPE</span>
             <h3 data-copy="su1Title">Multiple local checkouts resolve to one repo</h3>
-            <p data-copy="su1Body">Normalizes Git worktrees and local clones to one owner/repo. If detection fails, Recall returns null instead of leaking all repos.</p>
+            <div class="ui-strip">
+              <span class="ui-chip">wt-a / wt-b</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip is-ok">owner/repo</span>
+              <span class="ui-chip is-no" data-copy="su1Guard">✕ miss → null</span>
+            </div>
+            <p data-copy="su1Body">Unmatched paths return null instead of leaking all repositories.</p>
           </article>
 
           <article class="brief-card">
             <span class="role-tag role-a" data-copy="su2Tag">HONEST USAGE LEDGER</span>
             <h3 data-copy="su2Title">Real token counts only, never guessed USD costs</h3>
-            <p data-copy="su2Body">Records only provider-reported input, output, and cache tokens. Forked or re-imported sessions deduplicate globally before filtering.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok">✓ Input · Output · Cache</span>
+              <span class="ui-chip is-no" data-copy="su2Guard">✕ Fake $USD</span>
+            </div>
+            <p data-copy="su2Body">Forked and re-imported sessions deduplicate globally before filtering.</p>
           </article>
         </div>
 
@@ -418,25 +471,40 @@ $ make check</code></pre>
           <article class="stage-card tone-3">
             <div class="stage-num">01 · INCREMENTAL</div>
             <h3 data-copy="sg1Title">Project or global sync</h3>
-            <p data-copy="sg1Body">Daily sync scans the current repository incrementally. Run --project all when you want full maintenance and event backfill.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="sg1Chip1">Repo fast</span>
+              <span class="ui-chip">--project all</span>
+            </div>
+            <p data-copy="sg1Body">Fast current-repo scans daily. Global runs backfill events.</p>
             <div class="stage-out">recall sync --backfill-events</div>
           </article>
           <article class="stage-card tone-3">
             <div class="stage-num">02 · SCHEDULED</div>
             <h3 data-copy="sg2Title">Scheduled background sync</h3>
-            <p data-copy="sg2Body">Runs as a macOS LaunchAgent in the background. It references existing credential paths without copying secret values.</p>
+            <div class="ui-strip">
+              <span class="ui-chip">LaunchAgent</span>
+              <span class="ui-chip is-no" data-copy="sg2Chip2">✕ No secret copy</span>
+            </div>
+            <p data-copy="sg2Body">Auto-updates in background without copying credentials.</p>
             <div class="stage-out">recall sync schedule install</div>
           </article>
           <article class="stage-card tone-4">
             <div class="stage-num">03 · CONFIG SCOPE</div>
             <h3 data-copy="sg3Title">Explicit exclusions</h3>
-            <p data-copy="sg3Body">Exclude specific tools or private folders in config.json. Rules apply to both local scans and remote sync.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-warn" data-copy="sg3Chip1">Local + Remote</span>
+            </div>
+            <p data-copy="sg3Body">Exclude tools or private paths once across local and cloud.</p>
             <div class="stage-out">config.json</div>
           </article>
           <article class="stage-card tone-5">
             <div class="stage-num">04 · SECRET GUARD</div>
             <h3 data-copy="sg4Title">Offline leak blocking</h3>
-            <p data-copy="sg4Body">Scans for credentials offline before sharing, blocks on hits, and scrubs local paths. Exports also support --reject-secrets.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-no" data-copy="sg4Chip1">✕ Secret block</span>
+              <span class="ui-chip is-ok" data-copy="sg4Chip2">Path scrub</span>
+            </div>
+            <p data-copy="sg4Body">Stops shares on credential hits and strips local paths.</p>
             <div class="stage-out">--reject-secrets</div>
           </article>
         </div>
@@ -541,12 +609,23 @@ $ make check</code></pre>
 
         <div class="dark-guard-grid">
           <div class="dark-guard-card">
-            <h3 data-copy="mcpG1Title">Hard reply cap: 6,000 chars / 8,800 bytes</h3>
-            <p data-copy="mcpG1Body">Each page caps at 50 messages with a resume cursor. Rebuilding the index explicitly invalidates old cursors to prevent drift.</p>
+            <h3 data-copy="mcpG1Title">Hard reply budget per page</h3>
+            <div class="ui-metric-row">
+              <span class="ui-metric-item"><span class="ui-metric-num">≤ 50</span><span class="ui-metric-unit" data-copy="mcpM1">msgs</span></span>
+              <span class="ui-metric-item"><span class="ui-metric-num">≤ 6,000</span><span class="ui-metric-unit" data-copy="mcpM2">chars</span></span>
+              <span class="ui-metric-item"><span class="ui-metric-num">≤ 8,800</span><span class="ui-metric-unit" data-copy="mcpM3">bytes</span></span>
+            </div>
+            <p data-copy="mcpG1Body">Includes a resume cursor. Old cursors fail cleanly after reindex.</p>
           </div>
           <div class="dark-guard-card">
             <h3 data-copy="mcpG2Title">Automatic current-session exclusion</h3>
-            <p data-copy="mcpG2Body">Each call carries a one-time random token so Recall identifies and skips the live conversation before ranking results.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="mcpF1">One-time token</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip" data-copy="mcpF2">Pre-rank filter</span>
+              <span class="ui-chip is-no" data-copy="mcpF3">✕ Live turn</span>
+            </div>
+            <p data-copy="mcpG2Body">Agents never retrieve their own in-progress turn as history.</p>
           </div>
         </div>
       </div>
@@ -583,7 +662,12 @@ $ make check</code></pre>
           <article class="brief-card">
             <span class="role-tag role-accent">RECALL REMOTE</span>
             <h3 data-copy="rs1Title">Own Cloudflare R2 or S3 bucket</h3>
-            <p data-copy="rs1Body">Core manages device identity, conflict-safe merges, and sync locks. Storage extensions only move checksum-verified immutable snapshots on your schedule.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="rs1C1">✓ Own bucket</span>
+              <span class="ui-chip is-ok" data-copy="rs1C2">✓ SHA-256 verified</span>
+              <span class="ui-chip is-ok" data-copy="rs1C3">✓ Conflict-safe</span>
+            </div>
+            <p data-copy="rs1Body">Core owns merges and locks. Extensions only move verified snapshots.</p>
             <pre class="cmd-inline"><code>recall remote connect
 recall remote sync
 recall remote sync schedule install --interval 30m</code></pre>
@@ -592,7 +676,12 @@ recall remote sync schedule install --interval 30m</code></pre>
           <article class="brief-card">
             <span class="role-tag role-a">RECALL SHARE</span>
             <h3 data-copy="rs2Title">Static HTML bundles with offline secret scan</h3>
-            <p data-copy="rs2Body">Bundle linked sessions (including subagents) and a summary into static HTML. Offline scans block secrets and scrub local paths first.</p>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="rs2C1">✓ Linked subagents</span>
+              <span class="ui-chip is-no" data-copy="rs2C2">✕ Offline secret block</span>
+              <span class="ui-chip is-ok" data-copy="rs2C3">✓ Path scrub</span>
+            </div>
+            <p data-copy="rs2Body">Bundle linked sessions with a summary. Secrets block before output.</p>
             <pre class="cmd-inline"><code>recall session share --id &lt;id&gt; --include-related --dry-run
 recall session share --id &lt;id&gt; --include-related --tldr-file tldr.md
 recall share unpublish &lt;share-id&gt; --yes</code></pre>
@@ -655,7 +744,11 @@ recall share unpublish &lt;share-id&gt; --yes</code></pre>
 
         <div class="callout-box">
           <div class="callout-label" data-copy="emCallLabel">NO SECURITY THEATER</div>
-          <p data-copy="emCallBody">The SQLite schema and Rust internals stay private. Native manifests omit permission flags because Recall will not pretend to enforce flags the OS does not isolate.</p>
+          <div class="ui-strip" style="margin: 0 0 6px;">
+            <span class="ui-chip is-no" data-copy="emNo1">✕ Private SQLite schema</span>
+            <span class="ui-chip is-no" data-copy="emNo2">✕ No fake permission flags</span>
+          </div>
+          <p data-copy="emCallBody">Internals stay private, and manifests omit flags the OS does not isolate.</p>
         </div>
       </div>
     </section>
@@ -684,12 +777,14 @@ recall share unpublish &lt;share-id&gt; --yes</code></pre>
 
         <div class="ext-split">
           <div class="stack-note">
+            <span class="ext-kind-pill" data-copy="ecoPill1">SKILL · INSTRUCTIONS</span>
             <h3 data-copy="ecoDiff1Title">Bundled Skills (recall skill install)</h3>
-            <p data-copy="ecoDiff1Body">Prompt instructions that teach coding agents how to search, trace file history, and share safely.</p>
+            <p data-copy="ecoDiff1Body">Teaches coding agents how to search, trace file history, and share safely.</p>
           </div>
           <div class="stack-note">
+            <span class="ext-kind-pill is-neutral" data-copy="ecoPill2">BINARY · EXECUTABLE</span>
             <h3 data-copy="ecoDiff2Title">Executable Extensions (recall ext install)</h3>
-            <p data-copy="ecoDiff2Body">Standalone binaries under recall-org that ship independently and pair with Skills when needed.</p>
+            <p data-copy="ecoDiff2Body">Standalone binaries under recall-org that ship and update independently.</p>
           </div>
         </div>
 

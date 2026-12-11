@@ -4,7 +4,7 @@
 
 Recall / OVERVIEW
 
-# One local memory layer for every AI coding agent on your machine
+# One local context layer for every AI coding agent on your machine
 
 Index sessions across coding tools into one SQLite database. Search in milliseconds, feed context back to agents, and extend cleanly through stable CLI contracts.
 
@@ -28,19 +28,25 @@ FRAGMENTED LOGS
 
 ### Dozens of incompatible formats
 
-JSONL transcripts, SQLite stores, and dotfiles scatter across disk. Finding a past root cause starts with guessing which tool ran.
+JSONL ✕ SQLite ✕ .dotfiles
 
-AGENT AMNESIA
+Finding a past root cause starts with guessing which tool ran.
+
+CONTEXT BREAK
 
 ### Fresh windows repeat solved dead ends
 
-New sessions cannot read what another tool rejected yesterday. Developers waste turns pasting old terminal excerpts by hand.
+Yesterday ─✕→ New window
+
+Switching tools drops rejected options, forcing manual copy-paste.
 
 MISSING LINEAGE
 
 ### Diffs show patches, rarely trade-offs
 
-Git keeps the final change. Rejected locks, failing tests, and command evidence vanish inside unindexed transcripts.
+✓ Git Diff ✕ Trade-offs & errors
+
+Final code lands in Git. Failed tests and rejected designs disappear.
 
 03 · POSITIONING
 
@@ -216,17 +222,23 @@ Every tool converts into one shared session format. When usage or event parsing 
 
 ALSO INCLUDED Antigravity Desktop · OpenClaude · CodeWhale · Crush · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi
 
+RO
+
 ### Strict read isolation
 
-Opens external tool databases read-only, skips broken log lines, and never edits native tool files.
+Read-only tool scans, bad lines skipped, native files untouched.
+
+Δ
 
 ### Selective backfill
 
-Parser upgrades re-extract only the changed slice (usage or events) without re-parsing chat text.
+Upgrades re-extract usage or events without re-parsing chat text.
+
+✓
 
 ### Safe deletion pruning
 
-Removes deleted tool logs from the index only after a full sync finishes without errors.
+Deleted logs prune only after an error-free full sync.
 
 06 · ADDING A NEW ADAPTER
 
@@ -291,7 +303,9 @@ $ make check
 
 unicode61 + trigram
 
-unicode61 ranks English words and code symbols. trigram matches CJK phrases and error substrings.
+unicode61English & code symbols
+
+trigramCJK phrases & error snippets
 
 SQLite FTS5
 
@@ -299,9 +313,9 @@ SQLite FTS5
 
 02 · ISOLATED STORAGE
 
-5 storage domains + lossless upgrades
+5 domains + lossless upgrades
 
-Sessions, messages, events, usage, and remote sync live in separate stores. New versions upgrade old indexes automatically without rebuilds.
+session message event usage remote ↑ Auto upgrade, zero rebuild
 
 SQLite PRAGMA user_version
 
@@ -309,9 +323,9 @@ SQLite PRAGMA user_version
 
 03 · NON-BLOCKING TUI
 
-Async search + stale result guard
+Async search + stale guard
 
-Typing never freezes the screen. Each keystroke carries a request ID, so slow old replies never overwrite newer results.
+Keystroke → Worker → #ID match ✕ Drop stale
 
 Background search worker
 
@@ -330,13 +344,17 @@ REPOSITORY SCOPE
 
 ### Multiple local checkouts resolve to one repo
 
-Normalizes Git worktrees and local clones to one owner/repo. If detection fails, Recall returns null instead of leaking all repos.
+wt-a / wt-b → owner/repo ✕ miss → null
+
+Unmatched paths return null instead of leaking all repositories.
 
 HONEST USAGE LEDGER
 
 ### Real token counts only, never guessed USD costs
 
-Records only provider-reported input, output, and cache tokens. Forked or re-imported sessions deduplicate globally before filtering.
+✓ Input · Output · Cache ✕ Fake $USD
+
+Forked and re-imported sessions deduplicate globally before filtering.
 
 [Recall usage card visual showing observed token buckets, per-agent distribution, and global is_counted deduplication]
 
@@ -350,7 +368,9 @@ Scroll sideways to view the full diagram. [Open SVG ↗](./assets/recall-usage-c
 
 ### Project or global sync
 
-Daily sync scans the current repository incrementally. Run --project all when you want full maintenance and event backfill.
+Repo fast --project all
+
+Fast current-repo scans daily. Global runs backfill events.
 
 recall sync --backfill-events
 
@@ -358,7 +378,9 @@ recall sync --backfill-events
 
 ### Scheduled background sync
 
-Runs as a macOS LaunchAgent in the background. It references existing credential paths without copying secret values.
+LaunchAgent ✕ No secret copy
+
+Auto-updates in background without copying credentials.
 
 recall sync schedule install
 
@@ -366,7 +388,9 @@ recall sync schedule install
 
 ### Explicit exclusions
 
-Exclude specific tools or private folders in config.json. Rules apply to both local scans and remote sync.
+Local + Remote
+
+Exclude tools or private paths once across local and cloud.
 
 config.json
 
@@ -374,7 +398,9 @@ config.json
 
 ### Offline leak blocking
 
-Scans for credentials offline before sharing, blocks on hits, and scrubs local paths. Exports also support --reject-secrets.
+✕ Secret block Path scrub
+
+Stops shares on credential hits and strips local paths.
 
 --reject-secrets
 
@@ -424,13 +450,17 @@ file_history
 
 Trace file reads, edits, and commands across worktrees.
 
-### Hard reply cap: 6,000 chars / 8,800 bytes
+### Hard reply budget per page
 
-Each page caps at 50 messages with a resume cursor. Rebuilding the index explicitly invalidates old cursors to prevent drift.
+≤ 50msgs ≤ 6,000chars ≤ 8,800bytes
+
+Includes a resume cursor. Old cursors fail cleanly after reindex.
 
 ### Automatic current-session exclusion
 
-Each call carries a one-time random token so Recall identifies and skips the live conversation before ranking results.
+One-time token → Pre-rank filter ✕ Live turn
+
+Agents never retrieve their own in-progress turn as history.
 
 13 · EVIDENCE FORENSICS
 
@@ -452,7 +482,9 @@ RECALL REMOTE
 
 ### Own Cloudflare R2 or S3 bucket
 
-Core manages device identity, conflict-safe merges, and sync locks. Storage extensions only move checksum-verified immutable snapshots on your schedule.
+✓ Own bucket ✓ SHA-256 verified ✓ Conflict-safe
+
+Core owns merges and locks. Extensions only move verified snapshots.
 
 ```
 recall remote connect
@@ -464,7 +496,9 @@ RECALL SHARE
 
 ### Static HTML bundles with offline secret scan
 
-Bundle linked sessions (including subagents) and a summary into static HTML. Offline scans block secrets and scrub local paths first.
+✓ Linked subagents ✕ Offline secret block ✓ Path scrub
+
+Bundle linked sessions with a summary. Secrets block before output.
 
 ```
 recall session share --id <id> --include-related --dry-run
@@ -487,7 +521,9 @@ One rule sets the boundary: Core owns index writes, while workflows, publishing,
 
 NO SECURITY THEATER
 
-The SQLite schema and Rust internals stay private. Native manifests omit permission flags because Recall will not pretend to enforce flags the OS does not isolate.
+✕ Private SQLite schema ✕ No fake permission flags
+
+Internals stay private, and manifests omit flags the OS does not isolate.
 
 16 · EXTENSION MECHANICS · DISTRIBUTION & CONTRACTS
 
@@ -501,13 +537,17 @@ Scroll sideways to view the full diagram. [Open SVG ↗](./assets/recall-extensi
 
 ## Seven official extensions plus bundled Agent Skills
 
+SKILL · INSTRUCTIONS
+
 ### Bundled Skills (recall skill install)
 
-Prompt instructions that teach coding agents how to search, trace file history, and share safely.
+Teaches coding agents how to search, trace file history, and share safely.
+
+BINARY · EXECUTABLE
 
 ### Executable Extensions (recall ext install)
 
-Standalone binaries under recall-org that ship independently and pair with Skills when needed.
+Standalone binaries under recall-org that ship and update independently.
 
 probe REGISTRY
 
