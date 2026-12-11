@@ -136,10 +136,16 @@ future compatibility checks, but `installed.json` should not duplicate it.
 flowchart TD
   Command["recall NAME"] --> Core{"core command?"}
   Core -- yes --> CoreRun["run core command"]
-  Core -- no --> Managed{"managed extension?"}
-  Managed -- yes --> ManagedBin["extensions/bin/recall-NAME"]
-  Managed -- no --> Error["unknown command"]
-  ManagedBin --> Package["packages/NAME/VERSION/recall-NAME"]
+  Core -- no --> State{"installed.json exists?"}
+  State -- yes --> Recorded{"NAME in installed.json?"}
+  Recorded -- no --> Error["unknown command"]
+  Recorded -- yes --> Package{"recorded packages/NAME/VERSION/recall-NAME executable?"}
+  Package -- yes --> PackageRun["run packages/NAME/VERSION/recall-NAME"]
+  Package -- no --> Mirror["extensions/bin/recall-NAME"]
+  State -- no --> Mirror
+  Mirror --> Executable{"mirror executable?"}
+  Executable -- yes --> MirrorRun["run extensions/bin/recall-NAME"]
+  Executable -- no --> Error
 ```
 
 ### Install, Upgrade, Remove
@@ -154,14 +160,14 @@ flowchart LR
   Download --> Checksum["verify sha256"]
   Checksum --> Unpack["unpack to temp dir"]
   Unpack --> Manifest["validate manifest"]
-  Manifest --> Move["move into packages/NAME/VERSION"]
-  Move --> Link["switch bin entry"]
-  Link --> State["update installed.json"]
+  Manifest --> Move["stage into packages/NAME/VERSION"]
+  Move --> State["update installed.json"]
+  State --> Link["update bin mirror"]
 ```
 
 Upgrade is the same flow starting from `installed.json`, selecting a newer
-compatible version. Remove deletes only the managed package, managed bin entry,
-and `installed.json` entry.
+compatible version. Remove first removes the entry from `installed.json`, then
+deletes the managed `extensions/bin/recall-NAME` mirror and `packages/NAME` directory.
 
 `recall ext list` shows installed official extensions as name, installed version, and
 description. `recall ext list --available` shows official catalog entries and
