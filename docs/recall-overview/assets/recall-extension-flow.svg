@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 660" role="img" aria-labelledby="rc-ext-en-title rc-ext-en-desc" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', system-ui, sans-serif" text-rendering="geometricPrecision">
+  <title id="rc-ext-en-title">Recall Extension Flow</title>
+  <desc id="rc-ext-en-desc">End-to-end flow showing official catalog verification, single-authority installed.json state commit outside PATH, subcommand dispatch to recall-&lt;name&gt;, CLI JSON queries, and Remote Transport object framing.</desc>
+  <defs>
+    <pattern id="ext-en-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+    </pattern>
+    <marker id="ext-en-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
+    </marker>
+    <marker id="ext-en-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a7a4e"/>
+    </marker>
+    <marker id="ext-en-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#9e5c00"/>
+    </marker>
+    <marker id="ext-en-arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#6b4aa8"/>
+    </marker>
+    <style>
+      .kicker { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; fill: #0a6b5c; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .title { font-size: 22px; font-weight: 700; fill: #0a0a0f; }
+      .subtitle { font-size: 13.5px; font-weight: 500; fill: #4a4a57; }
+      .step-num { font-size: 11px; font-weight: 700; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.8px; }
+      .box-title { font-size: 14px; font-weight: 700; }
+      .sub-h { font-size: 12.5px; font-weight: 700; fill: #0a0a0f; }
+      .body { font-size: 12px; font-weight: 400; fill: #334155; }
+      .mono { font-size: 11.5px; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .conn { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .rail-k { font-size: 12px; font-weight: 700; fill: #6ee7c8; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .rail-v { font-size: 12.5px; font-weight: 400; fill: #f1f5f9; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="660" fill="#ffffff"/>
+  <rect width="1360" height="660" fill="url(#ext-en-dots)"/>
+  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+
+  <text x="36" y="50" class="kicker">EXTENSION HOST · INSTALL, DISPATCH &amp; TRANSPORT</text>
+  <text x="36" y="80" class="title">Single-authority installation and two process-isolated contracts</text>
+  <text x="36" y="104" class="subtitle">Official binaries install outside PATH with SHA-256 and manifest verification, then interact only over stdin/stdout JSON</text>
+
+  <g id="install-band">
+    <rect x="36" y="128" width="1288" height="170" rx="14" fill="#f5f6fa" stroke="#0a0a0f" stroke-width="1.6"/>
+    <text x="56" y="156" class="sub-h">MANAGED INSTALL PIPELINE (recall ext install / upgrade &lt;name&gt;)</text>
+
+    <g data-bp-node="catalog" data-bp-label="Official Registry Catalog (recall-org/extensions)">
+      <rect x="56" y="172" width="276" height="108" rx="10" fill="#e6f4f1" stroke="#0a6b5c" stroke-width="1.4"/>
+      <text x="72" y="194" class="step-num" fill="#064e43">01 · CATALOG</text>
+      <text x="72" y="216" class="box-title" fill="#064e43">recall-org/extensions</text>
+      <text x="72" y="238" class="body">Immutable GitHub Pages catalog.json</text>
+      <text x="72" y="258" class="body">Filters by target arch &amp; min_recall</text>
+    </g>
+
+    <g data-bp-node="verify" data-bp-label="Archive SHA-256 &amp; Manifest Verification">
+      <rect x="378" y="172" width="276" height="108" rx="10" fill="#ecf8f2" stroke="#0a7a4e" stroke-width="1.4"/>
+      <text x="394" y="194" class="step-num" fill="#065f3d">02 · VERIFY</text>
+      <text x="394" y="216" class="box-title" fill="#065f3d">SHA-256 + Manifest</text>
+      <text x="394" y="238" class="body">Checks archive digest before unpack</text>
+      <text x="394" y="258" class="body">Runs --recall-extension-manifest</text>
+    </g>
+
+    <g data-bp-node="stage-commit" data-bp-label="Commit Single-Authority installed.json">
+      <rect x="700" y="172" width="276" height="108" rx="10" fill="#f5f3ff" stroke="#6b4aa8" stroke-width="1.4"/>
+      <text x="716" y="194" class="step-num" fill="#4c1d95">03 · COMMIT STATE</text>
+      <text x="716" y="216" class="box-title" fill="#4c1d95">installed.json First</text>
+      <text x="716" y="238" class="body">Stages packages/&lt;name&gt;/&lt;ver&gt;/ first</text>
+      <text x="716" y="258" class="body">Commits active version before mirror</text>
+    </g>
+
+    <g data-bp-node="managed-root" data-bp-label="Managed Root Outside PATH">
+      <rect x="1022" y="172" width="282" height="108" rx="10" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.4"/>
+      <text x="1038" y="194" class="step-num" fill="#7c2d12">04 · MANAGED ROOT</text>
+      <text x="1038" y="216" class="box-title" fill="#7c2d12">Outside User PATH</text>
+      <text x="1038" y="238" class="body">&lt;data_dir&gt;/recall/extensions/bin/</text>
+      <text x="1038" y="258" class="body">Works reliably inside LaunchAgents</text>
+    </g>
+
+    <path data-bp-edge="catalog->verify" data-bp-label="archive + sha256" d="M332 226 H372" class="conn" stroke="#0a6b5c" marker-end="url(#ext-en-arr-blue)"/>
+    <path data-bp-edge="verify->stage-commit" data-bp-label="validated binary" d="M654 226 H694" class="conn" stroke="#0a7a4e" marker-end="url(#ext-en-arr-green)"/>
+    <path data-bp-edge="stage-commit->managed-root" data-bp-label="refresh mirror" d="M976 226 H1016" class="conn" stroke="#6b4aa8" marker-end="url(#ext-en-arr-purple)"/>
+  </g>
+
+  <g id="runtime-band">
+    <g data-bp-node="dispatch-cli" data-bp-label="CLI JSON Protocol: Extension Calls Core">
+      <rect x="36" y="344" width="626" height="232" rx="14" fill="#ffffff" stroke="#0a6b5c" stroke-width="1.6"/>
+      <text x="56" y="374" class="box-title" fill="#064e43">Contract A · CLI JSON Protocol (Workflow &amp; Analytics Extensions)</text>
+      <line x1="56" y1="388" x2="642" y2="388" stroke="#9cd3c8" stroke-width="1"/>
+      <text x="56" y="414" class="sub-h">Dispatch Rule</text>
+      <text x="56" y="434" class="body">recall &lt;name&gt; [args] resolves installed.json and executes recall-&lt;name&gt;</text>
+      <text x="56" y="464" class="sub-h">Core Query Surface Consumed by Extensions</text>
+      <text x="56" y="484" class="mono" fill="#064e43">recall info --format json  ·  recall session list --format json</text>
+      <text x="56" y="504" class="mono" fill="#064e43">recall export --with-scope --include metadata,messages,usage,events</text>
+      <text x="56" y="534" class="sub-h">Stability Guarantees</text>
+      <text x="56" y="554" class="body">Additive JSON fields only · Versioned Export Schema · Core owns scope &amp; dedupe</text>
+    </g>
+
+    <g data-bp-node="dispatch-transport" data-bp-label="Remote Transport: Core Calls Storage Provider">
+      <rect x="698" y="344" width="626" height="232" rx="14" fill="#ffffff" stroke="#9e5c00" stroke-width="1.6"/>
+      <text x="718" y="374" class="box-title" fill="#7c2d12">Contract B · Remote Transport (Storage Provider Extensions)</text>
+      <line x1="718" y1="388" x2="1304" y2="388" stroke="#edd0a3" stroke-width="1"/>
+      <text x="718" y="414" class="sub-h">Process Framing &amp; Operations</text>
+      <text x="718" y="434" class="body">Core invokes recall-&lt;provider&gt; --recall-remote-transport (2 MiB JSON frame)</text>
+      <text x="718" y="464" class="sub-h">Four Strictly Bounded Verbs</text>
+      <text x="718" y="484" class="mono" fill="#7c2d12">probe  ·  list (opaque cursor)  ·  get (max_bytes)  ·  put (sha256)</text>
+      <text x="718" y="504" class="mono" fill="#7c2d12">Interactive setup: --recall-remote-configure (no secrets in args)</text>
+      <text x="718" y="534" class="sub-h">Integrity &amp; Failure Safety</text>
+      <text x="718" y="554" class="body">Core enforces deadlines, reaps child procs, verifies SHA-256 (never ETag)</text>
+    </g>
+  </g>
+
+  <g id="ext-footer-en">
+    <rect x="36" y="596" width="1288" height="44" rx="10" fill="#0a0a0f"/>
+    <text x="56" y="623" class="rail-k">NO SECURITY THEATER</text>
+    <text x="234" y="623" class="rail-v">Manifest declares identity and protocol compatibility only. Native binaries carry no unenforced permission flags.</text>
+  </g>
+
+  <path data-bp-edge="managed-root->dispatch-cli" data-bp-label="subcommand dispatch" d="M350 298 V338" class="conn" stroke="#0a6b5c" marker-end="url(#ext-en-arr-blue)"/>
+  <path data-bp-edge="managed-root->dispatch-transport" data-bp-label="remote-transport" d="M1010 298 V338" class="conn" stroke="#9e5c00" marker-end="url(#ext-en-arr-amber)"/>
+</svg>

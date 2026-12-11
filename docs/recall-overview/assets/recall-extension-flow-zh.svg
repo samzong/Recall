@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 660" role="img" aria-labelledby="rc-ext-zh-title rc-ext-zh-desc" font-family="MiSans, 'PingFang SC', 'Hiragino Sans GB', Inter, -apple-system, BlinkMacSystemFont, sans-serif" text-rendering="geometricPrecision">
+  <title id="rc-ext-zh-title">Recall 扩展托管分发与双协议调用流</title>
+  <desc id="rc-ext-zh-desc">展示官方目录验签、独立于 PATH 的单权威 installed.json 状态提交、recall &lt;name&gt; 外部子命令分发、CLI JSON 查询契约以及远端传输帧协议。</desc>
+  <defs>
+    <pattern id="ext-zh-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+    </pattern>
+    <marker id="ext-zh-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
+    </marker>
+    <marker id="ext-zh-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a7a4e"/>
+    </marker>
+    <marker id="ext-zh-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#9e5c00"/>
+    </marker>
+    <marker id="ext-zh-arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#6b4aa8"/>
+    </marker>
+    <style>
+      .kicker { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; fill: #0a6b5c; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .title { font-size: 22px; font-weight: 700; fill: #0a0a0f; }
+      .subtitle { font-size: 13.5px; font-weight: 500; fill: #4a4a57; }
+      .step-num { font-size: 11px; font-weight: 700; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.8px; }
+      .box-title { font-size: 14px; font-weight: 700; }
+      .sub-h { font-size: 12.5px; font-weight: 700; fill: #0a0a0f; }
+      .body { font-size: 12px; font-weight: 400; fill: #334155; }
+      .mono { font-size: 11.5px; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .conn { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .rail-k { font-size: 12px; font-weight: 700; fill: #6ee7c8; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .rail-v { font-size: 12.5px; font-weight: 400; fill: #f1f5f9; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="660" fill="#ffffff"/>
+  <rect width="1360" height="660" fill="url(#ext-zh-dots)"/>
+  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+
+  <text x="36" y="50" class="kicker">扩展宿主 · 托管分发与双协议契约</text>
+  <text x="36" y="80" class="title">单权威安装状态机 + 两套进程隔离协议</text>
+  <text x="36" y="104" class="subtitle">官方二进制验签后装入 PATH 之外的托管目录，运行时只通过 stdin/stdout JSON 交互</text>
+
+  <g id="install-band-zh">
+    <rect x="36" y="128" width="1288" height="170" rx="14" fill="#f5f6fa" stroke="#0a0a0f" stroke-width="1.6"/>
+    <text x="56" y="156" class="sub-h">托管安装与升级流程（recall ext install / upgrade &lt;name&gt;）</text>
+
+    <g data-bp-node="catalog" data-bp-label="官方注册表 catalog.json">
+      <rect x="56" y="172" width="276" height="108" rx="10" fill="#e6f4f1" stroke="#0a6b5c" stroke-width="1.4"/>
+      <text x="72" y="194" class="step-num" fill="#064e43">01 · 官方目录</text>
+      <text x="72" y="216" class="box-title" fill="#064e43">recall-org/extensions</text>
+      <text x="72" y="238" class="body">GitHub Pages 托管不可变 catalog.json</text>
+      <text x="72" y="258" class="body">按平台架构与 min_recall 筛选兼容版</text>
+    </g>
+
+    <g data-bp-node="verify" data-bp-label="SHA-256 与 Manifest 校验">
+      <rect x="378" y="172" width="276" height="108" rx="10" fill="#ecf8f2" stroke="#0a7a4e" stroke-width="1.4"/>
+      <text x="394" y="194" class="step-num" fill="#065f3d">02 · 完整性校验</text>
+      <text x="394" y="216" class="box-title" fill="#065f3d">SHA-256 + Manifest</text>
+      <text x="394" y="238" class="body">先核对归档摘要再临时解压</text>
+      <text x="394" y="258" class="body">执行 --recall-extension-manifest 核验</text>
+    </g>
+
+    <g data-bp-node="stage-commit" data-bp-label="先提交单权威状态 installed.json">
+      <rect x="700" y="172" width="276" height="108" rx="10" fill="#f5f3ff" stroke="#6b4aa8" stroke-width="1.4"/>
+      <text x="716" y="194" class="step-num" fill="#4c1d95">03 · 提交状态</text>
+      <text x="716" y="216" class="box-title" fill="#4c1d95">先写 installed.json</text>
+      <text x="716" y="238" class="body">先落盘 packages/&lt;name&gt;/&lt;ver&gt;/</text>
+      <text x="716" y="258" class="body">先提交激活版本，再更新可执行镜像</text>
+    </g>
+
+    <g data-bp-node="managed-root" data-bp-label="PATH 之外的托管目录">
+      <rect x="1022" y="172" width="282" height="108" rx="10" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.4"/>
+      <text x="1038" y="194" class="step-num" fill="#7c2d12">04 · 独立根目录</text>
+      <text x="1038" y="216" class="box-title" fill="#7c2d12">不污染用户 PATH</text>
+      <text x="1038" y="238" class="body">&lt;data_dir&gt;/recall/extensions/bin/</text>
+      <text x="1038" y="258" class="body">定时同步 LaunchAgent 也能稳定定位</text>
+    </g>
+
+    <path data-bp-edge="catalog->verify" data-bp-label="归档 + 摘要" d="M332 226 H372" class="conn" stroke="#0a6b5c" marker-end="url(#ext-zh-arr-blue)"/>
+    <path data-bp-edge="verify->stage-commit" data-bp-label="已验二进制" d="M654 226 H694" class="conn" stroke="#0a7a4e" marker-end="url(#ext-zh-arr-green)"/>
+    <path data-bp-edge="stage-commit->managed-root" data-bp-label="刷新镜像" d="M976 226 H1016" class="conn" stroke="#6b4aa8" marker-end="url(#ext-zh-arr-purple)"/>
+  </g>
+
+  <g id="runtime-band-zh">
+    <g data-bp-node="dispatch-cli" data-bp-label="契约 A：CLI JSON 协议（工作流与分析扩展）">
+      <rect x="36" y="344" width="626" height="232" rx="14" fill="#ffffff" stroke="#0a6b5c" stroke-width="1.6"/>
+      <text x="56" y="374" class="box-title" fill="#064e43">契约 A · CLI JSON 协议（工作流与分析类扩展）</text>
+      <line x1="56" y1="388" x2="642" y2="388" stroke="#9cd3c8" stroke-width="1"/>
+      <text x="56" y="414" class="sub-h">子命令分发</text>
+      <text x="56" y="434" class="body">recall &lt;name&gt; [args] 查 installed.json 后转发执行 recall-&lt;name&gt;</text>
+      <text x="56" y="464" class="sub-h">扩展消费的 Core 稳定查询面</text>
+      <text x="56" y="484" class="mono" fill="#064e43">recall info --format json  ·  recall session list --format json</text>
+      <text x="56" y="504" class="mono" fill="#064e43">recall export --with-scope --include metadata,messages,usage,events</text>
+      <text x="56" y="534" class="sub-h">兼容性约束</text>
+      <text x="56" y="554" class="body">JSON 字段只增不删 · Versioned Export Schema · 作用域与去重由 Core 独占</text>
+    </g>
+
+    <g data-bp-node="dispatch-transport" data-bp-label="契约 B：远端传输协议（存储传输扩展）">
+      <rect x="698" y="344" width="626" height="232" rx="14" fill="#ffffff" stroke="#9e5c00" stroke-width="1.6"/>
+      <text x="718" y="374" class="box-title" fill="#7c2d12">契约 B · 远端传输协议（远端存储传输扩展）</text>
+      <line x1="718" y1="388" x2="1304" y2="388" stroke="#edd0a3" stroke-width="1"/>
+      <text x="718" y="414" class="sub-h">进程帧协议</text>
+      <text x="718" y="434" class="body">Core 调用 recall-&lt;provider&gt; --recall-remote-transport（2 MiB JSON 帧）</text>
+      <text x="718" y="464" class="sub-h">四个受限动词</text>
+      <text x="718" y="484" class="mono" fill="#7c2d12">probe  ·  list（不透明游标）  ·  get（限字节）  ·  put（验 sha256）</text>
+      <text x="718" y="504" class="mono" fill="#7c2d12">交互配置：--recall-remote-configure（凭据绝不走命令行参数）</text>
+      <text x="718" y="534" class="sub-h">完整性与超时保护</text>
+      <text x="718" y="554" class="body">Core 控超时并回收子进程，落盘验 SHA-256，绝不拿 ETag 替代摘要</text>
+    </g>
+  </g>
+
+  <g id="ext-footer-zh">
+    <rect x="36" y="596" width="1288" height="44" rx="10" fill="#0a0a0f"/>
+    <text x="56" y="623" class="rail-k">拒绝安全表演</text>
+    <text x="166" y="623" class="rail-v">Manifest 只声明身份与协议兼容版本——不在原生二进制上写无法强制执行的假权限清单</text>
+  </g>
+
+  <path data-bp-edge="managed-root->dispatch-cli" data-bp-label="子命令转发" d="M350 298 V338" class="conn" stroke="#0a6b5c" marker-end="url(#ext-zh-arr-blue)"/>
+  <path data-bp-edge="managed-root->dispatch-transport" data-bp-label="remote-transport" d="M1010 298 V338" class="conn" stroke="#9e5c00" marker-end="url(#ext-zh-arr-amber)"/>
+</svg>

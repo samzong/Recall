@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "projectId": "db670360-9135-474b-a96d-55bd00c2f13e",
+  "name": "recall-overview",
+  "entry": "index.html",
+  "createdWith": "0.5.1-0.20261210063524-60bb01aef0ca+dirty",
+  "deployment": null,
+  "theme": {
+    "source": "user",
+    "version": "0.5.0",
+    "assets": {
+      "assets/theme/diagram-actions.js": "6b0ffaa854a70285225f6fe73c781f4c9ba605e6d60a6a52adc6001e8ca36a41",
+      "assets/theme/theme.css": "241919e006c8a1f9c8e5d71133f2d7aa1f52b0ff5ec7618df7eda23b9efbe0e2",
+      "assets/theme/theme.js": "fe0c87664e225497a3955e1a423d10a90daf56fd03e53dac19edace706d56517"
+    },
+    "id": "briefing",
+    "sha256": "3d81d0408f651a937884507b0df25a8f4df5f2e1fe06cbec77742ba8ee34a57f"
+  }
+}

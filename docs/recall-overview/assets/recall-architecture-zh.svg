@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 820" role="img" aria-labelledby="rc-arch-zh-title rc-arch-zh-desc" font-family="MiSans, 'PingFang SC', 'Hiragino Sans GB', Inter, -apple-system, BlinkMacSystemFont, sans-serif" text-rendering="geometricPrecision">
+  <title id="rc-arch-zh-title">Recall 系统总架构</title>
+  <desc id="rc-arch-zh-desc">四层本地优先架构图：44 个只读适配器、带独立解析版本与 ReconcilePlan 的增量同步、含 5 个分域 Store 与双 FTS5 索引的 SQLite 单一事实库，以及面向人、AI Agent 与外部子命令扩展的三类稳定出口。</desc>
+  <defs>
+    <pattern id="rc-zh-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+    </pattern>
+    <marker id="rc-zh-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
+    </marker>
+    <marker id="rc-zh-arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#6b4aa8"/>
+    </marker>
+    <marker id="rc-zh-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a7a4e"/>
+    </marker>
+    <marker id="rc-zh-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#9e5c00"/>
+    </marker>
+    <style>
+      .kicker { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; fill: #0a6b5c; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .title { font-size: 23px; font-weight: 700; fill: #0a0a0f; }
+      .subtitle { font-size: 13.5px; font-weight: 500; fill: #4a4a57; }
+      .plane-title { font-size: 15px; font-weight: 700; fill: #0a0a0f; }
+      .box-title { font-size: 14px; font-weight: 700; }
+      .sub-h { font-size: 12.5px; font-weight: 700; fill: #0a0a0f; }
+      .body { font-size: 11.4px; font-weight: 400; fill: #334155; }
+      .mono { font-size: 11.5px; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .conn { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .rail-k { font-size: 12px; font-weight: 700; fill: #6ee7c8; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .rail-v { font-size: 12.5px; font-weight: 400; fill: #f1f5f9; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="820" fill="#ffffff"/>
+  <rect width="1360" height="820" fill="url(#rc-zh-dots)"/>
+  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+
+  <text x="36" y="50" class="kicker">RECALL · 系统总架构</text>
+  <text x="36" y="82" class="title">单向本地数据面 + 严格协议边界</text>
+  <text x="36" y="106" class="subtitle">44 个只读适配器向 Core 汇流并写入单一 SQLite 索引；人、AI Agent 与外部扩展一律通过稳定契约读取</text>
+
+  <g id="plane-sources-zh" data-bp-node="sources" data-bp-label="44 个本机 AI 编码工具原始源（只读扫描）">
+    <rect x="36" y="128" width="1288" height="114" rx="14" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>
+    <text x="56" y="154" class="plane-title">1. 本机会话源（44 个已注册适配器 · 外部数据库均以只读方式打开）</text>
+
+    <rect x="56" y="168" width="388" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="190" class="sub-h">终端 CLI Agent</text>
+    <text x="72" y="212" class="body">Claude Code · Codex · OpenCode · Gemini · Grok · Kimi · Qwen</text>
+
+    <rect x="466" y="168" width="406" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <text x="482" y="190" class="sub-h">IDE 与编辑器扩展</text>
+    <text x="482" y="212" class="body">Cursor · Cline · Roo · Copilot Chat · Kilo · JetBrains Junie · Zed</text>
+
+    <rect x="894" y="168" width="410" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <text x="910" y="190" class="sub-h">桌面端与新锐运行时</text>
+    <text x="910" y="212" class="body">Antigravity · Cherry Studio · Warp · Devin · Amp · Goose · Droid · rx</text>
+  </g>
+
+  <g id="plane-core-zh" data-bp-node="core" data-bp-label="Recall Core 单一 Rust 二进制（唯一索引写入者）">
+    <rect x="36" y="286" width="1288" height="278" rx="16" fill="#f5f6fa" stroke="#0a0a0f" stroke-width="2"/>
+    <text x="58" y="314" class="plane-title">2. Recall Core 单一 Rust 二进制（独占同步、索引写入、Schema 迁移与仓库作用域解析）</text>
+
+    <g id="node-adapters-zh" data-bp-node="adapter-pipeline" data-bp-label="适配器与同步管线">
+      <rect x="56" y="332" width="386" height="212" rx="12" fill="#e6f4f1" stroke="#0a6b5c" stroke-width="1.5"/>
+      <text x="74" y="360" class="box-title" fill="#064e43">采集与归一化管线</text>
+      <line x1="74" y1="374" x2="424" y2="374" stroke="#6ee7c8" stroke-width="1"/>
+      <text x="74" y="398" class="sub-h">只读提取 RawSession</text>
+      <text x="74" y="418" class="body">拆开聊天文本、真实用量与结构化工具/文件事件</text>
+      <text x="74" y="446" class="sub-h">独立 Parser Version 回填</text>
+      <text x="74" y="466" class="body">解析规则升级时，仅对未改动文件增量回填对应维度</text>
+      <text x="74" y="494" class="sub-h">ReconcilePlan 与仓库归一</text>
+      <text x="74" y="514" class="body">全局同步校验后原子裁剪；多 worktree 归一到 owner/repo</text>
+      <text x="74" y="534" class="mono" fill="#064e43">sync --project all · sync schedule (LaunchAgent)</text>
+    </g>
+
+    <g id="node-sqlite-zh" data-bp-node="sqlite-store" data-bp-label="SQLite 单一事实库与双 FTS5">
+      <rect x="486" y="332" width="406" height="212" rx="12" fill="#ecf8f2" stroke="#0a7a4e" stroke-width="1.5"/>
+      <text x="504" y="360" class="box-title" fill="#065f3d">SQLite 本地索引库（recall.db）</text>
+      <line x1="504" y1="374" x2="874" y2="374" stroke="#86c9a9" stroke-width="1"/>
+      <text x="504" y="398" class="sub-h">五个单域隔离 Store</text>
+      <text x="504" y="418" class="body">session · message · event · usage · remote 各自闭环</text>
+      <text x="504" y="446" class="sub-h">双 FTS5 全文索引表</text>
+      <text x="504" y="466" class="body">unicode61 词法分词 + trigram 子串与中文片段匹配</text>
+      <text x="504" y="494" class="sub-h">无损迁移与全局去重归属</text>
+      <text x="504" y="514" class="body">PRAGMA user_version 只增不改；全局计算 is_counted</text>
+      <text x="504" y="534" class="mono" fill="#065f3d">内部存储细节 · 明确不作为公共 API</text>
+    </g>
+
+    <g id="node-contracts-zh" data-bp-node="query-contracts" data-bp-label="稳定查询协议、安全扫描与扩展宿主">
+      <rect x="936" y="332" width="368" height="212" rx="12" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.5"/>
+      <text x="954" y="360" class="box-title" fill="#7c2d12">查询契约、脱敏与扩展宿主</text>
+      <line x1="954" y1="374" x2="1286" y2="374" stroke="#d8b07a" stroke-width="1"/>
+      <text x="954" y="398" class="sub-h">CLI JSON Protocol + Export Schema</text>
+      <text x="954" y="418" class="body">stdout 仅输出纯净 JSON/JSONL，进度与告警走 stderr</text>
+      <text x="954" y="446" class="sub-h">离线密钥扫描与本机路径脱敏</text>
+      <text x="954" y="466" class="body">分享与 --reject-secrets 导出命中凭证即阻断</text>
+      <text x="954" y="494" class="sub-h">单权威扩展宿主</text>
+      <text x="954" y="514" class="body">验 catalog SHA-256 与 Manifest，按 installed.json 分发</text>
+      <text x="954" y="534" class="mono" fill="#7c2d12">recall ext · 远端传输帧协议</text>
+    </g>
+  </g>
+
+  <g id="plane-outputs-zh">
+    <g id="out-human-zh" data-bp-node="human-surface" data-bp-label="人类交互出口：TUI、CLI、用量与分享">
+      <rect x="36" y="612" width="404" height="122" rx="12" fill="#ffffff" stroke="#0a6b5c" stroke-width="1.6"/>
+      <text x="54" y="640" class="box-title" fill="#064e43">3A. 人的入口（TUI 与 CLI）</text>
+      <text x="54" y="664" class="body">· Ratatui 异步 Worker 检索 + active_search_id 防过时覆盖</text>
+      <text x="54" y="686" class="body">· 原工具 resume、跨工具 handoff、真实用量看板与卡片</text>
+      <text x="54" y="708" class="body">· 带离线脱敏校验的静态 HTML 会话分享页</text>
+    </g>
+
+    <g id="out-mcp-zh" data-bp-node="mcp-surface" data-bp-label="AI 入口：本地 MCP Server 与内置 Skill">
+      <rect x="478" y="612" width="404" height="122" rx="12" fill="#f5f3ff" stroke="#6b4aa8" stroke-width="1.6"/>
+      <text x="496" y="640" class="box-title" fill="#4c1d95">3B. AI 的入口（MCP 与 Skill）</text>
+      <text x="496" y="664" class="body">· 5 个只读工具：search、list、get_session、file_history</text>
+      <text x="496" y="686" class="body">· 字符/字节硬预算分页 + invocation_nonce 排除当前会话</text>
+      <text x="496" y="708" class="body">· 两段式取证：event_ref 载荷与讨论上下文分层读取</text>
+    </g>
+
+    <g id="out-ext-zh" data-bp-node="ext-surface" data-bp-label="官方扩展生态：外部子命令二进制">
+      <rect x="920" y="612" width="404" height="122" rx="12" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.6"/>
+      <text x="938" y="640" class="box-title" fill="#7c2d12">3C. 官方扩展生态（recall-&lt;name&gt;）</text>
+      <text x="938" y="664" class="body">· 存储传输：r2、opendal（probe/list/get/put + SHA-256）</text>
+      <text x="938" y="686" class="body">· 上层工作流：reflect、calibrate、publish、powercontext</text>
+      <text x="938" y="708" class="body">· 参考实现与注册表：recall-probe · recall-org/extensions</text>
+    </g>
+  </g>
+
+  <g id="bottom-invariants-zh">
+    <rect x="36" y="756" width="1288" height="44" rx="10" fill="#0a0a0f"/>
+    <text x="56" y="783" class="rail-k">边界铁律</text>
+    <text x="150" y="783" class="rail-v">适配器绝不写库  ·  扩展绝不直连 recall.db  ·  stdout 仅吐纯净机器 JSON  ·  本机磁盘始终为权威副本</text>
+  </g>
+
+  <g id="connectors-zh">
+    <path data-bp-edge="sources->adapter-pipeline" data-bp-label="只读扫描" d="M249 242 V280" class="conn" stroke="#0a6b5c" marker-end="url(#rc-zh-arr-blue)"/>
+    <path d="M669 242 V280" class="conn" stroke="#0a6b5c" marker-end="url(#rc-zh-arr-blue)"/>
+    <path d="M1099 242 V280" class="conn" stroke="#0a6b5c" marker-end="url(#rc-zh-arr-blue)"/>
+    <path data-bp-edge="adapter-pipeline->sqlite-store" data-bp-label="事务写入" d="M442 438 H480" class="conn" stroke="#0a7a4e" marker-end="url(#rc-zh-arr-green)"/>
+    <path data-bp-edge="sqlite-store->query-contracts" data-bp-label="索引读取" d="M892 438 H930" class="conn" stroke="#9e5c00" marker-end="url(#rc-zh-arr-amber)"/>
+    <path data-bp-edge="core->human-surface" data-bp-label="进程内 / CLI" d="M238 564 V606" class="conn" stroke="#0a6b5c" marker-end="url(#rc-zh-arr-blue)"/>
+    <path data-bp-edge="core->mcp-surface" data-bp-label="stdio MCP" d="M680 564 V606" class="conn" stroke="#6b4aa8" marker-end="url(#rc-zh-arr-purple)"/>
+    <path data-bp-edge="core->ext-surface" data-bp-label="CLI JSON / Remote Transport" d="M1122 564 V606" class="conn" stroke="#9e5c00" marker-end="url(#rc-zh-arr-amber)"/>
+  </g>
+</svg>
