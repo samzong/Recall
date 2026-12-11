@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 impl App {
     pub(super) fn start_export(&mut self) {
@@ -50,16 +51,11 @@ impl App {
             None => return,
         };
 
-        if let Some(parent) = std::path::Path::new(path).parent()
-            && !parent.as_os_str().is_empty()
-            && !parent.exists()
-        {
-            let _ = std::fs::create_dir_all(parent);
-        }
-
         let content = transcript::render_plain(session, &self.viewing.messages);
 
-        match std::fs::write(path, &content) {
+        match crate::session::write_file_atomically(std::path::Path::new(path), |file| {
+            Ok(file.write_all(content.as_bytes())?)
+        }) {
             Ok(_) => {
                 self.status_message = Some(format!("Exported to {path}"));
             }

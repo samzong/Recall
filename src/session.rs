@@ -25,6 +25,7 @@ pub(crate) mod related;
 
 use actions::*;
 use detail::*;
+pub(crate) use export::write_file_atomically;
 use export::*;
 pub(crate) use list::run_session_list;
 
