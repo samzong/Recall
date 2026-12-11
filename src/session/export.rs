@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cmd_session_export(
@@ -75,8 +76,7 @@ pub(super) fn cmd_session_export(
             }
             snapshot.commit()?;
             if let Some(path) = output {
-                ensure_parent_dir(&path)?;
-                fs::write(path, content)?;
+                write_file_atomically(&path, |file| Ok(file.write_all(content.as_bytes())?))?;
             } else {
                 print!("{content}");
             }
@@ -105,6 +105,15 @@ fn write_jsonl_file_with_policy(
     path: &Path,
     reject_secrets: bool,
 ) -> Result<()> {
+    write_file_atomically(path, |file| {
+        crate::export::write_jsonl_with_policy(store, options, file, reject_secrets, false)
+    })
+}
+
+pub(crate) fn write_file_atomically(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
+) -> Result<()> {
     ensure_parent_dir(path)?;
     let target = resolve_output_target(path)?;
     let path = target.as_path();
@@ -129,13 +138,7 @@ fn write_jsonl_file_with_policy(
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
     let mut temp = builder.tempfile_in(parent)?;
-    crate::export::write_jsonl_with_policy(
-        store,
-        options,
-        temp.as_file_mut(),
-        reject_secrets,
-        false,
-    )?;
+    write(temp.as_file_mut())?;
     #[cfg(unix)]
     if let Some(permissions) = existing_permissions {
         temp.as_file().set_permissions(permissions)?;
@@ -167,4 +170,25 @@ fn resolve_output_target(path: &Path) -> Result<PathBuf> {
         }
     }
     anyhow::bail!("too many symbolic links in output path: {}", path.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_write_error_preserves_target_and_removes_temporary_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("export.txt");
+        fs::write(&path, "original content").unwrap();
+
+        let result = write_file_atomically(&path, |file| {
+            file.write_all(b"partial replacement")?;
+            Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into())
+        });
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original content");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
 }
