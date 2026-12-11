@@ -4,7 +4,13 @@
   "name": "recall-overview",
   "entry": "index.html",
   "createdWith": "0.5.1-0.20261210063524-60bb01aef0ca+dirty",
-  "deployment": null,
+  "deployment": {
+    "account": "277fa0738593e7eed6348ef98d5a1e1d",
+    "protected": false,
+    "provider": "cloudflare-workers",
+    "url": "https://recall-overview.samzong.workers.dev",
+    "workerName": "recall-overview"
+  },
   "theme": {
     "source": "user",
     "version": "0.5.0",
