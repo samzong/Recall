@@ -23,6 +23,17 @@ pub(crate) struct IndexedSourceStats {
     pub(crate) newest_started_at: Option<i64>,
 }
 
+pub(super) fn invalidate_metadata_parser_state_tx(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE sessions SET metadata_parser_version = NULL WHERE id = ?1",
+        rusqlite::params![session_id],
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub(crate) fn session_meta(
         &self,
@@ -123,19 +134,6 @@ impl Store {
             rusqlite::params![source, source_id],
         )?;
         tx.commit()?;
-        Ok(())
-    }
-
-    pub(crate) fn invalidate_metadata_parser_state(
-        &self,
-        source: &str,
-        source_id: &str,
-    ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE sessions SET metadata_parser_version = NULL WHERE id =
-             (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
-            rusqlite::params![source, source_id],
-        )?;
         Ok(())
     }
 
