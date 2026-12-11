@@ -187,6 +187,89 @@ fn truncated_jsonl_keeps_replayed_prefix() {
 }
 
 #[test]
+fn jsonl_rejects_corrupt_middle() {
+    let root = temp_root("corrupt");
+    let path = root.join("middle.jsonl");
+    write_jsonl(
+        &path,
+        &[
+            r#"{"kind":0,"v":{"requests":[{"response":[]},{"response":[]}]}}"#,
+            r#"{"kind":2,"k":["requests"],"i":0,"v":[BROKEN"#,
+            r#"{"kind":1,"k":["requests",0,"response"],"v":[1]}"#,
+        ],
+    );
+    assert!(load_chat_document(&path).is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn jsonl_rejects_read_errors() {
+    let root = temp_root("read-error");
+    let path = root.join("read-error.jsonl");
+    let initial = sample_jsonl_lines().join("\n") + "\n";
+    for suffix in [b"\xff\n".as_slice(), b"{broken\n \n\xff\n"] {
+        fs::write(&path, [initial.as_bytes(), suffix].concat()).unwrap();
+        assert!(load_chat_document(&path).is_none());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn jsonl_rejects_invalid_mutations() {
+    let root = temp_root("invalid-mutation");
+    let path = root.join("invalid.jsonl");
+    let initial = r#"{"kind":0,"v":{"items":[{"response":[]}]}}"#;
+    let mutations = [
+        r#"{"kind":1,"k":["items",100000],"v":{}}"#,
+        r#"{"kind":1,"k":["items",100000,"response"],"v":[]}"#,
+        r#"{"kind":2,"k":["items",100000],"v":[]}"#,
+        r#"{"kind":2,"k":["items",100000,"response"],"v":[]}"#,
+        r#"{"kind":3,"k":["items",100000,"response"]}"#,
+        r#"{"kind":3,"k":["items",1]}"#,
+        r#"{"kind":1,"k":["items",1,"response"],"v":[]}"#,
+        r#"{"kind":1,"k":["items",-1],"v":{}}"#,
+        r#"{"kind":1,"k":["items",0.5],"v":{}}"#,
+        r#"{"kind":1,"k":"items","v":[]}"#,
+        r#"{"kind":2,"k":["items"],"i":2}"#,
+        r#"{"kind":2,"k":["items"],"i":-1}"#,
+        r#"{"kind":2,"k":["items"],"i":0.5}"#,
+        r#"{"kind":2,"k":["items"],"i":"0"}"#,
+        r#"{"kind":2,"k":["items"],"v":{}}"#,
+        r#"{"kind":2,"k":[],"v":[]}"#,
+        r#"{"kind":3,"k":[]}"#,
+        r#"{"kind":4,"k":["items"]}"#,
+        r#"{"k":["items"],"v":[]}"#,
+        r#"{"kind":0}"#,
+    ];
+    for mutation in mutations {
+        write_jsonl(&path, &[initial, mutation, initial]);
+        assert!(load_chat_document(&path).is_none(), "{mutation}");
+    }
+    for mutation in &mutations[..4] {
+        write_jsonl(&path, &[mutation, initial]);
+        assert!(load_chat_document(&path).is_none(), "{mutation}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn jsonl_replays_undefined_sets() {
+    let root = temp_root("undefined");
+    let path = root.join("undefined.jsonl");
+    write_jsonl(
+        &path,
+        &[
+            r#"{"kind":0,"v":{"key":1,"array":[1,2]}}"#,
+            r#"{"kind":1,"k":["key"]}"#,
+            r#"{"kind":1,"k":["array",0]}"#,
+            r#"{"kind":2,"k":["array"],"v":[3]}"#,
+        ],
+    );
+    assert_eq!(load_chat_document(&path), Some(serde_json::json!({"array": [null, 2, 3]})));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn collect_prefers_jsonl_over_json_and_reads_workspace_folder() {
     let root = temp_root("collect");
     let user = root.join("User");
