@@ -19,7 +19,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, 
 
 pub(crate) struct MuseCodeAdapter;
 
-const USAGE_PARSER_VERSION: u32 = 1;
+const USAGE_PARSER_VERSION: u32 = 2;
 const EVENT_PARSER_VERSION: u32 = 1;
 const SESSION_LOG: &str = "session.jsonl";
 const SUBAGENT_DIR: &str = "subagent";

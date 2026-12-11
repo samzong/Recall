@@ -23,7 +23,7 @@ use crate::{
 };
 
 const DSH_SESSION_FORMAT_VERSION: i64 = 0;
-const USAGE_PARSER_VERSION: u32 = 2;
+const USAGE_PARSER_VERSION: u32 = 3;
 const METADATA_PARSER_VERSION: u32 = 1;
 const EVENT_PARSER_VERSION: u32 = 1;
 

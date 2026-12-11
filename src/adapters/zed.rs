@@ -20,7 +20,7 @@ use crate::types::{
     FileEvidence, FileOperation, ParentLink, ParentRelation, RawUsageEvent, Role, ThreadRole,
 };
 
-const USAGE_PARSER_VERSION: u32 = 1;
+const USAGE_PARSER_VERSION: u32 = 2;
 const EVENT_PARSER_VERSION: u32 = 2;
 const METADATA_PARSER_VERSION: u32 = 2;
 
@@ -957,7 +957,10 @@ mod tests {
             HashSet::new(),
             HashMap::from([(
                 "native-thread".into(),
-                ParserStateMeta { parser_version: 1, source_updated_at: updated_at },
+                ParserStateMeta {
+                    parser_version: USAGE_PARSER_VERSION,
+                    source_updated_at: updated_at,
+                },
             )]),
             HashMap::new(),
             HashMap::from([(

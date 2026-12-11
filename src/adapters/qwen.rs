@@ -19,7 +19,7 @@ use crate::types::{
     EvidenceVisibility, FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role,
 };
 
-const USAGE_PARSER_VERSION: u32 = 2;
+const USAGE_PARSER_VERSION: u32 = 3;
 const EVENT_PARSER_VERSION: u32 = 1;
 
 pub(crate) struct QwenAdapter;

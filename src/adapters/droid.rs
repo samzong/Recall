@@ -18,7 +18,7 @@ use crate::adapters::{
 };
 use crate::types::{FileEvidence, FileOperation, RawUsageEvent, Role};
 
-const USAGE_PARSER_VERSION: u32 = 1;
+const USAGE_PARSER_VERSION: u32 = 2;
 const EVENT_PARSER_VERSION: u32 = 1;
 
 pub(crate) struct DroidAdapter;

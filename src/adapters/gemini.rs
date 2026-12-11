@@ -20,7 +20,7 @@ use crate::types::{
 
 pub(crate) struct GeminiAdapter;
 
-const USAGE_PARSER_VERSION: u32 = 4;
+const USAGE_PARSER_VERSION: u32 = 5;
 const METADATA_PARSER_VERSION: u32 = 1;
 const EVENT_PARSER_VERSION: u32 = 1;
 
