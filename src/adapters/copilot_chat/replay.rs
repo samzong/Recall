@@ -2,10 +2,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tracing::debug;
-
-use crate::adapters::json_util::json_i64;
 
 pub(super) fn load_chat_document(path: &Path) -> Option<Value> {
     match path.extension().and_then(|ext| ext.to_str()) {
@@ -35,51 +33,75 @@ fn replay_chat_jsonl(path: &Path) -> Option<Value> {
             return None;
         }
     };
-    let mut lines = BufReader::new(file).lines().map_while(Result::ok).enumerate().peekable();
     let mut doc = None;
-    while let Some((index, line)) = lines.next() {
-        let is_last = lines.peek().is_none();
+    let mut malformed_line = None;
+    for (index, line) in BufReader::new(file).lines().enumerate() {
+        let line_number = index + 1;
+        let line = match line {
+            Ok(line) => line,
+            Err(error) => {
+                debug!(
+                    "failed to read copilot chat jsonl line {line_number} in {}: {error}",
+                    path.display()
+                );
+                return None;
+            }
+        };
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
             continue;
         }
+        if let Some(malformed_line) = malformed_line {
+            debug!(
+                "malformed copilot chat jsonl line {malformed_line} before line {line_number} in {}",
+                path.display()
+            );
+            return None;
+        }
         let event: Value = match serde_json::from_str(line) {
             Ok(event) => event,
-            Err(_) => {
-                if !is_last {
-                    debug!(
-                        "skipping malformed copilot chat jsonl line {} in {}",
-                        index + 1,
-                        path.display()
-                    );
-                }
+            Err(error) => {
+                debug!(
+                    "failed to parse copilot chat jsonl line {line_number} in {}: {error}",
+                    path.display()
+                );
+                doc.as_ref()?;
+                malformed_line = Some(line_number);
                 continue;
             }
         };
-        match json_i64(event.get("kind")).unwrap_or(-1) {
-            0 => doc = event.get("v").cloned(),
-            1 => {
-                if let Some(root) = doc.as_mut() {
-                    apply_set(root, event.get("k"), event.get("v").cloned().unwrap_or(Value::Null));
-                }
-            }
-            2 => {
-                if let Some(root) = doc.as_mut() {
-                    let values = event.get("v").and_then(Value::as_array);
-                    let truncate_to =
-                        json_i64(event.get("i")).and_then(|index| usize::try_from(index).ok());
-                    apply_push(root, event.get("k"), values, truncate_to);
-                }
-            }
-            3 => {
-                if let Some(root) = doc.as_mut() {
-                    apply_delete(root, event.get("k"));
-                }
-            }
-            _ => {}
+        if apply_event(&mut doc, &event).is_none() {
+            debug!(
+                "invalid copilot chat jsonl mutation at line {line_number} in {}",
+                path.display()
+            );
+            return None;
         }
     }
     doc
+}
+
+fn apply_event(doc: &mut Option<Value>, event: &Value) -> Option<()> {
+    match event.get("kind")?.as_u64()? {
+        0 => {
+            *doc = Some(event.get("v")?.clone());
+            Some(())
+        }
+        1 => apply_set(doc.as_mut()?, event.get("k"), event.get("v")?.clone()),
+        2 => {
+            let values = match event.get("v") {
+                None => None,
+                Some(value) => Some(value.as_array()?),
+            };
+            let truncate_to = match event.get("i").filter(|value| !value.is_null()) {
+                None => None,
+                Some(value) => Some(usize::try_from(value.as_u64()?).ok()?),
+            };
+            apply_push(doc.as_mut()?, event.get("k"), values, truncate_to)
+        }
+        3 => apply_delete(doc.as_mut()?, event.get("k")),
+        _ => None,
+    }
 }
 
 enum PathSeg {
@@ -94,31 +116,23 @@ fn path_segs(path: Option<&Value>) -> Option<Vec<PathSeg>> {
         if let Some(key) = segment.as_str() {
             out.push(PathSeg::Key(key.to_string()));
         } else {
-            let index = json_i64(Some(segment)).filter(|index| *index >= 0)?;
-            out.push(PathSeg::Index(index as usize));
+            out.push(PathSeg::Index(usize::try_from(segment.as_u64()?).ok()?));
         }
     }
     Some(out)
 }
 
-fn apply_set(root: &mut Value, path: Option<&Value>, value: Value) {
-    let Some(segs) = path_segs(path) else {
-        return;
-    };
+fn apply_set(root: &mut Value, path: Option<&Value>, value: Value) -> Option<()> {
+    let segs = path_segs(path)?;
     if segs.is_empty() {
         *root = value;
-        return;
+        return Some(());
     }
     let mut current = root;
-    for index in 0..segs.len() - 1 {
-        current = match get_or_create(current, &segs[index], Some(&segs[index + 1])) {
-            Some(next) => next,
-            None => return,
-        };
+    for seg in segs.iter().take(segs.len() - 1) {
+        current = descend_existing(current, seg)?;
     }
-    if let Some(last) = segs.last() {
-        assign_last(current, last, value);
-    }
+    assign_last(current, segs.last()?, value)
 }
 
 fn apply_push(
@@ -126,127 +140,61 @@ fn apply_push(
     path: Option<&Value>,
     values: Option<&Vec<Value>>,
     truncate_to: Option<usize>,
-) {
-    let Some(segs) = path_segs(path) else {
-        return;
-    };
-    if segs.is_empty() {
-        return;
-    }
+) -> Option<()> {
+    let segs = path_segs(path)?;
+    let (last, parents) = segs.split_last()?;
     let mut current = root;
-    for index in 0..segs.len() - 1 {
-        current = match get_or_create(current, &segs[index], Some(&segs[index + 1])) {
-            Some(next) => next,
-            None => return,
-        };
+    for seg in parents {
+        current = descend_existing(current, seg)?;
     }
-    let Some(last) = segs.last() else {
-        return;
-    };
     let slot = match last {
         PathSeg::Key(key) => {
-            if !current.is_object() {
-                *current = Value::Object(Map::new());
-            }
-            let object = match current.as_object_mut() {
-                Some(object) => object,
-                None => return,
-            };
-            object.entry(key.clone()).or_insert_with(|| Value::Array(Vec::new()))
+            current.as_object_mut()?.entry(key.clone()).or_insert_with(|| Value::Array(Vec::new()))
         }
         PathSeg::Index(index) => {
-            if !current.is_array() {
-                *current = Value::Array(Vec::new());
+            let array = current.as_array_mut()?;
+            if *index == array.len() {
+                array.push(Value::Array(Vec::new()));
             }
-            let array = match current.as_array_mut() {
-                Some(array) => array,
-                None => return,
-            };
-            while array.len() <= *index {
-                array.push(Value::Null);
-            }
-            &mut array[*index]
+            array.get_mut(*index)?
         }
     };
     if slot.is_null() {
         *slot = Value::Array(Vec::new());
     }
-    let Some(array) = slot.as_array_mut() else {
-        return;
-    };
+    let array = slot.as_array_mut()?;
     if let Some(len) = truncate_to {
+        if len > array.len() {
+            return None;
+        }
         array.truncate(len);
     }
     if let Some(values) = values {
         array.extend(values.iter().cloned());
     }
+    Some(())
 }
 
-fn apply_delete(root: &mut Value, path: Option<&Value>) {
-    let Some(segs) = path_segs(path) else {
-        return;
-    };
-    if segs.is_empty() {
-        return;
-    }
+fn apply_delete(root: &mut Value, path: Option<&Value>) -> Option<()> {
+    let segs = path_segs(path)?;
+    let (last, parents) = segs.split_last()?;
     let mut current = root;
-    for seg in segs.iter().take(segs.len() - 1) {
-        current = match descend_existing(current, seg) {
-            Some(next) => next,
-            None => return,
-        };
+    for seg in parents {
+        current = descend_existing(current, seg)?;
     }
-    match segs.last() {
-        Some(PathSeg::Key(key)) => {
-            if let Some(object) = current.as_object_mut() {
-                object.remove(key);
-            }
-        }
-        Some(PathSeg::Index(index)) => {
-            if let Some(array) = current.as_array_mut()
-                && *index < array.len()
-            {
-                array.remove(*index);
-            }
-        }
-        None => {}
-    }
-}
-
-fn get_or_create<'a>(
-    parent: &'a mut Value,
-    seg: &PathSeg,
-    next: Option<&PathSeg>,
-) -> Option<&'a mut Value> {
-    let init = match next {
-        Some(PathSeg::Index(_)) => Value::Array(Vec::new()),
-        _ => Value::Object(Map::new()),
-    };
-    match seg {
+    match last {
         PathSeg::Key(key) => {
-            if !parent.is_object() {
-                *parent = Value::Object(Map::new());
-            }
-            let object = parent.as_object_mut()?;
-            if !object.contains_key(key) {
-                object.insert(key.clone(), init);
-            }
-            object.get_mut(key)
+            current.as_object_mut()?.remove(key);
         }
         PathSeg::Index(index) => {
-            if !parent.is_array() {
-                *parent = Value::Array(Vec::new());
+            let array = current.as_array_mut()?;
+            if *index >= array.len() {
+                return None;
             }
-            let array = parent.as_array_mut()?;
-            while array.len() <= *index {
-                array.push(if array.len() == *index { init.clone() } else { Value::Null });
-            }
-            if array[*index].is_null() {
-                array[*index] = init;
-            }
-            array.get_mut(*index)
+            array.remove(*index);
         }
     }
+    Some(())
 }
 
 fn descend_existing<'a>(parent: &'a mut Value, seg: &PathSeg) -> Option<&'a mut Value> {
@@ -256,26 +204,19 @@ fn descend_existing<'a>(parent: &'a mut Value, seg: &PathSeg) -> Option<&'a mut 
     }
 }
 
-fn assign_last(parent: &mut Value, seg: &PathSeg, value: Value) {
+fn assign_last(parent: &mut Value, seg: &PathSeg, value: Value) -> Option<()> {
     match seg {
         PathSeg::Key(key) => {
-            if !parent.is_object() {
-                *parent = Value::Object(Map::new());
-            }
-            if let Some(object) = parent.as_object_mut() {
-                object.insert(key.clone(), value);
-            }
+            parent.as_object_mut()?.insert(key.clone(), value);
         }
         PathSeg::Index(index) => {
-            if !parent.is_array() {
-                *parent = Value::Array(Vec::new());
-            }
-            if let Some(array) = parent.as_array_mut() {
-                while array.len() <= *index {
-                    array.push(Value::Null);
-                }
-                array[*index] = value;
+            let array = parent.as_array_mut()?;
+            if *index == array.len() {
+                array.push(value);
+            } else {
+                *array.get_mut(*index)? = value;
             }
         }
     }
+    Some(())
 }
