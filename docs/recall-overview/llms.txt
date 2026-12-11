@@ -4,7 +4,7 @@
 
 Recall / OVERVIEW
 
-# One local context layer for every AI coding agent on your machine
+# One unified context layer for AI coding agents
 
 Index sessions across coding tools into one SQLite database. Search in milliseconds, feed context back to agents, and extend cleanly through stable CLI contracts.
 

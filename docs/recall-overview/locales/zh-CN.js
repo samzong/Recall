@@ -72,7 +72,7 @@ window.__RECALL_ZH_LOCALE__ = {
   },
   copy: {
     coverEyebrow: "产品与架构全景",
-    coverTitle: "为本机 AI 编码工具建立统一上下文层",
+    coverTitle: "为 AI 编码工具建立统一上下文层",
     coverLede1: "将跨工具会话收进单一 SQLite 索引库，毫秒检索，反哺 Agent 上下文，并通过稳定接口向外扩展。",
     metaRelLabel: "开源协议",
     metaRelVal: "MIT 开源",
