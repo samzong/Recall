@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 820" role="img" aria-labelledby="rc-arch-zh-title rc-arch-zh-desc" font-family="MiSans, 'PingFang SC', 'Hiragino Sans GB', Inter, -apple-system, BlinkMacSystemFont, sans-serif" text-rendering="geometricPrecision">
   <title id="rc-arch-zh-title">Recall 系统总架构</title>
-  <desc id="rc-arch-zh-desc">四层本地优先架构图：40+ 只读适配器、带独立解析版本与 ReconcilePlan 的增量同步、含 5 个分域 Store 与双 FTS5 索引的 SQLite 单一事实库，以及面向人、AI Agent 与外部子命令扩展的三类稳定出口。</desc>
+  <desc id="rc-arch-zh-desc">四层本地优先架构图：只读适配器、带独立解析版本与 ReconcilePlan 的增量同步、含 5 个分域 Store 与双 FTS5 索引的 SQLite 单一事实库，以及面向人、AI Agent 与外部子命令扩展的三类稳定出口。</desc>
   <defs>
     <pattern id="rc-zh-dots" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
@@ -39,11 +39,11 @@
 
   <text x="36" y="50" class="kicker">RECALL · 系统总架构</text>
   <text x="36" y="82" class="title">单向本地数据面 + 严格协议边界</text>
-  <text x="36" y="106" class="subtitle">40+ 只读适配器向 Core 汇流并写入单一 SQLite 索引；人、AI Agent 与外部扩展一律通过稳定契约读取</text>
+  <text x="36" y="106" class="subtitle">只读适配器向 Core 汇流并写入单一 SQLite 索引；人、AI Agent 与外部扩展一律通过稳定契约读取</text>
 
-  <g id="plane-sources-zh" data-bp-node="sources" data-bp-label="40+ 本机 AI 编码工具原始源（只读扫描）">
+  <g id="plane-sources-zh" data-bp-node="sources" data-bp-label="本机 AI 编码工具原始源（只读扫描）">
     <rect x="36" y="128" width="1288" height="114" rx="14" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>
-    <text x="56" y="154" class="plane-title">1. 本机会话源（40+ 已注册适配器 · 外部数据库均以只读方式打开）</text>
+    <text x="56" y="154" class="plane-title">1. 本机会话源（已注册只读适配器 · 外部数据库均以只读方式打开）</text>
 
     <rect x="56" y="168" width="388" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
     <text x="72" y="190" class="sub-h">终端 CLI Agent</text>
