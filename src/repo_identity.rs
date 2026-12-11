@@ -15,10 +15,17 @@ pub(crate) struct RepoIdentity {
     pub(crate) name: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct GitHead {
+    pub(crate) branch: Option<String>,
+    pub(crate) head_commit: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct RepoIdentityCache {
     by_directory: HashMap<String, Option<RepoIdentity>>,
     by_toplevel: HashMap<String, Option<RepoIdentity>>,
+    heads: HashMap<String, GitHead>,
     file_roots: HashMap<PathBuf, Option<String>>,
 }
 
@@ -83,6 +90,19 @@ impl RepoIdentityCache {
             repo_relative_path: relative,
             repo_remote: identity.map(|repo| repo.remote),
         }))
+    }
+
+    pub(crate) fn resolve_git_head(&mut self, directory: Option<&str>) -> Result<GitHead> {
+        let Some(directory) = directory.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Ok(GitHead::default());
+        };
+        let Some(toplevel) = git_toplevel(directory)? else { return Ok(GitHead::default()) };
+        if let Some(head) = self.heads.get(&toplevel) {
+            return Ok(head.clone());
+        }
+        let head = GitProbe::Optional.git_head(&toplevel)?;
+        self.heads.insert(toplevel, head.clone());
+        Ok(head)
     }
 
     pub(crate) fn resolve(&mut self, directory: Option<&str>) -> Result<Option<RepoIdentity>> {
@@ -153,6 +173,22 @@ impl GitProbe {
             .with_context(|| format!("cannot probe Git origin for directory {toplevel:?}"))?
             .and_then(|url| normalize_remote_url(&url)))
     }
+}
+
+impl GitProbe {
+    pub(crate) fn git_head(self, toplevel: &str) -> Result<GitHead> {
+        let head_commit = git_output(["-C", toplevel, "rev-parse", "--verify", "HEAD"], self)
+            .with_context(|| format!("cannot probe Git HEAD for directory {toplevel:?}"))?
+            .filter(|value| is_commit_id(value));
+        let branch =
+            git_output(["-C", toplevel, "symbolic-ref", "--quiet", "--short", "HEAD"], self)
+                .with_context(|| format!("cannot probe Git branch for directory {toplevel:?}"))?;
+        Ok(GitHead { branch, head_commit })
+    }
+}
+
+fn is_commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 pub(crate) fn git_toplevel(directory: &str) -> Result<Option<String>> {
@@ -352,6 +388,48 @@ mod tests {
                 Command::new("/bin/ps").args(["-p", pid.trim(), "-o", "stat="]).output().unwrap();
             assert!(output.stdout.is_empty(), "probe process remains: {pid}");
         }
+    }
+
+    #[test]
+    fn reads_branch_and_head_commit_and_tolerates_detached_head() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_str().unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args([
+                    "-C",
+                    root,
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .stdout(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "{args:?}");
+        };
+        git(&["init", "-q", "-b", "feature/x"]);
+        assert_eq!(
+            RepoIdentityCache::default().resolve_git_head(Some(root)).unwrap().head_commit,
+            None
+        );
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let head = RepoIdentityCache::default().resolve_git_head(Some(root)).unwrap();
+        assert_eq!(head.branch.as_deref(), Some("feature/x"));
+        assert!(head.head_commit.as_deref().is_some_and(is_commit_id));
+        git(&["checkout", "-q", "--detach"]);
+        let detached = RepoIdentityCache::default().resolve_git_head(Some(root)).unwrap();
+        assert_eq!(detached.branch, None);
+        assert_eq!(detached.head_commit, head.head_commit);
+        assert_eq!(
+            RepoIdentityCache::default().resolve_git_head(Some("/nonexistent-recall-dir")).unwrap(),
+            GitHead::default()
+        );
     }
 
     #[test]

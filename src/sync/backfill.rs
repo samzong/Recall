@@ -160,22 +160,28 @@ impl SyncJob {
             (self.event_backfill.is_some() || self.options.usage_only) && plan.events;
         if plan.events
             && let Some(parser_version) = raw.event_parser_version
-            && self.store.persist_session_events_for_existing_session_with_metadata_invalidation(
+        {
+            for event in &mut raw.events {
+                if let Some(summary) = event.summary.as_mut() {
+                    *summary = crate::ephemeral::strip_ephemeral_no_ingest(summary).into_owned();
+                }
+            }
+            if self.store.persist_session_events_for_existing_session_with_metadata_invalidation(
                 source_id,
                 raw_source_id,
                 &raw.events,
                 parser_version,
                 source_updated_at,
                 invalidate_metadata,
-            )?
-        {
-            existing.event_meta.insert(
-                raw_source_id.to_string(),
-                ParserStateMeta { parser_version, source_updated_at },
-            );
-            reprocessed = true;
-            if invalidate_metadata {
-                existing.metadata_meta.remove(raw_source_id);
+            )? {
+                existing.event_meta.insert(
+                    raw_source_id.to_string(),
+                    ParserStateMeta { parser_version, source_updated_at },
+                );
+                reprocessed = true;
+                if invalidate_metadata {
+                    existing.metadata_meta.remove(raw_source_id);
+                }
             }
         }
         if plan.metadata

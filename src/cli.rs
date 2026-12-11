@@ -122,7 +122,7 @@ enum Commands {
         limit: usize,
         #[arg(
             long,
-            help = "Comma-separated JSONL fields: metadata,messages,usage,events,usage-ownership"
+            help = "Comma-separated JSONL fields: metadata,messages,usage,events,events-hot,usage-ownership"
         )]
         include: Option<String>,
         #[arg(long, value_enum, default_value_t = crate::export::MessageMode::All, help = "Export all messages or omit message bodies")]
@@ -131,6 +131,22 @@ enum Commands {
         with_scope: bool,
         #[arg(long, help = "Refuse output when the credential scan finds secrets")]
         reject_secrets: bool,
+        #[arg(long, help = "Keep only file evidence inside the session project root")]
+        filter_event_files_to_project: bool,
+        #[arg(
+            long,
+            conflicts_with = "reject_secrets",
+            help = "Redact detected credentials in exported records"
+        )]
+        redact_secrets: bool,
+        #[arg(long, help = "Strip host-specific absolute paths from exported records")]
+        strip_host_paths: bool,
+        #[arg(
+            long,
+            value_parser = crate::export::parse_since_cursor,
+            help = "Export sessions changed after this cursor, skip retracted sessions, and append a cursor record"
+        )]
+        since_cursor: Option<i64>,
     },
     #[command(about = "Import session records from JSON Lines")]
     Import {
@@ -270,6 +286,19 @@ enum ExtensionCommands {
     Install {
         #[arg(help = "Extension name")]
         name: String,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "Install from a local .tar.gz or .zip extension archive without the catalog"
+        )]
+        from_archive: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "HEX",
+            requires = "from_archive",
+            help = "Expected SHA-256 digest of the local archive"
+        )]
+        sha256: Option<String>,
     },
     #[command(about = "Remove an installed official extension")]
     Remove {
@@ -359,7 +388,11 @@ pub(crate) fn run() -> Result<()> {
             messages,
             with_scope,
             reject_secrets,
-        }) => crate::export::run_cli_with_policy(
+            filter_event_files_to_project,
+            redact_secrets,
+            strip_host_paths,
+            since_cursor,
+        }) => crate::export::run_cli_with_transform(
             &crate::db::store::Store::open()?,
             std::io::stdout().lock(),
             source.as_deref(),
@@ -371,6 +404,13 @@ pub(crate) fn run() -> Result<()> {
             messages,
             with_scope,
             reject_secrets,
+            crate::export::ExportTransform {
+                events_hot: false,
+                filter_event_files_to_project,
+                redact_secrets,
+                strip_host_paths,
+                since_cursor,
+            },
         )?,
         Some(Commands::Import { file, dry_run }) => crate::import::run_cli(&file, dry_run)?,
         Some(Commands::Share { command }) => match command {
@@ -388,9 +428,12 @@ pub(crate) fn run() -> Result<()> {
         Some(Commands::Extension { command: ExtensionCommands::List { available } }) => {
             crate::extension::run_list(available)?
         }
-        Some(Commands::Extension { command: ExtensionCommands::Install { name } }) => {
-            crate::extension::run_install(&name)?
-        }
+        Some(Commands::Extension {
+            command: ExtensionCommands::Install { name, from_archive: Some(archive), sha256 },
+        }) => crate::extension::run_install_from_archive(&name, &archive, sha256.as_deref())?,
+        Some(Commands::Extension {
+            command: ExtensionCommands::Install { name, from_archive: None, .. },
+        }) => crate::extension::run_install(&name)?,
         Some(Commands::Extension { command: ExtensionCommands::Remove { name } }) => {
             crate::extension::run_remove(&name)?
         }

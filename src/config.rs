@@ -63,8 +63,16 @@ pub(crate) struct AppConfig {
     pub(crate) sync_window: SyncWindow,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) excluded_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) excluded_remotes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) share: Option<ShareConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct TeamPolicy {
+    #[serde(default)]
+    excluded_remotes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,6 +140,32 @@ impl AppConfig {
         !self.disabled_sources.iter().any(|id| id == source_id)
     }
 
+    pub(crate) fn effective_excluded_remotes(&self) -> Result<Vec<String>> {
+        self.effective_excluded_remotes_with(&team_policy_path()?)
+    }
+
+    fn effective_excluded_remotes_with(&self, policy_path: &Path) -> Result<Vec<String>> {
+        let policy = match std::fs::read_to_string(policy_path) {
+            Ok(content) => serde_json::from_str::<TeamPolicy>(&content)
+                .with_context(|| format!("failed to parse {}", policy_path.display()))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => TeamPolicy::default(),
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to read {}", policy_path.display()));
+            }
+        };
+        let mut merged: Vec<String> = self
+            .excluded_remotes
+            .iter()
+            .chain(&policy.excluded_remotes)
+            .map(|pattern| normalize_remote(pattern))
+            .filter(|pattern| !pattern.is_empty())
+            .collect();
+        merged.sort();
+        merged.dedup();
+        Ok(merged)
+    }
+
     /// Compile the `excluded_paths` globs into a single `GlobSet` matcher.
     /// Returns `None` when no rules are configured. Errors propagate so an
     /// invalid pattern fails loud — the user gets a startup error, not a
@@ -154,6 +188,58 @@ pub(crate) fn config_path() -> Result<PathBuf> {
     let dir =
         dirs::config_dir().ok_or_else(|| anyhow::anyhow!("cannot determine config directory"))?;
     Ok(dir.join("recall").join("config.json"))
+}
+
+pub(crate) fn team_policy_path() -> Result<PathBuf> {
+    Ok(config_path()?.with_file_name("team-policy.json"))
+}
+
+fn normalize_remote(value: &str) -> String {
+    let mut rest = value.trim().to_lowercase();
+    let mut had_scheme = false;
+    for scheme in ["git+ssh://", "https://", "http://", "ssh://", "git://"] {
+        if let Some(stripped) = rest.strip_prefix(scheme) {
+            rest = stripped.to_string();
+            had_scheme = true;
+            break;
+        }
+    }
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    if let Some(at) = rest[..authority_end].rfind('@') {
+        rest = rest[at + 1..].to_string();
+    }
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    if had_scheme {
+        if let Some(colon) = rest[..authority_end].rfind(':')
+            && !rest[colon + 1..authority_end].is_empty()
+            && rest[colon + 1..authority_end].bytes().all(|byte| byte.is_ascii_digit())
+        {
+            rest.replace_range(colon..authority_end, "");
+        }
+    } else if let Some(colon) = rest[..authority_end].find(':') {
+        rest.replace_range(colon..=colon, "/");
+    }
+    let mut rest = rest.trim_end_matches('/');
+    rest = rest.strip_suffix("/*").unwrap_or(rest);
+    rest = rest.trim_end_matches('/');
+    rest = rest.strip_suffix(".git").unwrap_or(rest);
+    rest.trim_end_matches('/').to_string()
+}
+
+pub(crate) fn is_remote_excluded(repo_remote: Option<&str>, patterns: &[String]) -> bool {
+    let Some(remote) = repo_remote else {
+        return false;
+    };
+    let remote = normalize_remote(remote);
+    if remote.is_empty() {
+        return false;
+    }
+    patterns.iter().any(|pattern| {
+        let pattern = normalize_remote(pattern);
+        !pattern.is_empty()
+            && (remote == pattern
+                || remote.strip_prefix(&pattern).is_some_and(|rest| rest.starts_with('/')))
+    })
 }
 
 #[cfg(test)]
@@ -202,6 +288,22 @@ mod tests {
     }
 
     #[test]
+    fn remote_matching_handles_ports_and_git_plus_ssh() {
+        let patterns = vec![
+            "ssh://git@git.internal.example:2222/team/app.git".to_string(),
+            "git+ssh://git@github.com/acme".to_string(),
+        ];
+        assert!(is_remote_excluded(Some("git.internal.example/team/app"), &patterns));
+        assert!(is_remote_excluded(
+            Some("ssh://git@git.internal.example:2222/team/app.git"),
+            &patterns
+        ));
+        assert!(is_remote_excluded(Some("git+ssh://git@github.com/acme/api.git"), &patterns));
+        assert!(is_remote_excluded(Some("github.com/acme/api"), &patterns));
+        assert!(!is_remote_excluded(Some("github.com/acme-personal/api"), &patterns));
+    }
+
+    #[test]
     fn failed_atomic_save_preserves_existing_target() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
@@ -213,5 +315,56 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+    }
+
+    #[test]
+    fn remote_matching_normalizes_forms_and_respects_boundaries() {
+        let patterns = vec!["github.com/acme".to_string()];
+        for remote in [
+            "git@github.com:acme/api.git",
+            "https://github.com/acme/sub/repo",
+            "ssh://git@GitHub.com/acme/api.git/",
+            "github.com/acme",
+        ] {
+            assert!(is_remote_excluded(Some(remote), &patterns), "{remote}");
+        }
+        for remote in ["github.com/acme-personal/api", "git@github.com:other/acme.git"] {
+            assert!(!is_remote_excluded(Some(remote), &patterns), "{remote}");
+        }
+        assert!(!is_remote_excluded(None, &patterns));
+        assert!(!is_remote_excluded(Some("github.com/acme/api"), &[]));
+        assert!(!is_remote_excluded(Some("github.com/acme/api"), &["".to_string()]));
+        let scp = vec!["git@github.com:Acme/*".to_string()];
+        assert!(is_remote_excluded(Some("https://github.com/acme/api.git"), &scp));
+        let exact = vec!["https://github.com/acme/api.git".to_string()];
+        assert!(is_remote_excluded(Some("git@github.com:acme/api"), &exact));
+        assert!(!is_remote_excluded(Some("github.com/acme/api2"), &exact));
+    }
+
+    #[test]
+    fn effective_remotes_merge_config_and_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = dir.path().join("team-policy.json");
+        let mut config = AppConfig::default();
+        assert!(config.effective_excluded_remotes_with(&policy).unwrap().is_empty());
+
+        config.excluded_remotes = vec!["https://GitHub.com/acme/".into(), "gitlab.com/b".into()];
+        std::fs::write(&policy, r#"{"excluded_remotes":["git@github.com:acme.git","a.io/x/*"]}"#)
+            .unwrap();
+        assert_eq!(
+            config.effective_excluded_remotes_with(&policy).unwrap(),
+            vec!["a.io/x", "github.com/acme", "gitlab.com/b"]
+        );
+    }
+
+    #[test]
+    fn invalid_team_policy_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = dir.path().join("team-policy.json");
+        std::fs::write(&policy, "{ invalid").unwrap();
+
+        let error = AppConfig::default().effective_excluded_remotes_with(&policy).unwrap_err();
+
+        assert!(error.to_string().contains("failed to parse"), "{error:#}");
     }
 }

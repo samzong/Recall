@@ -65,6 +65,7 @@ fn transfer_observing(
         store,
         &Connection { provider: "r2".into(), scope: ProjectScope::Global },
         None,
+        &[],
         "",
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|operation| {
@@ -389,7 +390,7 @@ fn remote_incremental_passes_match_a_forced_full_pass() {
     assert_eq!(revisions(&a), before);
     a.conn.execute("UPDATE sessions SET title = 'untracked' WHERE id = ?1", [&id]).unwrap();
     a.conn.execute("DELETE FROM sync_pending_snapshots", []).unwrap();
-    a.prepare_remote(&ProjectScope::Directory("/synthetic".into()), &mut |_, _| {}).unwrap();
+    a.prepare_remote(&ProjectScope::Directory("/synthetic".into()), &[], &mut |_, _| {}).unwrap();
     assert_eq!(revisions(&a), before + 1);
     assert_eq!(transfer(&a, &mut cloud).unwrap().uploaded, 1);
 

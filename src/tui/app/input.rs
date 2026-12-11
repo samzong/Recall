@@ -61,6 +61,12 @@ impl App {
             return;
         }
 
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('x') {
+            let id = self.results.get(self.selected_index).map(|result| result.session.id.clone());
+            self.retract_session_locally(id, store);
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q')
                 if self.query.is_empty() && self.panel_focus == PanelFocus::SessionList =>
@@ -198,6 +204,11 @@ impl App {
             self.sync_requested = true;
             return;
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('x') {
+            let id = self.viewing.session.as_ref().map(|session| session.id.clone());
+            self.retract_session_locally(id, store);
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.back_out_of_viewing(store);
@@ -252,6 +263,25 @@ impl App {
                 self.viewing.jump_match(false);
             }
             _ => {}
+        }
+    }
+
+    fn retract_session_locally(&mut self, id: Option<String>, store: &Store) {
+        let Some(id) = id else { return };
+        match store.mark_session_retracted(&id) {
+            Ok(true) => {
+                std::thread::spawn(move || {
+                    let _ = crate::team_federation::retract_session(&id);
+                });
+                self.status_message =
+                    Some("Marked session local-only and asked the team service to hide it".into());
+            }
+            Ok(false) => {
+                self.status_message = Some("Only your own local sessions can be retracted".into());
+            }
+            Err(error) => {
+                self.status_message = Some(format!("Retract failed: {error}"));
+            }
         }
     }
 

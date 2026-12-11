@@ -206,11 +206,15 @@ impl Store {
     pub(crate) fn remote_uploads(
         &self,
         scope: &ProjectScope,
+        excluded_remotes: &[String],
         listed: &HashSet<String>,
     ) -> Result<Vec<String>> {
         let scoped: HashSet<String> = self
             .list_export_sessions(None, super::search::TimeRange::All, scope, None, None)?
             .into_iter()
+            .filter(|session| {
+                !crate::config::is_remote_excluded(session.repo_remote.as_deref(), excluded_remotes)
+            })
             .map(|session| session.id)
             .collect();
         let identities: HashSet<String> = self

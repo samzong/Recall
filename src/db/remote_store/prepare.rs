@@ -15,6 +15,7 @@ impl Store {
     pub(crate) fn prepare_remote(
         &self,
         scope: &ProjectScope,
+        excluded_remotes: &[String],
         on_progress: &mut dyn FnMut(usize, usize),
     ) -> Result<()> {
         let scope = match scope.clone() {
@@ -24,8 +25,13 @@ impl Store {
             }
             scope => scope,
         };
-        let target = format!("{REMOTE_PREPARE_FORMAT_VERSION} {}", serde_json::to_string(&scope)?);
-        let work = Work::Prepare(&scope);
+        let mut target =
+            format!("{REMOTE_PREPARE_FORMAT_VERSION} {}", serde_json::to_string(&scope)?);
+        if !excluded_remotes.is_empty() {
+            target.push(' ');
+            target.push_str(&serde_json::to_string(excluded_remotes)?);
+        }
+        let work = Work::Prepare(&scope, excluded_remotes);
         let mut upgrade = work.start(self, &target)?;
         let total = work.candidate_count(self, &upgrade)?;
         let mut done = 0;

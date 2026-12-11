@@ -222,20 +222,31 @@ pub(super) fn file_history_ready(
             limit: clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX),
         })
         .map_err(|error| error.to_string())?;
+    let repo_hint = crate::team_federation::scope_repo_remote(&scope).map(str::to_string);
+    let answer = crate::team_federation::file_history(
+        path,
+        repo_hint.as_deref(),
+        clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX) as u32,
+    );
+    let team = team::event_hits(answer.hits, path);
+    let budget = inline_page_budget(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
     if hits.is_empty() {
         let message = if store_is_empty(store) { EMPTY_INDEX } else { SEARCH_EMPTY };
-        return Ok(EventList {
-            message: Some(message.to_string()),
-            events: Vec::new(),
-            ..Default::default()
-        });
+        let message = match answer.notice {
+            Some(notice) => format!("{message} {notice}"),
+            None => message.to_string(),
+        };
+        let list = EventList { message: Some(message), events: Vec::new(), ..Default::default() };
+        return team::merge_event_hits(list, team, budget);
     }
     let list = EventList {
         message: None,
         events: hits.into_iter().map(event_hit).collect(),
         ..Default::default()
     };
-    Ok(fit_event_list(list, inline_page_budget(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX)))
+    let reserved = team::serialized_len(&team);
+    let list = fit_event_list(list, budget.saturating_sub(reserved));
+    team::merge_event_hits(list, team, budget)
 }
 
 pub(super) fn event_hit(hit: crate::db::search::SessionEventHit) -> EventHit {

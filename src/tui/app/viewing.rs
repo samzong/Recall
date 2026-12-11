@@ -21,14 +21,11 @@ impl App {
         self.preview_selected_msg = 0;
         self.preview_scroll_offset = 0;
         if let Some(result) = self.results.get(self.selected_index) {
-            match store.get_messages(&result.session.id) {
-                Ok(msgs) => {
-                    self.preview_messages = msgs.into_iter().take(30).collect();
-                }
-                Err(_) => {
-                    self.preview_messages.clear();
-                }
-            }
+            self.preview_messages = match store.get_messages(&result.session.id) {
+                Ok(msgs) if !msgs.is_empty() => msgs.into_iter().take(30).collect(),
+                Ok(_) => crate::team_federation::preview_messages(&result.session),
+                Err(_) => Vec::new(),
+            };
         } else {
             self.preview_messages.clear();
         }

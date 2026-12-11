@@ -39,13 +39,17 @@
     "export": {
       "aliases": {},
       "options": [
+        "--filter-event-files-to-project",
         "--help",
         "--include",
         "--limit",
         "--messages",
         "--project",
+        "--redact-secrets",
         "--reject-secrets",
+        "--since-cursor",
         "--source",
+        "--strip-host-paths",
         "--thread-role",
         "--time",
         "--with-scope",
@@ -69,7 +73,9 @@
     "extension install": {
       "aliases": {},
       "options": [
+        "--from-archive",
         "--help",
+        "--sha256",
         "-h"
       ],
       "subcommands": []
@@ -276,6 +282,7 @@
         "list",
         "open",
         "resume",
+        "retract",
         "share",
         "show"
       ]
@@ -348,6 +355,18 @@
         "--help",
         "--id",
         "--print-command",
+        "--source",
+        "--source-id",
+        "-h"
+      ],
+      "subcommands": []
+    },
+    "session retract": {
+      "aliases": {},
+      "options": [
+        "--format",
+        "--help",
+        "--id",
         "--source",
         "--source-id",
         "-h"
@@ -540,6 +559,7 @@
   "config_keys": [
     "disabled_sources",
     "excluded_paths",
+    "excluded_remotes",
     "share",
     "sync_window"
   ],

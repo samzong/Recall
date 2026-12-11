@@ -13,6 +13,12 @@ use crate::types::{
     Message, Session, SessionEventRecord, SessionTopology, SessionUsageEventRecord,
 };
 
+mod stream;
+mod transform;
+
+use stream::write_streamed_session;
+pub(crate) use transform::{ExportTransform, Shaper, parse_since_cursor};
+
 pub(crate) const RECORD_SCHEMA_VERSION: u32 = 7;
 const RECORD_TYPE: &str = "session";
 
@@ -47,6 +53,20 @@ pub(crate) struct ExportOptions {
     pub(crate) includes: ExportIncludes,
 }
 
+impl ExportOptions {
+    fn without_limit(&self) -> Self {
+        Self {
+            session_ids: self.session_ids.clone(),
+            sources: self.sources.clone(),
+            time_range: self.time_range,
+            scope: self.scope.clone(),
+            thread_role: self.thread_role,
+            limit: None,
+            includes: self.includes,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 pub(crate) fn run_cli(
@@ -61,7 +81,7 @@ pub(crate) fn run_cli(
     messages: MessageMode,
     with_scope: bool,
 ) -> Result<()> {
-    run_cli_with_policy(
+    run_cli_with_transform(
         store,
         writer,
         source_filter,
@@ -73,11 +93,12 @@ pub(crate) fn run_cli(
         messages,
         with_scope,
         false,
+        ExportTransform::default(),
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_cli_with_policy(
+pub(crate) fn run_cli_with_transform(
     store: &Store,
     mut writer: impl Write,
     source_filter: Option<&str>,
@@ -89,7 +110,23 @@ pub(crate) fn run_cli_with_policy(
     messages: MessageMode,
     with_scope: bool,
     reject_secrets: bool,
+    mut transform: ExportTransform,
 ) -> Result<()> {
+    let include_owned = include_filter.map(|include| {
+        let mut kept = Vec::new();
+        for part in include.split(',') {
+            if part.trim().eq_ignore_ascii_case("events-hot") {
+                transform.events_hot = true;
+            } else {
+                kept.push(part);
+            }
+        }
+        if kept.iter().any(|part| matches!(part.trim().to_lowercase().as_str(), "events" | "all")) {
+            transform.events_hot = false;
+        }
+        kept.join(",")
+    });
+    let include_filter = include_owned.as_deref();
     let time_range = parse_time_range(time_filter)?;
     let sources = adapters::source_labels();
     let scope = store.resolve_scope(project_filter)?.announce();
@@ -120,10 +157,13 @@ pub(crate) fn run_cli_with_policy(
             if matches!(messages, MessageMode::None) {
                 includes.messages = false;
             }
+            if transform.events_hot {
+                includes.events = true;
+            }
             includes
         },
     };
-    write_jsonl_with_policy(store, &options, &mut writer, reject_secrets, with_scope)
+    write_jsonl_with_transform(store, &options, &mut writer, reject_secrets, with_scope, transform)
 }
 
 pub(crate) fn scope_envelope(options: &ExportOptions) -> serde_json::Value {
@@ -230,6 +270,14 @@ struct ExportSession {
     duration_minutes: Option<u32>,
     source_file_path: Option<String>,
     topology: SessionTopology,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    head_commit: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    local_only: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    git_observations: Vec<crate::git_observations::GitCommandObservation>,
 }
 
 #[derive(Serialize)]
@@ -252,15 +300,38 @@ pub(crate) fn write_jsonl<W: Write>(
 pub(crate) fn write_jsonl_with_policy<W: Write>(
     store: &Store,
     options: &ExportOptions,
-    mut writer: W,
+    writer: W,
     reject_secrets: bool,
     with_scope: bool,
 ) -> Result<()> {
+    write_jsonl_with_transform(
+        store,
+        options,
+        writer,
+        reject_secrets,
+        with_scope,
+        ExportTransform::default(),
+    )
+}
+
+pub(crate) fn write_jsonl_with_transform<W: Write>(
+    store: &Store,
+    options: &ExportOptions,
+    mut writer: W,
+    reject_secrets: bool,
+    with_scope: bool,
+    transform: ExportTransform,
+) -> Result<()> {
     let snapshot = store.conn.unchecked_transaction()?;
     let mut spool = BufWriter::new(tempfile::tempfile()?);
+    let cursor_sessions = match transform.since_cursor {
+        Some(cursor) => Some(collect_cursor_sessions(store, options, cursor)?),
+        None => None,
+    };
+    let prefetched = cursor_sessions.as_ref().map(|(sessions, _)| sessions.as_slice());
     let mut counted = if options.includes.usage_ownership {
         let mut ids = HashSet::new();
-        visit_export_sessions(store, options, |session| {
+        visit_sessions(store, options, prefetched, |session| {
             ids.insert(session.id);
             Ok(())
         })?;
@@ -268,9 +339,17 @@ pub(crate) fn write_jsonl_with_policy<W: Write>(
     } else {
         HashMap::new()
     };
-    visit_export_sessions(store, options, |session| {
+    visit_sessions(store, options, prefetched, |session| {
         let keys = counted.remove(&session.id).unwrap_or_default();
-        write_streamed_session(store, &mut spool, session, options.includes, &keys, reject_secrets)
+        write_streamed_session(
+            store,
+            &mut spool,
+            session,
+            options.includes,
+            &keys,
+            reject_secrets,
+            transform,
+        )
     })?;
     spool.flush()?;
     snapshot.commit()?;
@@ -280,7 +359,56 @@ pub(crate) fn write_jsonl_with_policy<W: Write>(
     let mut file = spool.into_inner()?;
     file.rewind()?;
     std::io::copy(&mut file, &mut writer)?;
+    if let Some((_, cursor)) = cursor_sessions {
+        serde_json::to_writer(
+            &mut writer,
+            &serde_json::json!({
+                "record_type": "cursor",
+                "protocol_version": crate::PROTOCOL_VERSION,
+                "cursor": cursor.to_string(),
+            }),
+        )?;
+        writer.write_all(b"\n")?;
+    }
     Ok(())
+}
+
+fn visit_sessions(
+    store: &Store,
+    options: &ExportOptions,
+    prefetched: Option<&[Session]>,
+    mut visit: impl FnMut(Session) -> Result<()>,
+) -> Result<()> {
+    match prefetched {
+        Some(sessions) => {
+            for session in sessions {
+                visit(session.clone())?;
+            }
+            Ok(())
+        }
+        None => visit_export_sessions(store, options, visit),
+    }
+}
+
+fn collect_cursor_sessions(
+    store: &Store,
+    options: &ExportOptions,
+    cursor: i64,
+) -> Result<(Vec<Session>, i64)> {
+    let mut candidates = Vec::new();
+    visit_export_sessions(store, &options.without_limit(), |session| {
+        let meta = store.team_meta(&session.id)?;
+        if !meta.team_retracted && meta.mutation_seq > cursor {
+            candidates.push((meta.mutation_seq, session));
+        }
+        Ok(())
+    })?;
+    candidates.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
+    if let Some(limit) = options.limit {
+        candidates.truncate(limit);
+    }
+    let next = candidates.last().map_or(cursor, |(seq, _)| *seq);
+    Ok((candidates.into_iter().map(|(_, session)| session).collect(), next))
 }
 
 pub(crate) fn session_record_value(
@@ -325,200 +453,6 @@ fn visit_export_sessions(
     }
 }
 
-fn scan_export_value(session_id: &str, value: &impl Serialize, reject_secrets: bool) -> Result<()> {
-    if reject_secrets {
-        crate::share::secrets::refuse(
-            &crate::share::secrets::scan_json_output(session_id, &serde_json::to_value(value)?),
-            None,
-        )?;
-    }
-    Ok(())
-}
-
-fn visit_export_messages(
-    store: &Store,
-    session_id: &str,
-    mut visit: impl FnMut(Message) -> Result<()>,
-) -> Result<()> {
-    let mut stmt = store.conn.prepare(
-        "SELECT role,content,timestamp,seq FROM messages WHERE session_id = ?1 ORDER BY seq",
-    )?;
-    let rows = stmt.query_map([session_id], |row| {
-        Ok(Message {
-            session_id: session_id.to_string(),
-            role: row.get::<_, String>(0)?.parse().unwrap_or(crate::types::Role::User),
-            content: row.get(1)?,
-            timestamp: row.get(2)?,
-            seq: row.get(3)?,
-        })
-    })?;
-    for row in rows {
-        visit(row?)?;
-    }
-    Ok(())
-}
-
-fn visit_export_events(
-    store: &Store,
-    session_id: &str,
-    mut visit: impl FnMut(SessionEventRecord) -> Result<()>,
-) -> Result<()> {
-    let mut stmt = store.conn.prepare(
-        "SELECT event_seq,timestamp,kind,actor,name,status,target,message_seq,summary,
-                source_path,source_event_id,tool_call_id,is_meta,visibility,attrs_json,parser_version,
-                (SELECT json_group_array(json(evidence_json)) FROM
-                    (SELECT evidence_json FROM event_files WHERE event_id = session_events.id ORDER BY position)),
-                command_evidence_status, id
-         FROM session_events WHERE session_id = ?1 ORDER BY event_seq ASC"
-    )?;
-    let rows = stmt.query_map([session_id], |row| {
-        let (attrs_json, summary) =
-            crate::db::event_store::payload::read(&store.conn, row.get(18)?)?;
-        Ok(SessionEventRecord {
-            command_evidence_status: row
-                .get::<_, Option<String>>(17)?
-                .as_deref()
-                .and_then(crate::types::CommandEvidenceStatus::parse),
-            files: serde_json::from_str(&row.get::<_, String>(16)?).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    16,
-                    rusqlite::types::Type::Text,
-                    Box::new(error),
-                )
-            })?,
-            event_seq: row.get(0)?,
-            timestamp: row.get(1)?,
-            kind: row.get(2)?,
-            actor: row.get(3)?,
-            name: row.get(4)?,
-            status: row.get(5)?,
-            target: row.get(6)?,
-            message_seq: row.get(7)?,
-            summary,
-            source_path: row.get(9)?,
-            source_event_id: row.get(10)?,
-            tool_call_id: row.get(11)?,
-            is_meta: row.get(12)?,
-            visibility: row
-                .get::<_, Option<String>>(13)?
-                .as_deref()
-                .and_then(crate::types::EvidenceVisibility::parse),
-            attrs_json,
-            parser_version: row.get(15)?,
-        })
-    })?;
-    for row in rows {
-        visit(row?)?;
-    }
-    Ok(())
-}
-
-fn write_array_item(
-    writer: &mut impl Write,
-    value: &impl Serialize,
-    first: &mut bool,
-) -> Result<()> {
-    if !*first {
-        writer.write_all(b",")?;
-    }
-    *first = false;
-    serde_json::to_writer(writer, value)?;
-    Ok(())
-}
-
-fn write_streamed_session(
-    store: &Store,
-    writer: &mut impl Write,
-    session: Session,
-    includes: ExportIncludes,
-    counted: &HashSet<String>,
-    reject_secrets: bool,
-) -> Result<()> {
-    let id = session.id.clone();
-    if reject_secrets {
-        crate::share::secrets::refuse(
-            &crate::share::secrets::scan_session(&session, &[], &[], None),
-            None,
-        )?;
-        if !includes.messages {
-            visit_export_messages(store, &id, |message| {
-                crate::share::secrets::refuse(
-                    &crate::share::secrets::scan_session(&session, &[message], &[], None),
-                    None,
-                )
-            })?;
-        }
-        if !includes.events {
-            visit_export_events(store, &id, |event| {
-                crate::share::secrets::refuse(
-                    &crate::share::secrets::scan_session(&session, &[], &[event], None),
-                    None,
-                )
-            })?;
-        }
-    }
-    let topology = store.session_topology(&id)?;
-    let metadata = export_session(session.clone(), topology);
-    scan_export_value(&id, &metadata, reject_secrets)?;
-    write!(
-        writer,
-        "{{\"schema_version\":{},\"record_type\":\"{}\",\"session\":",
-        RECORD_SCHEMA_VERSION, RECORD_TYPE
-    )?;
-    serde_json::to_writer(&mut *writer, &metadata)?;
-    writer.write_all(b",\"messages\":[")?;
-    let mut first = true;
-    if includes.messages {
-        visit_export_messages(store, &id, |message| {
-            if reject_secrets {
-                crate::share::secrets::refuse(
-                    &crate::share::secrets::scan_session(
-                        &session,
-                        std::slice::from_ref(&message),
-                        &[],
-                        None,
-                    ),
-                    None,
-                )?;
-            }
-            let message = ExportMessage::from(message);
-            scan_export_value(&id, &message, reject_secrets)?;
-            write_array_item(writer, &message, &mut first)
-        })?;
-    }
-    writer.write_all(b"],\"usage_events\":[")?;
-    first = true;
-    if includes.usage {
-        store.visit_usage_events_for_session(&id, |event| {
-            let is_counted = includes.usage_ownership.then(|| counted.contains(&event.event_key));
-            let usage = ExportUsageEvent { event, is_counted };
-            scan_export_value(&id, &usage, reject_secrets)?;
-            write_array_item(writer, &usage, &mut first)
-        })?;
-    }
-    writer.write_all(b"],\"events\":[")?;
-    first = true;
-    if includes.events {
-        visit_export_events(store, &id, |event| {
-            if reject_secrets {
-                crate::share::secrets::refuse(
-                    &crate::share::secrets::scan_session(
-                        &session,
-                        &[],
-                        std::slice::from_ref(&event),
-                        None,
-                    ),
-                    None,
-                )?;
-            }
-            scan_export_value(&id, &event, reject_secrets)?;
-            write_array_item(writer, &event, &mut first)
-        })?;
-    }
-    writer.write_all(b"]}\n")?;
-    Ok(())
-}
-
 fn build_session_record(
     session: Session,
     topology: SessionTopology,
@@ -558,6 +492,10 @@ fn export_session(session: Session, topology: SessionTopology) -> ExportSession 
         duration_minutes: session.duration_minutes,
         source_file_path: session.source_file_path,
         topology,
+        git_branch: None,
+        head_commit: None,
+        local_only: false,
+        git_observations: Vec::new(),
     }
 }
 

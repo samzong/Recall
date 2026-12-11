@@ -1,9 +1,10 @@
 use anyhow::Result;
 
 use crate::adapters;
-use crate::db::search::{SearchEngine, SearchFilters, TimeRange};
+use crate::db::search::{MessageHit, SearchEngine, SearchFilters, TimeRange};
 use crate::db::store::Store;
 use crate::session::{self, SessionListFormat, SessionSort};
+use crate::types::SearchResult;
 use crate::utils;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -22,8 +23,12 @@ pub(crate) fn run_message_search(
     format: SearchFormat,
 ) -> Result<()> {
     let store = Store::open()?;
-    if let Some(id) = session_id {
-        anyhow::ensure!(store.get_session_by_id(id)?.is_some(), "session not found: {id}");
+    let mut team_only = false;
+    if let Some(id) = session_id
+        && store.get_session_by_id(id)?.is_none()
+    {
+        anyhow::ensure!(crate::team_federation::is_installed(), "session not found: {id}");
+        team_only = true;
     }
     let scope = if session_id.is_some() && project.is_none() {
         crate::project_scope::ProjectScope::Global
@@ -37,8 +42,34 @@ pub(crate) fn run_message_search(
         thread_role: None,
         excluded_session_id: None,
     };
-    let matches =
-        SearchEngine::new(&store.conn).search_messages(query, &filters, session_id, limit)?;
+    let mut matches = if team_only {
+        Vec::new()
+    } else {
+        SearchEngine::new(&store.conn).search_messages(query, &filters, session_id, limit)?
+    };
+    let team = crate::team_federation::search_messages(query, session_id, limit as u32);
+    team.emit_notice();
+    for hit in team.hits {
+        if matches.len() >= limit {
+            break;
+        }
+        let session = hit.to_session();
+        matches.push(MessageHit {
+            session_id: hit.session_id.clone(),
+            source_session_id: session.source_id.clone(),
+            source: hit.source.clone(),
+            title: session.title.clone(),
+            seq: hit.message_seq.unwrap_or(0),
+            role: hit.role.clone().unwrap_or_else(|| "assistant".to_string()),
+            timestamp: None,
+            excerpt: hit.excerpt.clone().unwrap_or_default(),
+            locations: session.locations,
+            alternative_versions: 0,
+        });
+    }
+    if team_only && matches.is_empty() {
+        anyhow::bail!("session not found: {}", session_id.unwrap_or_default());
+    }
     match format {
         SearchFormat::Json => println!(
             "{}",
@@ -103,7 +134,21 @@ pub(crate) fn run_search(
         excluded_session_id: None,
     };
 
-    let results = engine.search(query, &filters, 20)?;
+    let mut results = engine.search(query, &filters, 20)?;
+    let repo_hint = crate::team_federation::scope_repo_remote(&filters.scope).map(str::to_string);
+    let team =
+        crate::team_federation::search_sessions(query, source_filter, repo_hint.as_deref(), 20);
+    team.emit_notice();
+    let local_ids: Vec<&str> = results.iter().map(|result| result.session.id.as_str()).collect();
+    let unseen = crate::team_federation::merge_unseen(&local_ids, team.hits);
+    if !unseen.is_empty() {
+        let team_results = unseen
+            .iter()
+            .map(|hit| SearchResult { session: hit.to_session(), snippet: hit.excerpt.clone() })
+            .collect();
+        results = crate::team_federation::interleave(results, team_results);
+        results.truncate(20);
+    }
 
     if results.is_empty() {
         println!("No results found.");

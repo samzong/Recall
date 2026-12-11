@@ -371,7 +371,24 @@ fn decode_entities(text: &str) -> Option<String> {
     Some(decoded)
 }
 
+struct SecretSpan {
+    start: usize,
+    end: usize,
+    rule: &'static str,
+}
+
+mod redact;
+pub(crate) use redact::redact_text;
+use redact::truncated_pem_end;
+
 fn scan_literal(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
+    for span in literal_spans(text) {
+        *counts.entry(span.rule).or_default() += 1;
+    }
+}
+
+fn literal_spans(text: &str) -> Vec<SecretSpan> {
+    let mut spans = Vec::new();
     for (prefix, rule, minimum, exact, alphabet) in [
         ("ghp_", "github_token", 36, false, 0),
         ("github_pat_", "github_token", 22, false, 1),
@@ -416,7 +433,7 @@ fn scan_literal(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
                 && (!exact || length == minimum)
                 && !suffix.get(length).is_some_and(|&byte| token_char(byte))
             {
-                *counts.entry(rule).or_default() += 1;
+                spans.push(SecretSpan { start: offset, end: offset + prefix.len() + length, rule });
             }
         }
     }
@@ -433,7 +450,13 @@ fn scan_literal(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
                     | "OPENSSH PRIVATE KEY"
                     | "ENCRYPTED PRIVATE KEY"
             ) {
-                *counts.entry("private_key").or_default() += 1;
+                let header_end = offset + 11 + end + 5;
+                let end_marker = format!("-----END {label}-----");
+                let block_end = text[header_end..]
+                    .find(&end_marker)
+                    .map(|found| header_end + found + end_marker.len())
+                    .unwrap_or_else(|| truncated_pem_end(text, header_end));
+                spans.push(SecretSpan { start: offset, end: block_end, rule: "private_key" });
             }
         }
     }
@@ -492,9 +515,15 @@ fn scan_literal(text: &str, counts: &mut BTreeMap<&'static str, usize>) {
                 .iter()
                 .any(|value| password.eq_ignore_ascii_case(value))
         {
-            *counts.entry("url_basic_auth").or_default() += 1;
+            let password_start = offset + 3 + user.len() + 1;
+            spans.push(SecretSpan {
+                start: password_start,
+                end: password_start + password.len(),
+                rule: "url_basic_auth",
+            });
         }
     }
+    spans
 }
 
 fn escaped_boundary(before: &str) -> bool {

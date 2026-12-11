@@ -466,7 +466,7 @@ fn sync_projection_migration_is_idempotent_and_fresh_state_is_done() {
     let store = Store::open_in_memory().unwrap();
     super::sync_projection::migrate_v30(&store.conn).unwrap();
     init(&store.conn).unwrap();
-    assert_eq!(schema_version(&store.conn).unwrap(), 32);
+    assert_eq!(schema_version(&store.conn).unwrap(), 33);
     let phase: String = store
         .conn
         .query_row(

@@ -28,6 +28,7 @@ ISOLATED_ADAPTER_ENV_VARS = (
 CONFIG_KEYS = [
     "disabled_sources",
     "excluded_paths",
+    "excluded_remotes",
     "share",
     "sync_window",
 ]

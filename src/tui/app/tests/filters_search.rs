@@ -119,6 +119,7 @@ fn stale_search_response_does_not_replace_current_results() {
             id: 1,
             query: "old".to_string(),
             result: Ok(vec![search_result_with_times("old-result", 200, None)]),
+            preserve_selection: false,
         },
     );
 
@@ -165,6 +166,7 @@ fn filter_commit_invalidates_in_flight_search_response() {
             id: 1,
             query: "parser".to_string(),
             result: Ok(vec![search_result_with_times("old-filter-result", 200, None)]),
+            preserve_selection: false,
         },
     );
 

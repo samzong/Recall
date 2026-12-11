@@ -305,7 +305,7 @@ fn native_ownership_tracks_binding_lifecycle_and_rebuild() {
     store.conn.execute("INSERT INTO session_sync(session_id, sync_id) VALUES ('aaa-import', '00000000-0000-4000-8000-000000000001')", []).unwrap();
     store.persist_session_with_usage(&native, &[], std::slice::from_ref(&event), Some(1)).unwrap();
     assert_usage_owner(&store, &native.id);
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     assert_usage_owner(&store, &native.id);
     store.conn.execute("UPDATE session_sync SET sync_id = 'ffffffff-ffff-4fff-8fff-ffffffffffff' WHERE session_id = 'zzz-native'", []).unwrap();
     store.delete_session_data("warp", "shared").unwrap();

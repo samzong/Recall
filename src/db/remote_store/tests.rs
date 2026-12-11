@@ -18,7 +18,7 @@ fn seed(store: &Store, count: usize) {
 fn remote_format_state_is_independent_of_package_version() {
     let store = Store::open_in_memory().unwrap();
     seed(&store, 301);
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     store.merge_remote().unwrap();
     let states: Vec<String> = store
         .conn
@@ -30,7 +30,7 @@ fn remote_format_state_is_independent_of_package_version() {
         .unwrap();
     assert_eq!(states, ["1", "1 \"global\""]);
     let mut prepared = 0;
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| prepared += 1).unwrap();
     assert_eq!(prepared, 0);
     store
         .conn
@@ -39,7 +39,7 @@ fn remote_format_state_is_independent_of_package_version() {
             [],
         )
         .unwrap();
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| prepared += 1).unwrap();
     assert_eq!(prepared, 2);
 }
 
@@ -56,7 +56,7 @@ fn remote_prepare_upgrade_resumes_and_rechecks_dirty_sessions() {
     store.mark_sync_state(PREPARE_STATE, "0.9.0 legacy").unwrap();
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         store
-            .prepare_remote(&ProjectScope::Global, &mut |done, _| {
+            .prepare_remote(&ProjectScope::Global, &[], &mut |done, _| {
                 if done == 129 {
                     panic!("interrupted upgrade");
                 }
@@ -80,7 +80,7 @@ fn remote_prepare_upgrade_resumes_and_rechecks_dirty_sessions() {
     drop(store);
     let store = Store::open_at(&path).unwrap();
     let mut prepared = 0;
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| prepared += 1).unwrap();
     assert_eq!(prepared, 174);
     assert_eq!(count(&store, "sync_pending_snapshots"), 0);
     let current: String = store
@@ -102,7 +102,7 @@ fn remote_prepare_upgrade_resumes_and_rechecks_dirty_sessions() {
 fn remote_merge_upgrade_resumes_without_clearing_unprocessed_heads() {
     let store = Store::open_in_memory().unwrap();
     seed(&store, 301);
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     store.mark_sync_state(MERGE_STATE, "0.9.0").unwrap();
     store.conn.execute_batch("CREATE TABLE processed (id TEXT);
         CREATE TRIGGER interrupt_heads AFTER UPDATE OF head_count ON session_sync BEGIN
@@ -126,7 +126,7 @@ fn remote_prepare_only_hydrates_pending_candidates_and_keeps_scope() {
     let store = Store::open_in_memory().unwrap();
     seed(&store, 301);
     let scope = ProjectScope::Directory("/synthetic".into());
-    store.prepare_remote(&scope, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&scope, &[], &mut |_, _| {}).unwrap();
     store
         .conn
         .execute_batch(
@@ -138,12 +138,14 @@ fn remote_prepare_only_hydrates_pending_candidates_and_keeps_scope() {
         .unwrap();
     let mut prepared = 0;
     store
-        .prepare_remote(&ProjectScope::Directory("/synthetic/".into()), &mut |_, _| prepared += 1)
+        .prepare_remote(&ProjectScope::Directory("/synthetic/".into()), &[], &mut |_, _| {
+            prepared += 1
+        })
         .unwrap();
     assert_eq!(prepared, 2);
     assert_eq!(count(&store, "sync_pending_snapshots"), 0);
     store.conn.execute_batch("UPDATE sessions SET title = 'Other', directory = '/other' WHERE source_id = 'batch-0300'").unwrap();
-    store.prepare_remote(&scope, &mut |_, _| panic!("out of scope")).unwrap();
+    store.prepare_remote(&scope, &[], &mut |_, _| panic!("out of scope")).unwrap();
     assert_eq!(count(&store, "sync_pending_snapshots"), 1);
 }
 
@@ -178,7 +180,7 @@ fn remote_format_batches_limit_raw_payload_and_keep_oversized_sessions_atomic() 
     store.conn.execute("UPDATE messages SET content = ?1", [&content]).unwrap();
     let mut observed = Vec::new();
     store
-        .prepare_remote(&ProjectScope::Global, &mut |_, _| {
+        .prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {
             observed.push(count(&store, "sync_revisions"));
         })
         .unwrap();
@@ -201,7 +203,7 @@ fn remote_format_batches_limit_raw_payload_and_keep_oversized_sessions_atomic() 
     store.merge_remote().unwrap();
     let content = "y".repeat(17 * 1024 * 1024);
     store.conn.execute("UPDATE messages SET content = ?1 WHERE session_id = (SELECT id FROM sessions ORDER BY id LIMIT 1)", [&content]).unwrap();
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     store.merge_remote().unwrap();
     assert_eq!(count(&store, "sync_pending_snapshots"), 0);
     assert_eq!(count(&store, "sync_pending_heads"), 0);
@@ -220,7 +222,7 @@ fn remote_prepare_scope_change_restarts_an_interrupted_upgrade() {
     seed(&store, 301);
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         store
-            .prepare_remote(&ProjectScope::Directory("/synthetic".into()), &mut |done, _| {
+            .prepare_remote(&ProjectScope::Directory("/synthetic".into()), &[], &mut |done, _| {
                 if done == 129 {
                     panic!("interrupted scope");
                 }
@@ -240,7 +242,7 @@ fn remote_prepare_scope_change_restarts_an_interrupted_upgrade() {
         .execute("DELETE FROM sync_pending_snapshots WHERE session_id = ?1", [&first])
         .unwrap();
     let mut prepared = 0;
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| prepared += 1).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| prepared += 1).unwrap();
     assert_eq!(prepared, 301);
     let current: String = store
         .conn
@@ -273,7 +275,7 @@ fn remote_prepare_resolves_aliases_before_clearing_child_pending() {
         )
         .unwrap();
     store.conn.execute("INSERT INTO session_parent_links(session_id, relation, parent_source, parent_source_id, parent_sync_id) VALUES (?1, 'fork', ?2, ?3, ?4)", params![child.id, parent.source, parent.source_id, identity]).unwrap();
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     let hash: String = store
         .conn
         .query_row(
@@ -310,7 +312,7 @@ fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_
     };
     host.observe(&store.conn, "codex", "batch-0000").unwrap();
     host.observe(&store.conn, "codex", "batch-0001").unwrap();
-    store.prepare_remote(&ProjectScope::Global, &mut |_, _| {}).unwrap();
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
     let session_id: String = store
         .conn
         .query_row("SELECT id FROM sessions WHERE source_id = 'batch-0000'", [], |r| r.get(0))
@@ -420,4 +422,41 @@ fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_
     BODY_READS.with(|reads| reads.set((0, 0)));
     store.merge_remote().unwrap();
     assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
+}
+
+fn seed_remote(store: &Store, source_id: &str, remote: &str) {
+    let record = serde_json::json!({
+        "schema_version": 7, "record_type": "session",
+        "session": {"source":"codex", "source_id":source_id, "title":"Remote fixture",
+            "started_at":100, "directory":"/synthetic/project", "repo_remote": remote},
+        "messages":[{"seq":0,"role":"user","timestamp":100,"content":"remote payload"}],
+        "usage_events":[], "events":[]
+    });
+    crate::import::import_jsonl(store, false, record.to_string().as_bytes()).unwrap();
+    store.clear_import_marker("codex", source_id).unwrap();
+}
+
+#[test]
+fn excluded_remotes_are_never_prepared_or_uploaded() {
+    let store = Store::open_in_memory().unwrap();
+    seed_remote(&store, "kept", "https://github.com/open/repo");
+    seed_remote(&store, "secret", "git@github.com:acme/api.git");
+    let excluded = vec!["github.com/acme".to_string()];
+
+    let mut prepared = 0;
+    store.prepare_remote(&ProjectScope::Global, &excluded, &mut |_, _| prepared += 1).unwrap();
+
+    assert_eq!(prepared, 1);
+    let revisions: i64 =
+        store.conn.query_row("SELECT COUNT(*) FROM sync_revisions", [], |row| row.get(0)).unwrap();
+    assert_eq!(revisions, 1);
+    let uploads = store.remote_uploads(&ProjectScope::Global, &excluded, &HashSet::new()).unwrap();
+    assert_eq!(uploads.len(), 1);
+
+    store.prepare_remote(&ProjectScope::Global, &[], &mut |_, _| {}).unwrap();
+    let all = store.remote_uploads(&ProjectScope::Global, &[], &HashSet::new()).unwrap();
+    assert_eq!(all.len(), 2);
+    let filtered = store.remote_uploads(&ProjectScope::Global, &excluded, &HashSet::new()).unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert!(all.iter().any(|key| !filtered.contains(key)));
 }
