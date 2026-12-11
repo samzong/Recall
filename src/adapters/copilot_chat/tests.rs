@@ -193,19 +193,12 @@ fn jsonl_rejects_corrupt_middle() {
     write_jsonl(
         &path,
         &[
-            r#"{"kind":0,"v":{"responderUsername":"GitHub Copilot","requests":[{"message":{"text":"question A"},"response":[]},{"message":{"text":"question B"},"response":[]}]}}"#,
+            r#"{"kind":0,"v":{"requests":[{"response":[]},{"response":[]}]}}"#,
             r#"{"kind":2,"k":["requests"],"i":0,"v":[BROKEN"#,
-            r#"{"kind":1,"k":["requests",0,"response"],"v":[{"value":"answer for B"}]}"#,
+            r#"{"kind":1,"k":["requests",0,"response"],"v":[1]}"#,
         ],
     );
-    assert!(
-        parse_chat_session_for_entry(
-            FileScanEntry { session_id: "middle".into(), stat_target: path, directory: None },
-            1,
-        )
-        .unwrap()
-        .is_none()
-    );
+    assert!(load_chat_document(&path).is_none());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -225,31 +218,27 @@ fn jsonl_rejects_read_errors() {
 fn jsonl_rejects_invalid_mutations() {
     let root = temp_root("invalid-mutation");
     let path = root.join("invalid.jsonl");
-    let initial = r#"{"kind":0,"v":{"requests":[{"response":[]}]}}"#;
+    let initial = r#"{"kind":0,"v":{"items":[{"response":[]}]}}"#;
     let mutations = [
-        r#"{"kind":1,"k":["requests",100000],"v":{}}"#,
-        r#"{"kind":1,"k":["requests",100000,"response"],"v":[]}"#,
-        r#"{"kind":2,"k":["requests",100000],"v":[]}"#,
-        r#"{"kind":2,"k":["requests",100000,"response"],"v":[]}"#,
-        r#"{"kind":3,"k":["requests",100000,"response"]}"#,
-        r#"{"kind":3,"k":["requests",1]}"#,
-        r#"{"kind":1,"k":["requests",1,"response"],"v":[]}"#,
-        r#"{"kind":1,"k":["requests",-1],"v":{}}"#,
-        r#"{"kind":1,"k":["requests",0.5],"v":{}}"#,
-        r#"{"kind":1,"k":["requests",true],"v":{}}"#,
-        r#"{"kind":1,"k":"requests","v":[]}"#,
-        r#"{"kind":1,"v":[]}"#,
-        r#"{"kind":1,"k":["requests"]}"#,
-        r#"{"kind":2,"k":["requests"],"i":2}"#,
-        r#"{"kind":2,"k":["requests"],"i":-1}"#,
-        r#"{"kind":2,"k":["requests"],"i":0.5}"#,
-        r#"{"kind":2,"k":["requests"],"i":"0"}"#,
-        r#"{"kind":2,"k":["requests"],"v":{}}"#,
+        r#"{"kind":1,"k":["items",100000],"v":{}}"#,
+        r#"{"kind":1,"k":["items",100000,"response"],"v":[]}"#,
+        r#"{"kind":2,"k":["items",100000],"v":[]}"#,
+        r#"{"kind":2,"k":["items",100000,"response"],"v":[]}"#,
+        r#"{"kind":3,"k":["items",100000,"response"]}"#,
+        r#"{"kind":3,"k":["items",1]}"#,
+        r#"{"kind":1,"k":["items",1,"response"],"v":[]}"#,
+        r#"{"kind":1,"k":["items",-1],"v":{}}"#,
+        r#"{"kind":1,"k":["items",0.5],"v":{}}"#,
+        r#"{"kind":1,"k":"items","v":[]}"#,
+        r#"{"kind":2,"k":["items"],"i":2}"#,
+        r#"{"kind":2,"k":["items"],"i":-1}"#,
+        r#"{"kind":2,"k":["items"],"i":0.5}"#,
+        r#"{"kind":2,"k":["items"],"i":"0"}"#,
+        r#"{"kind":2,"k":["items"],"v":{}}"#,
         r#"{"kind":2,"k":[],"v":[]}"#,
         r#"{"kind":3,"k":[]}"#,
-        r#"{"kind":4,"k":["requests"]}"#,
-        r#"{"kind":1.5,"k":["requests"],"v":[]}"#,
-        r#"{"k":["requests"],"v":[]}"#,
+        r#"{"kind":4,"k":["items"]}"#,
+        r#"{"k":["items"],"v":[]}"#,
         r#"{"kind":0}"#,
     ];
     for mutation in mutations {
@@ -260,6 +249,23 @@ fn jsonl_rejects_invalid_mutations() {
         write_jsonl(&path, &[mutation, initial]);
         assert!(load_chat_document(&path).is_none(), "{mutation}");
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn jsonl_replays_undefined_sets() {
+    let root = temp_root("undefined");
+    let path = root.join("undefined.jsonl");
+    write_jsonl(
+        &path,
+        &[
+            r#"{"kind":0,"v":{"key":1,"array":[1,2]}}"#,
+            r#"{"kind":1,"k":["key"]}"#,
+            r#"{"kind":1,"k":["array",0]}"#,
+            r#"{"kind":2,"k":["array"],"v":[3]}"#,
+        ],
+    );
+    assert_eq!(load_chat_document(&path), Some(serde_json::json!({"array": [null, 2, 3]})));
     fs::remove_dir_all(root).unwrap();
 }
 

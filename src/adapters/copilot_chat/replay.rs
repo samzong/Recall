@@ -87,7 +87,7 @@ fn apply_event(doc: &mut Option<Value>, event: &Value) -> Option<()> {
             *doc = Some(event.get("v")?.clone());
             Some(())
         }
-        1 => apply_set(doc.as_mut()?, event.get("k"), event.get("v")?.clone()),
+        1 => apply_set(doc.as_mut()?, event.get("k"), event.get("v").cloned()),
         2 => {
             let values = match event.get("v") {
                 None => None,
@@ -122,10 +122,12 @@ fn path_segs(path: Option<&Value>) -> Option<Vec<PathSeg>> {
     Some(out)
 }
 
-fn apply_set(root: &mut Value, path: Option<&Value>, value: Value) -> Option<()> {
+fn apply_set(root: &mut Value, path: Option<&Value>, value: Option<Value>) -> Option<()> {
     let segs = path_segs(path)?;
     if segs.is_empty() {
-        *root = value;
+        if let Some(value) = value {
+            *root = value;
+        }
         return Some(());
     }
     let mut current = root;
@@ -204,12 +206,18 @@ fn descend_existing<'a>(parent: &'a mut Value, seg: &PathSeg) -> Option<&'a mut 
     }
 }
 
-fn assign_last(parent: &mut Value, seg: &PathSeg, value: Value) -> Option<()> {
+fn assign_last(parent: &mut Value, seg: &PathSeg, value: Option<Value>) -> Option<()> {
     match seg {
         PathSeg::Key(key) => {
-            parent.as_object_mut()?.insert(key.clone(), value);
+            let object = parent.as_object_mut()?;
+            if let Some(value) = value {
+                object.insert(key.clone(), value);
+            } else {
+                object.remove(key);
+            }
         }
         PathSeg::Index(index) => {
+            let value = value.unwrap_or(Value::Null);
             let array = parent.as_array_mut()?;
             if *index == array.len() {
                 array.push(value);
