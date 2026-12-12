@@ -52,7 +52,7 @@
     return relativeLuminance(effective) < 0.35 ? "on-dark" : "on-light";
   };
 
-  const start = () => {
+  const start = async () => {
     const root = document.documentElement;
     if (
       root.dataset.diagramActions !== "off" &&
@@ -69,35 +69,9 @@
     const sections = [...document.querySelectorAll(selector)].filter((el) => el instanceof HTMLElement);
     if (sections.length < 2) return;
 
-    const isZh = () => (root.lang || "").toLowerCase().startsWith("zh");
-    const zhDefaults = {
-      backToTop: "\u56de\u5230\u9876\u90e8",
-      exitFullscreen: "\u9000\u51fa\u5168\u5c4f",
-      fullscreen: "\u5168\u5c4f",
-      mobileSectionNavigation: "\u79fb\u52a8\u7aef\u7ae0\u8282\u5bfc\u822a",
-      next: "\u4e0b\u4e00\u7ae0",
-      sectionNavigation: "\u7ae0\u8282\u5bfc\u822a",
-      separator: "\uff1a",
-      switchLang: "Switch to English",
-    };
-    const enDefaults = {
-      backToTop: "Back to top",
-      exitFullscreen: "Exit fullscreen",
-      fullscreen: "Fullscreen",
-      mobileSectionNavigation: "Mobile chapter navigation",
-      next: "Next",
-      sectionNavigation: "Chapter navigation",
-      separator: ": ",
-      switchLang: "\u5207\u6362\u4e3a\u4e2d\u6587",
-    };
-    const label = (key) => {
-      let customLabels = {};
-      try {
-        customLabels = JSON.parse(root.dataset.deckLabels || "{}");
-      } catch {}
-      const defaults = isZh() ? zhDefaults : enDefaults;
-      return customLabels[key] || defaults[key] || key;
-    };
+    const { createDeckControls } = await import(new URL("./deck-controls.mjs", scriptSrc || window.location.href).href);
+    const controls = createDeckControls(root);
+    const label = controls.label;
     const collapse = (el) => (el?.textContent || "").replace(/\s+/g, " ").trim();
 
     const sectionTitle = (section, index) => {
@@ -335,6 +309,12 @@
         return;
       }
 
+      if ((event.key === "p" || event.key === "P") && root.dataset.deckPdf !== "off") {
+        event.preventDefault();
+        controls.triggerPdf();
+        return;
+      }
+
       const isSpace = event.key === " " || event.code === "Space";
       if (isSpace) {
         if (
@@ -373,75 +353,6 @@
       }
     });
 
-    let railLangButton = null;
-    let mobileLangButton = null;
-
-    const dispatchLangToggle = () => {
-      document.dispatchEvent(new CustomEvent("blueprint:lang-toggle", { bubbles: true }));
-    };
-
-    const syncDeclarativeLang = () => {
-      const code = (root.dataset.deckLangCode || "").trim();
-      const tipText = (root.dataset.deckLangLabel || "").trim() || label("switchLang");
-      if (!code) {
-        if (railLangButton) {
-          railLangButton.remove();
-          railLangButton = null;
-        }
-        if (mobileLangButton) {
-          mobileLangButton.remove();
-          mobileLangButton = null;
-          if (mobileNav && !mobileNav.querySelector(".mobile-deck-lang")) {
-            mobileNav.classList.remove("has-lang");
-          }
-        }
-        return;
-      }
-
-      if (rail && !railLangButton && !rail.querySelector(".deck-rail-lang")) {
-        railLangButton = document.createElement("button");
-        railLangButton.type = "button";
-        railLangButton.className = "deck-rail-lang";
-        railLangButton.dataset.deckAction = "lang";
-        const tip = document.createElement("span");
-        tip.className = "deck-rail-tip";
-        const codeEl = document.createElement("span");
-        codeEl.className = "deck-rail-lang-code";
-        railLangButton.append(tip, codeEl);
-        railLangButton.addEventListener("click", dispatchLangToggle);
-        if (railFsButton && railFsButton.parentNode === rail) {
-          rail.insertBefore(railLangButton, railFsButton);
-        } else {
-          rail.prepend(railLangButton);
-        }
-      }
-      if (railLangButton) {
-        railLangButton.setAttribute("aria-label", tipText);
-        const tip = railLangButton.querySelector(".deck-rail-tip");
-        const codeEl = railLangButton.querySelector(".deck-rail-lang-code");
-        if (tip) tip.textContent = tipText;
-        if (codeEl) codeEl.textContent = code;
-      }
-
-      if (mobileNav && !mobileLangButton && !mobileNav.querySelector(".mobile-deck-lang")) {
-        mobileLangButton = document.createElement("button");
-        mobileLangButton.type = "button";
-        mobileLangButton.className = "mobile-deck-lang";
-        mobileLangButton.dataset.deckAction = "lang";
-        mobileLangButton.addEventListener("click", dispatchLangToggle);
-        if (mobileNext && mobileNext.parentNode === mobileNav) {
-          mobileNav.insertBefore(mobileLangButton, mobileNext);
-        } else {
-          mobileNav.appendChild(mobileLangButton);
-        }
-        mobileNav.classList.add("has-lang");
-      }
-      if (mobileLangButton) {
-        mobileLangButton.setAttribute("aria-label", tipText);
-        mobileLangButton.textContent = code;
-      }
-    };
-
     const refreshLabels = () => {
       if (rail) {
         rail.setAttribute("aria-label", label("sectionNavigation"));
@@ -455,7 +366,7 @@
       if (mobileNav) {
         mobileNav.setAttribute("aria-label", label("mobileSectionNavigation"));
       }
-      syncDeclarativeLang();
+      controls.syncSlots({ rail, railFsButton, mobileNav, mobileNext });
       syncFullscreen();
       syncUI(currentIndex());
     };
@@ -464,12 +375,12 @@
       const observer = new MutationObserver(refreshLabels);
       observer.observe(root, {
         attributes: true,
-        attributeFilter: ["lang", "data-deck-labels", "data-deck-lang-code", "data-deck-lang-label"],
+        attributeFilter: ["lang", "data-deck-labels", "data-deck-lang-code", "data-deck-lang-label", "data-deck-pdf", "data-deck-pdf-label"],
       });
     }
     document.addEventListener("blueprint:deck-refresh", refreshLabels);
 
-    syncDeclarativeLang();
+    controls.syncSlots({ rail, railFsButton, mobileNav, mobileNext });
     syncUI(current);
     syncFullscreen();
   };

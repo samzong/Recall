@@ -13,13 +13,14 @@
   },
   "theme": {
     "source": "user",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "assets": {
+      "assets/theme/deck-controls.mjs": "39e63163865384bc2819c8576a372815d522e769b876355b31def4b6a4c0498b",
       "assets/theme/diagram-actions.js": "6b0ffaa854a70285225f6fe73c781f4c9ba605e6d60a6a52adc6001e8ca36a41",
-      "assets/theme/theme.css": "911d8672785802137f8b1c6806f8ae2d9a90badd3132550c19ca643bdec7e8ab",
-      "assets/theme/theme.js": "fe0c87664e225497a3955e1a423d10a90daf56fd03e53dac19edace706d56517"
+      "assets/theme/theme.css": "e5f5bd5b0674958a5ce47fc777963d594820b65064ecb7e341cc39e92bde5fe6",
+      "assets/theme/theme.js": "8e182bb3061064829d4aef34feed64e910088b334f709e0e4167c42791b421c3"
     },
     "id": "briefing",
-    "sha256": "45d1ddd74aa9e9e50410363018204c321079aad6c2acdfb32da7eb1403342613"
+    "sha256": "676cf346672957920f5faa9df27ff1feda08d6534151acf2d6bf2c427742853d"
   }
 }

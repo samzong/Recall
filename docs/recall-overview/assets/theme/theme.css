@@ -2021,7 +2021,8 @@
     user-select: none;
   }
 
-  .deck-rail-lang {
+  .deck-rail-lang,
+  .deck-rail-pdf {
     position: relative;
     display: grid;
     width: 24px;
@@ -2043,41 +2044,58 @@
     transition: opacity 0.16s ease, color 0.15s ease, background 0.15s ease;
   }
 
-  .deck-rail[data-rail-tone="on-dark"] .deck-rail-lang {
+  .deck-rail[data-rail-tone="on-dark"] .deck-rail-lang,
+  .deck-rail[data-rail-tone="on-dark"] .deck-rail-pdf {
     color: rgb(255 255 255 / 82%);
   }
 
   .deck-rail:hover .deck-rail-lang,
-  .deck-rail:focus-within .deck-rail-lang {
+  .deck-rail:focus-within .deck-rail-lang,
+  .deck-rail:hover .deck-rail-pdf,
+  .deck-rail:focus-within .deck-rail-pdf {
     opacity: 1;
     pointer-events: auto;
   }
 
   .deck-rail-lang:hover,
-  .deck-rail-lang:focus-visible {
+  .deck-rail-lang:focus-visible,
+  .deck-rail-pdf:hover,
+  .deck-rail-pdf:focus-visible {
     background: rgb(10 10 15 / 7%);
     color: var(--fg);
   }
 
   .deck-rail[data-rail-tone="on-dark"] .deck-rail-lang:hover,
-  .deck-rail[data-rail-tone="on-dark"] .deck-rail-lang:focus-visible {
+  .deck-rail[data-rail-tone="on-dark"] .deck-rail-lang:focus-visible,
+  .deck-rail[data-rail-tone="on-dark"] .deck-rail-pdf:hover,
+  .deck-rail[data-rail-tone="on-dark"] .deck-rail-pdf:focus-visible {
     background: rgb(255 255 255 / 16%);
     color: #ffffff;
   }
 
-  .deck-rail-lang:focus-visible {
+  .deck-rail-lang:focus-visible,
+  .deck-rail-pdf:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
-  .deck-rail[data-rail-tone="on-dark"] .deck-rail-lang:focus-visible {
+  .deck-rail[data-rail-tone="on-dark"] .deck-rail-lang:focus-visible,
+  .deck-rail[data-rail-tone="on-dark"] .deck-rail-pdf:focus-visible {
     outline-color: #ffffff;
   }
 
   .deck-rail-lang:hover .deck-rail-tip,
-  .deck-rail-lang:focus-visible .deck-rail-tip {
+  .deck-rail-lang:focus-visible .deck-rail-tip,
+  .deck-rail-pdf:hover .deck-rail-tip,
+  .deck-rail-pdf:focus-visible .deck-rail-tip {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .deck-rail-pdf svg {
+    width: 14px;
+    height: 14px;
+    display: block;
   }
 
   .deck-rail-fs {
@@ -2380,20 +2398,29 @@
     }
 
     .mobile-deck-nav:has(.mobile-deck-lang),
-    .mobile-deck-nav.has-lang {
+    .mobile-deck-nav.has-lang,
+    .mobile-deck-nav:has(.mobile-deck-pdf),
+    .mobile-deck-nav.has-pdf {
       grid-template-columns: auto minmax(0, 1fr) auto auto;
+      gap: 8px;
     }
 
-    .mobile-deck-lang {
+    .mobile-deck-nav.has-lang.has-pdf {
+      grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+      gap: 6px;
+    }
+
+    .mobile-deck-lang,
+    .mobile-deck-pdf {
       min-height: 44px;
       min-width: 44px;
-      padding: 0 10px;
+      padding: 0 9px;
       border: 1px solid var(--line);
       border-radius: var(--radius-sm);
       background: var(--surface);
       color: var(--fg);
       font-family: var(--font-mono);
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -2575,6 +2602,7 @@
     .oss-btn-release,
     .diagram-actions,
     .deck-rail-lang,
+    .deck-rail-pdf,
     .deck-rail-fs,
     .deck-rail .deck-rail-tick::before,
     .deck-rail .deck-rail-tip {
@@ -2583,10 +2611,88 @@
   }
 
   @media print {
+    @page {
+      size: 15in 9.375in;
+      margin: 0;
+    }
+
+    html,
+    body {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      scroll-snap-type: none;
+      background: var(--bg);
+      padding-bottom: 0;
+    }
+
     .diagram-actions,
     .deck-rail,
     .mobile-deck-nav {
       display: none;
+    }
+
+    .chapter,
+    .slide {
+      min-block-size: auto;
+      padding-block: 28px;
+      padding-inline: 56px;
+      border-bottom: 0;
+      break-before: page;
+      page-break-before: always;
+    }
+
+    .chapter.cover,
+    .chapter.spotlight {
+      min-block-size: 100vh;
+    }
+
+    .chapter-inner {
+      max-width: 1220px;
+    }
+
+    main > .chapter:first-child,
+    main > .slide:first-child {
+      break-before: auto;
+      page-break-before: auto;
+    }
+
+    .chapter.cover .cover-foot {
+      position: static;
+      margin-top: 36px;
+    }
+
+    .pillar-grid,
+    .compare-grid.cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .diagram-scroll {
+      overflow: visible;
+    }
+
+    .diagram-scroll svg,
+    .diagram-scroll img {
+      display: block;
+      min-width: 0;
+      width: auto;
+      max-width: 100%;
+      max-height: 390px;
+      height: auto;
+      margin-inline: auto;
+    }
+
+    .brief-card,
+    .stage-card,
+    .cap-cell,
+    .callout-box,
+    .oss-hero-card,
+    .oss-qr-card,
+    .diagram-figure,
+    .diagram-shell,
+    .matrix-wrap,
+    tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
   }
 }
