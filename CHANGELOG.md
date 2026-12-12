@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [1.1.0-rc.2](https://github.com/samzong/Recall/compare/v1.1.0-rc.1...v1.1.0-rc.2) (2026-12-12)
+
+
+### Fixes
+
+* **release:** derive expected schema version in release-smoke ([#498](https://github.com/samzong/Recall/issues/498))
+
+
+### Documentation
+
+* **overview:** add bilingual Recall overview briefing deck ([#495](https://github.com/samzong/Recall/issues/495))
+
+
 ## [1.1.0-rc.1](https://github.com/samzong/Recall/compare/v1.0.0...v1.1.0-rc.1) (2026-12-11)
 
 
