@@ -116,6 +116,8 @@
     }
 
     root.lang = currentLang;
+    root.dataset.deckPdf = isZh ? "./recall-overview-zh.pdf" : "./recall-overview.pdf";
+    root.dataset.deckPdfLabel = isZh ? "\u4e0b\u8f7d\u4e2d\u6587 PDF" : "Download English PDF";
     if (zhLocale) {
       root.dataset.deckLangCode = isZh ? "EN" : "ZH";
       root.dataset.deckLangLabel = isZh
