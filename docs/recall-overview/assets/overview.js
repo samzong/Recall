@@ -74,33 +74,11 @@
 
   let currentLang = "en";
 
-  const syncLangControls = () => {
-    const isZh = currentLang === "zh-CN" && Boolean(zhLocale);
-    const nextCode = isZh ? "EN" : "中文";
-    const nextTip = isZh
-      ? "Switch to English"
-      : (zhLocale && zhLocale.ui.switchToZh) || "切换为中文";
-
-    const railBtn = document.querySelector(".deck-rail-lang");
-    if (railBtn) {
-      railBtn.setAttribute("aria-label", nextTip);
-      const tip = railBtn.querySelector(".deck-rail-tip");
-      const code = railBtn.querySelector(".deck-rail-lang-code");
-      if (tip) tip.textContent = nextTip;
-      if (code) code.textContent = isZh ? "EN" : "ZH";
-    }
-
-    const mobBtn = document.querySelector(".mobile-deck-lang");
-    if (mobBtn) {
-      mobBtn.setAttribute("aria-label", nextTip);
-      mobBtn.textContent = nextCode;
-    }
-  };
-
   const applyLocale = (lang, persistChoice) => {
     const isZh = lang === "zh-CN" && Boolean(zhLocale);
     currentLang = isZh ? "zh-CN" : "en";
-    document.documentElement.lang = currentLang;
+    const root = document.documentElement;
+
     document.title = isZh ? zhLocale.meta.title : enMeta.title;
     if (descMeta) {
       descMeta.setAttribute("content", isZh ? zhLocale.meta.description : enMeta.description);
@@ -119,8 +97,7 @@
     });
 
     const railMap = isZh ? zhLocale.railTitles : enRailTitles;
-    const sections = [...document.querySelectorAll("main > .chapter[id]")];
-    sections.forEach((sec) => {
+    document.querySelectorAll("main > .chapter[id]").forEach((sec) => {
       const key = sec.dataset.railKey;
       if (key && railMap[key]) sec.setAttribute("data-rail-title", railMap[key]);
     });
@@ -138,51 +115,18 @@
       }
     }
 
-    const rail = document.querySelector(".deck-rail");
-    if (rail) {
-      rail.setAttribute("aria-label", isZh ? zhLocale.ui.railNav : "Chapter navigation");
-      const ticks = [...rail.querySelectorAll(".deck-rail-tick")];
-      ticks.forEach((tick, idx) => {
-        const sec = sections[idx];
-        const title = sec ? sec.getAttribute("data-rail-title") || "" : "";
-        if (!title) return;
-        tick.setAttribute("aria-label", title);
-        const tip = tick.querySelector(".deck-rail-tip");
-        if (tip) tip.textContent = title;
-      });
-      const fsBtn = rail.querySelector(".deck-rail-fs");
-      if (fsBtn) {
-        const active = fsBtn.getAttribute("aria-pressed") === "true";
-        const fsLabel = isZh
-          ? (active ? zhLocale.ui.fsExit : zhLocale.ui.fsEnter)
-          : (active ? "Exit fullscreen" : "Fullscreen");
-        fsBtn.setAttribute("aria-label", fsLabel);
-        const fsTip = fsBtn.querySelector(".deck-rail-tip");
-        if (fsTip) fsTip.textContent = fsLabel;
-      }
+    root.lang = currentLang;
+    if (zhLocale) {
+      root.dataset.deckLangCode = isZh ? "EN" : "ZH";
+      root.dataset.deckLangLabel = isZh
+        ? "Switch to English"
+        : (zhLocale.ui && zhLocale.ui.switchToZh) || "切换为中文";
+    } else {
+      delete root.dataset.deckLangCode;
+      delete root.dataset.deckLangLabel;
     }
 
-    const mobileNav = document.querySelector(".mobile-deck-nav");
-    if (mobileNav) {
-      mobileNav.setAttribute("aria-label", isZh ? zhLocale.ui.mobileNav : "Mobile chapter navigation");
-      const activeIdx = Math.max(
-        0,
-        sections.findIndex((s) => s.getBoundingClientRect().top <= 48 && s.getBoundingClientRect().bottom > 48)
-      );
-      const mTitle = mobileNav.querySelector(".mobile-deck-title");
-      const mNext = mobileNav.querySelector(".mobile-deck-next");
-      if (mTitle && sections[activeIdx]) {
-        mTitle.textContent = sections[activeIdx].getAttribute("data-rail-title") || "";
-      }
-      if (mNext) {
-        const isLast = activeIdx >= sections.length - 1;
-        mNext.textContent = isZh
-          ? (isLast ? zhLocale.ui.backToTop : zhLocale.ui.nextChapter)
-          : (isLast ? "Back to top ↑" : "Next ↓");
-      }
-    }
-
-    syncLangControls();
+    document.dispatchEvent(new CustomEvent("blueprint:deck-refresh", { bubbles: true }));
 
     if (persistChoice) {
       try {
@@ -201,47 +145,8 @@
     applyLocale(currentLang === "zh-CN" ? "en" : "zh-CN", true);
   };
 
-  const mountRailSwitcher = () => {
-    if (!zhLocale) return;
-    const rail = document.querySelector(".deck-rail");
-    if (rail && !rail.querySelector(".deck-rail-lang")) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "deck-rail-lang";
-      const tip = document.createElement("span");
-      tip.className = "deck-rail-tip";
-      const code = document.createElement("span");
-      code.className = "deck-rail-lang-code";
-      btn.append(tip, code);
-      btn.addEventListener("click", toggleLocale);
-      const fsBtn = rail.querySelector(".deck-rail-fs");
-      if (fsBtn) rail.insertBefore(btn, fsBtn);
-      else rail.prepend(btn);
-    }
-
-    const mobileNav = document.querySelector(".mobile-deck-nav");
-    if (mobileNav && !mobileNav.querySelector(".mobile-deck-lang")) {
-      const mobBtn = document.createElement("button");
-      mobBtn.type = "button";
-      mobBtn.className = "mobile-deck-lang";
-      mobBtn.addEventListener("click", toggleLocale);
-      const nextBtn = mobileNav.querySelector(".mobile-deck-next");
-      if (nextBtn) mobileNav.insertBefore(mobBtn, nextBtn);
-      else mobileNav.appendChild(mobBtn);
-    }
-
-    applyLocale(currentLang, false);
-  };
+  document.addEventListener("blueprint:lang-toggle", toggleLocale);
 
   currentLang = detectInitialLang();
   applyLocale(currentLang, false);
-
-  const scheduleMount = () => {
-    setTimeout(mountRailSwitcher, 0);
-  };
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", scheduleMount, { once: true });
-  } else {
-    scheduleMount();
-  }
 })();
