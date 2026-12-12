@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 680" role="img" aria-labelledby="rc-tui-zh-title rc-tui-zh-desc" font-family="'JetBrains Mono', MiSans, 'PingFang SC', ui-monospace, monospace" text-rendering="geometricPrecision">
+  <title id="rc-tui-zh-title">Recall TUI 终端检索界面示意</title>
+  <desc id="rc-tui-zh-desc">Recall Ratatui 终端交互界面示意：顶部搜索框、工具源/项目/时间筛选栏、跨工具命中列表以及右侧按序列号锚定的上下文预览窗格。</desc>
+  <defs>
+    <style>
+      .win-title { font-size: 12.5px; font-weight: 600; fill: #cbd5e1; font-family: MiSans, 'PingFang SC', sans-serif; }
+      .box-lbl { font-size: 12px; font-weight: 700; fill: #6ee7c8; }
+      .query { font-size: 15px; font-weight: 600; fill: #ffffff; }
+      .meta { font-size: 12px; font-weight: 500; fill: #94a3b8; }
+      .chip { font-size: 12px; font-weight: 700; fill: #6ee7c8; }
+      .row-title { font-size: 12.5px; font-weight: 700; fill: #f8fafc; }
+      .row-sub { font-size: 11.5px; font-weight: 400; fill: #cbd5e1; }
+      .badge-cc { font-size: 11px; font-weight: 700; fill: #fcd34d; }
+      .badge-cx { font-size: 11px; font-weight: 700; fill: #86efac; }
+      .badge-cu { font-size: 11px; font-weight: 700; fill: #93c5fd; }
+      .badge-ag { font-size: 11px; font-weight: 700; fill: #d8b4fe; }
+      .role-u { font-size: 11.5px; font-weight: 700; fill: #93c5fd; }
+      .role-a { font-size: 11.5px; font-weight: 700; fill: #86efac; }
+      .msg { font-size: 12px; font-weight: 400; fill: #e2e8f0; }
+      .hit { font-size: 12px; font-weight: 700; fill: #fcd34d; }
+      .status-k { font-size: 11.5px; font-weight: 700; fill: #6ee7c8; }
+      .status-v { font-size: 11.5px; font-weight: 400; fill: #cbd5e1; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="680" rx="16" fill="#0b0d14"/>
+  <rect x="1" y="1" width="1358" height="678" rx="15" fill="none" stroke="#64748b" stroke-width="2"/>
+
+  <rect x="2" y="2" width="1356" height="40" rx="14" fill="#151926"/>
+  <circle cx="28" cy="22" r="6" fill="#ef4444"/>
+  <circle cx="48" cy="22" r="6" fill="#f59e0b"/>
+  <circle cx="68" cy="22" r="6" fill="#22c55e"/>
+  <text x="530" y="27" class="win-title">recall — Ratatui 终端界面（演示索引）</text>
+
+  <g data-bp-node="search-box" data-bp-label="交互式 FTS5 搜索框">
+    <rect x="24" y="56" width="1312" height="54" rx="8" fill="#10131e" stroke="#2dd4bf" stroke-width="1.6"/>
+    <rect x="40" y="47" width="76" height="18" fill="#0b0d14"/>
+    <text x="48" y="60" class="box-lbl">Recall</text>
+    <text x="42" y="89" class="query">幂等键 重试 死锁</text>
+    <rect x="186" y="73" width="9" height="20" fill="#2dd4bf"/>
+    <text x="1062" y="88" class="meta">命中 14 条 · 4.8 ms（双 FTS5）</text>
+  </g>
+
+  <g data-bp-node="filter-bar" data-bp-label="来源、项目、时间与排序筛选栏">
+    <text x="30" y="134" class="meta">源:</text>
+    <text x="54" y="134" class="chip">[全部]</text>
+    <text x="140" y="134" class="meta">仓:</text>
+    <text x="164" y="134" class="chip">[acme/payments-api]</text>
+    <text x="328" y="134" class="meta">窗:</text>
+    <text x="352" y="134" class="chip">[30d]</text>
+    <text x="408" y="134" class="meta">排序:</text>
+    <text x="452" y="134" class="chip">[相关度]</text>
+    <text x="532" y="134" class="meta">Ctrl+F 筛选  ·  active_search_id #19</text>
+  </g>
+
+  <g data-bp-node="session-list" data-bp-label="多工具会话命中列表">
+    <rect x="24" y="150" width="528" height="466" rx="8" fill="#10131e" stroke="#64748b" stroke-width="1.4"/>
+    <rect x="40" y="141" width="136" height="18" fill="#0b0d14"/>
+    <text x="48" y="154" class="box-lbl">会话列表 (14)</text>
+
+    <rect x="34" y="168" width="508" height="92" rx="6" fill="#112b2a" stroke="#2dd4bf" stroke-width="1.4"/>
+    <text x="48" y="191" class="badge-cx">[Codex]</text>
+    <text x="114" y="191" class="row-title">放弃分布式锁，改用唯一键幂等表</text>
+    <text x="48" y="214" class="row-sub">acme/payments-api · 2 天前 · 48 条消息 · seq #42</text>
+    <text x="48" y="238" class="hit">...压测重入死锁，最终改用 Postgres 唯一幂等键...</text>
+
+    <rect x="34" y="272" width="508" height="84" rx="6" fill="#131726" stroke="#64748b" stroke-width="1"/>
+    <text x="48" y="295" class="badge-cc">[Claude Code]</text>
+    <text x="154" y="295" class="row-title">收窄支付 Webhook 重试时间窗</text>
+    <text x="48" y="318" class="row-sub">acme/payments-api · 5 天前 · 31 条消息 · seq #17</text>
+    <text x="48" y="340" class="row-sub">...重试窗口收窄至 30s，避免网关超时重复扣款...</text>
+
+    <rect x="34" y="368" width="508" height="84" rx="6" fill="#131726" stroke="#64748b" stroke-width="1"/>
+    <text x="48" y="391" class="badge-cu">[Cursor]</text>
+    <text x="120" y="391" class="row-title">补充幂等键唯一索引迁移脚本</text>
+    <text x="48" y="414" class="row-sub">acme/payments-api · 6 天前 · 19 条消息 · seq #08</text>
+    <text x="48" y="436" class="row-sub">...CREATE UNIQUE INDEX idx_payment_idempotency_key...</text>
+
+    <rect x="34" y="464" width="508" height="84" rx="6" fill="#131726" stroke="#64748b" stroke-width="1"/>
+    <text x="48" y="487" class="badge-ag">[Antigravity]</text>
+    <text x="154" y="487" class="row-title">验证退避抖动曲线与 P99 延迟</text>
+    <text x="48" y="510" class="row-sub">acme/payments-api · 9 天前 · 26 条消息 · seq #21</text>
+    <text x="48" y="532" class="row-sub">...确认高并发争用下 P99 延迟稳定低于 45ms...</text>
+
+    <text x="48" y="592" class="meta">显示第 1-4 / 14 条命中 · j/k 上下移动 · Tab 切窗格</text>
+  </g>
+
+  <g data-bp-node="preview-pane" data-bp-label="按序列号锚定的上下文预览窗格">
+    <rect x="572" y="150" width="764" height="466" rx="8" fill="#10131e" stroke="#64748b" stroke-width="1.4"/>
+    <rect x="588" y="141" width="276" height="18" fill="#0b0d14"/>
+    <text x="596" y="154" class="box-lbl">上下文预览 · ses_7c21 (#42)</text>
+
+    <text x="592" y="186" class="meta">来源: codex   分支: feat/idempotency   工作树: payments-api</text>
+    <line x1="592" y1="200" x2="1316" y2="200" stroke="#64748b" stroke-width="1"/>
+
+    <text x="592" y="226" class="role-u">#41 · USER</text>
+    <text x="592" y="248" class="msg">为什么 500 RPS 重试压测时 Redis 分布式锁会卡死？</text>
+
+    <rect x="586" y="266" width="734" height="118" rx="6" fill="#102725" stroke="#2dd4bf" stroke-width="1.2"/>
+    <text x="600" y="290" class="role-a">#42 · ASSISTANT（命中回合）</text>
+    <text x="600" y="314" class="msg">并发 Webhook 在锁 TTL 到期前重入触发死锁。</text>
+    <text x="600" y="336" class="hit">结论：去掉 Redis 锁，改用 Postgres 唯一约束幂等表。</text>
+    <text x="600" y="358" class="msg">关联结构化事件：修改 src/payments/retry.rs，执行 cargo test retry。</text>
+
+    <text x="592" y="412" class="role-u">#43 · USER</text>
+    <text x="592" y="434" class="msg">迁移脚本保持只增不改，发 PR 前跑完支付重试集成测试。</text>
+
+    <text x="592" y="468" class="role-a">#44 · ASSISTANT</text>
+    <text x="592" y="490" class="msg">已新增 0042_idempotency_key.sql，38 条支付重试测试全部通过。</text>
+
+    <rect x="586" y="520" width="734" height="76" rx="6" fill="#151926" stroke="#64748b" stroke-width="1"/>
+    <text x="600" y="546" class="box-lbl">对选中会话一键执行</text>
+    <text x="600" y="572" class="msg">r -> 原工具 codex 恢复   |   h -> 交接给 claude-code   |   s -> 脱敏分享</text>
+  </g>
+
+  <g data-bp-node="status-bar" data-bp-label="底部快捷键栏">
+    <rect x="24" y="630" width="1312" height="34" rx="6" fill="#151926"/>
+    <text x="40" y="652" class="status-k">Enter</text><text x="88" y="652" class="status-v">查看全文</text>
+    <text x="164" y="652" class="status-k">r</text><text x="180" y="652" class="status-v">原 CLI 恢复</text>
+    <text x="282" y="652" class="status-k">h</text><text x="298" y="652" class="status-v">跨工具交接</text>
+    <text x="394" y="652" class="status-k">u</text><text x="410" y="652" class="status-v">用量看板</text>
+    <text x="494" y="652" class="status-k">Ctrl+F</text><text x="554" y="652" class="status-v">筛选条件</text>
+    <text x="636" y="652" class="status-k">/</text><text x="652" y="652" class="status-v">搜索</text>
+    <text x="1116" y="652" class="meta">本地 SQLite · 离线秒开</text>
+  </g>
+</svg>

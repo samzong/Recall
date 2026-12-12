@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 680" role="img" aria-labelledby="rc-tui-en-title rc-tui-en-desc" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" text-rendering="geometricPrecision">
+  <title id="rc-tui-en-title">Recall TUI Search Preview</title>
+  <desc id="rc-tui-en-desc">Terminal mockup of the Recall Ratatui interface showing the search box, source/project/time filters, multi-agent hit list, and anchored message preview pane.</desc>
+  <defs>
+    <style>
+      .win-title { font-size: 12.5px; font-weight: 600; fill: #cbd5e1; font-family: Inter, -apple-system, sans-serif; }
+      .box-lbl { font-size: 12px; font-weight: 700; fill: #6ee7c8; }
+      .query { font-size: 15px; font-weight: 600; fill: #ffffff; }
+      .meta { font-size: 12px; font-weight: 500; fill: #94a3b8; }
+      .chip { font-size: 12px; font-weight: 700; fill: #6ee7c8; }
+      .row-title { font-size: 12.5px; font-weight: 700; fill: #f8fafc; }
+      .row-sub { font-size: 11.5px; font-weight: 400; fill: #cbd5e1; }
+      .badge-cc { font-size: 11px; font-weight: 700; fill: #fcd34d; }
+      .badge-cx { font-size: 11px; font-weight: 700; fill: #86efac; }
+      .badge-cu { font-size: 11px; font-weight: 700; fill: #93c5fd; }
+      .badge-ag { font-size: 11px; font-weight: 700; fill: #d8b4fe; }
+      .role-u { font-size: 11.5px; font-weight: 700; fill: #93c5fd; }
+      .role-a { font-size: 11.5px; font-weight: 700; fill: #86efac; }
+      .msg { font-size: 12px; font-weight: 400; fill: #e2e8f0; }
+      .hit { font-size: 12px; font-weight: 700; fill: #fcd34d; }
+      .status-k { font-size: 11.5px; font-weight: 700; fill: #6ee7c8; }
+      .status-v { font-size: 11.5px; font-weight: 400; fill: #cbd5e1; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="680" rx="16" fill="#0b0d14"/>
+  <rect x="1" y="1" width="1358" height="678" rx="15" fill="none" stroke="#64748b" stroke-width="2"/>
+
+  <rect x="2" y="2" width="1356" height="40" rx="14" fill="#151926"/>
+  <circle cx="28" cy="22" r="6" fill="#ef4444"/>
+  <circle cx="48" cy="22" r="6" fill="#f59e0b"/>
+  <circle cx="68" cy="22" r="6" fill="#22c55e"/>
+  <text x="545" y="27" class="win-title">recall — Ratatui TUI (demo index)</text>
+
+  <g data-bp-node="search-box" data-bp-label="Interactive FTS5 Search Input">
+    <rect x="24" y="56" width="1312" height="54" rx="8" fill="#10131e" stroke="#2dd4bf" stroke-width="1.6"/>
+    <rect x="40" y="47" width="76" height="18" fill="#0b0d14"/>
+    <text x="48" y="60" class="box-lbl">Recall</text>
+    <text x="42" y="89" class="query">idempotency key retry</text>
+    <rect x="244" y="73" width="9" height="20" fill="#2dd4bf"/>
+    <text x="1080" y="88" class="meta">14 hits · 4.8 ms (dual FTS5)</text>
+  </g>
+
+  <g data-bp-node="filter-bar" data-bp-label="Source, Project, Time, and Sort Filters">
+    <text x="30" y="134" class="meta">S:</text>
+    <text x="48" y="134" class="chip">[All]</text>
+    <text x="128" y="134" class="meta">P:</text>
+    <text x="146" y="134" class="chip">[acme/payments-api]</text>
+    <text x="310" y="134" class="meta">T:</text>
+    <text x="328" y="134" class="chip">[30d]</text>
+    <text x="386" y="134" class="meta">Sort:</text>
+    <text x="428" y="134" class="chip">[Relevance]</text>
+    <text x="536" y="134" class="meta">Ctrl+F filter  ·  active_search_id #19</text>
+  </g>
+
+  <g data-bp-node="session-list" data-bp-label="Multi-Agent Ranked Session List">
+    <rect x="24" y="150" width="528" height="466" rx="8" fill="#10131e" stroke="#64748b" stroke-width="1.4"/>
+    <rect x="40" y="141" width="142" height="18" fill="#0b0d14"/>
+    <text x="48" y="154" class="box-lbl">Sessions (14)</text>
+
+    <rect x="34" y="168" width="508" height="92" rx="6" fill="#112b2a" stroke="#2dd4bf" stroke-width="1.4"/>
+    <text x="48" y="191" class="badge-cx">[Codex]</text>
+    <text x="116" y="191" class="row-title">Switch retry lock to unique key table</text>
+    <text x="48" y="214" class="row-sub">acme/payments-api · 2d ago · 48 msgs · seq #42</text>
+    <text x="48" y="238" class="hit">...deadlock under stress; replaced with idempotency_key...</text>
+
+    <rect x="34" y="272" width="508" height="84" rx="6" fill="#131726" stroke="#64748b" stroke-width="1"/>
+    <text x="48" y="295" class="badge-cc">[Claude Code]</text>
+    <text x="156" y="295" class="row-title">Audit payment webhook replay window</text>
+    <text x="48" y="318" class="row-sub">acme/payments-api · 5d ago · 31 msgs · seq #17</text>
+    <text x="48" y="340" class="row-sub">...narrowed retry window to 30s to stop duplicate charges...</text>
+
+    <rect x="34" y="368" width="508" height="84" rx="6" fill="#131726" stroke="#64748b" stroke-width="1"/>
+    <text x="48" y="391" class="badge-cu">[Cursor]</text>
+    <text x="122" y="391" class="row-title">Add unique index migration for retries</text>
+    <text x="48" y="414" class="row-sub">acme/payments-api · 6d ago · 19 msgs · seq #08</text>
+    <text x="48" y="436" class="row-sub">...CREATE UNIQUE INDEX idx_payment_idempotency_key...</text>
+
+    <rect x="34" y="464" width="508" height="84" rx="6" fill="#131726" stroke="#64748b" stroke-width="1"/>
+    <text x="48" y="487" class="badge-ag">[Antigravity]</text>
+    <text x="156" y="487" class="row-title">Load test retry backoff jitter curves</text>
+    <text x="48" y="510" class="row-sub">acme/payments-api · 9d ago · 26 msgs · seq #21</text>
+    <text x="48" y="532" class="row-sub">...verified p99 latency stays below 45ms under contention...</text>
+
+    <text x="48" y="592" class="meta">Showing 1-4 of 14 ranked hits · j/k move · Tab switch pane</text>
+  </g>
+
+  <g data-bp-node="preview-pane" data-bp-label="Anchored Context Window Preview (--around-seq 42)">
+    <rect x="572" y="150" width="764" height="466" rx="8" fill="#10131e" stroke="#64748b" stroke-width="1.4"/>
+    <rect x="588" y="141" width="276" height="18" fill="#0b0d14"/>
+    <text x="596" y="154" class="box-lbl">Preview · ses_7c21 (around #42)</text>
+
+    <text x="592" y="186" class="meta">Source: codex   Branch: feat/idempotency   Worktree: payments-api</text>
+    <line x1="592" y1="200" x2="1316" y2="200" stroke="#64748b" stroke-width="1"/>
+
+    <text x="592" y="226" class="role-u">#41 · USER</text>
+    <text x="592" y="248" class="msg">Why did the Redis distributed lock fail during the 500-RPS retry test?</text>
+
+    <rect x="586" y="266" width="734" height="118" rx="6" fill="#102725" stroke="#2dd4bf" stroke-width="1.2"/>
+    <text x="600" y="290" class="role-a">#42 · ASSISTANT (MATCH)</text>
+    <text x="600" y="314" class="msg">Concurrent webhook retries re-entered before TTL expiry and deadlocked.</text>
+    <text x="600" y="336" class="hit">Decision: drop Redis lock and enforce a Postgres unique idempotency key.</text>
+    <text x="600" y="358" class="msg">Structured events: edited src/payments/retry.rs, ran cargo test retry.</text>
+
+    <text x="592" y="412" class="role-u">#43 · USER</text>
+    <text x="592" y="434" class="msg">Keep the migration additive and run the full integration suite before PR.</text>
+
+    <text x="592" y="468" class="role-a">#44 · ASSISTANT</text>
+    <text x="592" y="490" class="msg">Added 0042_idempotency_key.sql. All 38 payment retry tests passed.</text>
+
+    <rect x="586" y="520" width="734" height="76" rx="6" fill="#151926" stroke="#64748b" stroke-width="1"/>
+    <text x="600" y="546" class="box-lbl">Quick Actions on Selected Session</text>
+    <text x="600" y="572" class="msg">r -> codex resume 019a...   |   h -> handoff --to claude-code   |   s -> share</text>
+  </g>
+
+  <g data-bp-node="status-bar" data-bp-label="Bottom Keybindings Bar">
+    <rect x="24" y="630" width="1312" height="34" rx="6" fill="#151926"/>
+    <text x="40" y="652" class="status-k">Enter</text><text x="88" y="652" class="status-v">Inspect</text>
+    <text x="164" y="652" class="status-k">r</text><text x="180" y="652" class="status-v">Resume CLI</text>
+    <text x="282" y="652" class="status-k">h</text><text x="298" y="652" class="status-v">Handoff</text>
+    <text x="380" y="652" class="status-k">u</text><text x="396" y="652" class="status-v">Usage Dashboard</text>
+    <text x="536" y="652" class="status-k">Ctrl+F</text><text x="596" y="652" class="status-v">Filters</text>
+    <text x="672" y="652" class="status-k">/</text><text x="688" y="652" class="status-v">Search</text>
+    <text x="1120" y="652" class="meta">Local SQLite · Offline ready</text>
+  </g>
+</svg>

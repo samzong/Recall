@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 560" role="img" aria-labelledby="rc-fh-en-title rc-fh-en-desc" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" text-rendering="geometricPrecision">
+  <title id="rc-fh-en-title">Recall File History Forensics Trace</title>
+  <desc id="rc-fh-en-desc">Three-stage MCP file_history trace for src/payments/retry.rs across Claude Code, Codex, and Cursor, separating recorded tool payloads from discussion context.</desc>
+  <defs>
+    <pattern id="fh-en-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+    </pattern>
+    <marker id="fh-en-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
+    </marker>
+    <marker id="fh-en-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a7a4e"/>
+    </marker>
+    <marker id="fh-en-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#9e5c00"/>
+    </marker>
+    <style>
+      .kicker { font-size: 12px; font-weight: 700; letter-spacing: 1.4px; fill: #0a6b5c; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      .title { font-size: 21px; font-weight: 700; fill: #0a0a0f; }
+      .step-k { font-size: 11px; font-weight: 700; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      .box-t { font-size: 14.5px; font-weight: 700; }
+      .sub-h { font-size: 12.5px; font-weight: 700; fill: #0a0a0f; }
+      .body { font-size: 11.8px; font-weight: 400; fill: #334155; }
+      .mono { font-size: 11.2px; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      .conn { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="560" fill="#ffffff"/>
+  <rect width="1360" height="560" fill="url(#fh-en-dots)"/>
+  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+
+  <text x="36" y="50" class="kicker">MCP FILE_HISTORY · TWO-STAGE EVIDENCE FORENSICS</text>
+  <text x="36" y="80" class="title">Tracing src/payments/retry.rs across three agents without mixing facts and prose</text>
+
+  <g data-bp-node="fh-locate" data-bp-label="Stage 1: Locate File Operations Across Worktrees">
+    <rect x="36" y="110" width="406" height="398" rx="14" fill="#e6f4f1" stroke="#0a6b5c" stroke-width="1.6"/>
+    <text x="56" y="140" class="step-k" fill="#064e43">STAGE 01 · LOCATE TARGET FILE</text>
+    <text x="56" y="166" class="box-t" fill="#064e43">file_history(target_project, path)</text>
+
+    <rect x="56" y="186" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="210" class="sub-h">Hit 1 · Codex (ses_7c21 · wt-retry)</text>
+    <text x="72" y="232" class="body">Kind: file_edit · match_basis: repo_relative</text>
+    <text x="72" y="254" class="mono" fill="#064e43">event_ref: ev_019a4f_edit_12</text>
+
+    <rect x="56" y="282" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="306" class="sub-h">Hit 2 · Claude Code (ses_3b10 · main)</text>
+    <text x="72" y="328" class="body">Kind: command_candidate · status: complete</text>
+    <text x="72" y="350" class="mono" fill="#064e43">event_ref: ev_019a2c_cmd_04</text>
+
+    <rect x="56" y="378" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="402" class="sub-h">Hit 3 · Cursor (ses_8e04 · main)</text>
+    <text x="72" y="424" class="body">Kind: file_edit · before/afterContentId</text>
+    <text x="72" y="446" class="mono" fill="#064e43">event_ref: ev_019a11_edit_09</text>
+
+    <text x="56" y="492" class="body">Reports coverage and pagination cursor explicitly</text>
+  </g>
+
+  <g data-bp-node="fh-payload" data-bp-label="Stage 2: Read Preserved Tool Event Payload">
+    <rect x="488" y="110" width="406" height="398" rx="14" fill="#ecf8f2" stroke="#0a7a4e" stroke-width="1.6"/>
+    <text x="508" y="140" class="step-k" fill="#065f3d">STAGE 02 · VERIFY NATIVE PAYLOAD</text>
+    <text x="508" y="166" class="box-t" fill="#065f3d">get_session(event_ref, evidence_part)</text>
+
+    <rect x="508" y="186" width="366" height="196" rx="10" fill="#0f172a"/>
+    <text x="524" y="212" class="mono" fill="#86efac">{</text>
+    <text x="538" y="234" class="mono" fill="#e2e8f0">"event_ref": "ev_019a4f_edit_12",</text>
+    <text x="538" y="256" class="mono" fill="#e2e8f0">"tool": "apply_patch",</text>
+    <text x="538" y="278" class="mono" fill="#e2e8f0">"files": ["src/payments/retry.rs"],</text>
+    <text x="538" y="300" class="mono" fill="#93c5fd">"related_event_refs": ["ev_..._res"],</text>
+    <text x="538" y="322" class="mono" fill="#fcd34d">"discussion": { "around_seq": 42 }</text>
+    <text x="524" y="344" class="mono" fill="#86efac">}</text>
+    <text x="524" y="370" class="mono" fill="#94a3b8">max_bytes: 8,800..65,536 (paged)</text>
+
+    <rect x="508" y="398" width="366" height="84" rx="10" fill="#ffffff" stroke="#0a7a4e" stroke-width="1.2"/>
+    <text x="524" y="424" class="sub-h">Fact Isolation Rule</text>
+    <text x="524" y="446" class="body">Keeps raw calls, native results, and command</text>
+    <text x="524" y="466" class="body">candidates distinct. Never executes old commands.</text>
+  </g>
+
+  <g data-bp-node="fh-discussion" data-bp-label="Stage 3: Separate Anchored Discussion Read">
+    <rect x="940" y="110" width="384" height="398" rx="14" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.6"/>
+    <text x="960" y="140" class="step-k" fill="#7c2d12">STAGE 03 · LOAD WHY SEPARATELY</text>
+    <text x="960" y="166" class="box-t" fill="#7c2d12">get_session(around_seq: 42)</text>
+
+    <rect x="960" y="186" width="344" height="114" rx="10" fill="#ffffff" stroke="#9e5c00" stroke-width="1.2"/>
+    <text x="976" y="212" class="sub-h">Turn #41 · User Request</text>
+    <text x="976" y="236" class="body">Why did the distributed lock deadlock</text>
+    <text x="976" y="256" class="body">during the 500-RPS webhook test?</text>
+    <text x="976" y="282" class="mono" fill="#7c2d12">Bounded 6,000-char / 8,800-byte page</text>
+
+    <rect x="960" y="316" width="344" height="114" rx="10" fill="#ffffff" stroke="#9e5c00" stroke-width="1.2"/>
+    <text x="976" y="342" class="sub-h">Turn #42 · Agent Reasoning</text>
+    <text x="976" y="366" class="body">Re-entrant retries locked before TTL.</text>
+    <text x="976" y="386" class="body">Switched to Postgres unique key table.</text>
+    <text x="976" y="412" class="mono" fill="#065f3d">Verified against live code before acting</text>
+
+    <text x="960" y="462" class="sub-h">Zero Hallucinated Anchors</text>
+    <text x="960" y="484" class="body">If discussion is absent, stays unknown.</text>
+  </g>
+
+  <path data-bp-edge="fh-locate->fh-payload" data-bp-label="event_ref" d="M442 308 H482" class="conn" stroke="#0a6b5c" marker-end="url(#fh-en-arr-blue)"/>
+  <path data-bp-edge="fh-payload->fh-discussion" data-bp-label="discussion.around_seq" d="M894 308 H934" class="conn" stroke="#0a7a4e" marker-end="url(#fh-en-arr-green)"/>
+</svg>

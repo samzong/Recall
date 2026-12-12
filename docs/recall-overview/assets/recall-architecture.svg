@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 820" role="img" aria-labelledby="rc-arch-en-title rc-arch-en-desc" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', system-ui, sans-serif" text-rendering="geometricPrecision">
+  <title id="rc-arch-en-title">Recall System Architecture</title>
+  <desc id="rc-arch-en-desc">Four-plane local-first architecture showing read-only source adapters, incremental sync with parser versioning and ReconcilePlan, single-authority SQLite storage with five domain stores and dual FTS5 indexes, and three output planes for humans, AI agents, and external subcommand extensions.</desc>
+  <defs>
+    <pattern id="rc-en-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+    </pattern>
+    <marker id="rc-en-arr-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#334155"/>
+    </marker>
+    <marker id="rc-en-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
+    </marker>
+    <marker id="rc-en-arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#6b4aa8"/>
+    </marker>
+    <marker id="rc-en-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a7a4e"/>
+    </marker>
+    <marker id="rc-en-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#9e5c00"/>
+    </marker>
+    <style>
+      .kicker { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; fill: #0a6b5c; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .title { font-size: 23px; font-weight: 700; fill: #0a0a0f; }
+      .subtitle { font-size: 13.5px; font-weight: 500; fill: #4a4a57; }
+      .plane-title { font-size: 15px; font-weight: 700; fill: #0a0a0f; }
+      .box-title { font-size: 14px; font-weight: 700; }
+      .sub-h { font-size: 12.5px; font-weight: 700; fill: #0a0a0f; }
+      .body { font-size: 11.4px; font-weight: 400; fill: #334155; }
+      .mono { font-size: 11.5px; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .conn { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .rail-k { font-size: 12px; font-weight: 700; fill: #6ee7c8; font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .rail-v { font-size: 12.5px; font-weight: 400; fill: #f1f5f9; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="820" fill="#ffffff"/>
+  <rect width="1360" height="820" fill="url(#rc-en-dots)"/>
+  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+
+  <text x="36" y="50" class="kicker">RECALL · SYSTEM ARCHITECTURE</text>
+  <text x="36" y="82" class="title">Unidirectional local data plane with strict protocol boundaries</text>
+  <text x="36" y="106" class="subtitle">Read-only source adapters feed core sync and SQLite; humans, MCP agents, and extensions consume stable interfaces only</text>
+
+  <g id="plane-sources" data-bp-node="sources" data-bp-label="Local AI Coding Sources (Read-Only)">
+    <rect x="36" y="128" width="1288" height="114" rx="14" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>
+    <text x="56" y="154" class="plane-title">1. Local Session Sources (Registered Adapters · External Stores Opened Read-Only)</text>
+
+    <rect x="56" y="168" width="388" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="190" class="sub-h">CLI Agents</text>
+    <text x="72" y="212" class="body">Claude Code · Codex · OpenCode · Gemini · Grok · Kimi · Qwen</text>
+
+    <rect x="466" y="168" width="406" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <text x="482" y="190" class="sub-h">IDE &amp; Editor Extensions</text>
+    <text x="482" y="212" class="body">Cursor · Cline · Roo · Copilot Chat · Kilo · JetBrains Junie · Zed</text>
+
+    <rect x="894" y="168" width="410" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <text x="910" y="190" class="sub-h">Desktop &amp; Emerging Runtimes</text>
+    <text x="910" y="212" class="body">Antigravity · Cherry Studio · Warp · Devin · Amp · Goose · Droid · rx</text>
+  </g>
+
+  <g id="plane-core" data-bp-node="core" data-bp-label="Recall Core Rust Binary (Single Index Writer)">
+    <rect x="36" y="286" width="1288" height="278" rx="16" fill="#f5f6fa" stroke="#0a0a0f" stroke-width="2"/>
+    <text x="58" y="314" class="plane-title">2. Recall Core Single Rust Binary (Owns Sync, SQLite Writes, Schema Migrations, and Scope Resolution)</text>
+
+    <g id="node-adapters" data-bp-node="adapter-pipeline" data-bp-label="Adapter Pipeline &amp; Parser Versioning">
+      <rect x="56" y="332" width="386" height="212" rx="12" fill="#e6f4f1" stroke="#0a6b5c" stroke-width="1.5"/>
+      <text x="74" y="360" class="box-title" fill="#064e43">Adapter &amp; Sync Pipeline</text>
+      <line x1="74" y1="374" x2="424" y2="374" stroke="#6ee7c8" stroke-width="1"/>
+      <text x="74" y="398" class="sub-h">Read-Only Normalization</text>
+      <text x="74" y="418" class="body">Emits RawSession (messages, usage, structured events)</text>
+      <text x="74" y="446" class="sub-h">Decoupled Parser Versions</text>
+      <text x="74" y="466" class="body">Backfills usage or events on unchanged files selectively</text>
+      <text x="74" y="494" class="sub-h">ReconcilePlan + Repo Identity</text>
+      <text x="74" y="514" class="body">Applies prunes atomically; maps worktrees to owner/repo</text>
+      <text x="74" y="534" class="mono" fill="#064e43">sync --project all · sync schedule (LaunchAgent)</text>
+    </g>
+
+    <g id="node-sqlite" data-bp-node="sqlite-store" data-bp-label="SQLite Single Source of Truth + Dual FTS5">
+      <rect x="486" y="332" width="406" height="212" rx="12" fill="#ecf8f2" stroke="#0a7a4e" stroke-width="1.5"/>
+      <text x="504" y="360" class="box-title" fill="#065f3d">SQLite Local Index (recall.db)</text>
+      <line x1="504" y1="374" x2="874" y2="374" stroke="#86c9a9" stroke-width="1"/>
+      <text x="504" y="398" class="sub-h">Five Single-Domain Stores</text>
+      <text x="504" y="418" class="body">session · message · event · usage · remote stores</text>
+      <text x="504" y="446" class="sub-h">Dual FTS5 Search Indexes</text>
+      <text x="504" y="466" class="body">unicode61 lexical tokens + trigram CJK/substring match</text>
+      <text x="504" y="494" class="sub-h">Lossless Schema &amp; Usage Ownership</text>
+      <text x="504" y="514" class="body">PRAGMA user_version migrations; global is_counted dedupe</text>
+      <text x="504" y="534" class="mono" fill="#065f3d">Internal schema only · never public API</text>
+    </g>
+
+    <g id="node-contracts" data-bp-node="query-contracts" data-bp-label="Stable Query, Safety &amp; Host Layer">
+      <rect x="936" y="332" width="368" height="212" rx="12" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.5"/>
+      <text x="954" y="360" class="box-title" fill="#7c2d12">Query, Safety &amp; Extension Host</text>
+      <line x1="954" y1="374" x2="1286" y2="374" stroke="#d8b07a" stroke-width="1"/>
+      <text x="954" y="398" class="sub-h">CLI JSON Protocol + Export Schema</text>
+      <text x="954" y="418" class="body">Pure JSON/JSONL on stdout; logs isolated on stderr</text>
+      <text x="954" y="446" class="sub-h">Offline Secret &amp; Path Redaction</text>
+      <text x="954" y="466" class="body">Blocks credential leaks on share and --reject-secrets</text>
+      <text x="954" y="494" class="sub-h">Single-Authority Extension Host</text>
+      <text x="954" y="514" class="body">Catalog SHA-256, manifest check, installed.json dispatch</text>
+      <text x="954" y="534" class="mono" fill="#7c2d12">recall ext · Remote Transport framing</text>
+    </g>
+  </g>
+
+  <g id="plane-outputs">
+    <g id="out-human" data-bp-node="human-surface" data-bp-label="Human Surfaces: TUI, CLI, Usage, Share">
+      <rect x="36" y="612" width="404" height="122" rx="12" fill="#ffffff" stroke="#0a6b5c" stroke-width="1.6"/>
+      <text x="54" y="640" class="box-title" fill="#064e43">3A. Human Surfaces (TUI &amp; CLI)</text>
+      <text x="54" y="664" class="body">· Ratatui TUI with async worker + active_search_id guard</text>
+      <text x="54" y="686" class="body">· session resume, cross-tool handoff, usage cards</text>
+      <text x="54" y="708" class="body">· Static HTML share pages with offline secret scan</text>
+    </g>
+
+    <g id="out-mcp" data-bp-node="mcp-surface" data-bp-label="AI Agent Surface: Local MCP Server &amp; Bundled Skill">
+      <rect x="478" y="612" width="404" height="122" rx="12" fill="#f5f3ff" stroke="#6b4aa8" stroke-width="1.6"/>
+      <text x="496" y="640" class="box-title" fill="#4c1d95">3B. AI Agent Surface (MCP &amp; Skill)</text>
+      <text x="496" y="664" class="body">· 5 read-only tools: search, list, get_session, file_history</text>
+      <text x="496" y="686" class="body">· Bounded char/byte paging + invocation_nonce exclusion</text>
+      <text x="496" y="708" class="body">· Two-stage evidence reads: event_ref payload + discussion</text>
+    </g>
+
+    <g id="out-ext" data-bp-node="ext-surface" data-bp-label="Extension Ecosystem: External Subcommand Binaries">
+      <rect x="920" y="612" width="404" height="122" rx="12" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.6"/>
+      <text x="938" y="640" class="box-title" fill="#7c2d12">3C. Official Extensions (recall-&lt;name&gt;)</text>
+      <text x="938" y="664" class="body">· Transport: r2, opendal (probe/list/get/put + SHA-256)</text>
+      <text x="938" y="686" class="body">· Workflows: reflect, calibrate, publish, powercontext</text>
+      <text x="938" y="708" class="body">· Reference &amp; registry: recall-probe · recall-org/extensions</text>
+    </g>
+  </g>
+
+  <g id="bottom-invariants">
+    <rect x="36" y="756" width="1288" height="44" rx="10" fill="#0a0a0f"/>
+    <text x="56" y="783" class="rail-k">BOUNDARY INVARIANTS</text>
+    <text x="242" y="783" class="rail-v">Adapters never write SQLite  ·  Extensions never touch recall.db  ·  stdout carries JSON only  ·  Local disk stays authoritative</text>
+  </g>
+
+  <g id="connectors">
+    <path data-bp-edge="sources->adapter-pipeline" data-bp-label="read-only scan" d="M249 242 V280" class="conn" stroke="#0a6b5c" marker-end="url(#rc-en-arr-blue)"/>
+    <path d="M669 242 V280" class="conn" stroke="#0a6b5c" marker-end="url(#rc-en-arr-blue)"/>
+    <path d="M1099 242 V280" class="conn" stroke="#0a6b5c" marker-end="url(#rc-en-arr-blue)"/>
+    <path data-bp-edge="adapter-pipeline->sqlite-store" data-bp-label="transactional upsert" d="M442 438 H480" class="conn" stroke="#0a7a4e" marker-end="url(#rc-en-arr-green)"/>
+    <path data-bp-edge="sqlite-store->query-contracts" data-bp-label="indexed reads" d="M892 438 H930" class="conn" stroke="#9e5c00" marker-end="url(#rc-en-arr-amber)"/>
+    <path data-bp-edge="core->human-surface" data-bp-label="in-process / CLI" d="M238 564 V606" class="conn" stroke="#0a6b5c" marker-end="url(#rc-en-arr-blue)"/>
+    <path data-bp-edge="core->mcp-surface" data-bp-label="stdio MCP" d="M680 564 V606" class="conn" stroke="#6b4aa8" marker-end="url(#rc-en-arr-purple)"/>
+    <path data-bp-edge="core->ext-surface" data-bp-label="CLI JSON / Remote Transport" d="M1122 564 V606" class="conn" stroke="#9e5c00" marker-end="url(#rc-en-arr-amber)"/>
+  </g>
+</svg>

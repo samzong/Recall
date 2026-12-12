@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" data-blueprint-diagram="true" viewBox="0 0 1360 560" role="img" aria-labelledby="rc-fh-zh-title rc-fh-zh-desc" font-family="MiSans, 'PingFang SC', Inter, -apple-system, sans-serif" text-rendering="geometricPrecision">
+  <title id="rc-fh-zh-title">Recall 文件级改因溯源取证流</title>
+  <desc id="rc-fh-zh-desc">展示 MCP file_history 跨三个编码工具追踪 src/payments/retry.rs 的三段式取证流程，严格隔离工具载荷与讨论上下文。</desc>
+  <defs>
+    <pattern id="fh-zh-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+    </pattern>
+    <marker id="fh-zh-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
+    </marker>
+    <marker id="fh-zh-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#0a7a4e"/>
+    </marker>
+    <style>
+      .kicker { font-size: 12px; font-weight: 700; letter-spacing: 1.2px; fill: #0a6b5c; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      .title { font-size: 21px; font-weight: 700; fill: #0a0a0f; }
+      .step-k { font-size: 11px; font-weight: 700; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      .box-t { font-size: 14.5px; font-weight: 700; }
+      .sub-h { font-size: 12.5px; font-weight: 700; fill: #0a0a0f; }
+      .body { font-size: 11.8px; font-weight: 400; fill: #334155; }
+      .mono { font-size: 11.2px; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      .conn { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect width="1360" height="560" fill="#ffffff"/>
+  <rect width="1360" height="560" fill="url(#fh-zh-dots)"/>
+  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+
+  <text x="36" y="50" class="kicker">MCP FILE_HISTORY · 两段式证据溯源</text>
+  <text x="36" y="80" class="title">跨三款工具追踪 src/payments/retry.rs，操作事实与讨论解释严格分层</text>
+
+  <g data-bp-node="fh-locate" data-bp-label="第一步：跨 worktree 定位文件操作记录">
+    <rect x="36" y="110" width="406" height="398" rx="14" fill="#e6f4f1" stroke="#0a6b5c" stroke-width="1.6"/>
+    <text x="56" y="140" class="step-k" fill="#064e43">第一步 · 跨仓定位目标文件</text>
+    <text x="56" y="166" class="box-t" fill="#064e43">file_history(target_project, path)</text>
+
+    <rect x="56" y="186" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="210" class="sub-h">命中 1 · Codex（ses_7c21 · wt-retry）</text>
+    <text x="72" y="232" class="body">类型：file_edit · 匹配依据：repo_relative</text>
+    <text x="72" y="254" class="mono" fill="#064e43">event_ref: ev_019a4f_edit_12</text>
+
+    <rect x="56" y="282" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="306" class="sub-h">命中 2 · Claude Code（ses_3b10 · main）</text>
+    <text x="72" y="328" class="body">类型：command_candidate · 扫描状态：complete</text>
+    <text x="72" y="350" class="mono" fill="#064e43">event_ref: ev_019a2c_cmd_04</text>
+
+    <rect x="56" y="378" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="72" y="402" class="sub-h">命中 3 · Cursor（ses_8e04 · main）</text>
+    <text x="72" y="424" class="body">类型：file_edit · 保留 before/afterContentId</text>
+    <text x="72" y="446" class="mono" fill="#064e43">event_ref: ev_019a11_edit_09</text>
+
+    <text x="56" y="492" class="body">首页显式返回覆盖范围 coverage 与翻页游标</text>
+  </g>
+
+  <g data-bp-node="fh-payload" data-bp-label="第二步：核验保留的原生工具载荷">
+    <rect x="488" y="110" width="406" height="398" rx="14" fill="#ecf8f2" stroke="#0a7a4e" stroke-width="1.6"/>
+    <text x="508" y="140" class="step-k" fill="#065f3d">第二步 · 核验原始操作载荷</text>
+    <text x="508" y="166" class="box-t" fill="#065f3d">get_session(event_ref, evidence_part)</text>
+
+    <rect x="508" y="186" width="366" height="196" rx="10" fill="#0f172a"/>
+    <text x="524" y="212" class="mono" fill="#86efac">{</text>
+    <text x="538" y="234" class="mono" fill="#e2e8f0">"event_ref": "ev_019a4f_edit_12",</text>
+    <text x="538" y="256" class="mono" fill="#e2e8f0">"tool": "apply_patch",</text>
+    <text x="538" y="278" class="mono" fill="#e2e8f0">"files": ["src/payments/retry.rs"],</text>
+    <text x="538" y="300" class="mono" fill="#93c5fd">"related_event_refs": ["ev_..._res"],</text>
+    <text x="538" y="322" class="mono" fill="#fcd34d">"discussion": { "around_seq": 42 }</text>
+    <text x="524" y="344" class="mono" fill="#86efac">}</text>
+    <text x="524" y="370" class="mono" fill="#94a3b8">单页预算：8,800..65,536 字节（游标续读）</text>
+
+    <rect x="508" y="398" width="366" height="84" rx="10" fill="#ffffff" stroke="#0a7a4e" stroke-width="1.2"/>
+    <text x="524" y="424" class="sub-h">证据隔离铁律</text>
+    <text x="524" y="446" class="body">调用、原生结果与命令候选严格分列，</text>
+    <text x="524" y="466" class="body">绝不重跑历史命令去反向重建现场。</text>
+  </g>
+
+  <g data-bp-node="fh-discussion" data-bp-label="第三步：单独读取讨论锚点上下文">
+    <rect x="940" y="110" width="384" height="398" rx="14" fill="#fff7ed" stroke="#9e5c00" stroke-width="1.6"/>
+    <text x="960" y="140" class="step-k" fill="#7c2d12">第三步 · 独立读取改因讨论</text>
+    <text x="960" y="166" class="box-t" fill="#7c2d12">get_session(around_seq: 42)</text>
+
+    <rect x="960" y="186" width="344" height="114" rx="10" fill="#ffffff" stroke="#9e5c00" stroke-width="1.2"/>
+    <text x="976" y="212" class="sub-h">第 #41 轮 · 开发者提问</text>
+    <text x="976" y="236" class="body">为什么 500 RPS Webhook 压测时</text>
+    <text x="976" y="256" class="body">Redis 分布式锁会触发死锁？</text>
+    <text x="976" y="282" class="mono" fill="#7c2d12">严守 6,000 字符 / 8,800 字节分页</text>
+
+    <rect x="960" y="316" width="344" height="114" rx="10" fill="#ffffff" stroke="#9e5c00" stroke-width="1.2"/>
+    <text x="976" y="342" class="sub-h">第 #42 轮 · Agent 取舍说明</text>
+    <text x="976" y="366" class="body">重入请求在 TTL 前争锁死锁，</text>
+    <text x="976" y="386" class="body">改用 Postgres 唯一约束幂等表。</text>
+    <text x="976" y="412" class="mono" fill="#065f3d">动手改代码前先核对当前真实源码</text>
+
+    <text x="960" y="462" class="sub-h">绝不编造讨论锚点</text>
+    <text x="960" y="484" class="body">载荷缺失 discussion 时保持未知。</text>
+  </g>
+
+  <path data-bp-edge="fh-locate->fh-payload" data-bp-label="event_ref" d="M442 308 H482" class="conn" stroke="#0a6b5c" marker-end="url(#fh-zh-arr-blue)"/>
+  <path data-bp-edge="fh-payload->fh-discussion" data-bp-label="discussion.around_seq" d="M894 308 H934" class="conn" stroke="#0a7a4e" marker-end="url(#fh-zh-arr-green)"/>
+</svg>

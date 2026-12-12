@@ -1,0 +1,3 @@
+docs/recall-overview/** linguist-documentation
+docs/recall-overview/assets/theme/** linguist-vendored
+docs/recall-overview/llms.txt linguist-generated

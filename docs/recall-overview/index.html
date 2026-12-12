@@ -1,0 +1,1037 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recall Overview</title>
+  <meta name="description" content="Unified local index, structured event history, MCP tools, and process-isolated extensions for AI coding agents.">
+  <meta name="recall-snapshot-commit" content="79cc9912fd12afc010c28a17b097ebd4f2c1d9a4">
+  <meta property="og:title" content="Recall Overview">
+  <meta property="og:description" content="One local context layer for every AI coding agent on your machine.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="alternate" type="text/markdown" title="LLMs Summary" href="./llms.txt">
+  <link rel="stylesheet" crossorigin="anonymous" href="https://cdn.jsdelivr.net/npm/misans@4.1.0/lib/Normal/MiSans-Regular.min.css">
+  <link rel="stylesheet" crossorigin="anonymous" href="https://cdn.jsdelivr.net/npm/misans@4.1.0/lib/Normal/MiSans-Medium.min.css">
+  <link rel="stylesheet" crossorigin="anonymous" href="https://cdn.jsdelivr.net/npm/misans@4.1.0/lib/Normal/MiSans-Semibold.min.css">
+  <link rel="stylesheet" crossorigin="anonymous" href="https://cdn.jsdelivr.net/npm/misans@4.1.0/lib/Normal/MiSans-Bold.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <style>@layer runtime, theme;</style>
+  <link rel="stylesheet" href="./assets/theme/theme.css">
+  <link rel="stylesheet" href="./assets/custom.css">
+  <script src="./locales/zh-CN.js" defer></script>
+  <script src="./assets/overview.js" defer></script>
+  <script src="./assets/theme/theme.js" defer></script>
+</head>
+<body>
+  <main>
+    <section id="cover" class="chapter cover" data-rail-title="Overview" data-rail-key="railCover">
+      <div class="cover-motif" aria-hidden="true">
+        <div class="seg"></div>
+        <div class="seg"></div>
+        <div class="seg"></div>
+        <div class="seg"></div>
+        <div class="seg"></div>
+      </div>
+      <div class="chapter-inner">
+        <div class="cover-brand">
+          <img class="cover-logo" src="./assets/favicon.svg" width="40" height="40" alt="Recall logo">
+          <div class="cover-brand-text">
+            <span class="cover-brand-name">Recall</span>
+            <span class="cover-brand-sep" aria-hidden="true">/</span>
+            <span class="eyebrow" data-copy="coverEyebrow">OVERVIEW</span>
+          </div>
+        </div>
+
+        <h1 data-copy="coverTitle">One unified context layer for AI coding agents</h1>
+        <p class="lede"><span data-copy="coverLede1">Index sessions across coding tools into one SQLite database. Search in milliseconds, feed context back to agents, and extend cleanly through stable CLI contracts.</span></p>
+
+        <div class="cover-meta">
+          <div>
+            <span data-copy="metaRelLabel">LICENSE</span>
+            <span data-copy="metaRelVal">MIT Open Source</span>
+          </div>
+          <div>
+            <span data-copy="metaAdapLabel">COVERAGE</span>
+            <span data-copy="metaAdapVal">40+ source adapters</span>
+          </div>
+          <div>
+            <span data-copy="metaEngLabel">RUNTIME</span>
+            <span data-copy="metaEngVal">Single Rust binary · Local full-text index</span>
+          </div>
+          <div>
+            <span data-copy="metaSurLabel">INTERFACES</span>
+            <span data-copy="metaSurVal">TUI · CLI · MCP · Extensions</span>
+          </div>
+        </div>
+
+        <div class="cover-foot">
+          <a class="cover-repo-pill" href="https://github.com/samzong/Recall" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+            <span>github.com/samzong/Recall</span>
+          </a>
+          <span class="cover-foot-hint" data-copy="coverFootHint">Press ↓ ↑ to navigate · Press F for fullscreen</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="problem" class="chapter" data-rail-title="The Problem" data-rail-key="railProblem">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="probEyebrow">02 · PROBLEM</div>
+        <h2 data-copy="probTitle">Code lands in Git. Reasoning scatters across disks.</h2>
+        <p class="lede"><span data-copy="probLede1">Developers rotate between Claude Code, Codex, Cursor, and Antigravity inside one repo. </span><mark class="lede-pain" data-copy="probLede2">Context breaks at every tool boundary.</mark></p>
+
+        <div class="pillar-grid">
+          <article class="brief-card">
+            <span class="role-tag role-b" data-copy="prob1Tag">FRAGMENTED LOGS</span>
+            <h3 data-copy="prob1Title">Dozens of incompatible formats</h3>
+            <div class="ui-strip" aria-hidden="true">
+              <span class="ui-chip">JSONL</span>
+              <span class="ui-break">✕</span>
+              <span class="ui-chip">SQLite</span>
+              <span class="ui-break">✕</span>
+              <span class="ui-chip">.dotfiles</span>
+            </div>
+            <p data-copy="prob1Body">Finding a past root cause starts with guessing which tool ran.</p>
+          </article>
+          <article class="brief-card">
+            <span class="role-tag role-b" data-copy="prob2Tag">CONTEXT BREAK</span>
+            <h3 data-copy="prob2Title">Fresh windows repeat solved dead ends</h3>
+            <div class="ui-strip">
+              <span class="ui-chip" data-copy="prob2From">Yesterday</span>
+              <span class="ui-break" aria-hidden="true">─✕→</span>
+              <span class="ui-chip is-no" data-copy="prob2To">New window</span>
+            </div>
+            <p data-copy="prob2Body">Switching tools drops rejected options, forcing manual copy-paste.</p>
+          </article>
+          <article class="brief-card">
+            <span class="role-tag role-b" data-copy="prob3Tag">MISSING LINEAGE</span>
+            <h3 data-copy="prob3Title">Diffs show patches, rarely trade-offs</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok">✓ Git Diff</span>
+              <span class="ui-chip is-no" data-copy="prob3Lost">✕ Trade-offs &amp; errors</span>
+            </div>
+            <p data-copy="prob3Body">Final code lands in Git. Failed tests and rejected designs disappear.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="pipeline" class="chapter tinted" data-rail-title="Pipeline & Gap" data-rail-key="railPipeline">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="pipeEyebrow">03 · POSITIONING</div>
+        <h2 data-copy="pipeTitle">Five stages from raw transcripts to extensible workflows</h2>
+
+        <div class="stage-grid">
+          <article class="stage-card tone-3 is-owned">
+            <div class="stage-num">STAGE 01</div>
+            <h3 data-copy="st1Title">Collect</h3>
+            <p data-copy="st1Body">Normalize native tool logs into one session model.</p>
+            <div class="stage-out">recall sync</div>
+          </article>
+          <article class="stage-card tone-3 is-owned">
+            <div class="stage-num">STAGE 02</div>
+            <h3 data-copy="st2Title">Index</h3>
+            <p data-copy="st2Body">Full-text search, file events, and deduplicated usage.</p>
+            <div class="stage-out">recall.db</div>
+          </article>
+          <article class="stage-card tone-4 is-owned">
+            <div class="stage-num">STAGE 03</div>
+            <h3 data-copy="st3Title">Query</h3>
+            <p data-copy="st3Body">Fast terminal browsing and bounded agent reads.</p>
+            <div class="stage-out">TUI · CLI · MCP</div>
+          </article>
+          <article class="stage-card tone-4 is-owned">
+            <div class="stage-num">STAGE 04</div>
+            <h3 data-copy="st4Title">Move</h3>
+            <p data-copy="st4Body">Cross-tool handoff, own cloud-bucket sync, and secret-checked share.</p>
+            <div class="stage-out">handoff · remote · share</div>
+          </article>
+          <article class="stage-card tone-5 is-owned">
+            <div class="stage-num">STAGE 05</div>
+            <h3 data-copy="st5Title">Extend</h3>
+            <p data-copy="st5Body">Standalone extension binaries read through a stable JSON interface.</p>
+            <div class="stage-out">recall ext</div>
+          </article>
+        </div>
+
+        <div class="coverage-compare">
+          <div class="coverage-group">
+            <div class="coverage-row">
+              <div class="coverage-who" data-copy="cov1Who">Single-Tool History</div>
+              <div>
+                <div class="segment-track show-index">
+                  <div class="seg on role-b" data-copy="covSeg1">01 Collect</div>
+                  <div class="seg" data-copy="covSeg2">02 Index</div>
+                  <div class="seg" data-copy="covSeg3">03 Query</div>
+                  <div class="seg" data-copy="covSeg4">04 Move</div>
+                  <div class="seg" data-copy="covSeg5">05 Extend</div>
+                </div>
+                <p class="coverage-caption" data-copy="cov1Cap">Stays inside one vendor wall.</p>
+              </div>
+            </div>
+            <div class="coverage-row">
+              <div class="coverage-who" data-copy="cov2Who">Plain Text Grep</div>
+              <div>
+                <div class="segment-track show-index">
+                  <div class="seg" data-copy="covSeg1">01 Collect</div>
+                  <div class="seg" data-copy="covSeg2">02 Index</div>
+                  <div class="seg on role-b" data-copy="covSeg3">03 Query</div>
+                  <div class="seg" data-copy="covSeg4">04 Move</div>
+                  <div class="seg" data-copy="covSeg5">05 Extend</div>
+                </div>
+                <p class="coverage-caption" data-copy="cov2Cap">Raw text matches only, with no message structure, file events, or reply size cap.</p>
+              </div>
+            </div>
+          </div>
+          <hr class="coverage-divider">
+          <div class="coverage-group">
+            <div class="coverage-row">
+              <div class="coverage-who">Recall</div>
+              <div>
+                <div class="segment-track show-index">
+                  <div class="seg on role-a" data-copy="covSeg1">01 Collect</div>
+                  <div class="seg on role-a" data-copy="covSeg2">02 Index</div>
+                  <div class="seg on role-a" data-copy="covSeg3">03 Query</div>
+                  <div class="seg on accent" data-copy="covSeg4">04 Move</div>
+                  <div class="seg on accent" data-copy="covSeg5">05 Extend</div>
+                </div>
+                <p class="coverage-caption" data-copy="cov3Cap">One structured index across tools for human search, bounded agent reads, and clean extensions.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="chapter" data-rail-title="Architecture" data-rail-key="railArch">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="archEyebrow">04 · SYSTEM ARCHITECTURE</div>
+        <h2 data-copy="archTitle">One-way data flow: only Recall Core writes the index</h2>
+        <p class="lede"><strong class="lede-focus" data-copy="archLede1">Only Core writes to the local SQLite database.</strong><span data-copy="archLede2"> Adapters read tool logs, and every downstream interface reads </span><mark class="lede-accent" data-copy="archLede3">a stable versioned contract</mark><span data-copy="archLede4">.</span></p>
+
+        <figure class="diagram-shell">
+          <div class="diagram-scroll" tabindex="0" role="region" aria-label="Recall system architecture diagram" data-label="archRegionLabel">
+            <img id="arch-diagram-img" class="arch-svg" src="./assets/recall-architecture.svg" width="1360" height="820" alt="Recall four-plane local-first system architecture showing read-only adapters, core sync and SQLite with dual FTS5, and human, MCP, and extension surfaces">
+          </div>
+          <figcaption class="diagram-caption">
+            <span class="mobile-only-hint" data-copy="archMobileHint">Scroll sideways to view the full diagram.</span>
+            <a id="arch-diagram-link" href="./assets/recall-architecture.svg" target="_blank" rel="noopener noreferrer" data-copy="archOpenSvg">Open SVG ↗</a>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="adapters" class="chapter tinted" data-rail-title="40+ Adapters" data-rail-key="railAdapters">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="adapEyebrow">05 · COLLECTION &amp; NORMALIZATION</div>
+        <h2 data-copy="adapTitle">40+ adapters with independent message, usage, and event upgrades</h2>
+        <p class="lede"><span data-copy="adapLede1">Every tool converts into one </span><strong class="lede-focus" data-copy="adapLede2">shared session format</strong><span data-copy="adapLede3">. When usage or event parsing improves, Recall </span><mark class="lede-accent" data-copy="adapLede4">backfills only that slice</mark><span data-copy="adapLede5">.</span></p>
+
+        <div class="logo-wall" role="list" aria-label="Major supported AI coding agents" data-label="logoWallLabel">
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/claude.svg" width="20" height="20" alt="Claude Code"><span>Claude Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/openai.svg" width="20" height="20" alt="Codex"><span>Codex</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/cursor.svg" width="20" height="20" alt="Cursor"><span>Cursor</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/antigravity.svg" width="20" height="20" alt="Antigravity"><span>Antigravity</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/gemini.svg" width="20" height="20" alt="Gemini"><span>Gemini</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/copilot.svg" width="20" height="20" alt="Copilot"><span>Copilot</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/copilot-chat.svg" width="20" height="20" alt="Copilot Chat"><span>Copilot Chat</span></div>
+
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/opencode.svg" width="20" height="20" alt="OpenCode"><span>OpenCode</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/pi.svg" width="20" height="20" alt="Pi"><span>Pi</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/droid.svg" width="20" height="20" alt="Droid"><span>Droid</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/zcode.svg" width="20" height="20" alt="ZCode"><span>ZCode</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/mimo.svg" width="20" height="20" alt="MiMo Code"><span>MiMo Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/muse.svg" width="20" height="20" alt="Muse Code"><span>Muse Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/grok.svg" width="20" height="20" alt="Grok"><span>Grok</span></div>
+
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/deepseek.svg" width="20" height="20" alt="DeepSeek"><span>DeepSeek</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/kimi.svg" width="20" height="20" alt="Kimi Code"><span>Kimi Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/qwen.svg" width="20" height="20" alt="Qwen Code"><span>Qwen Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/mistral.svg" width="20" height="20" alt="Mistral Vibe"><span>Mistral Vibe</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/minimax.svg" width="20" height="20" alt="MiniMax Code"><span>MiniMax Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/cline.svg" width="20" height="20" alt="Cline"><span>Cline</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/roo.svg" width="20" height="20" alt="Roo"><span>Roo</span></div>
+
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/kilo.svg" width="20" height="20" alt="Kilo Code"><span>Kilo Code</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/trae.svg" width="20" height="20" alt="TRAE CLI"><span>TRAE CLI</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/qoder.svg" width="20" height="20" alt="Qoder CLI"><span>Qoder CLI</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/codebuddy.svg" width="20" height="20" alt="CodeBuddy"><span>CodeBuddy</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/cherrystudio.svg" width="20" height="20" alt="Cherry Studio"><span>Cherry Studio</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/zed.svg" width="20" height="20" alt="Zed"><span>Zed</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/warp.svg" width="20" height="20" alt="Warp"><span>Warp</span></div>
+
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/jetbrains.svg" width="20" height="20" alt="JetBrains Junie"><span>Junie</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/kiro.svg" width="20" height="20" alt="Kiro"><span>Kiro</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/goose.svg" width="20" height="20" alt="Goose"><span>Goose</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/amp.svg" width="20" height="20" alt="Amp"><span>Amp</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/devin.svg" width="20" height="20" alt="Devin"><span>Devin</span></div>
+          <div class="logo-tile" role="listitem"><img src="./assets/logos/openhands.svg" width="20" height="20" alt="OpenHands"><span>OpenHands</span></div>
+          <div class="logo-tile is-more" role="listitem"><span data-copy="logoTileMore">+ More</span></div>
+        </div>
+
+        <div class="logo-more-bar">
+          <span class="logo-more-tag" data-copy="logoMoreTag">ALSO INCLUDED</span>
+          <span>Antigravity Desktop · OpenClaude · CodeWhale · Crush · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi</span>
+        </div>
+
+        <div class="invariant-strip">
+          <div class="invariant-card">
+            <div class="inv-head">
+              <span class="inv-badge" aria-hidden="true">RO</span>
+              <h3 data-copy="inv1Title">Strict read isolation</h3>
+            </div>
+            <p data-copy="inv1Body">Read-only tool scans, bad lines skipped, native files untouched.</p>
+          </div>
+          <div class="invariant-card">
+            <div class="inv-head">
+              <span class="inv-badge" aria-hidden="true">Δ</span>
+              <h3 data-copy="inv2Title">Selective backfill</h3>
+            </div>
+            <p data-copy="inv2Body">Upgrades re-extract usage or events without re-parsing chat text.</p>
+          </div>
+          <div class="invariant-card">
+            <div class="inv-head">
+              <span class="inv-badge" aria-hidden="true">✓</span>
+              <h3 data-copy="inv3Title">Safe deletion pruning</h3>
+            </div>
+            <p data-copy="inv3Body">Deleted logs prune only after an error-free full sync.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="new-adapter" class="chapter" data-rail-title="Add an Adapter" data-rail-key="railNewAdapter">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="naEyebrow">06 · ADDING A NEW ADAPTER</div>
+        <h2 data-copy="naTitle">One module, two registration lines, zero schema migration</h2>
+
+        <div class="adapter-guide-grid">
+          <div class="adapter-steps">
+            <div class="adapter-step">
+              <div class="adapter-step-head">
+                <h3 data-copy="naS1Title">01 · Implement SourceAdapter</h3>
+                <span class="adapter-step-path">src/adapters/&lt;tool&gt;.rs</span>
+              </div>
+              <p data-copy="naS1Body">Convert native tool logs into a unified session with millisecond timestamps. Return an empty list if the tool is not installed.</p>
+            </div>
+            <div class="adapter-step">
+              <div class="adapter-step-head">
+                <h3 data-copy="naS2Title">02 · Register in all_adapters()</h3>
+                <span class="adapter-step-path">src/adapters/mod.rs</span>
+              </div>
+              <p data-copy="naS2Body">Sync, search, TUI filters, and CLI flags pick up the new source with zero database changes.</p>
+            </div>
+            <div class="adapter-step">
+              <div class="adapter-step-head">
+                <h3 data-copy="naS3Title">03 · Attach optional capabilities</h3>
+                <span class="adapter-step-path">same RawSession</span>
+              </div>
+              <p data-copy="naS3Body">Optionally attach real token usage, file events, and resume or handoff commands on the same session.</p>
+            </div>
+            <div class="adapter-step">
+              <div class="adapter-step-head">
+                <h3 data-copy="naS4Title">04 · Isolated real-tool verification</h3>
+                <span class="adapter-step-path">tests/fixtures/&lt;tool&gt;/</span>
+              </div>
+              <p data-copy="naS4Body">Run the real tool in a clean temp HOME (read, command, edit), save a sanitized fixture, and pass make check.</p>
+            </div>
+          </div>
+
+          <div class="adapter-code-stack">
+            <pre class="gate-terminal"><code><span class="term-dim">src/adapters/my_tool.rs</span>
+<span class="term-blue">impl</span> SourceAdapter <span class="term-blue">for</span> MyToolAdapter {
+  <span class="term-blue">fn</span> id(&amp;self) -&gt; &amp;str { <span class="term-green">"my-tool"</span> }
+  <span class="term-blue">fn</span> label(&amp;self) -&gt; &amp;str { <span class="term-green">"MT"</span> }
+  <span class="term-blue">fn</span> usage_parser_version(&amp;self) -&gt; Option&lt;u32&gt; { Some(1) }
+  <span class="term-blue">fn</span> scan(&amp;self) -&gt; anyhow::Result&lt;Vec&lt;RawSession&gt;&gt; { ... }
+  <span class="term-blue">fn</span> resume_command(&amp;self, id: &amp;str) -&gt; Option&lt;ResumeCommand&gt;
+  <span class="term-blue">fn</span> start_command(&amp;self, p: String) -&gt; Option&lt;ResumeCommand&gt;
+}
+
+<span class="term-dim">src/adapters/mod.rs</span>
+<span class="term-blue">pub(crate) mod</span> my_tool;
+<span class="term-amber">Box::new(my_tool::MyToolAdapter)</span></code></pre>
+
+            <pre class="gate-terminal"><code><span class="term-dim">Isolated HOME acceptance</span>
+$ recall sync --source my-tool --project all
+$ recall search ACCEPTANCE_MARKER --source my-tool --project all
+$ recall session show --source my-tool --source-id &lt;id&gt; \
+    --include metadata,messages,usage,events --format json
+$ recall session resume --source my-tool \
+    --source-id &lt;id&gt; --print-command
+$ make check</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="storage" class="chapter spotlight" data-rail-title="Storage & Runtime" data-rail-key="railStorage">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="storEyebrow">07 · CORE ENGINE INTERNALS</div>
+        <h2 data-copy="storTitle">Bilingual full-text search, isolated storage domains, and a non-blocking TUI</h2>
+
+        <div class="spotlight-flow">
+          <div class="spotlight-node">
+            <div class="k" data-copy="stNode1K">01 · DUAL INDEX</div>
+            <div class="v" data-copy="stNode1V">unicode61 + trigram</div>
+            <div class="ui-kv-list">
+              <div class="ui-kv-row"><span class="ui-chip is-ok">unicode61</span><span data-copy="st1Row1">English &amp; code symbols</span></div>
+              <div class="ui-kv-row"><span class="ui-chip is-ok">trigram</span><span data-copy="st1Row2">CJK phrases &amp; error snippets</span></div>
+            </div>
+            <div class="spotlight-cmd">SQLite FTS5</div>
+          </div>
+          <div class="spotlight-arrow" aria-hidden="true">+</div>
+          <div class="spotlight-node">
+            <div class="k" data-copy="stNode2K">02 · ISOLATED STORAGE</div>
+            <div class="v" data-copy="stNode2V">5 domains + lossless upgrades</div>
+            <div class="ui-strip">
+              <span class="ui-chip">session</span>
+              <span class="ui-chip">message</span>
+              <span class="ui-chip">event</span>
+              <span class="ui-chip">usage</span>
+              <span class="ui-chip">remote</span>
+              <span class="ui-chip is-ok" data-copy="st2Row1">↑ Auto upgrade, zero rebuild</span>
+            </div>
+            <div class="spotlight-cmd">SQLite PRAGMA user_version</div>
+          </div>
+          <div class="spotlight-arrow" aria-hidden="true">+</div>
+          <div class="spotlight-node">
+            <div class="k" data-copy="stNode3K">03 · NON-BLOCKING TUI</div>
+            <div class="v" data-copy="stNode3V">Async search + stale guard</div>
+            <div class="ui-strip">
+              <span class="ui-chip" data-copy="st3Step1">Keystroke</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip">Worker</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip is-ok" data-copy="st3Step2">#ID match</span>
+              <span class="ui-chip is-no" data-copy="st3Step3">✕ Drop stale</span>
+            </div>
+            <div class="spotlight-cmd">Background search worker</div>
+          </div>
+        </div>
+
+        <pre class="gate-terminal"><code><span class="term-dim"># Separation of text and tool payloads</span>
+<span class="term-blue">messages</span>  -&gt; prompts + replies            -&gt; indexed for full-text search
+<span class="term-green">events</span>    -&gt; shell commands, edits, diffs -&gt; indexed for file history
+<span class="term-amber">outcome</span>   -&gt; clean search hits; raw diffs stay queryable on demand</code></pre>
+      </div>
+    </section>
+
+    <section id="scope-usage" class="chapter" data-rail-title="Scope & Usage" data-rail-key="railScopeUsage">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="suEyebrow">08 · DESIGN DECISIONS · SCOPE &amp; USAGE</div>
+        <h2 data-copy="suTitle">One repository identity across worktrees, and deduplicated token counts</h2>
+
+        <div class="compare-grid">
+          <article class="brief-card">
+            <span class="role-tag role-accent" data-copy="su1Tag">REPOSITORY SCOPE</span>
+            <h3 data-copy="su1Title">Multiple local checkouts resolve to one repo</h3>
+            <div class="ui-strip">
+              <span class="ui-chip">wt-a / wt-b</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip is-ok">owner/repo</span>
+              <span class="ui-chip is-no" data-copy="su1Guard">✕ miss → null</span>
+            </div>
+            <p data-copy="su1Body">Unmatched paths return null instead of leaking all repositories.</p>
+          </article>
+
+          <article class="brief-card">
+            <span class="role-tag role-a" data-copy="su2Tag">HONEST USAGE LEDGER</span>
+            <h3 data-copy="su2Title">Real token counts only, never guessed USD costs</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok">✓ Input · Output · Cache</span>
+              <span class="ui-chip is-no" data-copy="su2Guard">✕ Fake $USD</span>
+            </div>
+            <p data-copy="su2Body">Forked and re-imported sessions deduplicate globally before filtering.</p>
+          </article>
+        </div>
+
+        <figure class="diagram-shell is-compact is-dark-frame">
+          <div class="diagram-scroll" tabindex="0" role="region" aria-label="Recall usage dashboard and deduplication visual" data-label="usageRegionLabel">
+            <img id="usage-diagram-img" class="arch-svg" src="./assets/recall-usage-card.svg" width="1360" height="540" alt="Recall usage card visual showing observed token buckets, per-agent distribution, and global is_counted deduplication">
+          </div>
+          <figcaption class="diagram-caption">
+            <span class="mobile-only-hint" data-copy="usageMobileHint">Scroll sideways to view the full diagram.</span>
+            <a id="usage-diagram-link" href="./assets/recall-usage-card.svg" target="_blank" rel="noopener noreferrer" data-copy="usageOpenSvg">Open SVG ↗</a>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="sync-guard" class="chapter tinted" data-rail-title="Sync & Privacy" data-rail-key="railSyncGuard">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="sgEyebrow">09 · SYNC HYGIENE &amp; PRIVACY BOUNDARIES</div>
+        <h2 data-copy="sgTitle">Incremental background sync with explicit opt-outs</h2>
+
+        <div class="stage-grid cols-4">
+          <article class="stage-card tone-3">
+            <div class="stage-num">01 · INCREMENTAL</div>
+            <h3 data-copy="sg1Title">Project or global sync</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="sg1Chip1">Repo fast</span>
+              <span class="ui-chip">--project all</span>
+            </div>
+            <p data-copy="sg1Body">Fast current-repo scans daily. Global runs backfill events.</p>
+            <div class="stage-out">recall sync --backfill-events</div>
+          </article>
+          <article class="stage-card tone-3">
+            <div class="stage-num">02 · SCHEDULED</div>
+            <h3 data-copy="sg2Title">Scheduled background sync</h3>
+            <div class="ui-strip">
+              <span class="ui-chip">LaunchAgent</span>
+              <span class="ui-chip is-no" data-copy="sg2Chip2">✕ No secret copy</span>
+            </div>
+            <p data-copy="sg2Body">Auto-updates in background without copying credentials.</p>
+            <div class="stage-out">recall sync schedule install</div>
+          </article>
+          <article class="stage-card tone-4">
+            <div class="stage-num">03 · CONFIG SCOPE</div>
+            <h3 data-copy="sg3Title">Explicit exclusions</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-warn" data-copy="sg3Chip1">Local + Remote</span>
+            </div>
+            <p data-copy="sg3Body">Exclude tools or private paths once across local and cloud.</p>
+            <div class="stage-out">config.json</div>
+          </article>
+          <article class="stage-card tone-5">
+            <div class="stage-num">04 · SECRET GUARD</div>
+            <h3 data-copy="sg4Title">Offline leak blocking</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-no" data-copy="sg4Chip1">✕ Secret block</span>
+              <span class="ui-chip is-ok" data-copy="sg4Chip2">Path scrub</span>
+            </div>
+            <p data-copy="sg4Body">Stops shares on credential hits and strips local paths.</p>
+            <div class="stage-out">--reject-secrets</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="human-search" class="chapter" data-rail-title="TUI & Search" data-rail-key="railHuman">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="humEyebrow">10 · HUMAN WORKFLOW</div>
+        <h2 data-copy="humTitle">Sub-10ms terminal search with split-pane context preview</h2>
+        <p class="lede"><span data-copy="humLede1">Launch </span><strong class="lede-focus">recall</strong><span data-copy="humLede2"> to filter sessions across tools, jump straight to </span><mark class="lede-accent" data-copy="humLede3">the matched turn</mark><span data-copy="humLede4">, and resume or hand off in one keystroke.</span></p>
+
+        <figure class="diagram-shell is-compact is-dark-frame">
+          <div class="diagram-scroll" tabindex="0" role="region" aria-label="Recall Ratatui terminal interface preview" data-label="tuiRegionLabel">
+            <img id="tui-diagram-img" class="arch-svg" src="./assets/recall-tui-preview.svg" width="1360" height="680" alt="Recall Ratatui TUI terminal mockup showing search box, source/project/time filters, multi-agent hit list, and anchored message preview">
+          </div>
+          <figcaption class="diagram-caption">
+            <span class="mobile-only-hint" data-copy="tuiMobileHint">Scroll sideways to view the full terminal preview.</span>
+            <a id="tui-diagram-link" href="./assets/recall-tui-preview.svg" target="_blank" rel="noopener noreferrer" data-copy="tuiOpenSvg">Open SVG ↗</a>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="continuity" class="chapter tinted" data-rail-title="Resume & Handoff" data-rail-key="railContinuity">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="contEyebrow">11 · CROSS-AGENT CONTINUITY</div>
+        <h2 data-copy="contTitle">Three explicit paths to pick up interrupted work</h2>
+
+        <div class="matrix-wrap" tabindex="0" role="region" aria-label="Continuation modes comparison table" data-label="contRegionLabel">
+          <table class="ownership-matrix">
+            <thead>
+              <tr>
+                <th data-copy="cThMode">Mode</th>
+                <th data-copy="cThTarget">Target Discovery</th>
+                <th data-copy="cThAction">Action</th>
+                <th data-copy="cThBest">When to Use</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>
+                  <span data-copy="cRow1Name">Native Resume</span>
+                  <span class="matrix-cmd">recall session resume --id &lt;id&gt;</span>
+                </th>
+                <td><span class="matrix-note" data-copy="cRow1Target">Original tool session ID</span></td>
+                <td><span class="badge-own role-accent" data-copy="cRow1Act">Original CLI</span></td>
+                <td><span class="matrix-note" data-copy="cRow1Best">Reopen the exact session (--print-command previews first)</span></td>
+              </tr>
+              <tr>
+                <th>
+                  <span data-copy="cRow2Name">Cross-Tool Handoff</span>
+                  <span class="matrix-cmd">recall session handoff --id &lt;id&gt; --to codex</span>
+                </th>
+                <td><span class="matrix-note" data-copy="cRow2Target">Any tool that supports launching a new session</span></td>
+                <td><span class="badge-own" data-copy="cRow2Act">Target CLI</span></td>
+                <td><span class="matrix-note" data-copy="cRow2Best">Move an in-progress task from one coding tool to another</span></td>
+              </tr>
+              <tr>
+                <th>
+                  <span data-copy="cRow3Name">Continue Here</span>
+                  <span class="matrix-cmd">list_recent_sessions -&gt; get_session(tail)</span>
+                </th>
+                <td><span class="matrix-note" data-copy="cRow3Target">Latest 5 sessions, last 12 turns</span></td>
+                <td><span class="badge-part role-accent" data-copy="cRow3Act">Active agent</span></td>
+                <td><span class="matrix-note" data-copy="cRow3Best">Continue unfinished work inside your current window</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="mcp-skill" class="chapter spotlight" data-rail-title="MCP & Skill" data-rail-key="railMcp">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="mcpEyebrow">12 · AI AGENT WORKFLOW</div>
+        <h2 data-copy="mcpTitle">Read-only MCP server built for tight context budgets</h2>
+        <p class="lede"><span data-copy="mcpLede1">Five bounded tools let coding agents query past sessions </span><mark class="lede-accent" data-copy="mcpLede2">without overflowing context</mark><span data-copy="mcpLede3">.</span></p>
+
+        <div class="mcp-tool-strip">
+          <div class="mcp-tool-pill">
+            <div class="mcp-tool-name">search_messages</div>
+            <div class="mcp-tool-desc" data-copy="mcpT1">Search messages by keyword with turn numbers and excerpts.</div>
+          </div>
+          <div class="mcp-tool-pill">
+            <div class="mcp-tool-name">search_sessions</div>
+            <div class="mcp-tool-desc" data-copy="mcpT2">Find past sessions scoped by repo and tool.</div>
+          </div>
+          <div class="mcp-tool-pill">
+            <div class="mcp-tool-name">list_recent_sessions</div>
+            <div class="mcp-tool-desc" data-copy="mcpT3">See recent work by other agents in this repo.</div>
+          </div>
+          <div class="mcp-tool-pill">
+            <div class="mcp-tool-name">get_session</div>
+            <div class="mcp-tool-desc" data-copy="mcpT4">Read a small window around a match, page forward, or inspect one recorded event.</div>
+          </div>
+          <div class="mcp-tool-pill">
+            <div class="mcp-tool-name">file_history</div>
+            <div class="mcp-tool-desc" data-copy="mcpT5">Trace file reads, edits, and commands across worktrees.</div>
+          </div>
+        </div>
+
+        <div class="dark-guard-grid">
+          <div class="dark-guard-card">
+            <h3 data-copy="mcpG1Title">Hard reply budget per page</h3>
+            <div class="ui-metric-row">
+              <span class="ui-metric-item"><span class="ui-metric-num">≤ 50</span><span class="ui-metric-unit" data-copy="mcpM1">msgs</span></span>
+              <span class="ui-metric-item"><span class="ui-metric-num">≤ 6,000</span><span class="ui-metric-unit" data-copy="mcpM2">chars</span></span>
+              <span class="ui-metric-item"><span class="ui-metric-num">≤ 8,800</span><span class="ui-metric-unit" data-copy="mcpM3">bytes</span></span>
+            </div>
+            <p data-copy="mcpG1Body">Includes a resume cursor. Old cursors fail cleanly after reindex.</p>
+          </div>
+          <div class="dark-guard-card">
+            <h3 data-copy="mcpG2Title">Automatic current-session exclusion</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="mcpF1">One-time token</span>
+              <span class="ui-arrow" aria-hidden="true">→</span>
+              <span class="ui-chip" data-copy="mcpF2">Pre-rank filter</span>
+              <span class="ui-chip is-no" data-copy="mcpF3">✕ Live turn</span>
+            </div>
+            <p data-copy="mcpG2Body">Agents never retrieve their own in-progress turn as history.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="file-history" class="chapter" data-rail-title="File History" data-rail-key="railFileHistory">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="fhEyebrow">13 · EVIDENCE FORENSICS</div>
+        <h2 data-copy="fhTitle">File forensics: inspect recorded file operations first, conversation second</h2>
+
+        <figure class="diagram-shell is-compact">
+          <div class="diagram-scroll" tabindex="0" role="region" aria-label="Recall file_history two-stage forensics diagram" data-label="fhRegionLabel">
+            <img id="fh-diagram-img" class="arch-svg" src="./assets/recall-file-history.svg" width="1360" height="560" alt="Three-stage MCP file_history forensics diagram tracing src/payments/retry.rs across Codex, Claude Code, and Cursor">
+          </div>
+          <figcaption class="diagram-caption">
+            <span class="mobile-only-hint" data-copy="fhMobileHint">Scroll sideways to view the full diagram.</span>
+            <a id="fh-diagram-link" href="./assets/recall-file-history.svg" target="_blank" rel="noopener noreferrer" data-copy="fhOpenSvg">Open SVG ↗</a>
+          </figcaption>
+        </figure>
+
+        <div class="callout-box caution">
+          <div class="callout-label" data-copy="fhCallLabel">FACTS STAY SEPARATE FROM CLAIMS</div>
+          <div class="ui-strip">
+            <span class="ui-chip is-warn" data-copy="fhChip1">Scan complete ≠ Command succeeded</span>
+            <span class="ui-chip is-warn" data-copy="fhChip2">Event count ≠ Code edit count</span>
+          </div>
+          <p data-copy="fhCallBody">Recall reports what logs recorded without guessing whether a shell command passed.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="remote-share" class="chapter tinted" data-rail-title="Remote & Share" data-rail-key="railRemoteShare">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="rsEyebrow">14 · PERSONAL MOBILITY</div>
+        <h2 data-copy="rsTitle">Multi-machine sync on your own bucket, secret-checked static shares</h2>
+
+        <div class="compare-grid">
+          <article class="brief-card">
+            <span class="role-tag role-accent">RECALL REMOTE</span>
+            <h3 data-copy="rs1Title">Own Cloudflare R2 or S3 bucket</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="rs1C1">✓ Own bucket</span>
+              <span class="ui-chip is-ok" data-copy="rs1C2">✓ SHA-256 verified</span>
+              <span class="ui-chip is-ok" data-copy="rs1C3">✓ Conflict-safe</span>
+            </div>
+            <p data-copy="rs1Body">Core owns merges and locks. Extensions only move verified snapshots.</p>
+            <pre class="cmd-inline"><code>recall remote connect
+recall remote sync
+recall remote sync schedule install --interval 30m</code></pre>
+          </article>
+
+          <article class="brief-card">
+            <span class="role-tag role-a">RECALL SHARE</span>
+            <h3 data-copy="rs2Title">Static HTML bundles with offline secret scan</h3>
+            <div class="ui-strip">
+              <span class="ui-chip is-ok" data-copy="rs2C1">✓ Linked subagents</span>
+              <span class="ui-chip is-no" data-copy="rs2C2">✕ Offline secret block</span>
+              <span class="ui-chip is-ok" data-copy="rs2C3">✓ Path scrub</span>
+            </div>
+            <p data-copy="rs2Body">Bundle linked sessions with a summary. Secrets block before output.</p>
+            <pre class="cmd-inline"><code>recall session share --id &lt;id&gt; --include-related --dry-run
+recall session share --id &lt;id&gt; --include-related --tldr-file tldr.md
+recall share unpublish &lt;share-id&gt; --yes</code></pre>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="ext-model" class="chapter" data-rail-title="Extension Model" data-rail-key="railExtModel">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="emEyebrow">15 · EXTENSION ARCHITECTURE · TRADE-OFFS</div>
+        <h2 data-copy="emTitle">Why standalone subcommands beat shared libraries and WASM</h2>
+        <p class="lede"><span data-copy="emLede1">One rule sets the boundary: </span><strong class="lede-focus" data-copy="emLede2">Core owns index writes</strong><span data-copy="emLede3">, while workflows, publishing, and cloud sync ship as </span><mark class="lede-accent" data-copy="emLede4">standalone recall-&lt;name&gt; binaries</mark><span data-copy="emLede5">.</span></p>
+
+        <div class="matrix-wrap" tabindex="0" role="region" aria-label="CLI extension architecture comparison" data-label="emRegionLabel">
+          <table class="ownership-matrix">
+            <thead>
+              <tr>
+                <th data-copy="emThOpt">Mechanism</th>
+                <th data-copy="emThStatus">Verdict</th>
+                <th data-copy="emThWhy">Engineering Rationale</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>
+                  <span data-copy="emR1Name">External subcommand binaries</span>
+                  <span class="matrix-cmd">recall-&lt;name&gt; (Cargo / Git / gh model)</span>
+                </th>
+                <td><span class="badge-own role-accent" data-copy="emR1St">Chosen</span></td>
+                <td><span class="matrix-note" data-copy="emR1Why">Language-agnostic, crash-isolated, no binary compatibility lock-in, and independent release cycles.</span></td>
+              </tr>
+              <tr>
+                <th>
+                  <span data-copy="emR2Name">Rust dynamic libraries (dylib)</span>
+                  <span class="matrix-cmd">libloading / abi_stable</span>
+                </th>
+                <td><span class="badge-reject" data-copy="emR2St">Not chosen</span></td>
+                <td><span class="matrix-note" data-copy="emR2Why">Rust has no stable ABI. Maintaining unsafe C bridge layers creates permanent breakage risk.</span></td>
+              </tr>
+              <tr>
+                <th>
+                  <span data-copy="emR3Name">WASM sandbox runtime</span>
+                  <span class="matrix-cmd">Extism / Zellij model</span>
+                </th>
+                <td><span class="badge-defer" data-copy="emR3St">Deferred</span></td>
+                <td><span class="matrix-note" data-copy="emR3Why">Built for sandboxing untrusted third-party code, not for clean boundaries between official features.</span></td>
+              </tr>
+              <tr>
+                <th>
+                  <span data-copy="emR4Name">Long-lived protocol subprocess</span>
+                  <span class="matrix-cmd">Nushell / Terraform model</span>
+                </th>
+                <td><span class="badge-part" data-copy="emR4St">Future seam</span></td>
+                <td><span class="matrix-note" data-copy="emR4Why">If a live web UI ever hits process-startup latency, the same JSON protocol can run as a long-lived server.</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout-box">
+          <div class="callout-label" data-copy="emCallLabel">NO SECURITY THEATER</div>
+          <div class="ui-strip" style="margin: 0 0 6px;">
+            <span class="ui-chip is-no" data-copy="emNo1">✕ Private SQLite schema</span>
+            <span class="ui-chip is-no" data-copy="emNo2">✕ No fake permission flags</span>
+          </div>
+          <p data-copy="emCallBody">Internals stay private, and manifests omit flags the OS does not isolate.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="ext-protocol" class="chapter tinted" data-rail-title="Extension Protocol" data-rail-key="railExtProto">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="epEyebrow">16 · EXTENSION MECHANICS · DISTRIBUTION &amp; CONTRACTS</div>
+        <h2 data-copy="epTitle">Atomic install registry plus two process-isolated contracts</h2>
+
+        <figure class="diagram-shell">
+          <div class="diagram-scroll" tabindex="0" role="region" aria-label="Recall extension distribution and protocol diagram" data-label="extRegionLabel">
+            <img id="ext-diagram-img" class="arch-svg" src="./assets/recall-extension-flow.svg" width="1360" height="660" alt="Recall extension managed install pipeline, single-authority installed.json commit, CLI JSON subcommand dispatch, and Remote Transport framing">
+          </div>
+          <figcaption class="diagram-caption">
+            <span class="mobile-only-hint" data-copy="epMobileHint">Scroll sideways to view the full diagram.</span>
+            <a id="ext-diagram-link" href="./assets/recall-extension-flow.svg" target="_blank" rel="noopener noreferrer" data-copy="epOpenSvg">Open SVG ↗</a>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="ecosystem" class="chapter" data-rail-title="Extension Ecosystem" data-rail-key="railEco">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="ecoEyebrow">17 · PLUGIN ECOSYSTEM</div>
+        <h2 data-copy="ecoTitle">Seven official extensions plus bundled Agent Skills</h2>
+
+        <div class="ext-split">
+          <div class="stack-note">
+            <span class="ext-kind-pill" data-copy="ecoPill1">SKILL · INSTRUCTIONS</span>
+            <h3 data-copy="ecoDiff1Title">Bundled Skills (recall skill install)</h3>
+            <p data-copy="ecoDiff1Body">Teaches coding agents how to search, trace file history, and share safely.</p>
+          </div>
+          <div class="stack-note">
+            <span class="ext-kind-pill is-neutral" data-copy="ecoPill2">BINARY · EXECUTABLE</span>
+            <h3 data-copy="ecoDiff2Title">Executable Extensions (recall ext install)</h3>
+            <p data-copy="ecoDiff2Body">Standalone binaries under recall-org that ship and update independently.</p>
+          </div>
+        </div>
+
+        <div class="ext-grid">
+          <div class="ext-card">
+            <div class="ext-card-head">
+              <span class="ext-name">probe</span>
+              <span class="ext-kind" data-copy="ecoKRef">REGISTRY</span>
+            </div>
+            <p data-copy="ecoDProbe">Official extension catalog and minimal reference plugin.</p>
+            <a class="ext-repo" href="https://github.com/recall-org/extensions" target="_blank" rel="noopener noreferrer">recall-org/extensions ↗</a>
+          </div>
+          <div class="ext-card">
+            <div class="ext-card-head">
+              <span class="ext-name">r2</span>
+              <span class="ext-kind" data-copy="ecoKTrans">TRANSPORT</span>
+            </div>
+            <p data-copy="ecoDR2">Default Cloudflare R2 object transport over S3 API.</p>
+            <a class="ext-repo" href="https://github.com/recall-org/recall-r2" target="_blank" rel="noopener noreferrer">recall-org/recall-r2 ↗</a>
+          </div>
+          <div class="ext-card">
+            <div class="ext-card-head">
+              <span class="ext-name">opendal</span>
+              <span class="ext-kind" data-copy="ecoKTrans">TRANSPORT</span>
+            </div>
+            <p data-copy="ecoDOpendal">Sync to S3, OSS, and other object stores via Apache OpenDAL.</p>
+            <a class="ext-repo" href="https://github.com/recall-org/recall-opendal" target="_blank" rel="noopener noreferrer">recall-org/recall-opendal ↗</a>
+          </div>
+          <div class="ext-card">
+            <div class="ext-card-head">
+              <span class="ext-name">publish</span>
+              <span class="ext-kind" data-copy="ecoKPub">PUBLISH</span>
+            </div>
+            <p data-copy="ecoDPub">Publish exported sessions to external platforms.</p>
+            <a class="ext-repo" href="https://github.com/recall-org/recall-publish" target="_blank" rel="noopener noreferrer">recall-org/recall-publish ↗</a>
+          </div>
+          <div class="ext-card">
+            <div class="ext-card-head">
+              <span class="ext-name">reflect</span>
+              <span class="ext-kind" data-copy="ecoKWork">WORKFLOW</span>
+            </div>
+            <p data-copy="ecoDReflect">Review workflow friction, user corrections, and handoff gaps.</p>
+            <a class="ext-repo" href="https://github.com/recall-org/recall-reflect" target="_blank" rel="noopener noreferrer">recall-org/recall-reflect ↗</a>
+          </div>
+          <div class="ext-card">
+            <div class="ext-card-head">
+              <span class="ext-name">calibrate</span>
+              <span class="ext-kind" data-copy="ecoKWork">WORKFLOW</span>
+            </div>
+            <p data-copy="ecoDCalib">Run evidence-backed evaluations against real past sessions.</p>
+            <a class="ext-repo" href="https://github.com/recall-org/recall-calibrate" target="_blank" rel="noopener noreferrer">recall-org/recall-calibrate ↗</a>
+          </div>
+          <div class="ext-card">
+            <div class="ext-card-head">
+              <span class="ext-name">powercontext</span>
+              <span class="ext-kind" data-copy="ecoKCtx">CONTEXT</span>
+            </div>
+            <p data-copy="ecoDPower">Aggregate deeper cross-session context over the CLI protocol.</p>
+            <a class="ext-repo" href="https://github.com/recall-org/recall-powercontext" target="_blank" rel="noopener noreferrer">recall-org/recall-powercontext ↗</a>
+          </div>
+          <div class="ext-card is-seam">
+            <div class="ext-card-head">
+              <span class="ext-name">recall-team</span>
+              <span class="ext-kind" data-copy="ecoKTeam">TEAM SEAM</span>
+            </div>
+            <p data-copy="ecoDTeam">Adds shared team search, role-based access (RBAC), and PR commit lineage on the same seam.</p>
+            <span class="ext-repo" data-copy="ecoTeamTag">Zero Core bloat</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="matrix-start" class="chapter tinted" data-rail-title="Capabilities & Start" data-rail-key="railMatrix">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="matEyebrow">18 · CAPABILITIES &amp; QUICK START</div>
+        <h2 data-copy="matTitle">Built-in capabilities, ready in four commands</h2>
+
+        <div class="cap-domains" aria-hidden="true">
+          <div class="cap-domain-tag tone-blue"><span class="cap-dot"></span><span data-copy="capD1">Collect &amp; Index</span></div>
+          <div class="cap-domain-tag tone-purple"><span class="cap-dot"></span><span data-copy="capD2">Human Surfaces</span></div>
+          <div class="cap-domain-tag tone-teal"><span class="cap-dot"></span><span data-copy="capD3">AI &amp; Forensics</span></div>
+          <div class="cap-domain-tag tone-green"><span class="cap-dot"></span><span data-copy="capD4">Mobility &amp; Safety</span></div>
+          <div class="cap-domain-tag tone-amber"><span class="cap-dot"></span><span data-copy="capD5">Protocol &amp; Host</span></div>
+        </div>
+
+        <div class="cap-matrix">
+          <div class="cap-cell tone-blue">
+            <div class="cap-head"><span class="cap-name" data-copy="cap01T">Multi-Tool Adapters</span></div>
+            <div class="cap-sub" data-copy="cap01S">CLI, IDE, and desktop</div>
+          </div>
+          <div class="cap-cell tone-blue">
+            <div class="cap-head"><span class="cap-name" data-copy="cap02T">Dual Full-Text Search</span></div>
+            <div class="cap-sub" data-copy="cap02S">English tokens + CJK substrings</div>
+          </div>
+          <div class="cap-cell tone-blue">
+            <div class="cap-head"><span class="cap-name" data-copy="cap03T">Selective Backfill</span></div>
+            <div class="cap-sub" data-copy="cap03S">Re-extract usage or events only</div>
+          </div>
+          <div class="cap-cell tone-blue">
+            <div class="cap-head"><span class="cap-name" data-copy="cap04T">Scheduled Sync</span></div>
+            <div class="cap-sub" data-copy="cap04S">Background macOS LaunchAgent</div>
+          </div>
+
+          <div class="cap-cell tone-purple">
+            <div class="cap-head"><span class="cap-name" data-copy="cap05T">Terminal UI</span></div>
+            <div class="cap-sub" data-copy="cap05S">Async search, zero input lag</div>
+          </div>
+          <div class="cap-cell tone-purple">
+            <div class="cap-head"><span class="cap-name" data-copy="cap06T">Anchored Context</span></div>
+            <div class="cap-sub" data-copy="cap06S">Jump straight to matched turns</div>
+          </div>
+          <div class="cap-cell tone-purple">
+            <div class="cap-head"><span class="cap-name" data-copy="cap07T">Resume &amp; Handoff</span></div>
+            <div class="cap-sub" data-copy="cap07S">Original or target CLI</div>
+          </div>
+          <div class="cap-cell tone-purple">
+            <div class="cap-head"><span class="cap-name" data-copy="cap08T">Usage Dashboard</span></div>
+            <div class="cap-sub" data-copy="cap08S">Real token counts, no fake USD</div>
+          </div>
+
+          <div class="cap-cell tone-teal">
+            <div class="cap-head"><span class="cap-name" data-copy="cap09T">5 Agent Tools</span></div>
+            <div class="cap-sub" data-copy="cap09S">Read-only MCP server</div>
+          </div>
+          <div class="cap-cell tone-teal">
+            <div class="cap-head"><span class="cap-name" data-copy="cap10T">File History</span></div>
+            <div class="cap-sub" data-copy="cap10S">Cross-worktree event trace</div>
+          </div>
+          <div class="cap-cell tone-teal">
+            <div class="cap-head"><span class="cap-name" data-copy="cap11T">Reply Size Cap</span></div>
+            <div class="cap-sub" data-copy="cap11S">6,000 chars / 8,800 bytes max</div>
+          </div>
+          <div class="cap-cell tone-teal">
+            <div class="cap-head"><span class="cap-name" data-copy="cap12T">Skip Live Turn</span></div>
+            <div class="cap-sub" data-copy="cap12S">Never echoes current session</div>
+          </div>
+
+          <div class="cap-cell tone-green">
+            <div class="cap-head"><span class="cap-name" data-copy="cap13T">Own-Bucket Sync</span></div>
+            <div class="cap-sub" data-copy="cap13S">Cloudflare R2 or S3 stores</div>
+          </div>
+          <div class="cap-cell tone-green">
+            <div class="cap-head"><span class="cap-name" data-copy="cap14T">Static Share</span></div>
+            <div class="cap-sub" data-copy="cap14S">Linked bundle, TL;DR, unpublish</div>
+          </div>
+          <div class="cap-cell tone-green">
+            <div class="cap-head"><span class="cap-name" data-copy="cap15T">Secret Scanner</span></div>
+            <div class="cap-sub" data-copy="cap15S">Offline block &amp; path scrub</div>
+          </div>
+          <div class="cap-cell tone-green">
+            <div class="cap-head"><span class="cap-name" data-copy="cap16T">JSONL Backup</span></div>
+            <div class="cap-sub" data-copy="cap16S">Dry-run import &amp; full export</div>
+          </div>
+
+          <div class="cap-cell tone-amber">
+            <div class="cap-head"><span class="cap-name" data-copy="cap17T">Stable Contracts</span></div>
+            <div class="cap-sub" data-copy="cap17S">Additive CLI &amp; config keys</div>
+          </div>
+          <div class="cap-cell tone-amber">
+            <div class="cap-head"><span class="cap-name" data-copy="cap18T">Clean CLI JSON</span></div>
+            <div class="cap-sub" data-copy="cap18S">Data on stdout, logs on stderr</div>
+          </div>
+          <div class="cap-cell tone-amber">
+            <div class="cap-head"><span class="cap-name" data-copy="cap19T">Sync Transport</span></div>
+            <div class="cap-sub" data-copy="cap19S">2 MiB frames + SHA-256 check</div>
+          </div>
+          <div class="cap-cell tone-amber">
+            <div class="cap-head"><span class="cap-name" data-copy="cap20T">Extension Host</span></div>
+            <div class="cap-sub" data-copy="cap20S">Verified install + atomic registry</div>
+          </div>
+        </div>
+
+        <div class="quickstart-compact">
+          <div class="qs-step is-primary">
+            <div class="qs-head"><span class="qs-num">01</span><h3 data-copy="qs1Title">Install binary</h3></div>
+            <code class="cmd-inline">brew install samzong/tap/recall</code>
+          </div>
+          <div class="qs-step">
+            <div class="qs-head"><span class="qs-num">02</span><h3 data-copy="qs2Title">Sync &amp; launch TUI</h3></div>
+            <code class="cmd-inline">recall sync --project all &amp;&amp; recall</code>
+          </div>
+          <div class="qs-step">
+            <div class="qs-head"><span class="qs-num">03</span><h3 data-copy="qs3Title">Connect agents</h3></div>
+            <code class="cmd-inline">recall mcp install &amp;&amp; recall skill install</code>
+          </div>
+          <div class="qs-step">
+            <div class="qs-head"><span class="qs-num">04</span><h3 data-copy="qs4Title">Install extensions</h3></div>
+            <code class="cmd-inline">recall ext list --available &amp;&amp; recall ext install r2</code>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="opensource" class="chapter" data-rail-title="Open Source" data-rail-key="railOss">
+      <div class="chapter-inner">
+        <div class="eyebrow" data-copy="ossEyebrow">19 · OPEN SOURCE</div>
+        <h2 data-copy="ossTitle">MIT open source, with every indexed session on your own disk</h2>
+        <p class="lede"><span data-copy="ossLede1">Inspect the code, add an adapter, or star the repository on GitHub.</span></p>
+
+        <div class="oss-layout">
+          <div class="oss-hero-card">
+            <div class="oss-hero-main">
+              <div class="oss-pill-row">
+                <span class="oss-pill">MACOS · LINUX · WINDOWS</span>
+                <span class="oss-pill">HOMEBREW</span>
+              </div>
+              <div class="oss-repo-head">
+                <img class="oss-repo-logo" src="./assets/favicon.svg" width="36" height="36" alt="Recall logo">
+                <h3>samzong/Recall</h3>
+              </div>
+              <p class="oss-desc" data-copy="ossDesc">Single Rust binary for cross-tool session search, file-change forensics, real token usage, and standalone extensions.</p>
+
+              <div class="oss-quick-links">
+                <a href="https://github.com/samzong/Recall/blob/main/README.md" target="_blank" rel="noopener noreferrer" data-copy="ossLinkReadme">README</a>
+                <span aria-hidden="true">·</span>
+                <a href="https://github.com/samzong/Recall/blob/main/docs/extensions.md" target="_blank" rel="noopener noreferrer" data-copy="ossLinkExtDoc">Extensions Design</a>
+                <span aria-hidden="true">·</span>
+                <a href="https://github.com/recall-org/extensions" target="_blank" rel="noopener noreferrer" data-copy="ossLinkReg">Registry</a>
+                <span aria-hidden="true">·</span>
+                <a href="https://github.com/samzong/Recall/issues" target="_blank" rel="noopener noreferrer" data-copy="ossLinkIssues">Issues</a>
+              </div>
+            </div>
+
+            <div class="oss-cta-row">
+              <a class="oss-btn-star" href="https://github.com/samzong/Recall" target="_blank" rel="noopener noreferrer" data-copy="ossStar">★ Star on GitHub</a>
+              <a class="oss-btn-release" href="https://github.com/samzong/Recall/releases/latest" target="_blank" rel="noopener noreferrer" data-copy="ossReleases">Releases ↗</a>
+            </div>
+          </div>
+
+          <div class="oss-qr-card">
+            <a class="oss-qr-frame" href="https://github.com/samzong/Recall" target="_blank" rel="noopener noreferrer">
+              <img src="./assets/recall-github-qr.svg" width="140" height="140" alt="QR code linking to https://github.com/samzong/Recall">
+            </a>
+            <span class="oss-qr-label" data-copy="ossQrLabel">SCAN FOR GITHUB</span>
+            <span class="oss-qr-sub" data-copy="ossQrSub">github.com/samzong/Recall</span>
+          </div>
+        </div>
+
+        <div class="team-bridge">
+          <span class="team-bridge-label" data-copy="teamBridgeLabel">BEYOND SINGLE-PLAYER</span>
+          <p data-copy="teamBridgeBody">When teams need shared search, PR commit lineage, role-based access (RBAC), and offboarding handoff, Recall Team connects on this same extension seam.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

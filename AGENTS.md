@@ -110,6 +110,11 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - The independent rx launcher lives at https://github.com/samzong/rx.
 - `skills/recall/` is embedded in the core binary and installed by
   `recall skill install`; edits require rebuilding the binary.
+- `docs/recall-overview/` is an external briefing snapshot, not per-PR live
+  documentation. Routine feature, fix, and adapter pull requests do not need to
+  update it. Refresh it before talks, investor briefings, or minor and major
+  releases by inspecting `git log <recall-snapshot-commit>..HEAD --stat`, where
+  `recall-snapshot-commit` is recorded in `docs/recall-overview/index.html`.
 - `.local/` is scratch, not an architecture source.
 
 ## Releases
