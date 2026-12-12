@@ -37,6 +37,16 @@ EXPECTED_MCP_TOOLS = {
 }
 
 
+def expected_db_schema() -> int:
+    m = re.search(
+        r"(?m)^pub\(crate\)\s+const\s+SCHEMA_VERSION:\s*i64\s*=\s*(\d+);$",
+        (ROOT / "src/db/schema.rs").read_text("utf-8"),
+    )
+    if not m:
+        raise SystemExit("missing SCHEMA_VERSION in src/db/schema.rs")
+    return int(m.group(1))
+
+
 def parse_semver(tag: str):
     match = PRIMARY_TAG_RE.fullmatch(tag)
     if not match:
@@ -248,7 +258,7 @@ def verify_functional_smoke(binary: Path, home: Path, env: dict[str, str], proje
         run_cli(binary, env, home, "sync", "--source", "rx-agent", "--project", str(project_dir))
     info = json.loads(run_cli(binary, env, home, "info", "--format", "json").stdout)
     assert info["protocol_version"] == 2 and info["schemas"]["export_record"] == 7, info
-    assert info["schemas"]["database"] >= 25, info
+    assert info["schemas"]["database"] == expected_db_schema(), info
     assert next(s for s in info["sources"] if s["id"] == "rx-agent")["sessions"] == 1, info
     listed = json.loads(
         run_cli(binary, env, home, "session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout
@@ -333,7 +343,7 @@ def smoke_archive(archive_path: Path, target: str | None, expected_version: str 
                 stop_temp_workers(temp / "old-bin")
                 assert len(list(up_home.rglob("recall.db"))) == 1
                 up_info = json.loads(run_cli(binary, up_env, up_home, "info", "--format", "json").stdout)
-                assert up_info["schemas"]["database"] == 32, up_info
+                assert up_info["schemas"]["database"] == expected_db_schema(), up_info
                 assert "semantic_queue" not in up_info, up_info
                 assert "semantic_enabled" not in up_info["settings"], up_info
                 verify_functional_smoke(binary, up_home, up_env, None)
@@ -399,6 +409,7 @@ def smoke_local(binary: Path) -> int:
             run_cli(smoke_bin, env, home, "sync", "--project", "all")
             version_out = run_cli(smoke_bin, env, home, "--version").stdout.strip()
             info = json.loads(run_cli(smoke_bin, env, home, "info", "--format", "json").stdout)
+            assert info["schemas"]["database"] == expected_db_schema(), info
             usage = json.loads(run_cli(smoke_bin, env, home, "usage", "--json").stdout)
             tokens = usage["summary"]["tokens"]
             buckets = sum(tokens[k] for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"))
