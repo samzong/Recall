@@ -122,8 +122,10 @@ PATH lookup. On macOS, the plist sets `HOME` and a fixed `PATH`
 the service inherits the `systemd --user` manager environment and explicitly
 sets `HOME`, `PATH` (including the installing `git` directory when outside the
 standard system directories), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and
-`XDG_STATE_HOME`. On Windows, the task inherits the user registry environment.
-For remote sync, all three platforms preserve `AWS_PROFILE`,
+`XDG_STATE_HOME`. On Windows, the task inherits the user registry environment
+except `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`,
+which the scheduled runner clears so scheduled remote sync reads saved AWS
+profiles and credential files consistently across platforms. For remote sync, all three platforms preserve `AWS_PROFILE`,
 `AWS_DEFAULT_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, and `AWS_CONFIG_FILE` when
 set during install. Relative AWS file paths become absolute. Reinstall the
 schedule after changing those paths. Credential values are never copied into

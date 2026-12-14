@@ -30,6 +30,30 @@ fn manager_unit_dir_follows_manager_xdg_then_home_then_passwd() {
         resolve_unit_dir_from_env(&empty, passwd_home),
         PathBuf::from("/home/passwd-user/.config/systemd/user")
     );
+
+    let quoted_spaces =
+        parse_show_environment("HOME=/home/alice\nXDG_CONFIG_HOME=$'/home/alice/My Config'\n");
+    assert_eq!(
+        quoted_spaces.get("XDG_CONFIG_HOME").map(String::as_str),
+        Some("/home/alice/My Config")
+    );
+    assert_eq!(
+        resolve_unit_dir(
+            Some("/home/alice/My Config/systemd/user /etc/systemd/user"),
+            &quoted_spaces,
+            Path::new("/home/alice"),
+        ),
+        PathBuf::from("/home/alice/My Config/systemd/user")
+    );
+    let imported = parse_show_environment("HOME=/home/alice\nXDG_CONFIG_HOME=/x/cfg\n");
+    assert_eq!(
+        resolve_unit_dir(
+            Some("/home/alice/.config/systemd/user /etc/systemd/user /usr/lib/systemd/user"),
+            &imported,
+            Path::new("/home/alice"),
+        ),
+        PathBuf::from("/home/alice/.config/systemd/user")
+    );
 }
 
 #[test]
@@ -131,7 +155,8 @@ fn rendered_units_roundtrip_special_characters_and_reject_control_chars() {
     let timer = render_timer(Job::RemoteSync, 1800);
     assert!(service.contains("UMask=0077\n"));
     assert!(service.contains("Type=oneshot\n"));
-    assert!(service.contains("%%100 $$HOME"));
+    assert!(service.contains("%%100 $HOME"));
+    assert!(!service.contains("$$HOME"));
     assert!(service.contains("Environment=\"AWS_PROFILE=team%%1\\\"quote\"\n"));
     assert!(timer.contains("OnActiveSec=1800s\n"));
     assert!(timer.contains("OnUnitActiveSec=1800s\n"));

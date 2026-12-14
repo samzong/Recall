@@ -78,6 +78,8 @@ Not covered by any check:
 - Real Windows execution of fake-Git timeout descendant cleanup (#312).
 - Post-kill `wait` under uninterruptible kernel I/O, such as a hard-mounted NFS stall (#312).
 - Later launchd intervals after the first kickstart, sleep/logout transitions, and moving the binary after schedule installation (#310).
+- Later Linux `systemd --user` timer intervals after the first run, logout transitions with or without `loginctl enable-linger`, and moving the binary after schedule installation (#502).
+- Non-administrator Windows desktop `InteractiveToken` schedule execution, visual suppression of console flashes under Windows Terminal, and later Task Scheduler repetitions after the first trigger (#503).
 - Interactive TUI visual layout and browser rendering of shared HTML bundles.
 - Native third-party CLI execution for individual sources outside local adapter acceptance (#426). CI runs fixture and CLI contract checks only.
 - Legacy Mistral Vibe 2.x sessions imported into Vibe 3.x while the legacy directory stays on disk (#425), and legacy Vibe 2.x fork-versus-continuation counter ambiguity or retained deleted parent sessions (#430). Revisit if a user reports duplicate Vibe search results or legacy usage mismatches.

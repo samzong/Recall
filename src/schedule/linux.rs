@@ -18,7 +18,7 @@ use std::process::Command;
 use units::{
     job_environment_with, last_exit_code_from_properties, parse_rendered_units,
     parse_show_environment, parse_show_properties, parse_systemd_version, render_service,
-    render_timer, resolve_unit_dir_from_env,
+    render_timer, resolve_unit_dir,
 };
 
 #[cfg(target_os = "linux")]
@@ -51,10 +51,11 @@ impl UnitManager {
         let uid = current_uid()?;
         ensure_systemd_version(job)?;
         let manager_env = query_manager_environment(job, uid)?;
+        let unit_path = query_manager_unit_path(uid);
         let passwd_home = passwd_home_dir(uid)
             .or_else(dirs::home_dir)
             .context("cannot determine home directory")?;
-        let unit_dir = resolve_unit_dir_from_env(&manager_env, &passwd_home);
+        let unit_dir = resolve_unit_dir(unit_path.as_deref(), &manager_env, &passwd_home);
         let home = dirs::home_dir().context("cannot determine home directory")?;
         let state_dir = dirs::state_dir().unwrap_or_else(|| home.join(".local/state"));
         let logs = state_dir.join("recall/logs");
@@ -309,6 +310,17 @@ fn query_manager_environment(job: Job, uid: u32) -> Result<BTreeMap<String, Stri
         );
     }
     Ok(parse_show_environment(&String::from_utf8_lossy(&output.stdout)))
+}
+
+#[cfg(target_os = "linux")]
+fn query_manager_unit_path(uid: u32) -> Option<String> {
+    let output =
+        systemctl_user_command(uid).args(["show", "-p", "UnitPath", "--value"]).output().ok()?;
+    if output.status.success() {
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        None
+    }
 }
 
 #[cfg(target_os = "linux")]

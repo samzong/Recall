@@ -42,10 +42,69 @@ pub(super) fn parse_show_environment(output: &str) -> BTreeMap<String, String> {
         if let Some((key, value)) = line.split_once('=')
             && !key.is_empty()
         {
-            env.insert(key.to_string(), value.to_string());
+            env.insert(key.to_string(), unquote_systemd_env_value(value));
         }
     }
     env
+}
+
+fn unquote_systemd_env_value(value: &str) -> String {
+    if let Some(inner) = value.strip_prefix("$'").and_then(|s| s.strip_suffix('\'')) {
+        return unescape_ansi_c(inner);
+    }
+    if let Some(inner) = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        return inner.to_string();
+    }
+    if let Some(inner) = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\'
+                && let Some(next) = chars.next()
+            {
+                out.push(next);
+            } else {
+                out.push(ch);
+            }
+        }
+        return out;
+    }
+    value.to_string()
+}
+
+fn unescape_ansi_c(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('\'') => out.push('\''),
+            Some('"') => out.push('"'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('x') => {
+                let mut hex = String::new();
+                for _ in 0..2 {
+                    if let Some(&c) = chars.peek()
+                        && c.is_ascii_hexdigit()
+                    {
+                        hex.push(chars.next().unwrap());
+                    }
+                }
+                if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                    out.push(byte as char);
+                }
+            }
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 pub(super) fn resolve_unit_dir_from_env(
@@ -63,6 +122,57 @@ pub(super) fn resolve_unit_dir_from_env(
         return PathBuf::from(home).join(".config/systemd/user");
     }
     passwd_home.join(".config/systemd/user")
+}
+
+fn unit_path_contains(unit_path: &str, candidate: &Path) -> bool {
+    let Some(needle) = candidate.to_str() else {
+        return false;
+    };
+    if needle.is_empty() {
+        return false;
+    }
+    let bytes = unit_path.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = unit_path[offset..].find(needle) {
+        let start = offset + pos;
+        let end = start + needle.len();
+        let left_ok = start == 0 || bytes[start - 1] == b' ';
+        let right_ok = end == bytes.len() || bytes[end] == b' ';
+        if left_ok && right_ok {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
+pub(super) fn resolve_unit_dir(
+    unit_path: Option<&str>,
+    manager_env: &BTreeMap<String, String>,
+    passwd_home: &Path,
+) -> PathBuf {
+    let from_env = resolve_unit_dir_from_env(manager_env, passwd_home);
+    let from_passwd = passwd_home.join(".config/systemd/user");
+    if let Some(up) = unit_path.map(str::trim).filter(|s| !s.is_empty()) {
+        if unit_path_contains(up, &from_env) {
+            return from_env;
+        }
+        if unit_path_contains(up, &from_passwd) {
+            return from_passwd;
+        }
+        for token in up.split_whitespace() {
+            if token.starts_with('/')
+                && token.ends_with("/systemd/user")
+                && !token.starts_with("/run/")
+                && !token.starts_with("/etc/")
+                && !token.starts_with("/usr/")
+                && !token.starts_with("/lib/")
+            {
+                return PathBuf::from(token);
+            }
+        }
+    }
+    from_env
 }
 
 pub(super) fn parse_show_properties(output: &str) -> BTreeMap<String, String> {
@@ -96,7 +206,23 @@ fn ensure_systemd_safe(text: &str) -> Result<()> {
     Ok(())
 }
 
-fn escape_exec_token(text: &str) -> Result<String> {
+fn escape_exec_binary(text: &str) -> Result<String> {
+    ensure_systemd_safe(text)?;
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '%' => out.push_str("%%"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    Ok(out)
+}
+
+fn escape_exec_arg(text: &str) -> Result<String> {
     ensure_systemd_safe(text)?;
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -153,10 +279,6 @@ fn unescape_exec_first_token(line: &str) -> Result<String> {
             '%' => {
                 ensure!(chars.next() == Some('%'), "unexpected specifier in ExecStart");
                 out.push('%');
-            }
-            '$' => {
-                ensure!(chars.next() == Some('$'), "unexpected variable in ExecStart");
-                out.push('$');
             }
             _ => out.push(ch),
         }
@@ -229,9 +351,9 @@ pub(super) fn render_service(
     ensure!(binary.is_absolute(), "Recall executable path must be absolute");
     let binary_text = binary.to_str().context("Recall executable path must be valid UTF-8")?;
     let mut exec_tokens = Vec::with_capacity(1 + job.arguments().len());
-    exec_tokens.push(escape_exec_token(binary_text)?);
+    exec_tokens.push(escape_exec_binary(binary_text)?);
     for arg in job.arguments() {
-        exec_tokens.push(escape_exec_token(arg)?);
+        exec_tokens.push(escape_exec_arg(arg)?);
     }
     let exec_start = exec_tokens.join(" ");
     let mut env_lines = String::new();
