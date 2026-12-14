@@ -311,8 +311,58 @@ fn decode_xml_bytes(raw: &[u8]) -> Result<String> {
             body.as_chunks::<2>().0.iter().copied().map(u16::from_be_bytes).collect();
         return String::from_utf16(&units).context("invalid UTF-16BE task XML");
     }
-    let text = std::str::from_utf8(raw).context("invalid UTF-8 task XML")?;
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(text).to_string())
+    if let Ok(text) = std::str::from_utf8(raw) {
+        return Ok(text.strip_prefix('\u{feff}').unwrap_or(text).to_string());
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(text) = decode_windows_console_bytes(raw) {
+        return Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string());
+    }
+    bail!("invalid UTF-8 task XML")
+}
+
+#[cfg(target_os = "windows")]
+fn decode_windows_console_bytes(raw: &[u8]) -> Option<String> {
+    unsafe extern "system" {
+        fn GetConsoleOutputCP() -> u32;
+        fn GetACP() -> u32;
+        fn MultiByteToWideChar(
+            code_page: u32,
+            dw_flags: u32,
+            lp_multi_byte_str: *const u8,
+            cb_multi_byte: i32,
+            lp_wide_char_str: *mut u16,
+            cch_wide_char: i32,
+        ) -> i32;
+    }
+    const MB_ERR_INVALID_CHARS: u32 = 0x0000_0008;
+    if raw.is_empty() {
+        return Some(String::new());
+    }
+    let len = i32::try_from(raw.len()).ok()?;
+    let console_cp = unsafe { GetConsoleOutputCP() };
+    let acp = unsafe { GetACP() };
+    for (cp, flags) in
+        [(console_cp, MB_ERR_INVALID_CHARS), (acp, MB_ERR_INVALID_CHARS), (console_cp, 0), (acp, 0)]
+    {
+        if cp == 0 {
+            continue;
+        }
+        let needed =
+            unsafe { MultiByteToWideChar(cp, flags, raw.as_ptr(), len, std::ptr::null_mut(), 0) };
+        if needed <= 0 {
+            continue;
+        }
+        let mut wide = vec![0u16; needed as usize];
+        let written =
+            unsafe { MultiByteToWideChar(cp, flags, raw.as_ptr(), len, wide.as_mut_ptr(), needed) };
+        if written > 0
+            && let Ok(text) = String::from_utf16(&wide[..written as usize])
+        {
+            return Some(text);
+        }
+    }
+    None
 }
 
 fn extract_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {

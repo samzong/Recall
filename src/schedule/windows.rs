@@ -69,13 +69,13 @@ impl TaskManager {
         })
     }
 
-    fn query_task(&self) -> Result<Option<ParsedTask>> {
+    fn task_exists(&self) -> Result<bool> {
         let output = Command::new(&self.schtasks)
-            .args(["/Query", "/TN", &self.task_name, "/XML"])
+            .args(["/Query", "/TN", &self.task_name])
             .output()
             .with_context(|| format!("cannot run {}", self.schtasks.display()))?;
         if output.status.success() {
-            return Ok(Some(parse_task_xml(&output.stdout)?));
+            return Ok(true);
         }
         let csv_output = Command::new(&self.schtasks)
             .args(["/Query", "/FO", "CSV", "/NH"])
@@ -91,7 +91,13 @@ impl TaskManager {
                 .map(|field| field.trim().trim_matches('"') == expected)
                 .unwrap_or(false)
         });
-        if listed { command_error("schtasks /Query /XML", &output) } else { Ok(None) }
+        if listed { command_error("schtasks /Query /TN", &output) } else { Ok(false) }
+    }
+
+    fn query_task_xml(&self) -> Result<ParsedTask> {
+        let output =
+            checked(Command::new(&self.schtasks).args(["/Query", "/TN", &self.task_name, "/XML"]))?;
+        parse_task_xml(&output.stdout)
     }
 
     fn install(&self, interval: u32) -> Result<()> {
@@ -120,10 +126,8 @@ impl TaskManager {
         let schedules_dir = self.state_path.parent().context("schedule path has no parent")?;
         fs::create_dir_all(logs_dir)?;
         fs::create_dir_all(schedules_dir)?;
-        match fs::remove_file(&self.state_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+        if self.task_exists()? {
+            let _ = Command::new(&self.schtasks).args(["/End", "/TN", &self.task_name]).output();
         }
         let mut temporary = tempfile::NamedTempFile::new_in(schedules_dir)?;
         temporary.write_all(&xml_bytes)?;
@@ -136,8 +140,13 @@ impl TaskManager {
                 .arg("/F"),
         )?;
         drop(xml_path);
+        match fs::remove_file(&self.state_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
         ensure!(
-            self.query_task()?.is_some(),
+            self.task_exists()?,
             "scheduled task {} was not registered after creation",
             self.task_name
         );
@@ -153,7 +162,10 @@ impl TaskManager {
     }
 
     fn uninstall(&self) -> Result<()> {
-        if self.query_task()?.is_some() {
+        if self.task_exists()? {
+            let _ = Command::new(&self.schtasks)
+                .args(["/Change", "/TN", &self.task_name, "/DISABLE"])
+                .output();
             let _ = Command::new(&self.schtasks).args(["/End", "/TN", &self.task_name]).output();
             checked(Command::new(&self.schtasks).args(["/Delete", "/TN", &self.task_name, "/F"]))?;
         }
@@ -171,16 +183,17 @@ impl TaskManager {
     }
 
     fn status(&self) -> Result<()> {
-        let task = self.query_task()?;
-        let installed = task.is_some();
-        let loaded = task.as_ref().is_some_and(|t| t.enabled);
+        let installed = self.task_exists()?;
+        let parsed = if installed { self.query_task_xml().ok() } else { None };
+        let loaded =
+            if installed { parsed.as_ref().map(|t| t.enabled).unwrap_or(true) } else { false };
         println!(
             "{}: {}\nLoaded: {}",
             if installed { "Installed" } else { "Not installed" },
             self.task_name,
             if loaded { "yes" } else { "no" }
         );
-        if let Some(task) = task {
+        if installed {
             let last_exit = match fs::read_to_string(&self.state_path) {
                 Ok(text) => serde_json::from_str::<RunState>(&text)
                     .map(|state| state.last_exit_code.to_string())
@@ -190,12 +203,17 @@ impl TaskManager {
                 }
                 Err(error) => return Err(error.into()),
             };
-            println!(
-                "Last exit code: {last_exit}\nInterval: {}s\nBinary: {}\nBinary exists: {}",
-                task.interval,
-                task.binary,
-                if Path::new(&task.binary).try_exists()? { "yes" } else { "no" }
-            );
+            println!("Last exit code: {last_exit}");
+            if let Some(task) = parsed {
+                println!(
+                    "Interval: {}s\nBinary: {}\nBinary exists: {}",
+                    task.interval,
+                    task.binary,
+                    if Path::new(&task.binary).try_exists()? { "yes" } else { "no" }
+                );
+            } else {
+                println!("Interval: unavailable");
+            }
         }
         log_status("Stdout", &self.stdout)?;
         log_status("Stderr", &self.stderr)?;
