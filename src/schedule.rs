@@ -216,7 +216,7 @@ fn unsupported(os: &str) -> Result<()> {
 #[cfg(target_os = "macos")]
 mod macos;
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(unix, test)))]
 mod linux;
 
 #[cfg(any(target_os = "windows", test))]
