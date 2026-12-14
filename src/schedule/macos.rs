@@ -1,11 +1,11 @@
-use super::{Job, ScheduleCommands};
+use super::{Job, ScheduleCommands, aws_environment_with, checked, command_error, log_status};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 impl Job {
@@ -13,27 +13,6 @@ impl Job {
         match self {
             Self::LocalSync => "io.github.samzong.recall.sync",
             Self::RemoteSync => "io.github.samzong.recall.remote-sync",
-        }
-    }
-
-    fn log_name(self) -> &'static str {
-        match self {
-            Self::LocalSync => "sync",
-            Self::RemoteSync => "remote-sync",
-        }
-    }
-
-    fn arguments(self) -> &'static [&'static str] {
-        match self {
-            Self::LocalSync => &["sync", "--project", "all"],
-            Self::RemoteSync => &["remote", "sync"],
-        }
-    }
-
-    fn command(self) -> &'static str {
-        match self {
-            Self::LocalSync => "recall sync schedule",
-            Self::RemoteSync => "recall remote sync schedule",
         }
     }
 }
@@ -199,34 +178,6 @@ struct Definition {
     standard_error_path: PathBuf,
 }
 
-fn log_status(name: &str, path: &Path) -> Result<()> {
-    let modified = match fs::metadata(path) {
-        Ok(metadata) => chrono::DateTime::<chrono::Utc>::from(metadata.modified()?).to_rfc3339(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "none".to_string(),
-        Err(error) => return Err(error.into()),
-    };
-    println!("{name}: {}\n{name} last modified: {modified}", path.display());
-    Ok(())
-}
-
-fn checked(command: &mut Command) -> Result<Output> {
-    let output = command
-        .output()
-        .with_context(|| format!("cannot run {}", command.get_program().to_string_lossy()))?;
-    if !output.status.success() {
-        return command_error(&command.get_program().to_string_lossy(), &output);
-    }
-    Ok(output)
-}
-
-fn command_error<T>(name: &str, output: &Output) -> Result<T> {
-    anyhow::bail!(
-        "{name} exited with {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    )
-}
-
 fn xml_path(path: &Path) -> Result<String> {
     let text = path.to_str().context("LaunchAgent paths must be valid UTF-8")?;
     xml_text(text)
@@ -260,36 +211,10 @@ fn job_environment_with(
         "PATH",
         "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".to_string(),
     );
-    if job == Job::LocalSync {
-        return Ok(environment);
-    }
-    for name in ["AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE"] {
-        if let Some(value) = variable(name) {
-            environment.insert(name, aws_file_path(Path::new(&value), home)?);
-        }
-    }
-    for name in ["AWS_PROFILE", "AWS_DEFAULT_PROFILE"] {
-        if let Some(value) = variable(name) {
-            environment.insert(
-                name,
-                value
-                    .into_string()
-                    .map_err(|_| anyhow::anyhow!("AWS profile must be valid UTF-8"))?,
-            );
-        }
+    if job == Job::RemoteSync {
+        environment.extend(aws_environment_with(home, variable)?);
     }
     Ok(environment)
-}
-
-fn aws_file_path(value: &Path, home: &Path) -> Result<String> {
-    let path = if value.as_os_str().is_empty() {
-        PathBuf::new()
-    } else if let Ok(suffix) = value.strip_prefix("~") {
-        home.join(suffix)
-    } else {
-        std::path::absolute(value)?
-    };
-    Ok(path.to_str().context("AWS file path must be valid UTF-8")?.to_string())
 }
 
 fn render_plist(

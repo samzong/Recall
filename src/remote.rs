@@ -53,7 +53,7 @@ pub(crate) enum RemoteCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum RemoteSyncCommands {
-    #[command(about = "Manage scheduled remote sync (macOS only)")]
+    #[command(about = "Manage scheduled remote sync (macOS and Linux)")]
     Schedule {
         #[command(subcommand)]
         command: crate::schedule::ScheduleCommands,

@@ -110,8 +110,8 @@ Recall manages official installs outside the user's PATH.
 `<data_dir>/recall/recall.db`.
 
 Scheduled remote sync uses this managed directory and does not use PATH.
-See [scheduled remote sync](../remote-sync.md#scheduled-remote-sync-macos) for its
-LaunchAgent environment and failure diagnostics.
+See [scheduled remote sync](../remote-sync.md#scheduled-remote-sync-macos-and-linux) for its
+scheduler environment and failure diagnostics.
 
 `installed.json` is local host state, not a copy of the manifest or catalog. It
 stores only the installed version and the offline help description:
