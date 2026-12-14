@@ -450,3 +450,35 @@ fn sync_guards_git_head_for_stale_main_and_live_feature_sessions() {
     assert_eq!(after_reprocess.git_branch.as_deref(), Some("feat/live"));
     assert_eq!(after_reprocess.head_commit, feat_meta.head_commit);
 }
+
+#[test]
+fn sync_strips_ephemeral_no_ingest_from_custom_title_and_event_target() {
+    let store = Store::open_in_memory().unwrap();
+    let wrapped = crate::ephemeral::wrap_ephemeral("team:ana-418", "secret teammate note");
+    let mut raw = crate::adapters::RawSession::search_only(
+        "ephem-1",
+        None,
+        1_800_000_000_000,
+        Some(1_800_000_001_000),
+        None,
+        vec![crate::adapters::RawMessage {
+            role: Role::User,
+            content: "local user question".into(),
+            timestamp: Some(1_800_000_000_000),
+        }],
+    );
+    raw.custom_title = Some(wrapped.clone());
+    raw.events = vec![event("command", &format!("echo {wrapped}"), &format!("ran {wrapped}"))];
+    raw.event_parser_version = Some(1);
+
+    let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw).unwrap();
+    let sess = store.get_native_session("codex", "ephem-1").unwrap().unwrap();
+    assert!(!sess.title.contains("secret teammate note"));
+    assert_eq!(sess.title, "local user question");
+    assert!(!sess.custom_title.as_deref().unwrap_or_default().contains("secret teammate note"));
+
+    let exported = export(&store, ExportTransform::default());
+    let serialized = serde_json::to_string(&exported).unwrap();
+    assert!(!serialized.contains("secret teammate note"));
+    assert!(!serialized.contains("recall-team-ephemeral"));
+}

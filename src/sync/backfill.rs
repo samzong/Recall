@@ -162,6 +162,9 @@ impl SyncJob {
             && let Some(parser_version) = raw.event_parser_version
         {
             for event in &mut raw.events {
+                if let Some(target) = event.target.as_mut() {
+                    *target = crate::ephemeral::strip_ephemeral_no_ingest(target).into_owned();
+                }
                 if let Some(summary) = event.summary.as_mut() {
                     *summary = crate::ephemeral::strip_ephemeral_no_ingest(summary).into_owned();
                 }

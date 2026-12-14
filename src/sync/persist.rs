@@ -263,10 +263,13 @@ impl SyncJob {
                 crate::ephemeral::strip_ephemeral_no_ingest(&message.content).into_owned();
         }
 
-        let title = raw
-            .custom_title
-            .clone()
-            .filter(|t| !t.is_empty())
+        let custom_title = raw.custom_title.map(|custom_title| {
+            crate::ephemeral::strip_ephemeral_no_ingest(&custom_title).into_owned()
+        });
+        let title = custom_title
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_string)
             .unwrap_or_else(|| generate_title(&raw_messages));
 
         let session = Session {
@@ -282,7 +285,7 @@ impl SyncJob {
             updated_at: raw.updated_at,
             message_count: msg_count,
             entrypoint: raw.entrypoint,
-            custom_title: raw.custom_title,
+            custom_title,
             summary: raw
                 .summary
                 .map(|summary| crate::ephemeral::strip_ephemeral_no_ingest(&summary).into_owned()),
@@ -309,6 +312,9 @@ impl SyncJob {
         let (events, event_parser_version) = if persist_events {
             let mut events = raw.events;
             for event in &mut events {
+                if let Some(target) = event.target.as_mut() {
+                    *target = crate::ephemeral::strip_ephemeral_no_ingest(target).into_owned();
+                }
                 if let Some(summary) = event.summary.as_mut() {
                     *summary = crate::ephemeral::strip_ephemeral_no_ingest(summary).into_owned();
                 }
