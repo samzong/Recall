@@ -16,21 +16,19 @@ RUNTIME Single Rust binary · Local full-text index
 
 INTERFACES TUI · CLI · MCP · Extensions
 
-[github.com/samzong/Recall](https://github.com/samzong/Recall) Press ↓ ↑ to navigate · Press F for fullscreen
-
-02 · PROBLEM
+[github.com/samzong/Recall](https://github.com/samzong/Recall) ↓ ↑ Navigate · 1–5 Jump Act · G Chapter Grid · F Fullscreen
 
 ## Code lands in Git. Reasoning scatters across disks.
 
-Developers rotate between Claude Code, Codex, Cursor, and Antigravity inside one repo. Context breaks at every tool boundary.
+Even when a team standardizes on one or two tools, every new chat window, worktree checkout, or IDE-to-CLI switch starts cold. Context breaks across sessions, branches, and tools.
 
-FRAGMENTED LOGS
+ISOLATED LOGS
 
-### Dozens of incompatible formats
+### Path-locked logs and incompatible formats
 
 JSONL ✕ SQLite ✕ .dotfiles
 
-Finding a past root cause starts with guessing which tool ran.
+Tools lock transcripts to one folder path or private format. Past sessions vanish across worktrees and CLI-plus-IDE setups.
 
 CONTEXT BREAK
 
@@ -38,7 +36,7 @@ CONTEXT BREAK
 
 Yesterday ─✕→ New window
 
-Switching tools drops rejected options, forcing manual copy-paste.
+New sessions and context resets drop rejected options. Engineers must dig through old logs and paste context by hand.
 
 MISSING LINEAGE
 
@@ -46,9 +44,7 @@ MISSING LINEAGE
 
 ✓ Git Diff ✕ Trade-offs & errors
 
-Final code lands in Git. Failed tests and rejected designs disappear.
-
-03 · POSITIONING
+Final code lands in Git. Failed tests and rejected designs stay buried in unindexed local chats.
 
 ## Five stages from raw transcripts to extensible workflows
 
@@ -58,7 +54,7 @@ STAGE 01
 
 Normalize native tool logs into one session model.
 
-recall sync
+`recall sync`
 
 STAGE 02
 
@@ -66,7 +62,7 @@ STAGE 02
 
 Full-text search, file events, and deduplicated usage.
 
-recall.db
+`recall.db`
 
 STAGE 03
 
@@ -74,7 +70,7 @@ STAGE 03
 
 Fast terminal browsing and bounded agent reads.
 
-TUI · CLI · MCP
+`TUI · CLI · MCP`
 
 STAGE 04
 
@@ -82,7 +78,7 @@ STAGE 04
 
 Cross-tool handoff, own cloud-bucket sync, and secret-checked share.
 
-handoff · remote · share
+`handoff · remote · share`
 
 STAGE 05
 
@@ -90,7 +86,7 @@ STAGE 05
 
 Standalone extension binaries read through a stable JSON interface.
 
-recall ext
+`recall ext`
 
 Single-Tool History
 
@@ -134,17 +130,13 @@ Recall
 
 One structured index across tools for human search, bounded agent reads, and clean extensions.
 
-04 · SYSTEM ARCHITECTURE
-
 ## One-way data flow: only Recall Core writes the index
 
 Only Core writes to the local SQLite database. Adapters read tool logs, and every downstream interface reads a stable versioned contract.
 
 [Recall four-plane local-first system architecture showing read-only adapters, core sync and SQLite with dual FTS5, and human, MCP, and extension surfaces]
 
-Scroll sideways to view the full diagram. [Open SVG ↗](./assets/recall-architecture.svg)
-
-05 · COLLECTION & NORMALIZATION
+Scroll sideways to view the full diagram. [Zoom SVG ⤢](./assets/recall-architecture.svg)
 
 ## 40+ adapters with independent message, usage, and event upgrades
 
@@ -218,9 +210,7 @@ Every tool converts into one shared session format. When usage or event parsing 
 
 [OpenHands]OpenHands
 
-+ More
-
-ALSO INCLUDED Antigravity Desktop · OpenClaude · CodeWhale · Crush · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi
+ALSO INCLUDED (+10) Antigravity Desktop · OpenClaude · CodeWhale · Crush · OMP · rx-agent · Prime Agent · GJC · Kimchi · Senpi
 
 RO
 
@@ -240,31 +230,29 @@ Upgrades re-extract usage or events without re-parsing chat text.
 
 Deleted logs prune only after an error-free full sync.
 
-06 · ADDING A NEW ADAPTER
-
-## One module, two registration lines, zero schema migration
+## Add a new adapter: one module, two registration lines, zero schema migration
 
 ### 01 · Implement SourceAdapter
 
-src/adapters/<tool>.rs
+`src/adapters/<tool>.rs`
 
 Convert native tool logs into a unified session with millisecond timestamps. Return an empty list if the tool is not installed.
 
 ### 02 · Register in all_adapters()
 
-src/adapters/mod.rs
+`src/adapters/mod.rs`
 
 Sync, search, TUI filters, and CLI flags pick up the new source with zero database changes.
 
 ### 03 · Attach optional capabilities
 
-same RawSession
+`same RawSession`
 
 Optionally attach real token usage, file events, and resume or handoff commands on the same session.
 
 ### 04 · Isolated real-tool verification
 
-tests/fixtures/<tool>/
+`tests/fixtures/<tool>/`
 
 Run the real tool in a clean temp HOME (read, command, edit), save a sanitized fixture, and pass make check.
 
@@ -295,48 +283,40 @@ $ recall session resume --source my-tool \
 $ make check
 ```
 
-07 · CORE ENGINE INTERNALS
-
 ## Bilingual full-text search, isolated storage domains, and a non-blocking TUI
 
-01 · DUAL INDEX
+DUAL FTS5 INDEX
 
-unicode61 + trigram
+### unicode61 + trigram
 
 unicode61English & code symbols
 
 trigramCJK phrases & error snippets
 
-SQLite FTS5
+`SQLite FTS5`
 
-+
+ISOLATED DOMAINS
 
-02 · ISOLATED STORAGE
-
-5 domains + lossless upgrades
+### 5 domains + lossless upgrades
 
 session message event usage remote ↑ Auto upgrade, zero rebuild
 
-SQLite PRAGMA user_version
+`SQLite PRAGMA user_version`
 
-+
+NON-BLOCKING TUI
 
-03 · NON-BLOCKING TUI
-
-Async search + stale guard
+### Async search + stale guard
 
 Keystroke → Worker → #ID match ✕ Drop stale
 
-Background search worker
+`Background search worker`
 
 ```
-# Separation of text and tool payloads
+Separation of text and tool payloads
 messages  -> prompts + replies            -> indexed for full-text search
 events    -> shell commands, edits, diffs -> indexed for file history
 outcome   -> clean search hits; raw diffs stay queryable on demand
 ```
-
-08 · DESIGN DECISIONS · SCOPE & USAGE
 
 ## One repository identity across worktrees, and deduplicated token counts
 
@@ -358,23 +338,21 @@ Forked and re-imported sessions deduplicate globally before filtering.
 
 [Recall usage card visual showing observed token buckets, per-agent distribution, and global is_counted deduplication]
 
-Scroll sideways to view the full diagram. [Open SVG ↗](./assets/recall-usage-card.svg)
-
-09 · SYNC HYGIENE & PRIVACY BOUNDARIES
+Scroll sideways to view the full diagram. [Zoom SVG ⤢](./assets/recall-usage-card.svg)
 
 ## Incremental background sync with explicit opt-outs
 
-01 · INCREMENTAL
+INCREMENTAL
 
 ### Project or global sync
 
-Repo fast --project all
+Repo fast `--project all`
 
 Fast current-repo scans daily. Global runs backfill events.
 
-recall sync --backfill-events
+`recall sync --backfill-events`
 
-02 · SCHEDULED
+SCHEDULED
 
 ### Scheduled background sync
 
@@ -382,9 +360,9 @@ LaunchAgent ✕ No secret copy
 
 Auto-updates in background without copying credentials.
 
-recall sync schedule install
+`recall sync schedule install`
 
-03 · CONFIG SCOPE
+CONFIG SCOPE
 
 ### Explicit exclusions
 
@@ -392,9 +370,9 @@ Local + Remote
 
 Exclude tools or private paths once across local and cloud.
 
-config.json
+`config.json`
 
-04 · SECRET GUARD
+SECRET GUARD
 
 ### Offline leak blocking
 
@@ -402,9 +380,7 @@ config.json
 
 Stops shares on credential hits and strips local paths.
 
---reject-secrets
-
-10 · HUMAN WORKFLOW
+`--reject-secrets`
 
 ## Sub-10ms terminal search with split-pane context preview
 
@@ -412,19 +388,15 @@ Launch recall to filter sessions across tools, jump straight to the matched turn
 
 [Recall Ratatui TUI terminal mockup showing search box, source/project/time filters, multi-agent hit list, and anchored message preview]
 
-Scroll sideways to view the full terminal preview. [Open SVG ↗](./assets/recall-tui-preview.svg)
-
-11 · CROSS-AGENT CONTINUITY
+Scroll sideways to view the full terminal preview. [Zoom SVG ⤢](./assets/recall-tui-preview.svg)
 
 ## Three explicit paths to pick up interrupted work
 
 | Mode | Target Discovery | Action | When to Use |
 | --- | --- | --- | --- |
-| Native Resume recall session resume --id <id> | Original tool session ID | Original CLI | Reopen the exact session (--print-command previews first) |
-| Cross-Tool Handoff recall session handoff --id <id> --to codex | Any tool that supports launching a new session | Target CLI | Move an in-progress task from one coding tool to another |
-| Continue Here list_recent_sessions -> get_session(tail) | Latest 5 sessions, last 12 turns | Active agent | Continue unfinished work inside your current window |
-
-12 · AI AGENT WORKFLOW
+| Native Resume `recall session resume --id <id>` | Original tool session ID | Original CLI | Reopen the exact session (--print-command previews first) |
+| Cross-Tool Handoff `recall session handoff --id <id> --to codex` | Any tool that supports launching a new session | Target CLI | Move an in-progress task from one coding tool to another |
+| Continue Here `list_recent_sessions -> get_session(tail)` | Latest 5 sessions, last 12 turns | Active agent | Continue unfinished work inside your current window |
 
 ## Read-only MCP server built for tight context budgets
 
@@ -462,21 +434,17 @@ One-time token → Pre-rank filter ✕ Live turn
 
 Agents never retrieve their own in-progress turn as history.
 
-13 · EVIDENCE FORENSICS
-
 ## File forensics: inspect recorded file operations first, conversation second
 
 [Three-stage MCP file_history forensics diagram tracing src/payments/retry.rs across Codex, Claude Code, and Cursor]
 
-Scroll sideways to view the full diagram. [Open SVG ↗](./assets/recall-file-history.svg)
+Scroll sideways to view the full diagram. [Zoom SVG ⤢](./assets/recall-file-history.svg)
 
 FACTS STAY SEPARATE FROM CLAIMS
 
 Scan complete ≠ Command succeeded Event count ≠ Code edit count
 
 Recall reports what logs recorded without guessing whether a shell command passed.
-
-14 · PERSONAL MOBILITY
 
 ## Multi-machine sync on your own bucket, secret-checked static shares
 
@@ -508,34 +476,28 @@ recall session share --id <id> --include-related --tldr-file tldr.md
 recall share unpublish <share-id> --yes
 ```
 
-15 · EXTENSION ARCHITECTURE · TRADE-OFFS
-
 ## Why standalone subcommands beat shared libraries and WASM
 
 One rule sets the boundary: Core owns index writes, while workflows, publishing, and cloud sync ship as standalone recall-<name> binaries.
 
 | Mechanism | Verdict | Engineering Rationale |
 | --- | --- | --- |
-| External subcommand binaries recall-<name> (Cargo / Git / gh model) | Chosen | Language-agnostic, crash-isolated, no binary compatibility lock-in, and independent release cycles. |
-| Rust dynamic libraries (dylib) libloading / abi_stable | Not chosen | Rust has no stable ABI. Maintaining unsafe C bridge layers creates permanent breakage risk. |
-| WASM sandbox runtime Extism / Zellij model | Deferred | Built for sandboxing untrusted third-party code, not for clean boundaries between official features. |
-| Long-lived protocol subprocess Nushell / Terraform model | Future seam | If a live web UI ever hits process-startup latency, the same JSON protocol can run as a long-lived server. |
+| External subcommand binaries `recall-<name> (Cargo / Git / gh model)` | Chosen | Language-agnostic, crash-isolated, no binary compatibility lock-in, and independent release cycles. |
+| Rust dynamic libraries (dylib) `libloading / abi_stable` | Not chosen | Rust has no stable ABI. Maintaining unsafe C bridge layers creates permanent breakage risk. |
+| WASM sandbox runtime `Extism / Zellij model` | Deferred | Built for sandboxing untrusted third-party code, not for clean boundaries between official features. |
+| Long-lived protocol subprocess `Nushell / Terraform model` | Future seam | If a live web UI ever hits process-startup latency, the same JSON protocol can run as a long-lived server. |
 
-NO SECURITY THEATER
+HONEST OS BOUNDARIES
 
 ✕ Private SQLite schema ✕ No fake permission flags
 
 Internals stay private, and manifests omit flags the OS does not isolate.
 
-16 · EXTENSION MECHANICS · DISTRIBUTION & CONTRACTS
-
-## Atomic install registry plus two process-isolated contracts
+## Extension host: atomic install registry and two JSON contracts
 
 [Recall extension managed install pipeline, single-authority installed.json commit, CLI JSON subcommand dispatch, and Remote Transport framing]
 
-Scroll sideways to view the full diagram. [Open SVG ↗](./assets/recall-extension-flow.svg)
-
-17 · PLUGIN ECOSYSTEM
+Scroll sideways to view the full diagram. [Zoom SVG ⤢](./assets/recall-extension-flow.svg)
 
 ## Seven official extensions plus bundled Agent Skills
 
@@ -598,8 +560,6 @@ recall-team TEAM SEAM
 Adds shared team search, role-based access (RBAC), and PR commit lineage on the same seam.
 
 Zero Core bloat
-
-18 · CAPABILITIES & QUICK START
 
 ## Built-in capabilities, ready in four commands
 
@@ -716,8 +676,6 @@ Verified install + atomic registry
 ### Install extensions
 
 `recall ext list --available && recall ext install r2`
-
-19 · OPEN SOURCE
 
 ## MIT open source, with every indexed session on your own disk
 

@@ -4,7 +4,7 @@
   <desc id="rc-ext-zh-desc">展示官方目录验签、独立于 PATH 的单权威 installed.json 状态提交、recall &lt;name&gt; 外部子命令分发、CLI JSON 查询契约以及远端传输帧协议。</desc>
   <defs>
     <pattern id="ext-zh-dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+      <circle cx="2" cy="2" r="1" fill="#7d948d" opacity="0.08"/>
     </pattern>
     <marker id="ext-zh-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
@@ -33,16 +33,16 @@
     </style>
   </defs>
 
-  <rect width="1360" height="660" fill="#ffffff"/>
+  <rect width="1360" height="660" fill="#fbfcfa"/>
   <rect width="1360" height="660" fill="url(#ext-zh-dots)"/>
-  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+  <path d="M36 24H1324" stroke="#5f746d" stroke-width="1.25" stroke-linecap="round"/>
 
   <text x="36" y="50" class="kicker">扩展宿主 · 托管分发与双协议契约</text>
   <text x="36" y="80" class="title">单权威安装状态机 + 两套进程隔离协议</text>
   <text x="36" y="104" class="subtitle">官方二进制验签后装入 PATH 之外的托管目录，运行时只通过 stdin/stdout JSON 交互</text>
 
   <g id="install-band-zh">
-    <rect x="36" y="128" width="1288" height="170" rx="14" fill="#f5f6fa" stroke="#0a0a0f" stroke-width="1.6"/>
+    <rect x="36" y="128" width="1288" height="170" rx="14" fill="#f2f5f3" stroke="#52665f" stroke-width="1.25"/>
     <text x="56" y="156" class="sub-h">托管安装与升级流程（recall ext install / upgrade &lt;name&gt;）</text>
 
     <g data-bp-node="catalog" data-bp-label="官方注册表 catalog.json">
@@ -112,8 +112,8 @@
 
   <g id="ext-footer-zh">
     <rect x="36" y="596" width="1288" height="44" rx="10" fill="#0a0a0f"/>
-    <text x="56" y="623" class="rail-k">拒绝安全表演</text>
-    <text x="166" y="623" class="rail-v">Manifest 只声明身份与协议兼容版本——不在原生二进制上写无法强制执行的假权限清单</text>
+    <text x="56" y="623" class="rail-k">诚实权限边界</text>
+    <text x="166" y="623" class="rail-v">Manifest 只声明身份与协议兼容版本，不在原生二进制上写无法强制执行的假权限清单</text>
   </g>
 
   <path data-bp-edge="managed-root->dispatch-cli" data-bp-label="子命令转发" d="M350 298 V338" class="conn" stroke="#0a6b5c" marker-end="url(#ext-zh-arr-blue)"/>
