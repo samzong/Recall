@@ -33,7 +33,6 @@ impl SyncJob {
         }
 
         let repo_identity = self.repo_cache.resolve(raw.directory.as_deref())?;
-        let git_head = self.repo_cache.resolve_git_head(raw.directory.as_deref())?;
         if !self
             .options
             .scope
@@ -264,10 +263,13 @@ impl SyncJob {
                 crate::ephemeral::strip_ephemeral_no_ingest(&message.content).into_owned();
         }
 
-        let title = raw
-            .custom_title
-            .clone()
-            .filter(|t| !t.is_empty())
+        let custom_title = raw.custom_title.map(|custom_title| {
+            crate::ephemeral::strip_ephemeral_no_ingest(&custom_title).into_owned()
+        });
+        let title = custom_title
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_string)
             .unwrap_or_else(|| generate_title(&raw_messages));
 
         let session = Session {
@@ -283,7 +285,7 @@ impl SyncJob {
             updated_at: raw.updated_at,
             message_count: msg_count,
             entrypoint: raw.entrypoint,
-            custom_title: raw.custom_title,
+            custom_title,
             summary: raw
                 .summary
                 .map(|summary| crate::ephemeral::strip_ephemeral_no_ingest(&summary).into_owned()),
@@ -310,6 +312,9 @@ impl SyncJob {
         let (events, event_parser_version) = if persist_events {
             let mut events = raw.events;
             for event in &mut events {
+                if let Some(target) = event.target.as_mut() {
+                    *target = crate::ephemeral::strip_ephemeral_no_ingest(target).into_owned();
+                }
                 if let Some(summary) = event.summary.as_mut() {
                     *summary = crate::ephemeral::strip_ephemeral_no_ingest(summary).into_owned();
                 }
@@ -337,12 +342,22 @@ impl SyncJob {
             &topology,
             source_updated_at,
         )?;
-        if git_head.branch.is_some() || git_head.head_commit.is_some() {
-            self.store.set_git_head(
-                &session.id,
-                git_head.branch.as_deref(),
-                git_head.head_commit.as_deref(),
-            )?;
+        let now_ms = super::git_head::current_unix_ms();
+        if super::git_head::session_is_live_for_git_head(
+            session.started_at,
+            session.updated_at,
+            now_ms,
+        ) {
+            let git_head = self.repo_cache.resolve_git_head(session.directory.as_deref())?;
+            let (branch, commit) = super::git_head::select_live_git_head(
+                session.started_at,
+                session.updated_at,
+                now_ms,
+                &git_head,
+            );
+            if branch.is_some() || commit.is_some() {
+                self.store.set_git_head(&session.id, branch, commit)?;
+            }
         }
         if let Some(host) = &self.host {
             host.observe(&self.store.conn, source_id, &raw_source_id)?;

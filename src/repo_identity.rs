@@ -19,6 +19,8 @@ pub(crate) struct RepoIdentity {
 pub(crate) struct GitHead {
     pub(crate) branch: Option<String>,
     pub(crate) head_commit: Option<String>,
+    pub(crate) committed_at_ms: Option<i64>,
+    pub(crate) default_branch: Option<String>,
 }
 
 #[derive(Default)]
@@ -177,13 +179,34 @@ impl GitProbe {
 
 impl GitProbe {
     pub(crate) fn git_head(self, toplevel: &str) -> Result<GitHead> {
-        let head_commit = git_output(["-C", toplevel, "rev-parse", "--verify", "HEAD"], self)
-            .with_context(|| format!("cannot probe Git HEAD for directory {toplevel:?}"))?
-            .filter(|value| is_commit_id(value));
+        let log_out =
+            git_output(["-C", toplevel, "log", "-1", "--format=%H%n%ct", "HEAD"], self)
+                .with_context(|| format!("cannot probe Git HEAD for directory {toplevel:?}"))?;
+        let (head_commit, committed_at_ms) = match log_out {
+            Some(text) => {
+                let mut lines = text.lines();
+                let commit = lines.next().map(str::trim).filter(|value| is_commit_id(value));
+                let committed_at_ms = commit.and_then(|_| {
+                    lines
+                        .next()
+                        .and_then(|value| value.trim().parse::<i64>().ok())
+                        .and_then(|seconds| seconds.checked_mul(1_000))
+                });
+                (commit.map(str::to_string), committed_at_ms)
+            }
+            None => (None, None),
+        };
         let branch =
             git_output(["-C", toplevel, "symbolic-ref", "--quiet", "--short", "HEAD"], self)
                 .with_context(|| format!("cannot probe Git branch for directory {toplevel:?}"))?;
-        Ok(GitHead { branch, head_commit })
+        let default_branch = git_output(
+            ["-C", toplevel, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+            self,
+        )
+        .with_context(|| format!("cannot probe Git default branch for directory {toplevel:?}"))?
+        .map(|value| value.strip_prefix("origin/").unwrap_or(&value).to_string())
+        .filter(|value| !value.is_empty());
+        Ok(GitHead { branch, head_commit, committed_at_ms, default_branch })
     }
 }
 
@@ -422,10 +445,12 @@ mod tests {
         let head = RepoIdentityCache::default().resolve_git_head(Some(root)).unwrap();
         assert_eq!(head.branch.as_deref(), Some("feature/x"));
         assert!(head.head_commit.as_deref().is_some_and(is_commit_id));
+        assert!(head.committed_at_ms.is_some_and(|ts| ts > 0));
         git(&["checkout", "-q", "--detach"]);
         let detached = RepoIdentityCache::default().resolve_git_head(Some(root)).unwrap();
         assert_eq!(detached.branch, None);
         assert_eq!(detached.head_commit, head.head_commit);
+        assert_eq!(detached.committed_at_ms, head.committed_at_ms);
         assert_eq!(
             RepoIdentityCache::default().resolve_git_head(Some("/nonexistent-recall-dir")).unwrap(),
             GitHead::default()

@@ -162,6 +162,9 @@ impl SyncJob {
             && let Some(parser_version) = raw.event_parser_version
         {
             for event in &mut raw.events {
+                if let Some(target) = event.target.as_mut() {
+                    *target = crate::ephemeral::strip_ephemeral_no_ingest(target).into_owned();
+                }
                 if let Some(summary) = event.summary.as_mut() {
                     *summary = crate::ephemeral::strip_ephemeral_no_ingest(summary).into_owned();
                 }
@@ -209,11 +212,15 @@ impl SyncJob {
                 || raw.summary.is_some()
                 || raw.duration_minutes.is_some())
         {
+            let clean_title =
+                raw.custom_title.as_deref().map(crate::ephemeral::strip_ephemeral_no_ingest);
+            let clean_summary =
+                raw.summary.as_deref().map(crate::ephemeral::strip_ephemeral_no_ingest);
             self.store.update_session_fields(
                 source_id,
                 raw_source_id,
-                raw.custom_title.as_deref(),
-                raw.summary.as_deref(),
+                clean_title.as_deref(),
+                clean_summary.as_deref(),
                 raw.duration_minutes,
                 None,
             )?;

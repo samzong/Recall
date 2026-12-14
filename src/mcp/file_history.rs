@@ -86,6 +86,8 @@ pub(super) struct EventList {
     pub(super) ordering: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) coverage: Option<FileHistoryCoverage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) team_candidates: Vec<EventHit>,
 }
 
 pub(super) fn empty_events(message: impl Into<String>) -> EventList {
@@ -114,12 +116,9 @@ pub(super) fn file_history_ready(
             kind: opt_trimmed(args.kind.as_deref()).map(str::to_string),
             include_command_candidates: args.include_command_candidates.unwrap_or(false),
         };
+        let limit = clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
         let page = engine
-            .file_history_page(
-                &query,
-                clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX),
-                args.cursor.as_deref(),
-            )
+            .file_history_page(&query, limit, args.cursor.as_deref())
             .map_err(|error| error.to_string())?;
         let events = page
             .events
@@ -133,73 +132,109 @@ pub(super) fn file_history_ready(
                 event
             })
             .collect::<Vec<_>>();
+        let local_ids: Vec<&str> = events.iter().map(|event| event.session_id.as_str()).collect();
+        let (team_candidates, team_notice) =
+            match (args.cursor.as_deref(), target.repo_remote.as_deref(), target.path.as_deref()) {
+                (None, Some(repo_remote), Some(rel_path)) => federated_file_events(
+                    rel_path,
+                    Some(repo_remote),
+                    limit,
+                    &local_ids,
+                    query.sources.as_deref(),
+                    query.kind.as_ref().map(std::slice::from_ref),
+                ),
+                _ => (Vec::new(), None),
+            };
         let ordering = Some(
             "known_event_timestamp_desc_then_indexed_event_id_desc; unknown_timestamps_last"
                 .to_string(),
         );
+        let page_budget = inline_page_budget(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
         if args.limit.is_some() || events.is_empty() {
-            return Ok(EventList {
-                message: events.is_empty().then(|| "No matching file evidence.".to_string()),
+            let empty_message = events.is_empty().then(|| match team_notice {
+                Some(notice) => format!("No matching file evidence. {notice}"),
+                None => "No matching file evidence.".to_string(),
+            });
+            let list = EventList {
+                message: empty_message,
                 events,
                 target_file: Some(target),
                 has_more: Some(page.next_cursor.is_some()),
                 next_cursor: page.next_cursor,
                 ordering,
                 coverage: page.coverage,
-            });
+                team_candidates: Vec::new(),
+            };
+            return team::attach_team_candidates(list, team_candidates, page_budget);
         }
-        let total = events.len();
-        for kept in (1..=total).rev() {
-            let trimmed = kept < total;
-            let has_more = trimmed || page.next_cursor.is_some();
-            let next_cursor = if trimmed {
-                Some(page.cursor_at(kept - 1).map_err(|error| error.to_string())?)
-            } else {
-                page.next_cursor.clone()
-            };
-            let mut candidate = EventList {
-                message: None,
-                events: events[..kept].to_vec(),
-                target_file: Some(target.clone()),
-                has_more: Some(has_more),
-                next_cursor,
-                ordering: ordering.clone(),
-                coverage: page.coverage.clone(),
-            };
-            if serde_json::to_vec(&candidate).map_or(0, |bytes| bytes.len()) <= MCP_INLINE_MAX_BYTES
-            {
-                return Ok(candidate);
-            }
-            let min_floor: usize = candidate
-                .events
-                .iter()
-                .filter_map(|event| event.summary.as_deref())
-                .map(|summary| json_escaped_str_bytes(summary).min(96))
-                .sum();
-            let mut summaries: Vec<Option<String>> = candidate
-                .events
-                .iter_mut()
-                .map(|event| event.summary.as_mut().map(std::mem::take))
-                .collect();
-            let mut skeleton = serde_json::to_vec(&candidate)
-                .map_or(MCP_INLINE_MAX_BYTES + 1, |bytes| bytes.len());
-            if skeleton.saturating_add(min_floor) > MCP_INLINE_MAX_BYTES {
-                for event in &mut candidate.events {
-                    event.title = truncate_json_bytes(&sanitize_lossy_text(&event.title), 120);
+        let team_reserve = team::serialized_len(&team_candidates).min(MCP_INLINE_MAX_BYTES / 3);
+        let mut budget_attempts = Vec::with_capacity(2);
+        if team_reserve > 0 {
+            budget_attempts.push(MCP_INLINE_MAX_BYTES.saturating_sub(team_reserve));
+        }
+        budget_attempts.push(MCP_INLINE_MAX_BYTES);
+        for local_budget in budget_attempts {
+            let total = events.len();
+            for kept in (1..=total).rev() {
+                let trimmed = kept < total;
+                let has_more = trimmed || page.next_cursor.is_some();
+                let next_cursor = if trimmed {
+                    Some(page.cursor_at(kept - 1).map_err(|error| error.to_string())?)
+                } else {
+                    page.next_cursor.clone()
+                };
+                let mut candidate = EventList {
+                    message: None,
+                    events: events[..kept].to_vec(),
+                    target_file: Some(target.clone()),
+                    has_more: Some(has_more),
+                    next_cursor,
+                    ordering: ordering.clone(),
+                    coverage: page.coverage.clone(),
+                    team_candidates: Vec::new(),
+                };
+                if serde_json::to_vec(&candidate).map_or(0, |bytes| bytes.len()) <= local_budget {
+                    return team::attach_team_candidates(
+                        candidate,
+                        team_candidates,
+                        MCP_INLINE_MAX_BYTES,
+                    );
                 }
-                skeleton = serde_json::to_vec(&candidate)
-                    .map_or(MCP_INLINE_MAX_BYTES + 1, |bytes| bytes.len());
-            }
-            if kept > 1 && skeleton.saturating_add(min_floor) > MCP_INLINE_MAX_BYTES {
-                continue;
-            }
-            if skeleton < MCP_INLINE_MAX_BYTES {
-                water_fill_optional(&mut summaries, MCP_INLINE_MAX_BYTES - skeleton);
-                for (event, summary) in candidate.events.iter_mut().zip(summaries) {
-                    event.summary = summary;
+                let min_floor: usize = candidate
+                    .events
+                    .iter()
+                    .filter_map(|event| event.summary.as_deref())
+                    .map(|summary| json_escaped_str_bytes(summary).min(96))
+                    .sum();
+                let mut summaries: Vec<Option<String>> = candidate
+                    .events
+                    .iter_mut()
+                    .map(|event| event.summary.as_mut().map(std::mem::take))
+                    .collect();
+                let mut skeleton =
+                    serde_json::to_vec(&candidate).map_or(local_budget + 1, |bytes| bytes.len());
+                if skeleton.saturating_add(min_floor) > local_budget {
+                    for event in &mut candidate.events {
+                        event.title = truncate_json_bytes(&sanitize_lossy_text(&event.title), 120);
+                    }
+                    skeleton = serde_json::to_vec(&candidate)
+                        .map_or(local_budget + 1, |bytes| bytes.len());
                 }
-                if enforce_inline_budget(&candidate, MCP_INLINE_MAX_BYTES).is_ok() {
-                    return Ok(candidate);
+                if kept > 1 && skeleton.saturating_add(min_floor) > local_budget {
+                    continue;
+                }
+                if skeleton < local_budget {
+                    water_fill_optional(&mut summaries, local_budget - skeleton);
+                    for (event, summary) in candidate.events.iter_mut().zip(summaries) {
+                        event.summary = summary;
+                    }
+                    if enforce_inline_budget(&candidate, local_budget).is_ok() {
+                        return team::attach_team_candidates(
+                            candidate,
+                            team_candidates,
+                            MCP_INLINE_MAX_BYTES,
+                        );
+                    }
                 }
             }
         }
@@ -213,31 +248,35 @@ pub(super) fn file_history_ready(
         None => FILE_HISTORY_KINDS.iter().map(|kind| (*kind).to_string()).collect(),
     };
     let (scope, sources) = resolve_filters(store, args.project.as_deref(), args.source.as_deref())?;
+    let limit = clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
     let hits = SearchEngine::new(&store.conn)
         .list_session_events(&SessionEventQuery {
             kinds: Some(kinds.as_slice()),
             target: path,
             sources: sources.as_deref(),
             scope: &scope,
-            limit: clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX),
+            limit,
         })
         .map_err(|error| error.to_string())?;
+    let local_ids: Vec<&str> = hits.iter().map(|hit| hit.session.id.as_str()).collect();
     let repo_hint = crate::team_federation::scope_repo_remote(&scope).map(str::to_string);
-    let answer = crate::team_federation::file_history(
+    let (team, team_notice) = federated_file_events(
         path,
         repo_hint.as_deref(),
-        clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX) as u32,
+        limit,
+        &local_ids,
+        sources.as_deref(),
+        Some(&kinds),
     );
-    let team = team::event_hits(answer.hits, path);
     let budget = inline_page_budget(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
     if hits.is_empty() {
         let message = if store_is_empty(store) { EMPTY_INDEX } else { SEARCH_EMPTY };
-        let message = match answer.notice {
+        let message = match team_notice {
             Some(notice) => format!("{message} {notice}"),
             None => message.to_string(),
         };
         let list = EventList { message: Some(message), events: Vec::new(), ..Default::default() };
-        return team::merge_event_hits(list, team, budget);
+        return team::merge_event_hits(list, team, limit, budget);
     }
     let list = EventList {
         message: None,
@@ -246,7 +285,31 @@ pub(super) fn file_history_ready(
     };
     let reserved = team::serialized_len(&team);
     let list = fit_event_list(list, budget.saturating_sub(reserved));
-    team::merge_event_hits(list, team, budget)
+    team::merge_event_hits(list, team, limit, budget)
+}
+
+fn federated_file_events(
+    path: &str,
+    repo_remote: Option<&str>,
+    limit: usize,
+    local_ids: &[&str],
+    sources: Option<&[String]>,
+    kinds: Option<&[String]>,
+) -> (Vec<EventHit>, Option<String>) {
+    let answer = crate::team_federation::file_history(path, repo_remote, limit as u32);
+    let filtered = answer
+        .hits
+        .into_iter()
+        .filter(|hit| sources.is_none_or(|allowed| allowed.iter().any(|src| src == &hit.source)))
+        .filter(|hit| {
+            kinds.is_none_or(|allowed| {
+                hit.event_kind
+                    .as_deref()
+                    .is_some_and(|kind| allowed.iter().any(|allowed_kind| allowed_kind == kind))
+            })
+        })
+        .collect();
+    (team::event_hits(filtered, local_ids, path), answer.notice)
 }
 
 pub(super) fn event_hit(hit: crate::db::search::SessionEventHit) -> EventHit {

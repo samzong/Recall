@@ -338,3 +338,147 @@ fn truncated_pem_private_key_body_is_redacted() {
     assert!(!redacted.contains("MIIEpAIBAAKCAQEA"), "{redacted}");
     assert!(redacted.contains("normal trailing line"), "{redacted}");
 }
+
+#[test]
+fn sync_guards_git_head_for_stale_main_and_live_feature_sessions() {
+    use std::process::{Command, Stdio};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_str().unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args([
+                "-C",
+                root,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "main commit"]);
+
+    let now_ms =
+        i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    let old_ms = now_ms - 47 * 24 * 60 * 60 * 1_000;
+
+    let store = Store::open_in_memory().unwrap();
+    let raw_old = crate::adapters::RawSession::search_only(
+        "old-1",
+        Some(root.to_string()),
+        old_ms,
+        Some(old_ms),
+        None,
+        vec![crate::adapters::RawMessage {
+            role: Role::User,
+            content: "old session".into(),
+            timestamp: Some(old_ms),
+        }],
+    );
+    let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw_old).unwrap();
+    let old_sess = store.get_native_session("codex", "old-1").unwrap().unwrap();
+    let old_meta = store.team_meta(&old_sess.id).unwrap();
+    assert_eq!(old_meta.git_branch, None);
+    assert_eq!(old_meta.head_commit, None);
+
+    let raw_main = crate::adapters::RawSession::search_only(
+        "main-1",
+        Some(root.to_string()),
+        now_ms - 60_000,
+        Some(now_ms),
+        None,
+        vec![crate::adapters::RawMessage {
+            role: Role::User,
+            content: "main branch session".into(),
+            timestamp: Some(now_ms),
+        }],
+    );
+    let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw_main).unwrap();
+    let main_sess = store.get_native_session("codex", "main-1").unwrap().unwrap();
+    let main_meta = store.team_meta(&main_sess.id).unwrap();
+    assert_eq!(main_meta.git_branch.as_deref(), Some("main"));
+    assert_eq!(main_meta.head_commit, None);
+
+    git(&["checkout", "-q", "-b", "feat/live"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "feature commit"]);
+    let raw_feat = crate::adapters::RawSession::search_only(
+        "feat-1",
+        Some(root.to_string()),
+        now_ms - 60_000,
+        Some(now_ms + 5_000),
+        None,
+        vec![crate::adapters::RawMessage {
+            role: Role::User,
+            content: "feature session".into(),
+            timestamp: Some(now_ms),
+        }],
+    );
+    let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw_feat).unwrap();
+    let feat_sess = store.get_native_session("codex", "feat-1").unwrap().unwrap();
+    let feat_meta = store.team_meta(&feat_sess.id).unwrap();
+    assert_eq!(feat_meta.git_branch.as_deref(), Some("feat/live"));
+    assert!(feat_meta.head_commit.is_some());
+
+    git(&["checkout", "-q", "-b", "feat/other"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "other commit"]);
+    let mut raw_feat_old = crate::adapters::RawSession::search_only(
+        "feat-1",
+        Some(root.to_string()),
+        old_ms,
+        Some(old_ms + 1_000),
+        None,
+        vec![crate::adapters::RawMessage {
+            role: Role::User,
+            content: "feature session refreshed later".into(),
+            timestamp: Some(old_ms + 1_000),
+        }],
+    );
+    raw_feat_old.refresh_session_metadata = true;
+    let store =
+        crate::sync::persist_raw_session_for_conformance(store, "codex", raw_feat_old).unwrap();
+    let after_reprocess = store.team_meta(&feat_sess.id).unwrap();
+    assert_eq!(after_reprocess.git_branch.as_deref(), Some("feat/live"));
+    assert_eq!(after_reprocess.head_commit, feat_meta.head_commit);
+}
+
+#[test]
+fn sync_strips_ephemeral_no_ingest_from_custom_title_and_event_target() {
+    let store = Store::open_in_memory().unwrap();
+    let wrapped = crate::ephemeral::wrap_ephemeral("team:ana-418", "secret teammate note");
+    let mut raw = crate::adapters::RawSession::search_only(
+        "ephem-1",
+        None,
+        1_800_000_000_000,
+        Some(1_800_000_001_000),
+        None,
+        vec![crate::adapters::RawMessage {
+            role: Role::User,
+            content: "local user question".into(),
+            timestamp: Some(1_800_000_000_000),
+        }],
+    );
+    raw.custom_title = Some(wrapped.clone());
+    raw.events = vec![event("command", &format!("echo {wrapped}"), &format!("ran {wrapped}"))];
+    raw.event_parser_version = Some(1);
+
+    let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw).unwrap();
+    let sess = store.get_native_session("codex", "ephem-1").unwrap().unwrap();
+    assert!(!sess.title.contains("secret teammate note"));
+    assert_eq!(sess.title, "local user question");
+    assert!(!sess.custom_title.as_deref().unwrap_or_default().contains("secret teammate note"));
+
+    let exported = export(&store, ExportTransform::default());
+    let serialized = serde_json::to_string(&exported).unwrap();
+    assert!(!serialized.contains("secret teammate note"));
+    assert!(!serialized.contains("recall-team-ephemeral"));
+}
