@@ -18,9 +18,16 @@ impl Store {
         branch: Option<&str>,
         head_commit: Option<&str>,
     ) -> Result<()> {
+        if branch.is_none() && head_commit.is_none() {
+            return Ok(());
+        }
         self.conn.execute(
-            "UPDATE sessions SET git_branch = ?2, head_commit = ?3
-             WHERE id = ?1 AND (git_branch IS NOT ?2 OR head_commit IS NOT ?3)",
+            "UPDATE sessions
+             SET git_branch = COALESCE(?2, git_branch),
+                 head_commit = COALESCE(?3, head_commit)
+             WHERE id = ?1
+               AND ((?2 IS NOT NULL AND git_branch IS NOT ?2)
+                    OR (?3 IS NOT NULL AND head_commit IS NOT ?3))",
             params![session_id, branch, head_commit],
         )?;
         Ok(())
@@ -94,6 +101,14 @@ mod tests {
         let before = meta.mutation_seq;
         store.set_git_head("a", Some("feat/x"), Some("abc")).unwrap();
         assert_eq!(store.team_meta("a").unwrap().mutation_seq, before);
+        store.set_git_head("a", Some("feat/y"), None).unwrap();
+        let partial = store.team_meta("a").unwrap();
+        assert_eq!(partial.git_branch.as_deref(), Some("feat/y"));
+        assert_eq!(partial.head_commit.as_deref(), Some("abc"));
+        assert!(partial.mutation_seq > before);
+        let after_partial = partial.mutation_seq;
+        store.set_git_head("a", Some("feat/y"), None).unwrap();
+        assert_eq!(store.team_meta("a").unwrap().mutation_seq, after_partial);
         assert!(store.mark_session_retracted("a").unwrap());
         assert!(store.team_meta("a").unwrap().team_retracted);
         assert!(!store.mark_session_retracted("missing").unwrap());

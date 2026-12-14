@@ -1,5 +1,6 @@
 mod backfill;
 mod entry;
+mod git_head;
 mod persist;
 mod reconcile;
 mod scan_cache;

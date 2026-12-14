@@ -5,6 +5,8 @@ use crate::team_federation::TeamHit;
 const TEAM_HIT_CAP: usize = 5;
 const TEAM_TITLE_CHARS: usize = 80;
 const TEAM_EXCERPT_CHARS: usize = 160;
+const TEAM_AUTHOR_CHARS: usize = 32;
+const TEAM_BADGE_CHARS: usize = 80;
 const TEAM_MESSAGES_BYTES: usize = 6_000;
 
 fn wrapped(session_id: &str, text: &str, max_chars: usize) -> String {
@@ -13,11 +15,38 @@ fn wrapped(session_id: &str, text: &str, max_chars: usize) -> String {
 }
 
 fn excerpt_with_author(hit: &TeamHit) -> Option<String> {
-    let excerpt = hit.excerpt.as_deref()?;
-    Some(match hit.author.as_deref().filter(|author| !author.is_empty()) {
-        Some(author) => format!("[{author}] {excerpt}"),
-        None => excerpt.to_string(),
-    })
+    let author = hit
+        .author
+        .as_deref()
+        .map(sanitize_lossy_text)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(|value| truncate_chars(&value, TEAM_AUTHOR_CHARS).0);
+    let badge = hit
+        .outcome_badge
+        .as_deref()
+        .map(sanitize_lossy_text)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(|value| truncate_chars(&value, TEAM_BADGE_CHARS).0);
+    let excerpt = hit
+        .excerpt
+        .as_deref()
+        .map(sanitize_lossy_text)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let header = match (author, badge) {
+        (Some(author), Some(badge)) => Some(format!("[{author} | {badge}]")),
+        (Some(author), None) => Some(format!("[{author}]")),
+        (None, Some(badge)) => Some(format!("[{badge}]")),
+        (None, None) => None,
+    };
+    match (header, excerpt) {
+        (Some(header), Some(excerpt)) => Some(format!("{header} {excerpt}")),
+        (Some(header), None) => Some(header),
+        (None, Some(excerpt)) => Some(excerpt),
+        (None, None) => None,
+    }
 }
 
 fn title_of(hit: &TeamHit) -> String {
@@ -69,8 +98,9 @@ pub(super) fn message_hits(hits: Vec<TeamHit>) -> Vec<MessageHit> {
         .collect()
 }
 
-pub(super) fn event_hits(hits: Vec<TeamHit>, path: &str) -> Vec<EventHit> {
-    hits.into_iter()
+pub(super) fn event_hits(hits: Vec<TeamHit>, local_ids: &[&str], path: &str) -> Vec<EventHit> {
+    crate::team_federation::merge_unseen(local_ids, hits)
+        .into_iter()
         .take(TEAM_HIT_CAP)
         .map(|hit| EventHit {
             session_id: hit.session_id.clone(),
@@ -78,9 +108,13 @@ pub(super) fn event_hits(hits: Vec<TeamHit>, path: &str) -> Vec<EventHit> {
             project: None,
             title: title_of(&hit),
             timestamp: hit.started_at.map(iso8601),
-            kind: hit.event_kind.clone().unwrap_or_else(|| "file_write".to_string()),
+            kind: hit.event_kind.clone().unwrap_or_else(|| "unknown".to_string()),
             name: None,
-            target: Some(hit.event_target.clone().unwrap_or_else(|| path.to_string())),
+            target: Some(wrapped(
+                &hit.session_id,
+                hit.event_target.as_deref().unwrap_or(path),
+                TEAM_EXCERPT_CHARS,
+            )),
             event_seq: hit.event_seq.unwrap_or(0),
             summary: excerpt_with_author(&hit)
                 .map(|excerpt| wrapped(&hit.session_id, &excerpt, TEAM_EXCERPT_CHARS)),
@@ -172,6 +206,7 @@ pub(super) fn merge_session_hits(
 pub(super) fn merge_event_hits(
     mut list: EventList,
     team: Vec<EventHit>,
+    limit: usize,
     budget: usize,
 ) -> Result<EventList, String> {
     if team.is_empty() {
@@ -183,6 +218,7 @@ pub(super) fn merge_event_hits(
         list.message = None;
     }
     list.events.extend(team);
+    list.events.truncate(limit.max(1));
     while enforce_inline_budget(&list, budget).is_err() {
         let Some(position) = list.events.iter().rposition(|hit| team_ids.contains(&hit.session_id))
         else {
@@ -194,6 +230,29 @@ pub(super) fn merge_event_hits(
         list.events.pop();
     }
     enforce_inline_budget(&list, budget)?;
+    Ok(list)
+}
+
+pub(super) fn attach_team_candidates(
+    mut list: EventList,
+    candidates: Vec<EventHit>,
+    budget: usize,
+) -> Result<EventList, String> {
+    if candidates.is_empty() {
+        return Ok(list);
+    }
+    let had_no_local = list.events.is_empty();
+    let original_message = list.message.clone();
+    list.team_candidates = candidates;
+    if had_no_local {
+        list.message = Some("No local matching file evidence; see team_candidates.".to_string());
+    }
+    while !list.team_candidates.is_empty() && enforce_inline_budget(&list, budget).is_err() {
+        list.team_candidates.pop();
+    }
+    if had_no_local && list.team_candidates.is_empty() {
+        list.message = original_message;
+    }
     Ok(list)
 }
 
@@ -235,5 +294,47 @@ mod tests {
     #[test]
     fn local_ids_are_not_duplicated() {
         assert!(session_hits(vec![hit("t1")], &["t1"]).is_empty());
+        assert!(event_hits(vec![hit("t1")], &["t1"], "src/lib.rs").is_empty());
+    }
+
+    #[test]
+    fn outcome_badge_survives_long_author_and_missing_excerpt_and_strips_cleanly() {
+        let mut h = hit("t2");
+        h.author = Some("a".repeat(120));
+        h.outcome_badge = Some("Merged in PR #418 (Superseded by PR #502)".into());
+        h.excerpt = None;
+        let sessions = session_hits(vec![h.clone()], &[]);
+        let excerpt = sessions[0].excerpt.as_deref().unwrap();
+        assert!(excerpt.contains("Superseded by PR #502"), "{excerpt}");
+        let events = event_hits(vec![h.clone()], &[], "src/lib.rs");
+        assert_eq!(events[0].kind, "unknown");
+        assert!(events[0].summary.as_deref().unwrap().contains("Superseded by PR #502"));
+        assert!(events[0].target.as_deref().unwrap().starts_with("<recall-team-ephemeral"));
+        let payload = serde_json::to_string(&events).unwrap();
+        let stripped = crate::ephemeral::strip_ephemeral_no_ingest(&payload);
+        assert!(!stripped.contains("Superseded by PR #502"), "{stripped}");
+        assert!(!stripped.contains("src/lib.rs"), "{stripped}");
+    }
+
+    #[test]
+    fn merge_event_hits_respects_limit_and_attach_team_candidates_preserves_local_events() {
+        let mut local_event = event_hits(vec![hit("local-1")], &[], "src/lib.rs").pop().unwrap();
+        local_event.session_id = "local-1".into();
+        let team_a = event_hits(vec![hit("t1"), hit("t2")], &[], "src/lib.rs");
+        let list =
+            EventList { message: None, events: vec![local_event.clone()], ..Default::default() };
+        let merged = merge_event_hits(list, team_a.clone(), 2, MCP_INLINE_MAX_BYTES).unwrap();
+        assert_eq!(merged.events.len(), 2);
+
+        let target_list = EventList {
+            message: None,
+            events: vec![local_event],
+            next_cursor: Some("cursor-1".into()),
+            ..Default::default()
+        };
+        let attached = attach_team_candidates(target_list, team_a, MCP_INLINE_MAX_BYTES).unwrap();
+        assert_eq!(attached.events.len(), 1);
+        assert_eq!(attached.next_cursor.as_deref(), Some("cursor-1"));
+        assert_eq!(attached.team_candidates.len(), 2);
     }
 }

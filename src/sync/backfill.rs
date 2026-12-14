@@ -209,11 +209,15 @@ impl SyncJob {
                 || raw.summary.is_some()
                 || raw.duration_minutes.is_some())
         {
+            let clean_title =
+                raw.custom_title.as_deref().map(crate::ephemeral::strip_ephemeral_no_ingest);
+            let clean_summary =
+                raw.summary.as_deref().map(crate::ephemeral::strip_ephemeral_no_ingest);
             self.store.update_session_fields(
                 source_id,
                 raw_source_id,
-                raw.custom_title.as_deref(),
-                raw.summary.as_deref(),
+                clean_title.as_deref(),
+                clean_summary.as_deref(),
                 raw.duration_minutes,
                 None,
             )?;
