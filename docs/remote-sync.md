@@ -76,49 +76,61 @@ it does not perform a network health check. `remote status` reads local settings
 only and does not contact the provider. JSON returns the settings object or
 `null` when no settings exist.
 
-### Scheduled remote sync (macOS)
+### Scheduled remote sync (macOS and Linux)
 
 Remote scheduling is opt-in. `recall remote sync schedule install` installs a
-user LaunchAgent and starts the first remote sync immediately. Each run executes
-`recall remote sync`, which scans the saved upload scope before exchanging
-objects. It does not run global local sync.
+user-level scheduled job and starts the first remote sync immediately. Each run
+executes `recall remote sync`, which scans the saved upload scope before
+exchanging objects. It does not run global local sync.
 
 The interval defaults to `30m`. Use integer `s`, `m`, or `h` units, from 60 to
 2147483647 seconds. Schedule commands reject `--format`.
 
-The label is `io.github.samzong.recall.remote-sync`. Its plist is
-`~/Library/LaunchAgents/io.github.samzong.recall.remote-sync.plist`. Its logs are
-`~/Library/Logs/recall/remote-sync.stdout.log` and
-`~/Library/Logs/recall/remote-sync.stderr.log`. The local
-`recall sync schedule` retains its existing
-label and paths. Each schedule has its own interval and load state. Installing,
-updating, or uninstalling one does not change the other. Repeat install with
-`--interval` to change an interval. Uninstall retains logs and the remote connection.
+On macOS, Recall installs user LaunchAgents under `~/Library/LaunchAgents/`:
+`io.github.samzong.recall.sync.plist` for local sync and
+`io.github.samzong.recall.remote-sync.plist` for remote sync. Logs go to
+`~/Library/Logs/recall/sync.{stdout,stderr}.log` and
+`~/Library/Logs/recall/remote-sync.{stdout,stderr}.log`.
 
-The remote plist records the installing user's HOME. Both local and remote
-schedules use `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
-as their PATH. Core
-resolves the provider from its managed extension directory without PATH lookup.
-The provider reads its saved configuration and selected AWS profile under that
-HOME. The plist also preserves `AWS_PROFILE` and `AWS_DEFAULT_PROFILE` when set.
-If `AWS_SHARED_CREDENTIALS_FILE` or `AWS_CONFIG_FILE` is set during install,
-the plist records that file path. Relative paths become absolute. Reinstall the
+On Linux, Recall installs `systemd --user` service and timer units in the user
+manager configuration directory (normally `~/.config/systemd/user/`):
+`recall-sync.{service,timer}` for local sync and
+`recall-remote-sync.{service,timer}` for remote sync. Logs go to
+`${XDG_STATE_HOME:-~/.local/state}/recall/logs/`. Linux scheduling requires
+`systemd` 240 or newer with an active user manager. On systems without
+`systemd --user`, the command exits with an error and writes no files. On
+headless SSH sessions with user lingering disabled, scheduled runs pause after
+logout until you enable lingering with `loginctl enable-linger`.
+
+Local and remote schedules stay independent. Each schedule has its own interval
+and load state. Installing, updating, or uninstalling one does not change the
+other. Repeat install with `--interval` to change an interval. Uninstall retains
+logs and the remote connection.
+
+Core resolves the storage provider from its managed extension directory without
+PATH lookup. On macOS, the plist sets `HOME` and a fixed `PATH`
+(`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`). On Linux,
+the service inherits the `systemd --user` manager environment and explicitly
+sets `HOME`, `PATH` (including the installing `git` directory when outside the
+standard system directories), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and
+`XDG_STATE_HOME`. For remote sync, both platforms preserve `AWS_PROFILE`,
+`AWS_DEFAULT_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, and `AWS_CONFIG_FILE` when
+set during install. Relative AWS file paths become absolute. Reinstall the
 schedule after changing those paths. Credential values are never copied into
-the plist. Shell profiles are not loaded, and other shell environment variables
-are not copied.
+schedule files, and shell profiles are not loaded.
 
 Connect before installing the schedule. If no remote connection exists, the job
 exits with code 1 and writes the diagnostic to `remote-sync.stderr.log`. Install
-success means launchd accepted and started the job, not that remote sync succeeded.
-`status` reports the last exit code, log paths, and log modification times.
-Inspect stderr for the failure reason. A modification time alone does not prove
-success. Disconnect does not uninstall the schedule. Reconnect or uninstall it
-to stop repeated disconnected failures.
+success means the native scheduler accepted and started the job, not that remote
+sync succeeded. `status` reports the last exit code, log paths, and log
+modification times. Inspect stderr for the failure reason. A modification time
+alone does not prove success. Disconnect does not uninstall the schedule.
+Reconnect or uninstall it to stop repeated disconnected failures.
 
 Both sync jobs use the existing exclusive sync lock. If they overlap, one waits
-for the other. launchd skips interval events during sleep or an active run. This
-schedule does not guarantee a fixed freshness deadline. Linux and Windows report
-`not supported yet on <os>`.
+for the other. Both `launchd` and monotonic `systemd` timers skip or pause
+interval events during sleep or an active run. This schedule does not guarantee
+a fixed freshness deadline. Windows reports `not supported yet on windows`.
 
 ### Identity and retained revisions
 

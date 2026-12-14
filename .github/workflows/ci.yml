@@ -24,4 +24,12 @@ jobs:
           shared-key: check
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo install cargo-audit --locked --version 0.22.2
+      - name: Enable systemd user manager
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for _ in $(seq 1 50); do
+            [ -S "/run/user/$(id -u)/bus" ] && break
+            sleep 0.1
+          done
+          XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
       - run: make check

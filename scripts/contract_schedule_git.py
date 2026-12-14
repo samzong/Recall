@@ -26,7 +26,11 @@ def check_schedule_git(binary, environment):
         assert (result.returncode == 0) == success, (arguments, result.returncode, result.stdout, result.stderr)
         return result
 
-    if sys.platform != "darwin":
+    if sys.platform == "darwin":
+        check_macos_schedule(binary, environment, run)
+    elif sys.platform == "linux":
+        check_linux_schedule(binary, environment, run)
+    else:
         for index, arguments in enumerate((("sync", "schedule", "status"),
                                             ("sync", "schedule", "install"),
                                             ("remote", "sync", "schedule", "status"))):
@@ -36,8 +40,6 @@ def check_schedule_git(binary, environment):
             assert not database.exists() and not (config / "recall").exists(), home
             assert not list(home.rglob("*.plist")), home
         print("PASS: unsupported schedule CLI rejected without index or configuration writes")
-    else:
-        check_macos_schedule(binary, environment, run)
 
     if os.name != "posix":
         return
@@ -169,3 +171,118 @@ def check_macos_schedule_locked(binary, environment, run):
             assert result.returncode == 113, result
             assert not real_plist.exists(), real_plist
         print(f"PASS: native schedule reloaded at 1800s; uninstalled {target}; plist removed; logs retained")
+
+
+def check_linux_schedule(binary, environment, run):
+    import fcntl
+
+    with open(f"/tmp/recall-systemd-contract-{os.getuid()}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        check_linux_schedule_locked(binary, environment, run)
+
+
+def check_linux_schedule_locked(binary, environment, run):
+    import pwd
+
+    unit_stem = "recall-sync"
+    timer_name = f"{unit_stem}.timer"
+    service_name = f"{unit_stem}.service"
+    in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    systemctl_env = dict(os.environ)
+    runtime_dir = f"/run/user/{os.getuid()}"
+    if not systemctl_env.get("XDG_RUNTIME_DIR") and (Path(runtime_dir) / "bus").exists():
+        systemctl_env["XDG_RUNTIME_DIR"] = runtime_dir
+
+    def systemctl(*args):
+        return subprocess.run(
+            ["systemctl", "--user", *args],
+            env=systemctl_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    probe = systemctl("show-environment")
+    if probe.returncode != 0:
+        if in_ci:
+            raise AssertionError(f"systemd user manager must be active in CI: {probe.stderr}")
+        for index, arguments in enumerate((("sync", "schedule", "status"),
+                                            ("sync", "schedule", "install"),
+                                            ("remote", "sync", "schedule", "status"))):
+            home, env, database, config = environment(f"schedule-no-systemd-{index}")
+            result = run(env, home, *arguments, success=False)
+            assert not result.stdout and "systemd" in result.stderr, result
+            assert not database.exists() and not (config / "recall").exists(), home
+        print("PASS: Linux schedule fails closed when systemd user manager is unavailable")
+        return
+
+    manager_env = dict(
+        line.split("=", 1) for line in probe.stdout.splitlines() if "=" in line
+    )
+    real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    xdg_config = manager_env.get("XDG_CONFIG_HOME", "")
+    if xdg_config and Path(xdg_config).is_absolute():
+        unit_dir = Path(xdg_config) / "systemd" / "user"
+    elif manager_env.get("HOME") and Path(manager_env["HOME"]).is_absolute():
+        unit_dir = Path(manager_env["HOME"]) / ".config" / "systemd" / "user"
+    else:
+        unit_dir = real_home / ".config" / "systemd" / "user"
+
+    service_path = unit_dir / service_name
+    timer_path = unit_dir / timer_name
+    initial = systemctl("show", timer_name, "-p", "LoadState", "-p", "ActiveState", "-p", "FragmentPath")
+    assert initial.returncode == 0, initial
+    props = dict(line.split("=", 1) for line in initial.stdout.splitlines() if "=" in line)
+    if service_path.exists() or timer_path.exists() or props.get("ActiveState") == "active":
+        existing_service = service_path.read_text(errors="replace") if service_path.exists() else ""
+        assert "recall-systemd-" not in existing_service, (
+            f"A previous native schedule fixture remains installed at {service_path}. "
+            f"Inspect it, then remove it with `systemctl --user disable --now {timer_name}`."
+        )
+        if in_ci:
+            raise AssertionError(f"Unexpected existing systemd schedule in CI: {service_path}; {props}")
+        print(f"SKIP: native Linux schedule lifecycle; existing user unit: {service_path}")
+        return
+
+    with tempfile.TemporaryDirectory(prefix="recall-systemd-", dir=None) as temp_dir:
+        local_binary = Path(temp_dir).resolve() / "bin" / "recall"
+        local_binary.parent.mkdir()
+        shutil.copy2(binary, local_binary)
+        run = partial(run, executable=local_binary)
+        home, env, database, _ = environment(Path(temp_dir).resolve() / "home")
+        if "XDG_RUNTIME_DIR" in systemctl_env:
+            env["XDG_RUNTIME_DIR"] = systemctl_env["XDG_RUNTIME_DIR"]
+        sessions = Path(env["RX_HOME"]) / "sessions"
+        sessions.mkdir(parents=True)
+        source_id = "019a0000-0000-7000-8000-000000000009"
+        (sessions / f"{source_id}.jsonl").write_text("\n".join(json.dumps(value) for value in (
+            {"v": 1, "type": "session", "id": source_id, "cwd": str(home), "createdAt": "2026-10-25T10:00:00Z"},
+            {"type": "message", "message": {"role": "user", "content": "Systemd schedule contract"}},
+        )) + "\n")
+
+        result = run(env, home, "sync", "schedule", "status")
+        assert f"Not installed: {unit_stem}" in result.stdout and "Loaded: no" in result.stdout, result
+        try:
+            run(env, home, "sync", "schedule", "install", "--interval", "1h")
+            assert service_path.is_file() and timer_path.is_file(), (service_path, timer_path)
+            deadline = time.monotonic() + 30
+            while True:
+                result = run(env, home, "sync", "schedule", "status")
+                assert f"Installed: {unit_stem}" in result.stdout and "Loaded: yes" in result.stdout, result
+                assert "Interval: 3600s" in result.stdout and "Binary exists: yes" in result.stdout, result
+                if "Last exit code: 0\n" in result.stdout:
+                    break
+                assert time.monotonic() < deadline, result
+                time.sleep(0.1)
+            assert database.exists(), database
+            print(f"PASS: native Linux schedule first sync; unit={service_path}; binary={local_binary}\n{result.stdout.strip()}")
+            run(env, home, "sync", "schedule", "install", "--interval", "30m")
+            result = run(env, home, "sync", "schedule", "status")
+            assert "Interval: 1800s" in result.stdout and "Loaded: yes" in result.stdout, result
+        finally:
+            run(env, home, "sync", "schedule", "uninstall")
+            assert not service_path.exists() and not timer_path.exists(), (service_path, timer_path)
+            assert (Path(env["XDG_STATE_HOME"]) / "recall" / "logs").is_dir(), env["XDG_STATE_HOME"]
+            active = systemctl("is-active", timer_name)
+            assert active.returncode != 0, active
+        print(f"PASS: native Linux schedule reloaded at 1800s; uninstalled {unit_stem}; units removed; logs retained")

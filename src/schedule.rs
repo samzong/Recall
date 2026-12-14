@@ -1,9 +1,14 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Subcommand;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 #[derive(Subcommand)]
 pub(crate) enum SyncCommands {
-    #[command(about = "Manage scheduled global sync (macOS only)")]
+    #[command(about = "Manage scheduled global sync (macOS and Linux)")]
     Schedule {
         #[command(subcommand)]
         command: ScheduleCommands,
@@ -12,12 +17,17 @@ pub(crate) enum SyncCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum ScheduleCommands {
-    #[command(about = "Install or reload a user LaunchAgent for this sync command")]
+    #[command(about = "Install or reload the scheduled sync job for this command")]
     Install {
-        #[arg(long, default_value = "30m", value_parser = parse_interval, help = "Sync interval: integer seconds (s), minutes (m), or hours (h); minimum 60s")]
+        #[arg(
+            long,
+            default_value = "30m",
+            value_parser = parse_interval,
+            help = "Sync interval: integer seconds (s), minutes (m), or hours (h); minimum 60s"
+        )]
         interval: u32,
     },
-    #[command(about = "Unload and remove the scheduled sync LaunchAgent; retain logs")]
+    #[command(about = "Unload and remove the scheduled sync job; retain logs")]
     Uninstall,
     #[command(about = "Show installation, load state, binary path, and recent log activity")]
     Status,
@@ -27,6 +37,97 @@ pub(crate) enum ScheduleCommands {
 pub(crate) enum Job {
     LocalSync,
     RemoteSync,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+impl Job {
+    pub(super) fn log_name(self) -> &'static str {
+        match self {
+            Self::LocalSync => "sync",
+            Self::RemoteSync => "remote-sync",
+        }
+    }
+
+    pub(super) fn arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::LocalSync => &["sync", "--project", "all"],
+            Self::RemoteSync => &["remote", "sync"],
+        }
+    }
+
+    pub(super) fn command(self) -> &'static str {
+        match self {
+            Self::LocalSync => "recall sync schedule",
+            Self::RemoteSync => "recall remote sync schedule",
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+pub(super) fn log_status(name: &str, path: &Path) -> Result<()> {
+    let modified = match fs::metadata(path) {
+        Ok(metadata) => chrono::DateTime::<chrono::Utc>::from(metadata.modified()?).to_rfc3339(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "none".to_string(),
+        Err(error) => return Err(error.into()),
+    };
+    println!("{name}: {}\n{name} last modified: {modified}", path.display());
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn checked(command: &mut Command) -> Result<Output> {
+    let output = command
+        .output()
+        .with_context(|| format!("cannot run {}", command.get_program().to_string_lossy()))?;
+    if !output.status.success() {
+        return command_error(&command.get_program().to_string_lossy(), &output);
+    }
+    Ok(output)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn command_error<T>(name: &str, output: &Output) -> Result<T> {
+    anyhow::bail!(
+        "{name} exited with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    )
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+pub(super) fn aws_environment_with(
+    home: &Path,
+    variable: impl Fn(&str) -> Option<OsString>,
+) -> Result<BTreeMap<&'static str, String>> {
+    let mut environment = BTreeMap::new();
+    for name in ["AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE"] {
+        if let Some(value) = variable(name) {
+            environment.insert(name, aws_file_path(Path::new(&value), home)?);
+        }
+    }
+    for name in ["AWS_PROFILE", "AWS_DEFAULT_PROFILE"] {
+        if let Some(value) = variable(name) {
+            environment.insert(
+                name,
+                value
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("AWS profile must be valid UTF-8"))?,
+            );
+        }
+    }
+    Ok(environment)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+fn aws_file_path(value: &Path, home: &Path) -> Result<String> {
+    let path = if value.as_os_str().is_empty() {
+        PathBuf::new()
+    } else if let Ok(suffix) = value.strip_prefix("~") {
+        home.join(suffix)
+    } else {
+        std::path::absolute(value)?
+    };
+    Ok(path.to_str().context("AWS file path must be valid UTF-8")?.to_string())
 }
 
 fn parse_interval(value: &str) -> std::result::Result<u32, String> {
@@ -55,20 +156,27 @@ pub(crate) fn run(command: ScheduleCommands, job: Job) -> Result<()> {
     {
         macos::run(command, job)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::run(command, job)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (command, job);
         unsupported(std::env::consts::OS)
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn unsupported(os: &str) -> Result<()> {
     anyhow::bail!("not supported yet on {os}")
 }
 
 #[cfg(target_os = "macos")]
 mod macos;
+
+#[cfg(any(target_os = "linux", test))]
+mod linux;
 
 #[cfg(test)]
 mod tests {
