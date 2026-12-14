@@ -30,6 +30,8 @@ def check_schedule_git(binary, environment):
         check_macos_schedule(binary, environment, run)
     elif sys.platform == "linux":
         check_linux_schedule(binary, environment, run)
+    elif sys.platform == "win32":
+        check_windows_schedule(binary, run)
     else:
         for index, arguments in enumerate((("sync", "schedule", "status"),
                                             ("sync", "schedule", "install"),
@@ -202,10 +204,11 @@ def check_linux_schedule_locked(binary, environment, run):
             timeout=30,
         )
 
-    probe = systemctl("show-environment")
-    if probe.returncode != 0:
+    probe = systemctl("show-environment") if shutil.which("systemctl") else None
+    if probe is None or probe.returncode != 0:
         if in_ci:
-            raise AssertionError(f"systemd user manager must be active in CI: {probe.stderr}")
+            detail = "systemctl not found" if probe is None else probe.stderr
+            raise AssertionError(f"systemd user manager must be active in CI: {detail}")
         for index, arguments in enumerate((("sync", "schedule", "status"),
                                             ("sync", "schedule", "install"),
                                             ("remote", "sync", "schedule", "status"))):
@@ -286,3 +289,89 @@ def check_linux_schedule_locked(binary, environment, run):
             active = systemctl("is-active", timer_name)
             assert active.returncode != 0, active
         print(f"PASS: native Linux schedule reloaded at 1800s; uninstalled {unit_stem}; units removed; logs retained")
+
+
+def check_windows_schedule(binary, run):
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        print("SKIP: Windows native schedule lifecycle runs in CI only to protect live KnownFolder recall.db")
+        return
+
+    appdata_recall = Path(os.environ["APPDATA"]) / "recall"
+    localappdata_recall = Path(os.environ["LOCALAPPDATA"]) / "recall"
+    assert not appdata_recall.exists(), appdata_recall
+    assert not localappdata_recall.exists(), localappdata_recall
+
+    user_rx = Path(os.environ["USERPROFILE"]) / ".rx"
+    seeded_rx = False
+    if not user_rx.exists():
+        sessions = user_rx / "sessions"
+        sessions.mkdir(parents=True)
+        source_id = "019a0000-0000-7000-8000-000000000010"
+        (sessions / f"{source_id}.jsonl").write_text("\n".join(json.dumps(value) for value in (
+            {"v": 1, "type": "session", "id": source_id, "cwd": str(user_rx), "createdAt": "2026-10-25T10:00:00Z"},
+            {"type": "message", "message": {"role": "user", "content": "Windows Task Scheduler contract"}},
+        )) + "\n", encoding="utf-8")
+        seeded_rx = True
+
+    with tempfile.TemporaryDirectory(prefix="recall-winsched-") as temp_dir:
+        bin_dir = Path(temp_dir).resolve() / "Recall Bin"
+        bin_dir.mkdir(parents=True)
+        local_binary = bin_dir / "recall.exe"
+        shutil.copy2(binary, local_binary)
+        run_win = partial(run, executable=local_binary)
+        env = dict(os.environ)
+        cwd = Path(temp_dir).resolve()
+
+        try:
+            result = run_win(env, cwd, "sync", "schedule", "status")
+            assert "Not installed: RecallSync-" in result.stdout and "Loaded: no" in result.stdout, result
+
+            bad = run_win(env, cwd, "sync", "schedule", "install", "--interval", "800h", success=False)
+            assert "31 days" in bad.stderr, bad
+
+            run_win(env, cwd, "sync", "schedule", "install", "--interval", "1h")
+            deadline = time.monotonic() + 45
+            while True:
+                result = run_win(env, cwd, "sync", "schedule", "status")
+                assert "Installed: RecallSync-" in result.stdout and "Loaded: yes" in result.stdout, result
+                assert "Interval: 3600s" in result.stdout and "Binary exists: yes" in result.stdout, result
+                if "Last exit code: 0\n" in result.stdout:
+                    break
+                assert time.monotonic() < deadline, result
+                time.sleep(0.25)
+            assert (appdata_recall / "recall.db").is_file(), appdata_recall
+            print(f"PASS: native Windows schedule first sync; binary={local_binary}\n{result.stdout.strip()}")
+
+            run_win(env, cwd, "sync", "schedule", "install", "--interval", "30m")
+            result = run_win(env, cwd, "sync", "schedule", "status")
+            assert "Interval: 1800s" in result.stdout and "Loaded: yes" in result.stdout, result
+        finally:
+            run_win(env, cwd, "sync", "schedule", "uninstall")
+            after = run_win(env, cwd, "sync", "schedule", "status")
+            assert "Not installed: RecallSync-" in after.stdout and "Loaded: no" in after.stdout, after
+            assert (localappdata_recall / "logs").is_dir(), localappdata_recall
+            if appdata_recall.exists():
+                shutil.rmtree(appdata_recall, ignore_errors=True)
+            if localappdata_recall.exists():
+                shutil.rmtree(localappdata_recall, ignore_errors=True)
+            if seeded_rx and user_rx.exists():
+                shutil.rmtree(user_rx, ignore_errors=True)
+        print("PASS: native Windows schedule reloaded at 1800s; uninstalled task; logs retained")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: contract_schedule_git.py <recall-binary>")
+    from contract_v1_surface import config_root, isolated_env
+
+    binary_path = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix="recall-schedule-cli-") as root_dir:
+        def environment(name):
+            home = Path(name) if isinstance(name, Path) else Path(root_dir) / name
+            home.mkdir(parents=True, exist_ok=True)
+            env = isolated_env(home, dict(os.environ))
+            cfg = config_root(home, env)
+            data = Path(env["XDG_DATA_HOME"]) if sys.platform not in ("darwin", "win32") else cfg
+            return home, env, data / "recall" / "recall.db", cfg
+
+        check_schedule_git(binary_path, environment)

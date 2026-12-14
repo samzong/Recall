@@ -76,7 +76,7 @@ it does not perform a network health check. `remote status` reads local settings
 only and does not contact the provider. JSON returns the settings object or
 `null` when no settings exist.
 
-### Scheduled remote sync (macOS and Linux)
+### Scheduled remote sync
 
 Remote scheduling is opt-in. `recall remote sync schedule install` installs a
 user-level scheduled job and starts the first remote sync immediately. Each run
@@ -84,7 +84,8 @@ executes `recall remote sync`, which scans the saved upload scope before
 exchanging objects. It does not run global local sync.
 
 The interval defaults to `30m`. Use integer `s`, `m`, or `h` units, from 60 to
-2147483647 seconds. Schedule commands reject `--format`.
+2147483647 seconds on macOS and Linux, and from 60 seconds to 31 days
+(`2678400s`) on Windows. Schedule commands reject `--format`.
 
 On macOS, Recall installs user LaunchAgents under `~/Library/LaunchAgents/`:
 `io.github.samzong.recall.sync.plist` for local sync and
@@ -102,6 +103,14 @@ manager configuration directory (normally `~/.config/systemd/user/`):
 headless SSH sessions with user lingering disabled, scheduled runs pause after
 logout until you enable lingering with `loginctl enable-linger`.
 
+On Windows, Recall registers per-user Windows Task Scheduler tasks named
+`RecallSync-<SID>` for local sync and `RecallRemoteSync-<SID>` for remote sync.
+Each task invokes `conhost.exe --headless` with Recall's internal runner to
+prevent console window flashes, append logs under `%LOCALAPPDATA%\recall\logs\`,
+and record the last exit code under `%LOCALAPPDATA%\recall\schedules\`. Desktop
+logon sessions register with `InteractiveToken` and require no administrator
+privileges. Non-interactive Session 0 environments register with `S4U`.
+
 Local and remote schedules stay independent. Each schedule has its own interval
 and load state. Installing, updating, or uninstalling one does not change the
 other. Repeat install with `--interval` to change an interval. Uninstall retains
@@ -113,7 +122,8 @@ PATH lookup. On macOS, the plist sets `HOME` and a fixed `PATH`
 the service inherits the `systemd --user` manager environment and explicitly
 sets `HOME`, `PATH` (including the installing `git` directory when outside the
 standard system directories), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and
-`XDG_STATE_HOME`. For remote sync, both platforms preserve `AWS_PROFILE`,
+`XDG_STATE_HOME`. On Windows, the task inherits the user registry environment.
+For remote sync, all three platforms preserve `AWS_PROFILE`,
 `AWS_DEFAULT_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, and `AWS_CONFIG_FILE` when
 set during install. Relative AWS file paths become absolute. Reinstall the
 schedule after changing those paths. Credential values are never copied into
@@ -128,9 +138,8 @@ alone does not prove success. Disconnect does not uninstall the schedule.
 Reconnect or uninstall it to stop repeated disconnected failures.
 
 Both sync jobs use the existing exclusive sync lock. If they overlap, one waits
-for the other. Both `launchd` and monotonic `systemd` timers skip or pause
-interval events during sleep or an active run. This schedule does not guarantee
-a fixed freshness deadline. Windows reports `not supported yet on windows`.
+for the other. Native schedulers skip or pause interval events during sleep or
+an active run. This schedule does not guarantee a fixed freshness deadline.
 
 ### Identity and retained revisions
 

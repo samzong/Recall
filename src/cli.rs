@@ -9,7 +9,7 @@ use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{Shell, generate};
 
-use crate::session;
+use crate::{schedule, session};
 
 #[derive(Parser)]
 #[command(name = "recall", version, about = "Search and recall AI coding sessions")]
@@ -55,7 +55,7 @@ enum Commands {
     )]
     Sync {
         #[command(subcommand)]
-        command: Option<crate::schedule::SyncCommands>,
+        command: Option<schedule::SyncCommands>,
         #[arg(
             long,
             conflicts_with_all = ["backfill_events", "dry_run", "force", "project"],
@@ -193,6 +193,8 @@ enum Commands {
     },
     #[command(hide = true, name = "__bench-dump-sessions")]
     BenchDumpSessions,
+    #[command(hide = true, name = "__scheduled-run")]
+    ScheduledRun(schedule::ScheduledRunArgs),
     #[command(external_subcommand)]
     External(Vec<OsString>),
 }
@@ -322,10 +324,10 @@ pub(crate) fn run() -> Result<()> {
     match cli.command {
         Some(Commands::Info { format }) => crate::info::run(format)?,
         Some(Commands::Sync {
-            command: Some(crate::schedule::SyncCommands::Schedule { command }),
+            command: Some(schedule::SyncCommands::Schedule { command }),
             ..
         }) => {
-            crate::schedule::run(command, crate::schedule::Job::LocalSync)?;
+            schedule::run(command, schedule::Job::LocalSync)?;
         }
         Some(Commands::Sync { session: Some(session), source, format, .. }) => {
             crate::sync::run_single_session(source.as_deref(), &session, format)?;
@@ -347,6 +349,7 @@ pub(crate) fn run() -> Result<()> {
             crate::bench::run_eval(dataset.as_deref(), verbose)?
         }
         Some(Commands::BenchDumpSessions) => crate::bench::dump_sessions()?,
+        Some(Commands::ScheduledRun(args)) => schedule::run_scheduled(args)?,
         Some(Commands::Search {
             query,
             source,

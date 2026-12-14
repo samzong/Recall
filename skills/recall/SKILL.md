@@ -44,9 +44,9 @@ Use these tool signatures with `ServerName: "recall"`:
 
 Run install or uninstall only when the user explicitly requests a schedule change; run status only when the user asks to inspect it.
 
-Local and remote schedules are independent user-level jobs (macOS LaunchAgents
-and Linux `systemd --user` timers). The remote schedule runs `recall remote sync`
-against the saved scope. Connect the remote before installing its schedule. A
+Local and remote schedules are independent user-level jobs (macOS LaunchAgents,
+Linux `systemd --user` timers, and Windows Task Scheduler tasks). The remote
+schedule runs `recall remote sync` against the saved scope. Connect the remote before installing its schedule. A
 disconnected scheduled run fails with exit code 1. Use status to find its last
 exit code and stderr log path. Install starts the first run immediately.
 Uninstall retains logs and the connection. The remote schedule preserves HOME

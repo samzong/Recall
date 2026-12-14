@@ -1,14 +1,22 @@
-use anyhow::{Context, Result};
-use clap::Subcommand;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
+use anyhow::Context;
+use anyhow::Result;
+use clap::{Args, Subcommand};
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 use std::collections::BTreeMap;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 use std::ffi::OsString;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Output};
 
 #[derive(Subcommand)]
 pub(crate) enum SyncCommands {
-    #[command(about = "Manage scheduled global sync (macOS and Linux)")]
+    #[command(about = "Manage scheduled global sync")]
     Schedule {
         #[command(subcommand)]
         command: ScheduleCommands,
@@ -39,8 +47,24 @@ pub(crate) enum Job {
     RemoteSync,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[derive(Args)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) struct ScheduledRunArgs {
+    #[arg(long)]
+    pub(crate) job: String,
+    #[arg(long)]
+    pub(crate) aws_profile: Option<String>,
+    #[arg(long)]
+    pub(crate) aws_default_profile: Option<String>,
+    #[arg(long)]
+    pub(crate) aws_shared_credentials_file: Option<PathBuf>,
+    #[arg(long)]
+    pub(crate) aws_config_file: Option<PathBuf>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 impl Job {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(super) fn log_name(self) -> &'static str {
         match self {
             Self::LocalSync => "sync",
@@ -55,6 +79,7 @@ impl Job {
         }
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn command(self) -> &'static str {
         match self {
             Self::LocalSync => "recall sync schedule",
@@ -63,7 +88,7 @@ impl Job {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(super) fn log_status(name: &str, path: &Path) -> Result<()> {
     let modified = match fs::metadata(path) {
         Ok(metadata) => chrono::DateTime::<chrono::Utc>::from(metadata.modified()?).to_rfc3339(),
@@ -74,7 +99,7 @@ pub(super) fn log_status(name: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(super) fn checked(command: &mut Command) -> Result<Output> {
     let output = command
         .output()
@@ -85,7 +110,7 @@ pub(super) fn checked(command: &mut Command) -> Result<Output> {
     Ok(output)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(super) fn command_error<T>(name: &str, output: &Output) -> Result<T> {
     anyhow::bail!(
         "{name} exited with {}: {}",
@@ -94,7 +119,7 @@ pub(super) fn command_error<T>(name: &str, output: &Output) -> Result<T> {
     )
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 pub(super) fn aws_environment_with(
     home: &Path,
     variable: impl Fn(&str) -> Option<OsString>,
@@ -118,7 +143,7 @@ pub(super) fn aws_environment_with(
     Ok(environment)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 fn aws_file_path(value: &Path, home: &Path) -> Result<String> {
     let path = if value.as_os_str().is_empty() {
         PathBuf::new()
@@ -160,14 +185,30 @@ pub(crate) fn run(command: ScheduleCommands, job: Job) -> Result<()> {
     {
         linux::run(command, job)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::run(command, job)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = (command, job);
         unsupported(std::env::consts::OS)
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn run_scheduled(args: ScheduledRunArgs) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::run_scheduled(args)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = args;
+        anyhow::bail!("internal scheduled runner is only supported on Windows")
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn unsupported(os: &str) -> Result<()> {
     anyhow::bail!("not supported yet on {os}")
 }
@@ -175,8 +216,11 @@ fn unsupported(os: &str) -> Result<()> {
 #[cfg(target_os = "macos")]
 mod macos;
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(unix, test)))]
 mod linux;
+
+#[cfg(any(target_os = "windows", test))]
+mod windows;
 
 #[cfg(test)]
 mod tests {
