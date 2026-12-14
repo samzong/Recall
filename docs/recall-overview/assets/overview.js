@@ -43,6 +43,8 @@
     description: descMeta ? descMeta.getAttribute("content") || "" : ""
   };
 
+  const sections = [...document.querySelectorAll("main > .chapter[id]")];
+
   const normalizeLang = (raw) => {
     if (!raw) return null;
     const value = String(raw).trim().toLowerCase();
@@ -97,7 +99,7 @@
     });
 
     const railMap = isZh ? zhLocale.railTitles : enRailTitles;
-    document.querySelectorAll("main > .chapter[id]").forEach((sec) => {
+    sections.forEach((sec) => {
       const key = sec.dataset.railKey;
       if (key && railMap[key]) sec.setAttribute("data-rail-title", railMap[key]);
     });
@@ -122,7 +124,7 @@
       root.dataset.deckLangCode = isZh ? "EN" : "ZH";
       root.dataset.deckLangLabel = isZh
         ? "Switch to English"
-        : (zhLocale.ui && zhLocale.ui.switchToZh) || "切换为中文";
+        : (zhLocale.ui && zhLocale.ui.switchToZh) || "\u5207\u6362\u4e3a\u4e2d\u6587";
     } else {
       delete root.dataset.deckLangCode;
       delete root.dataset.deckLangLabel;

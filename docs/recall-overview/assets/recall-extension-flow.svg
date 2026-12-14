@@ -4,7 +4,7 @@
   <desc id="rc-ext-en-desc">End-to-end flow showing official catalog verification, single-authority installed.json state commit outside PATH, subcommand dispatch to recall-&lt;name&gt;, CLI JSON queries, and Remote Transport object framing.</desc>
   <defs>
     <pattern id="ext-en-dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+      <circle cx="2" cy="2" r="1" fill="#7d948d" opacity="0.08"/>
     </pattern>
     <marker id="ext-en-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
@@ -33,16 +33,16 @@
     </style>
   </defs>
 
-  <rect width="1360" height="660" fill="#ffffff"/>
+  <rect width="1360" height="660" fill="#fbfcfa"/>
   <rect width="1360" height="660" fill="url(#ext-en-dots)"/>
-  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+  <path d="M36 24H1324" stroke="#5f746d" stroke-width="1.25" stroke-linecap="round"/>
 
   <text x="36" y="50" class="kicker">EXTENSION HOST · INSTALL, DISPATCH &amp; TRANSPORT</text>
   <text x="36" y="80" class="title">Single-authority installation and two process-isolated contracts</text>
   <text x="36" y="104" class="subtitle">Official binaries install outside PATH with SHA-256 and manifest verification, then interact only over stdin/stdout JSON</text>
 
   <g id="install-band">
-    <rect x="36" y="128" width="1288" height="170" rx="14" fill="#f5f6fa" stroke="#0a0a0f" stroke-width="1.6"/>
+    <rect x="36" y="128" width="1288" height="170" rx="14" fill="#f2f5f3" stroke="#52665f" stroke-width="1.25"/>
     <text x="56" y="156" class="sub-h">MANAGED INSTALL PIPELINE (recall ext install / upgrade &lt;name&gt;)</text>
 
     <g data-bp-node="catalog" data-bp-label="Official Registry Catalog (recall-org/extensions)">
@@ -112,7 +112,7 @@
 
   <g id="ext-footer-en">
     <rect x="36" y="596" width="1288" height="44" rx="10" fill="#0a0a0f"/>
-    <text x="56" y="623" class="rail-k">NO SECURITY THEATER</text>
+    <text x="56" y="623" class="rail-k">HONEST BOUNDARIES</text>
     <text x="234" y="623" class="rail-v">Manifest declares identity and protocol compatibility only. Native binaries carry no unenforced permission flags.</text>
   </g>
 

@@ -4,7 +4,7 @@
   <desc id="rc-fh-en-desc">Three-stage MCP file_history trace for src/payments/retry.rs across Claude Code, Codex, and Cursor, separating recorded tool payloads from discussion context.</desc>
   <defs>
     <pattern id="fh-en-dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+      <circle cx="2" cy="2" r="1" fill="#7d948d" opacity="0.08"/>
     </pattern>
     <marker id="fh-en-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
@@ -27,9 +27,9 @@
     </style>
   </defs>
 
-  <rect width="1360" height="560" fill="#ffffff"/>
+  <rect width="1360" height="560" fill="#fbfcfa"/>
   <rect width="1360" height="560" fill="url(#fh-en-dots)"/>
-  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+  <path d="M36 24H1324" stroke="#5f746d" stroke-width="1.25" stroke-linecap="round"/>
 
   <text x="36" y="50" class="kicker">MCP FILE_HISTORY · TWO-STAGE EVIDENCE FORENSICS</text>
   <text x="36" y="80" class="title">Tracing src/payments/retry.rs across three agents without mixing facts and prose</text>
@@ -39,17 +39,17 @@
     <text x="56" y="140" class="step-k" fill="#064e43">STAGE 01 · LOCATE TARGET FILE</text>
     <text x="56" y="166" class="box-t" fill="#064e43">file_history(target_project, path)</text>
 
-    <rect x="56" y="186" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <rect x="56" y="186" width="366" height="82" rx="10" fill="#ffffff" stroke="#677c75" stroke-width="1.1"/>
     <text x="72" y="210" class="sub-h">Hit 1 · Codex (ses_7c21 · wt-retry)</text>
     <text x="72" y="232" class="body">Kind: file_edit · match_basis: repo_relative</text>
     <text x="72" y="254" class="mono" fill="#064e43">event_ref: ev_019a4f_edit_12</text>
 
-    <rect x="56" y="282" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <rect x="56" y="282" width="366" height="82" rx="10" fill="#ffffff" stroke="#677c75" stroke-width="1.1"/>
     <text x="72" y="306" class="sub-h">Hit 2 · Claude Code (ses_3b10 · main)</text>
     <text x="72" y="328" class="body">Kind: command_candidate · status: complete</text>
     <text x="72" y="350" class="mono" fill="#064e43">event_ref: ev_019a2c_cmd_04</text>
 
-    <rect x="56" y="378" width="366" height="82" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+    <rect x="56" y="378" width="366" height="82" rx="10" fill="#ffffff" stroke="#677c75" stroke-width="1.1"/>
     <text x="72" y="402" class="sub-h">Hit 3 · Cursor (ses_8e04 · main)</text>
     <text x="72" y="424" class="body">Kind: file_edit · before/afterContentId</text>
     <text x="72" y="446" class="mono" fill="#064e43">event_ref: ev_019a11_edit_09</text>

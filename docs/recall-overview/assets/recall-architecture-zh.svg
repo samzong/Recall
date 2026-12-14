@@ -4,7 +4,7 @@
   <desc id="rc-arch-zh-desc">四层本地优先架构图：只读适配器、带独立解析版本与 ReconcilePlan 的增量同步、含 5 个分域 Store 与双 FTS5 索引的 SQLite 单一事实库，以及面向人、AI Agent 与外部子命令扩展的三类稳定出口。</desc>
   <defs>
     <pattern id="rc-zh-dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.22"/>
+      <circle cx="2" cy="2" r="1" fill="#7d948d" opacity="0.08"/>
     </pattern>
     <marker id="rc-zh-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0 10 5 0 10Z" fill="#0a6b5c"/>
@@ -33,33 +33,33 @@
     </style>
   </defs>
 
-  <rect width="1360" height="820" fill="#ffffff"/>
+  <rect width="1360" height="820" fill="#fbfcfa"/>
   <rect width="1360" height="820" fill="url(#rc-zh-dots)"/>
-  <path d="M36 24H1324" stroke="#0a0a0f" stroke-width="3" stroke-linecap="round"/>
+  <path d="M36 24H1324" stroke="#5f746d" stroke-width="1.25" stroke-linecap="round"/>
 
   <text x="36" y="50" class="kicker">RECALL · 系统总架构</text>
   <text x="36" y="82" class="title">单向本地数据面 + 严格协议边界</text>
   <text x="36" y="106" class="subtitle">只读适配器向 Core 汇流并写入单一 SQLite 索引；人、AI Agent 与外部扩展一律通过稳定契约读取</text>
 
   <g id="plane-sources-zh" data-bp-node="sources" data-bp-label="本机 AI 编码工具原始源（只读扫描）">
-    <rect x="36" y="128" width="1288" height="114" rx="14" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>
+    <rect x="36" y="128" width="1288" height="114" rx="14" fill="#ffffff" stroke="#5c716a" stroke-width="1.25"/>
     <text x="56" y="154" class="plane-title">1. 本机会话源（已注册只读适配器 · 外部数据库均以只读方式打开）</text>
 
-    <rect x="56" y="168" width="388" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <rect x="56" y="168" width="388" height="58" rx="10" fill="#f2f5f3" stroke="#677c75" stroke-width="1.1"/>
     <text x="72" y="190" class="sub-h">终端 CLI Agent</text>
     <text x="72" y="212" class="body">Claude Code · Codex · OpenCode · Gemini · Grok · Kimi · Qwen</text>
 
-    <rect x="466" y="168" width="406" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <rect x="466" y="168" width="406" height="58" rx="10" fill="#f2f5f3" stroke="#677c75" stroke-width="1.1"/>
     <text x="482" y="190" class="sub-h">IDE 与编辑器扩展</text>
     <text x="482" y="212" class="body">Cursor · Cline · Roo · Copilot Chat · Kilo · JetBrains Junie · Zed</text>
 
-    <rect x="894" y="168" width="410" height="58" rx="10" fill="#f5f6fa" stroke="#64748b" stroke-width="1.2"/>
+    <rect x="894" y="168" width="410" height="58" rx="10" fill="#f2f5f3" stroke="#677c75" stroke-width="1.1"/>
     <text x="910" y="190" class="sub-h">桌面端与新锐运行时</text>
     <text x="910" y="212" class="body">Antigravity · Cherry Studio · Warp · Devin · Amp · Goose · Droid · rx</text>
   </g>
 
   <g id="plane-core-zh" data-bp-node="core" data-bp-label="Recall Core 单一 Rust 二进制（唯一索引写入者）">
-    <rect x="36" y="286" width="1288" height="278" rx="16" fill="#f5f6fa" stroke="#0a0a0f" stroke-width="2"/>
+    <rect x="36" y="286" width="1288" height="278" rx="16" fill="#f2f5f3" stroke="#52665f" stroke-width="1.3"/>
     <text x="58" y="314" class="plane-title">2. Recall Core 单一 Rust 二进制（独占同步、索引写入、Schema 迁移与仓库作用域解析）</text>
 
     <g id="node-adapters-zh" data-bp-node="adapter-pipeline" data-bp-label="适配器与同步管线">

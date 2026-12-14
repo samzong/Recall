@@ -13,14 +13,15 @@
   },
   "theme": {
     "source": "user",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "assets": {
-      "assets/theme/deck-controls.mjs": "39e63163865384bc2819c8576a372815d522e769b876355b31def4b6a4c0498b",
-      "assets/theme/diagram-actions.js": "6b0ffaa854a70285225f6fe73c781f4c9ba605e6d60a6a52adc6001e8ca36a41",
-      "assets/theme/theme.css": "e5f5bd5b0674958a5ce47fc777963d594820b65064ecb7e341cc39e92bde5fe6",
-      "assets/theme/theme.js": "8e182bb3061064829d4aef34feed64e910088b334f709e0e4167c42791b421c3"
+      "assets/theme/deck-controls.mjs": "fab781d0144d634d47ac15de4ffe74d357e4dff797d2a06b1a762ac90f5cf6b9",
+      "assets/theme/diagram-actions.js": "a2fb130cf4f49214b7fd898c252b695173361765f086e0705c18d2830b087471",
+      "assets/theme/diagram-export.mjs": "42db348839d6e3ad4dd5dd26f6dd0101776e7d53e1af587cc69e6088aa9215ec",
+      "assets/theme/theme.css": "9bde187fad5c82fae7652b10cfd838ae31d793f533525d124683ed85da4c5b5e",
+      "assets/theme/theme.js": "16a9a5dd8c57932e5df0cc8a03d92a23870fac563fb9433e25d20335517f4b05"
     },
     "id": "briefing",
-    "sha256": "676cf346672957920f5faa9df27ff1feda08d6534151acf2d6bf2c427742853d"
+    "sha256": "e1681b07b324f13cc0f52638c09f394e9b231c6355ee099cd31b2d858733d967"
   }
 }
