@@ -33,3 +33,17 @@ jobs:
           done
           XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
       - run: make check
+
+  windows-schedule:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-schedule
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked schedule
+      - run: cargo build --locked --bin recall
+      - run: python scripts/contract_schedule_git.py target/debug/recall.exe

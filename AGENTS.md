@@ -68,14 +68,14 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Property | Local | CI |
 | --- | --- | --- |
 | Dependency vulnerabilities, Rust formatting, workspace Clippy (`--all-targets --features bench -- -D warnings`), and workspace unit/integration tests | `make check` | `ci.yml`: `check` (Ubuntu) |
-| CLI, MCP, schema, boundary, and `1.0` surface contracts | `make check` (`scripts/check-contracts target/debug/recall` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu runs native Linux systemd user schedule checks; native macOS schedule checks run locally only.) |
+| CLI, MCP, schema, boundary, and `1.0` surface contracts | `make check` (`scripts/check-contracts target/debug/recall` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu runs native Linux systemd user schedule checks) and `windows-schedule` (Windows runs native Task Scheduler checks). Native macOS schedule checks run locally only. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
 | Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
 Not covered by any check:
 
 - macOS sequential TCC folder-permission prompts on protected directories and launchd access to external-volume binary or log paths (#311).
-- Real Windows execution of fake-Git timeout descendant cleanup and non-macOS schedule rejection (#312).
+- Real Windows execution of fake-Git timeout descendant cleanup (#312).
 - Post-kill `wait` under uninterruptible kernel I/O, such as a hard-mounted NFS stall (#312).
 - Later launchd intervals after the first kickstart, sleep/logout transitions, and moving the binary after schedule installation (#310).
 - Interactive TUI visual layout and browser rendering of shared HTML bundles.
