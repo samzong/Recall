@@ -132,6 +132,8 @@ pub(super) fn render_selected_sessions_popup(f: &mut Frame, app: &App) {
             Span::styled("preview  ", share_label_style),
             Span::styled("[c] ", active_key),
             Span::styled("copy refs  ", active_label),
+            Span::styled("[f] ", active_key),
+            Span::styled("forget  ", active_label),
             Span::styled("[o] ", active_key),
             Span::styled("open", active_label),
         ]));

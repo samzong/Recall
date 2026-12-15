@@ -28,6 +28,7 @@ impl App {
             AppMode::HandoffTarget => self.handle_handoff_target_key(key),
             AppMode::Subagents => self.handle_subagents_key(key, store),
             AppMode::ConfirmResume => self.handle_confirm_resume_key(key, store),
+            AppMode::ConfirmForget => self.handle_confirm_forget_key(key, store),
         }
     }
 
@@ -75,6 +76,11 @@ impl App {
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('a') {
             self.toggle_all_listed_results();
+            return;
+        }
+
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
+            self.start_search_forget();
             return;
         }
 
@@ -153,6 +159,9 @@ impl App {
                 } else if !self.results.is_empty() {
                     self.enter_viewing(store);
                 }
+            }
+            KeyCode::Delete if self.panel_focus == PanelFocus::Preview || self.query.is_empty() => {
+                self.start_search_forget();
             }
             KeyCode::Tab if self.panel_focus == PanelFocus::SessionList => {
                 self.toggle_search_selection(true, store);
@@ -237,6 +246,10 @@ impl App {
             self.copy_current_viewing_session_ref();
             return;
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
+            self.start_viewing_forget();
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.back_out_of_viewing(store);
@@ -292,6 +305,9 @@ impl App {
             }
             KeyCode::Char('n') => {
                 self.viewing.jump_match(true);
+            }
+            KeyCode::Delete => {
+                self.start_viewing_forget();
             }
             KeyCode::Char('N') => {
                 self.viewing.jump_match(false);

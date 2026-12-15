@@ -211,6 +211,8 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
         Span::styled(" resume  ", Style::default().fg(THEME.text_muted)),
         Span::styled("Ctrl+O", Style::default().fg(THEME.accent)),
         Span::styled(" app  ", Style::default().fg(THEME.text_muted)),
+        Span::styled("Ctrl+D", Style::default().fg(THEME.accent)),
+        Span::styled(" forget  ", Style::default().fg(THEME.text_muted)),
         Span::styled("Esc/q", Style::default().fg(THEME.accent)),
         Span::styled(" back", Style::default().fg(THEME.text_muted)),
     ]);
@@ -221,7 +223,14 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
             Span::styled(input.clone(), Style::default().fg(THEME.text)),
         ])
     } else if app.sync_requested || app.sync_in_flight {
-        Line::from(vec![Span::styled(" Syncing...", Style::default().fg(THEME.info))])
+        if let Some(ref msg) = app.status_message {
+            Line::from(vec![Span::styled(
+                format!(" Syncing... {msg}"),
+                Style::default().fg(THEME.info),
+            )])
+        } else {
+            Line::from(vec![Span::styled(" Syncing...", Style::default().fg(THEME.info))])
+        }
     } else if let Some(ref msg) = app.status_message {
         Line::from(vec![Span::styled(format!(" {msg}"), Style::default().fg(THEME.success))])
     } else if let Some(ref note) = app.viewing.search_status {

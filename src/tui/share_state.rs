@@ -28,6 +28,29 @@ pub(crate) enum AppMode {
     HandoffTarget,
     Subagents,
     ConfirmResume,
+    ConfirmForget,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ForgetOrigin {
+    Search,
+    SelectedSessions,
+    Viewing,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingForgetItem {
+    pub(crate) session_id: String,
+    pub(crate) source: String,
+    pub(crate) source_id: String,
+    pub(crate) source_label: String,
+    pub(crate) title: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingForget {
+    pub(crate) items: Vec<PendingForgetItem>,
+    pub(crate) origin: ForgetOrigin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

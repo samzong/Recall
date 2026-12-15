@@ -121,6 +121,14 @@ impl SelectionState {
         Some(removed)
     }
 
+    pub(crate) fn remove_ids(&mut self, ids: &HashSet<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.items.retain(|session| !ids.contains(&session.id));
+        self.clamp_cursor();
+    }
+
     pub(crate) fn clear(&mut self) {
         self.items.clear();
         self.menu_cursor = 0;

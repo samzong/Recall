@@ -24,8 +24,8 @@ use crate::tui::search_state::{
 use crate::tui::search_worker::{SearchRequest, SearchResponse, SearchWorker};
 use crate::tui::selection_state::SelectionState;
 use crate::tui::share_state::{
-    AppMode, PendingCommandAction, PendingResume, PreviewResponse, ResumeOrigin, SharePickerState,
-    SharePopup, SharePublishResponse,
+    AppMode, ForgetOrigin, PendingCommandAction, PendingForget, PendingForgetItem, PendingResume,
+    PreviewResponse, ResumeOrigin, SharePickerState, SharePopup, SharePublishResponse,
 };
 use crate::tui::sync_worker::SyncRequest;
 use crate::tui::text_layout::wrap_visual_rows;
@@ -76,6 +76,7 @@ pub(crate) struct App {
     pub(crate) total_messages: u64,
     pub(crate) settings_selected: usize,
     pub(crate) pending_resume: Option<PendingResume>,
+    pub(crate) pending_forget: Option<PendingForget>,
     pub(crate) handoff_targets: Vec<handoff::HandoffTarget>,
     pub(crate) handoff_target_selected: usize,
     pub(crate) share_picker: Option<SharePickerState>,
@@ -99,6 +100,7 @@ mod export;
 pub(crate) use export::{ExportOrigin, ExportState};
 mod filter_input;
 mod filters;
+mod forget;
 mod input;
 mod mouse;
 mod scroll;
@@ -196,6 +198,7 @@ impl App {
             total_messages: 0,
             settings_selected: 0,
             pending_resume: None,
+            pending_forget: None,
             handoff_targets: Vec::new(),
             handoff_target_selected: 0,
             share_picker: None,

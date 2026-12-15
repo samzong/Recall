@@ -247,7 +247,17 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     );
 
     let line = if app.sync_requested || app.sync_in_flight {
-        Line::from(vec![Span::styled(" Syncing...", Style::default().fg(THEME.info)), stats_span])
+        if let Some(ref msg) = app.status_message {
+            Line::from(vec![
+                Span::styled(format!(" Syncing... {msg}"), Style::default().fg(THEME.info)),
+                stats_span,
+            ])
+        } else {
+            Line::from(vec![
+                Span::styled(" Syncing...", Style::default().fg(THEME.info)),
+                stats_span,
+            ])
+        }
     } else if let Some(ref msg) = app.status_message {
         Line::from(vec![
             Span::styled(format!(" {msg}"), Style::default().fg(THEME.success)),
@@ -265,6 +275,8 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
                     format!(" actions ({})  ", app.selection.len()),
                     Style::default().fg(THEME.text_muted),
                 ),
+                Span::styled("Ctrl+D", Style::default().fg(THEME.accent)),
+                Span::styled(" forget  ", Style::default().fg(THEME.text_muted)),
                 Span::styled("Esc", Style::default().fg(THEME.accent)),
                 Span::styled(" clear", Style::default().fg(THEME.text_muted)),
                 stats_span,
@@ -287,6 +299,8 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
                     Span::styled(" resume  ", Style::default().fg(THEME.text_muted)),
                     Span::styled("Ctrl+O", Style::default().fg(THEME.accent)),
                     Span::styled(" app  ", Style::default().fg(THEME.text_muted)),
+                    Span::styled("Ctrl+D", Style::default().fg(THEME.accent)),
+                    Span::styled(" forget  ", Style::default().fg(THEME.text_muted)),
                     Span::styled("Ctrl+P", Style::default().fg(THEME.accent)),
                     Span::styled(" settings  ", Style::default().fg(THEME.text_muted)),
                     Span::styled("Esc", Style::default().fg(THEME.accent)),
@@ -310,6 +324,8 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
                 Span::styled(" preview  ", Style::default().fg(THEME.text_muted)),
                 Span::styled("y", Style::default().fg(THEME.accent)),
                 Span::styled(" ref  ", Style::default().fg(THEME.text_muted)),
+                Span::styled("Ctrl+D", Style::default().fg(THEME.accent)),
+                Span::styled(" forget  ", Style::default().fg(THEME.text_muted)),
                 Span::styled("Esc", Style::default().fg(THEME.accent)),
                 Span::styled(" back", Style::default().fg(THEME.text_muted)),
                 stats_span,
@@ -325,7 +341,9 @@ mod bounds_tests {
     use crate::adapters::ResumeCommand;
     use crate::config::AppConfig;
     use crate::db::store::Store;
-    use crate::tui::share_state::{PendingResume, ResumeOrigin, SharePopup};
+    use crate::tui::share_state::{
+        ForgetOrigin, PendingForget, PendingForgetItem, PendingResume, ResumeOrigin, SharePopup,
+    };
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
@@ -348,11 +366,22 @@ mod bounds_tests {
             cwd: None,
             origin: ResumeOrigin::Search,
         });
+        app.pending_forget = Some(PendingForget {
+            items: vec![PendingForgetItem {
+                session_id: "s1".into(),
+                source: "codex".into(),
+                source_id: "src1".into(),
+                source_label: "CDX".into(),
+                title: "Session".into(),
+            }],
+            origin: ForgetOrigin::Search,
+        });
         let renderers = [
             render_export_input,
             render_settings,
             render_share_result,
             render_confirm_resume,
+            crate::tui::ui::forget::render_confirm_forget,
             crate::tui::ui::selection::render_selected_sessions_popup,
         ];
         let mut failures = Vec::new();
