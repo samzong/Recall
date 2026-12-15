@@ -194,24 +194,8 @@ fn show_team_session(
             print!("{}", transcript::render_plain(&session, &messages));
         }
         SessionDetailFormat::Json | SessionDetailFormat::Jsonl => {
-            let locations = serde_json::to_value(&session.locations)?;
             let messages = if includes.messages { messages } else { Vec::new() };
-            let topology = crate::types::SessionTopology { thread_role: None, parents: Vec::new() };
-            let mut value = crate::export::session_record_value(
-                session,
-                topology,
-                messages,
-                Vec::new(),
-                Vec::new(),
-            )?;
-            value["session"]["locations"] = locations;
-            value["session"]["topology"]["children"] = serde_json::json!([]);
-            value["related"] = serde_json::json!([]);
-            value["team"] = serde_json::json!({
-                "author": hit.author,
-                "outcome_badge": hit.outcome_badge,
-                "web_url": hit.web_url,
-            });
+            let value = build_team_session_show_value(session, messages, &hit)?;
             let output = if matches!(format, SessionDetailFormat::Json) {
                 serde_json::to_string_pretty(&value)?
             } else {
@@ -221,6 +205,28 @@ fn show_team_session(
         }
     }
     Ok(())
+}
+
+fn build_team_session_show_value(
+    session: Session,
+    messages: Vec<crate::types::Message>,
+    hit: &crate::team_federation::TeamHit,
+) -> Result<serde_json::Value> {
+    let locations = serde_json::to_value(&session.locations)?;
+    let topology = crate::types::SessionTopology { thread_role: None, parents: Vec::new() };
+    let mut value =
+        crate::export::session_record_value(session, topology, messages, Vec::new(), Vec::new())?;
+    value["session"]["is_import"] = serde_json::json!(false);
+    value["session"]["native_bound"] = serde_json::json!(false);
+    value["session"]["locations"] = locations;
+    value["session"]["topology"]["children"] = serde_json::json!([]);
+    value["related"] = serde_json::json!([]);
+    value["team"] = serde_json::json!({
+        "author": hit.author,
+        "outcome_badge": hit.outcome_badge,
+        "web_url": hit.web_url,
+    });
+    Ok(value)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -236,6 +242,8 @@ fn build_session_show_value(
     first_message_byte_offset: Option<usize>,
 ) -> Result<serde_json::Value> {
     let target_id = session.id.clone();
+    let is_import = session.is_import;
+    let native_bound = !is_import && store.has_native_binding(&target_id)?;
     let topology = store.session_topology(&target_id)?;
     let children: Vec<TopologyChildSummary> = store
         .child_subagent_links(&target_id)?
@@ -272,6 +280,8 @@ fn build_session_show_value(
     let locations = serde_json::to_value(&session.locations)?;
     let mut value =
         crate::export::session_record_value(session, topology, messages, usage_events, events)?;
+    value["session"]["is_import"] = serde_json::json!(is_import);
+    value["session"]["native_bound"] = serde_json::json!(native_bound);
     value["session"]["locations"] = locations;
     value["session"]["topology"]["children"] = serde_json::to_value(children)?;
     let meta = store.team_meta(&target_id)?;
@@ -320,102 +330,4 @@ fn parse_session_includes(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::store::SessionTopologyWrite;
-    use crate::types::{ParentLink, ParentRelation, Role, ThreadRole};
-
-    #[test]
-    fn show_json_preserves_topology_and_adds_children_and_related() {
-        let store = Store::open_in_memory().unwrap();
-        let root = Session {
-            id: "r1".into(),
-            source: "codex".into(),
-            source_id: "r1-src".into(),
-            title: "Root".into(),
-            message_count: 1,
-            started_at: 100,
-            ..crate::types::test_support::session("r1")
-        };
-        let child = Session {
-            id: "c1".into(),
-            source: "codex".into(),
-            source_id: "c1-src".into(),
-            title: "Child".into(),
-            message_count: 1,
-            started_at: 200,
-            ..crate::types::test_support::session("c1")
-        };
-        store
-            .persist_session_with_usage_and_events_with_topology(
-                &root,
-                &[crate::types::test_support::message("r1", Role::User, "hi", 0)],
-                &[],
-                None,
-                &[],
-                None,
-                &SessionTopologyWrite {
-                    thread_role: Some(ThreadRole::Primary),
-                    parents: &[],
-                    parser_version: Some(1),
-                },
-            )
-            .unwrap();
-        store
-            .persist_session_with_usage_and_events_with_topology(
-                &child,
-                &[crate::types::test_support::message("c1", Role::User, "sub", 0)],
-                &[],
-                None,
-                &[],
-                None,
-                &SessionTopologyWrite {
-                    thread_role: Some(ThreadRole::Subagent),
-                    parents: &[ParentLink {
-                        relation: ParentRelation::Spawn,
-                        source: "codex".into(),
-                        source_id: "r1-src".into(),
-                    }],
-                    parser_version: Some(1),
-                },
-            )
-            .unwrap();
-
-        let root_json = build_session_show_value(
-            &store,
-            root,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            false,
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(root_json["session"]["topology"]["thread_role"], "primary");
-        assert_eq!(root_json["session"]["topology"]["parents"], serde_json::json!([]));
-        assert_eq!(root_json["session"]["topology"]["children"][0]["id"], "c1");
-        assert_eq!(root_json["session"]["topology"]["children"][0]["relation"], "spawn");
-        assert_eq!(root_json["related"][0]["id"], "c1");
-        assert_eq!(root_json["related"][0]["parent_id"], "r1");
-        assert_eq!(root_json["related"][0]["depth"], 1);
-        assert_eq!(root_json["related"][0]["relation"], "spawn");
-        assert!(root_json["related"][0].get("via").is_none());
-
-        let child_json = build_session_show_value(
-            &store,
-            child,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            false,
-            None,
-            None,
-        )
-        .unwrap();
-        assert_eq!(child_json["session"]["topology"]["children"], serde_json::json!([]));
-        assert_eq!(child_json["related"], serde_json::json!([]));
-    }
-}
+mod tests;
