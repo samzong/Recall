@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -127,7 +128,33 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
                 format,
             )
         }
+        SessionCommands::Delete { args } => {
+            cmd_session_managed_extension("delete", "delete", &args)
+        }
+        SessionCommands::Trash { args } => cmd_session_managed_extension("delete", "trash", &args),
     }
+}
+
+fn cmd_session_managed_extension(
+    ext_name: &str,
+    subcommand: &str,
+    args: &[OsString],
+) -> Result<()> {
+    if let Some(status) = crate::extension::run_managed_subcommand(ext_name, subcommand, args)? {
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!(
+            "Usage: recall session {subcommand} [ARGS]...\n\nRequires the official {ext_name} extension. Install it with:\n  recall ext install {ext_name}"
+        );
+        return Ok(());
+    }
+    anyhow::bail!(
+        "session {subcommand} requires the official {ext_name} extension; install it with: recall ext install {ext_name}"
+    );
 }
 
 fn resolve_session_ref(

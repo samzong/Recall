@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -205,6 +206,22 @@ pub(crate) enum SessionCommands {
         restore_from: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = SessionActionFormat::Text)]
         format: SessionActionFormat,
+    },
+    #[command(
+        about = "Delete sessions through the official delete extension",
+        disable_help_flag = true
+    )]
+    Delete {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+    #[command(
+        about = "Manage deleted sessions in the trash through the official delete extension",
+        disable_help_flag = true
+    )]
+    Trash {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
     },
 }
 
