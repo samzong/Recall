@@ -21,7 +21,7 @@ impl App {
             }
             AppMode::SharePicker => self.handle_share_picker_key(key, store),
             AppMode::ShareResult => self.handle_share_result_key(key),
-            AppMode::ExportInput => self.handle_export_key(key),
+            AppMode::ExportInput => self.handle_export_key(key, store),
             AppMode::Settings => self.handle_settings_key(key, store),
             AppMode::Filters => self.handle_filters_key(key, store),
             AppMode::HandoffTarget => self.handle_handoff_target_key(key),

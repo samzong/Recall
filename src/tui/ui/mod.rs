@@ -199,7 +199,10 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
             pickers::render_subagents_picker(f, app);
         }
         AppMode::ExportInput => {
-            viewing::render_viewing(f, app);
+            match app.export.origin {
+                crate::tui::app::ExportOrigin::Viewing => viewing::render_viewing(f, app),
+                crate::tui::app::ExportOrigin::Search => search::render_search(f, app),
+            }
             popups::render_export_input(f, app);
         }
         AppMode::Settings => {
