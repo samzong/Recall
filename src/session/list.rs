@@ -347,12 +347,52 @@ mod tests {
         assert_eq!(imported_json["is_import"], serde_json::json!(true));
         assert_eq!(imported_json["native_bound"], serde_json::json!(false));
 
-        let team_row = SessionListRow {
-            session: store.get_session_by_id("native-1").unwrap().unwrap(),
-            snippet: None,
-            is_team: true,
+        let provisional = Session {
+            id: "provisional-1".into(),
+            source: "codex".into(),
+            source_id: "provisional-src".into(),
+            title: "Provisional".into(),
+            message_count: 1,
+            started_at: 250,
+            is_import: false,
+            ..crate::types::test_support::session("provisional-1")
         };
+        store
+            .persist_session_with_usage(
+                &provisional,
+                &[crate::types::test_support::message("provisional-1", Role::User, "hi", 0)],
+                &[],
+                None,
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE native_bindings SET confirmed = 0 WHERE session_id = 'provisional-1'",
+                [],
+            )
+            .unwrap();
+        let provisional_row = SessionListRow {
+            session: store.get_session_by_id("provisional-1").unwrap().unwrap(),
+            snippet: None,
+            is_team: false,
+        };
+        let provisional_json = session_list_row_json(&store, &provisional_row, &sources).unwrap();
+        assert_eq!(provisional_json["is_import"], serde_json::json!(false));
+        assert_eq!(provisional_json["native_bound"], serde_json::json!(false));
+
+        let hit = crate::team_federation::TeamHit {
+            session_id: "team-1".into(),
+            source: "codex".into(),
+            title: Some("Team".into()),
+            author: Some("alice".into()),
+            source_id: Some("team-src".into()),
+            started_at: Some(300),
+            ..Default::default()
+        };
+        let team_row = SessionListRow { session: hit.to_session(), snippet: None, is_team: true };
         let team_json = session_list_row_json(&store, &team_row, &sources).unwrap();
+        assert_eq!(team_json["is_import"], serde_json::json!(true));
         assert_eq!(team_json["native_bound"], serde_json::json!(false));
     }
 }

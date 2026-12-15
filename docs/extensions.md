@@ -142,9 +142,9 @@ Core query surface in CLI protocol 2:
 - `recall session show --format json` and `recall session list --format json`
   include `is_import` and `native_bound` on each session object. `native_bound`
   is `true` only when the session has a confirmed local native binding on the
-  current host. Team fallback records set `native_bound` to `false`. `recall
-  export` keeps schema v7 records unchanged and omits `is_import` and
-  `native_bound`.
+  current host. Team fallback records keep `is_import` set to `true` and set
+  `native_bound` to `false`. `recall export` keeps schema v7 records unchanged
+  and omits `is_import` and `native_bound`.
 - every session record carries `session.topology` (`thread_role` plus portable
   `parents[]`). Schema v7 event records retain `files` and nullable
   `command_evidence_status`, alongside `tool_call_id`, `is_meta`, and

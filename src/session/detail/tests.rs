@@ -186,6 +186,43 @@ fn show_json_distinguishes_confirmed_native_imported_replicated_and_team_session
     assert_eq!(replicated_json["session"]["is_import"], serde_json::json!(true));
     assert_eq!(replicated_json["session"]["native_bound"], serde_json::json!(false));
 
+    let provisional = Session {
+        id: "provisional-1".into(),
+        source: "codex".into(),
+        source_id: "provisional-src".into(),
+        title: "Provisional".into(),
+        message_count: 1,
+        started_at: 250,
+        is_import: false,
+        ..crate::types::test_support::session("provisional-1")
+    };
+    store
+        .persist_session_with_usage(
+            &provisional,
+            &[crate::types::test_support::message("provisional-1", Role::User, "hi", 0)],
+            &[],
+            None,
+        )
+        .unwrap();
+    store
+        .conn
+        .execute("UPDATE native_bindings SET confirmed = 0 WHERE session_id = 'provisional-1'", [])
+        .unwrap();
+    let provisional_json = build_session_show_value(
+        &store,
+        store.get_session_by_id("provisional-1").unwrap().unwrap(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        false,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(provisional_json["session"]["is_import"], serde_json::json!(false));
+    assert_eq!(provisional_json["session"]["native_bound"], serde_json::json!(false));
+
     let hit = crate::team_federation::TeamHit {
         session_id: "team-1".into(),
         source: "codex".into(),
@@ -196,7 +233,7 @@ fn show_json_distinguishes_confirmed_native_imported_replicated_and_team_session
         ..Default::default()
     };
     let team_json = build_team_session_show_value(hit.to_session(), Vec::new(), &hit).unwrap();
-    assert_eq!(team_json["session"]["is_import"], serde_json::json!(false));
+    assert_eq!(team_json["session"]["is_import"], serde_json::json!(true));
     assert_eq!(team_json["session"]["native_bound"], serde_json::json!(false));
 
     let mut exported = Vec::new();

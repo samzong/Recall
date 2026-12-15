@@ -212,11 +212,12 @@ fn build_team_session_show_value(
     messages: Vec<crate::types::Message>,
     hit: &crate::team_federation::TeamHit,
 ) -> Result<serde_json::Value> {
+    let is_import = session.is_import;
     let locations = serde_json::to_value(&session.locations)?;
     let topology = crate::types::SessionTopology { thread_role: None, parents: Vec::new() };
     let mut value =
         crate::export::session_record_value(session, topology, messages, Vec::new(), Vec::new())?;
-    value["session"]["is_import"] = serde_json::json!(false);
+    value["session"]["is_import"] = serde_json::json!(is_import);
     value["session"]["native_bound"] = serde_json::json!(false);
     value["session"]["locations"] = locations;
     value["session"]["topology"]["children"] = serde_json::json!([]);
