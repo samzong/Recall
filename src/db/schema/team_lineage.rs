@@ -52,8 +52,10 @@ mod tests {
     #[test]
     fn migration_adds_columns_triggers_and_is_idempotent() {
         let store = Store::open_in_memory().unwrap();
-        init(&store.conn).unwrap();
+        store.conn.pragma_update(None, "user_version", 33).unwrap();
         super::migrate_v33(&store.conn).unwrap();
+        assert_eq!(read_schema_version(&store.conn).unwrap(), 33);
+        init(&store.conn).unwrap();
         assert_eq!(read_schema_version(&store.conn).unwrap(), SCHEMA_VERSION);
         let columns: Vec<String> = store
             .conn

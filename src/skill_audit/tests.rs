@@ -251,7 +251,7 @@ fn skill_usage_index_matches_legacy_and_handles_null_timestamps_and_candidates()
                     None,
                     "command",
                     "bash",
-                    Some(r#"cat "/Users/x/.agents/skills/ship/SKILL.md""#),
+                    Some(r#"type "C:\Users\x\.agents\skills\ship\SKILL.md""#),
                     None,
                 ),
             ],
@@ -305,15 +305,8 @@ fn skill_usage_index_matches_legacy_and_handles_null_timestamps_and_candidates()
         target: UsageTarget::Scope(ProjectScope::Global),
     };
 
-    store
-        .conn
-        .execute_batch(
-            "DELETE FROM session_skill_usage;
-             UPDATE background_job_state
-             SET phase = 'scan', detail = '{\"cursor\":0,\"end\":999999}'
-             WHERE job = 'skill_usage';",
-        )
-        .unwrap();
+    store.conn.execute_batch("DELETE FROM session_skill_usage; PRAGMA user_version = 33;").unwrap();
+    crate::db::schema::init(&store.conn).unwrap();
     assert!(!store.skill_usage_index_ready().unwrap());
     let legacy_month =
         build_skill_audit_report_with_installed(&store, &month_filters, skills.clone()).unwrap();
@@ -336,6 +329,9 @@ fn skill_usage_index_matches_legacy_and_handles_null_timestamps_and_candidates()
         serde_json::to_value(&legacy_all).unwrap()
     );
     assert!(indexed_all.coverage_note.is_none());
+    assert!(
+        indexed_all.occasional.iter().any(|entry| entry.id == "ship" && entry.invocations == 1)
+    );
 
     store
         .conn

@@ -346,6 +346,7 @@ fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_
 
     let store = Store::open_at(&path).unwrap();
     assert!(store.short_index_backfill_pending().unwrap());
+    while store.backfill_skill_usage_batch().unwrap() {}
     let obj_digests: Vec<String> = store
         .conn
         .prepare("SELECT digest FROM sync_objects ORDER BY digest")
