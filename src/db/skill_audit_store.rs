@@ -155,11 +155,11 @@ impl Store {
         let mut sql = String::from(
             "SELECT e.session_id,
                     COALESCE(e.timestamp, s.updated_at, s.started_at) AS timestamp,
-                    e.name, e.target, e.id
+                    e.name, REPLACE(e.target, char(92), '/') AS skill_path, e.id
              FROM session_events e
              JOIN sessions s ON s.id = e.session_id
-             WHERE e.kind != 'tool_result' AND (LOWER(e.name) IN ('skill', 'use_skill') OR e.target LIKE '%/skills/%/SKILL.md%'
-                    OR e.target LIKE '%/skills/%/references/%')",
+             WHERE e.kind != 'tool_result' AND (LOWER(e.name) IN ('skill', 'use_skill') OR skill_path LIKE '%/skills/%/SKILL.md%'
+                    OR skill_path LIKE '%/skills/%/references/%')",
         );
 
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();

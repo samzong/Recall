@@ -324,6 +324,8 @@ pub(crate) fn classify_skill_event(
         return None;
     }
     let is_tool = name.is_some_and(is_skill_tool_name);
+    let normalized = target.filter(|path| path.contains('\\')).map(|path| path.replace('\\', "/"));
+    let target = normalized.as_deref().or(target);
     let is_target_candidate = target.is_some_and(is_skill_target_candidate);
     if !is_tool && !is_target_candidate {
         return None;

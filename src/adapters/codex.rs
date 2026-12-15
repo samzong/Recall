@@ -30,7 +30,7 @@ pub(crate) struct CodexAdapter;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
 const EVENT_PARSER_VERSION: u32 = 6;
-const METADATA_PARSER_VERSION: u32 = 2;
+const METADATA_PARSER_VERSION: u32 = 3;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
     match dialect {
@@ -318,10 +318,56 @@ struct RolloutComponent {
     path: PathBuf,
 }
 
+fn read_thread_names(path: &Path) -> rusqlite::Result<HashMap<String, String>> {
+    let conn = super::open_readonly_sqlite(path)?;
+    let mut statement = conn.prepare("SELECT id, name FROM threads WHERE name IS NOT NULL")?;
+    statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+}
+
+fn rollout_titles(root: &Path, dialect: RolloutDialect) -> HashMap<String, String> {
+    if dialect != RolloutDialect::Codex {
+        return HashMap::new();
+    }
+    let db = root.join("state_5.sqlite");
+    let mut titles = HashMap::new();
+    if db.is_file() {
+        match read_thread_names(&db) {
+            Ok(names) => titles = names,
+            Err(error) => {
+                debug!("failed to read Codex thread names from {}: {error}", db.display())
+            }
+        }
+    }
+    let index = root.join("session_index.jsonl");
+    if let Ok(file) = fs::File::open(&index) {
+        for row in jsonl_indexed(BufReader::new(file).lines()) {
+            let (_, row) = match row {
+                Ok(row) => row,
+                Err(error) => {
+                    debug!("failed to read Codex titles from {}: {error}", index.display());
+                    break;
+                }
+            };
+            if let Some(id) = row.get("id").and_then(Value::as_str)
+                && let Some(title) = row.get("thread_name").and_then(Value::as_str)
+                && !title.trim().is_empty()
+            {
+                titles.insert(id.to_string(), title.to_string());
+            }
+        }
+    }
+    titles.retain(|_, title| {
+        *title = crate::ephemeral::strip_ephemeral_no_ingest(title).trim().to_string();
+        !title.is_empty()
+    });
+    titles
+}
+
 pub(crate) fn scan_rollouts(
     root: &Path,
     dialect: RolloutDialect,
 ) -> anyhow::Result<Vec<RawSession>> {
+    let titles = rollout_titles(root, dialect);
     let mut sessions = Vec::new();
     let (entries, groups) =
         collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect);
@@ -332,9 +378,9 @@ pub(crate) fn scan_rollouts(
         let Some(mtime_ms) = rollout_group_mtime_ms(components) else {
             continue;
         };
-        if let Some(raw) =
-            parse_codex_session_for_components(&entry, components, mtime_ms, true, dialect, None)?
-        {
+        if let Some(raw) = parse_codex_session_for_components(
+            &entry, components, mtime_ms, true, dialect, None, &titles,
+        )? {
             sessions.push(raw);
         }
     }
@@ -384,6 +430,26 @@ pub(crate) fn scan_rollouts_for_sync(
     } else {
         collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect)
     };
+    let titles = rollout_titles(root, dialect);
+    let renamed = |id: &str| {
+        !context.is_usage_only()
+            && titles.get(id).is_some_and(|title| {
+                context
+                    .session_meta()
+                    .get(id)
+                    .is_some_and(|old| old.custom_title.as_ref() != Some(title))
+            })
+    };
+    let snapshot = |entry: &FileScanEntry, cached| {
+        let components = groups.get(&entry.session_id)?;
+        let changed = context
+            .scan_plan()
+            .is_some_and(|plan| plan.force || plan.changed_sources.contains(&entry.session_id));
+        Some(
+            rollout_group_snapshot(components, cached)?
+                .requiring_parse(changed || renamed(&entry.session_id)),
+        )
+    };
     file_scan::run_file_scan_with_cached_snapshot(
         context,
         since_ts,
@@ -394,36 +460,25 @@ pub(crate) fn scan_rollouts_for_sync(
             metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
         },
         entries,
-        |entry| {
-            let components = groups.get(&entry.session_id)?;
-            rollout_group_snapshot(components, true).map(|snapshot| {
-                snapshot.requiring_parse(context.scan_plan().is_some_and(|plan| {
-                    plan.force || plan.changed_sources.contains(&entry.session_id)
-                }))
-            })
-        },
-        |entry| {
-            rollout_group_snapshot(groups.get(&entry.session_id)?, false).map(|snapshot| {
-                snapshot.requiring_parse(context.scan_plan().is_some_and(|plan| {
-                    plan.force || plan.changed_sources.contains(&entry.session_id)
-                }))
-            })
-        },
+        |entry| snapshot(entry, true),
+        |entry| snapshot(entry, false),
         |entry, mtime_ms| {
             let Some(components) = groups.get(&entry.session_id) else {
                 return Ok(None);
             };
-            let Some(session) = parse_codex_session_for_components(
+            let Some(mut session) = parse_codex_session_for_components(
                 &entry,
                 components,
                 mtime_ms,
                 include_events,
                 dialect,
                 context.scan_plan(),
+                &titles,
             )?
             else {
                 return Ok(None);
             };
+            session.refresh_session_metadata = renamed(&entry.session_id);
             if !include_events && session.messages.is_empty() && session.usage_events.is_empty() {
                 return Ok(None);
             }
@@ -558,6 +613,7 @@ fn parse_codex_session_for_components(
     include_events: bool,
     dialect: RolloutDialect,
     scan_plan: Option<&super::scan_cache::ScanPlan>,
+    titles: &HashMap<String, String>,
 ) -> anyhow::Result<Option<RawSession>> {
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
     let mut raw = match parse_rollout_components(components, include_events, dialect) {
@@ -576,6 +632,9 @@ fn parse_codex_session_for_components(
         }
     };
     raw.source_id = entry.session_id.clone();
+    if let Some(title) = titles.get(&entry.session_id) {
+        raw.custom_title = Some(title.clone());
+    }
     raw.updated_at = Some(mtime_ms);
     raw.source_file_path = source_file_path;
     Ok(Some(raw))

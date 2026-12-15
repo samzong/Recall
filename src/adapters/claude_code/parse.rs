@@ -60,7 +60,8 @@ pub(crate) fn parse_conversation_jsonl(
     let mut usage_index: HashMap<String, usize> = HashMap::new();
     let mut cwd: Option<String> = None;
     let mut effective_cwd: Option<String> = None;
-    let mut custom_title: Option<String> = None;
+    let mut custom_title = None;
+    let mut generated_title = None;
     let mut summary: Option<String> = None;
     let mut first_ts: Option<i64> = None;
     let mut last_ts: Option<i64> = None;
@@ -88,14 +89,17 @@ pub(crate) fn parse_conversation_jsonl(
         let msg_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
 
         if matches!(msg_type, "custom-title" | "ai-title" | "title") {
-            let title = v
-                .get("customTitle")
-                .or_else(|| v.get("title"))
-                .and_then(|t| t.as_str())
-                .map(str::trim)
-                .filter(|title| !title.is_empty());
+            let field = |key: &str| v.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty());
+            let (slot, title) = if msg_type == "custom-title" {
+                (&mut custom_title, field("customTitle").or_else(|| field("title")))
+            } else {
+                (
+                    &mut generated_title,
+                    field("aiTitle").or_else(|| field("title")).or_else(|| field("customTitle")),
+                )
+            };
             if let Some(title) = title {
-                custom_title = Some(title.to_string());
+                *slot = Some(title.to_string());
             }
             continue;
         }
@@ -216,9 +220,7 @@ pub(crate) fn parse_conversation_jsonl(
         }
     }
 
-    if custom_title.is_none() {
-        custom_title = subagent_meta.description;
-    }
+    let custom_title = custom_title.or(generated_title).or(subagent_meta.description);
 
     if include_events && let Some(tool_use_id) = subagent_meta.tool_use_id {
         let meta_path = path.with_extension("meta.json");

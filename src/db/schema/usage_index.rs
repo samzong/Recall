@@ -306,3 +306,24 @@ pub(super) fn migrate_v24(conn: &Connection) -> anyhow::Result<()> {
     tx.commit()?;
     Ok(())
 }
+
+pub(super) fn migrate_v34(conn: &Connection) -> anyhow::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if super::read_schema_version(&tx)? != 33 {
+        return Ok(());
+    }
+    tx.execute_batch("DELETE FROM session_skill_usage; DELETE FROM skill_dirty_sessions;")?;
+    let end: i64 =
+        tx.query_row("SELECT COALESCE(MAX(id), 0) FROM session_events", [], |row| row.get(0))?;
+    let detail = (end != 0).then(|| serde_json::json!({"cursor": 0, "end": end}).to_string());
+    tx.execute(
+        "INSERT INTO background_job_state(job, phase, detail, updated_at)
+         VALUES (?1, ?2, ?3, unixepoch() * 1000)
+         ON CONFLICT(job) DO UPDATE SET phase = excluded.phase, detail = excluded.detail,
+                                       updated_at = excluded.updated_at",
+        rusqlite::params![SKILL_USAGE_JOB, if end == 0 { "done" } else { "scan" }, detail],
+    )?;
+    tx.execute_batch("PRAGMA user_version = 34;")?;
+    tx.commit()?;
+    Ok(())
+}
