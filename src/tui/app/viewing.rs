@@ -160,7 +160,7 @@ impl App {
         });
     }
 
-    fn dispatch_preview(
+    pub(super) fn dispatch_preview(
         &mut self,
         target: PreviewTarget,
         build: impl FnOnce() -> Result<Arc<tempfile::NamedTempFile>, String> + Send + 'static,
@@ -349,7 +349,7 @@ impl App {
             self.mode = AppMode::Viewing;
             return;
         }
-        self.dispatch_bundle_share(store, selected);
+        self.dispatch_bundle_share(store, selected, ResumeOrigin::Viewing);
     }
 
     fn dispatch_single_share(&mut self, store: &Store, session: crate::types::Session) {
@@ -407,53 +407,7 @@ impl App {
             url: None,
             message: "Sharing session...".to_string(),
             is_error: false,
-        });
-        self.mode = AppMode::ShareResult;
-    }
-
-    fn dispatch_bundle_share(&mut self, store: &Store, selected: Vec<SharePickerItem>) {
-        let count = selected.len();
-        let config = self.config.clone();
-        let db_path = store.conn.path().filter(|p| !p.is_empty()).map(PathBuf::from);
-        let preloaded = if db_path.is_none() {
-            Some(load_bundled_inputs_from_store(store, &selected).map_err(|e| e.to_string()))
-        } else {
-            None
-        };
-        self.share_request_id = self.share_request_id.wrapping_add(1);
-        let request_id = self.share_request_id;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let loaded = match db_path {
-                Some(path) => Store::open_read_only_at(&path)
-                    .and_then(|s| load_bundled_inputs_from_store(&s, &selected))
-                    .map_err(|e| e.to_string()),
-                None => preloaded.unwrap_or_else(|| Err("unavailable store".to_string())),
-            };
-            let result = loaded.and_then(|inputs| {
-                crate::share::publish_bundle_with_options(
-                    &config,
-                    &inputs,
-                    &ShareRenderOptions::default(),
-                )
-                .map(|res| SharePublishOutcome {
-                    url: res.url,
-                    session_count: res.session_count,
-                    bundle_diff: res.bundle_diff,
-                })
-                .map_err(|e| e.to_string())
-            });
-            let _ = tx.send(SharePublishResponse { request_id, result });
-        });
-        self.share_publish_rx = Some(rx);
-        self.share_popup = Some(SharePopup {
-            url: None,
-            message: if count == 1 {
-                "Sharing session...".to_string()
-            } else {
-                format!("Sharing {count} sessions...")
-            },
-            is_error: false,
+            origin: ResumeOrigin::Viewing,
         });
         self.mode = AppMode::ShareResult;
     }
@@ -469,6 +423,7 @@ impl App {
         let Some(rx) = self.share_publish_rx.take() else {
             return;
         };
+        let origin = self.share_popup.as_ref().map_or(ResumeOrigin::Viewing, |popup| popup.origin);
         match rx.try_recv() {
             Ok(response) => {
                 if response.request_id != self.share_request_id {
@@ -488,9 +443,9 @@ impl App {
                                 diff.removed.len()
                             ));
                         }
-                        SharePopup { url: Some(outcome.url), message, is_error: false }
+                        SharePopup { url: Some(outcome.url), message, is_error: false, origin }
                     }
-                    Err(message) => SharePopup { url: None, message, is_error: true },
+                    Err(message) => SharePopup { url: None, message, is_error: true, origin },
                 });
             }
             Err(mpsc::TryRecvError::Empty) => {
@@ -501,6 +456,7 @@ impl App {
                     url: None,
                     message: "Share worker stopped before publishing finished".to_string(),
                     is_error: true,
+                    origin,
                 });
             }
         }

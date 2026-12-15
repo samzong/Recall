@@ -15,7 +15,6 @@ const MULTI_TEXT_SEPARATOR: &str =
 pub(crate) enum ExportOrigin {
     #[default]
     Viewing,
-    #[cfg_attr(not(test), allow(dead_code))]
     Search,
 }
 

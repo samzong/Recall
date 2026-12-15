@@ -1,6 +1,7 @@
 mod pickers;
 mod popups;
 mod search;
+mod selection;
 mod usage;
 mod usage_chart;
 mod usage_projects;
@@ -176,6 +177,10 @@ pub(super) fn format_compact(value: i64) -> String {
 pub(crate) fn render(f: &mut Frame, app: &App) {
     match app.mode {
         AppMode::Search => search::render_search(f, app),
+        AppMode::SelectedSessions => {
+            search::render_search(f, app);
+            selection::render_selected_sessions_popup(f, app);
+        }
         AppMode::Usage => usage::render_usage_dashboard(f, app),
         AppMode::Viewing => viewing::render_viewing(f, app),
         AppMode::SharePicker => {
@@ -183,7 +188,10 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
             pickers::render_share_picker(f, app);
         }
         AppMode::ShareResult => {
-            viewing::render_viewing(f, app);
+            match app.share_popup.as_ref().map(|p| p.origin) {
+                Some(ResumeOrigin::Search) => search::render_search(f, app),
+                _ => viewing::render_viewing(f, app),
+            }
             popups::render_share_result(f, app);
         }
         AppMode::Filters => {
@@ -342,6 +350,7 @@ mod tests {
             url: Some("https://recall-share.pages.dev/source1".to_string()),
             message: "Session shared".to_string(),
             is_error: false,
+            origin: ResumeOrigin::Viewing,
         });
 
         let backend = TestBackend::new(100, 18);

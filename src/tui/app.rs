@@ -22,6 +22,7 @@ use crate::tui::search_state::{
     SortOrder, SourcePickerRow,
 };
 use crate::tui::search_worker::{SearchRequest, SearchResponse, SearchWorker};
+use crate::tui::selection_state::SelectionState;
 use crate::tui::share_state::{
     AppMode, PendingCommandAction, PendingResume, PreviewResponse, ResumeOrigin, SharePickerState,
     SharePopup, SharePublishResponse,
@@ -45,6 +46,7 @@ enum MouseDragTarget {
 
 pub(crate) struct App {
     pub(crate) filters: FilterState,
+    pub(crate) selection: SelectionState,
     pub(crate) viewing: ViewingState,
     terminal_area: Rect,
     pub(crate) mode: AppMode,
@@ -101,6 +103,7 @@ mod input;
 mod mouse;
 mod scroll;
 mod search;
+mod selection;
 mod settings;
 mod viewing;
 
@@ -163,6 +166,7 @@ impl App {
     fn empty(all_sources: Vec<(String, String)>, config: AppConfig, scope: ProjectScope) -> Self {
         Self {
             filters: FilterState::new(scope),
+            selection: SelectionState::default(),
             viewing: ViewingState::default(),
             terminal_area: Rect::new(0, 0, 80, 24),
             mode: AppMode::Search,

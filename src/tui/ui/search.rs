@@ -26,10 +26,13 @@ pub(super) fn render_search(f: &mut Frame, app: &App) {
 }
 
 pub(super) fn render_search_box(f: &mut Frame, app: &App, area: Rect) {
-    let block = Block::default()
+    let mut block = Block::default()
         .title(" Recall ")
         .borders(Borders::ALL)
         .border_style(Style::default().fg(THEME.border_focus));
+    if let Some(badge) = super::selection::selection_badge_title(app) {
+        block = block.title_top(badge);
+    }
 
     let line = if app.query.is_empty() {
         if let Some(feedback) = app.search_feedback.as_deref() {
@@ -220,20 +223,31 @@ pub(super) fn render_result_list(f: &mut Frame, app: &App, area: Rect) {
             let muted_style =
                 if selected { selected_text_style } else { Style::default().fg(THEME.text_muted) };
 
-            let line = if inner_width <= age_w {
+            let (check_w, check_span) = super::selection::selection_checkbox(
+                app,
+                &s.id,
+                selected,
+                selected_text_style,
+                muted_style,
+            );
+
+            let line = if inner_width <= age_w + check_w {
                 Line::from(Span::styled(truncate_to_width(&age, inner_width), muted_style))
             } else {
-                let budget = inner_width - age_w;
+                let budget = inner_width - age_w - check_w;
                 let source_style =
                     if selected { selected_text_style } else { Style::default().fg(THEME.source) };
                 let title_style =
                     if selected { selected_text_style } else { Style::default().fg(THEME.text) };
                 let source_w = UnicodeWidthStr::width(source_label);
                 if source_w + 1 >= budget {
-                    Line::from(vec![
-                        Span::styled(truncate_to_width(source_label, budget), source_style),
-                        Span::styled(age_text, muted_style),
-                    ])
+                    let mut spans = Vec::with_capacity(3);
+                    if let Some(span) = check_span {
+                        spans.push(span);
+                    }
+                    spans.push(Span::styled(truncate_to_width(source_label, budget), source_style));
+                    spans.push(Span::styled(age_text, muted_style));
+                    Line::from(spans)
                 } else {
                     let host_label = truncate_to_width(&crate::host::label(&s.locations), 18);
                     let location_raw = if s.alternative_versions > 0 {
@@ -255,11 +269,13 @@ pub(super) fn render_result_list(f: &mut Frame, app: &App, area: Rect) {
                             ),
                         )
                     };
-                    let mut spans = vec![
-                        Span::styled(source_label.to_string(), source_style),
-                        Span::raw(" "),
-                        Span::styled(location_text, muted_style),
-                    ];
+                    let mut spans = Vec::with_capacity(6);
+                    if let Some(span) = check_span {
+                        spans.push(span);
+                    }
+                    spans.push(Span::styled(source_label.to_string(), source_style));
+                    spans.push(Span::raw(" "));
+                    spans.push(Span::styled(location_text, muted_style));
                     if !title_text.is_empty() {
                         spans.push(Span::styled(title_text, title_style));
                     }
