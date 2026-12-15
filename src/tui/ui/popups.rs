@@ -255,10 +255,26 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         ])
     } else {
         match app.panel_focus {
+            PanelFocus::SessionList if !app.selection.is_empty() => Line::from(vec![
+                Span::styled(" Tab", Style::default().fg(THEME.accent)),
+                Span::styled(" toggle  ", Style::default().fg(THEME.text_muted)),
+                Span::styled("Ctrl+A", Style::default().fg(THEME.accent)),
+                Span::styled(" all listed  ", Style::default().fg(THEME.text_muted)),
+                Span::styled("Enter", Style::default().fg(THEME.accent)),
+                Span::styled(
+                    format!(" actions ({})  ", app.selection.len()),
+                    Style::default().fg(THEME.text_muted),
+                ),
+                Span::styled("Esc", Style::default().fg(THEME.accent)),
+                Span::styled(" clear", Style::default().fg(THEME.text_muted)),
+                stats_span,
+            ]),
             PanelFocus::SessionList => {
                 let mut spans = vec![
                     Span::styled(" ↑/↓", Style::default().fg(THEME.accent)),
                     Span::styled(" sessions  ", Style::default().fg(THEME.text_muted)),
+                    Span::styled("Tab", Style::default().fg(THEME.accent)),
+                    Span::styled(" select  ", Style::default().fg(THEME.text_muted)),
                     Span::styled("→", Style::default().fg(THEME.accent)),
                     Span::styled(" preview  ", Style::default().fg(THEME.text_muted)),
                     Span::styled("Enter", Style::default().fg(THEME.accent)),
@@ -320,7 +336,9 @@ mod bounds_tests {
             url: Some("https://example.com".into()),
             message: "Shared".into(),
             is_error: false,
+            origin: ResumeOrigin::Viewing,
         });
+        app.selection.toggle(crate::types::test_support::session("s1"));
         app.pending_resume = Some(PendingResume {
             native_session_id: None,
             command: ResumeCommand::new("recall", &[]),
@@ -330,8 +348,13 @@ mod bounds_tests {
             cwd: None,
             origin: ResumeOrigin::Search,
         });
-        let renderers =
-            [render_export_input, render_settings, render_share_result, render_confirm_resume];
+        let renderers = [
+            render_export_input,
+            render_settings,
+            render_share_result,
+            render_confirm_resume,
+            crate::tui::ui::selection::render_selected_sessions_popup,
+        ];
         let mut failures = Vec::new();
         for (index, render) in renderers.into_iter().enumerate() {
             for (width, height) in [(0, 0), (1, 1), (5, 3), (12, 4), (80, 24)] {

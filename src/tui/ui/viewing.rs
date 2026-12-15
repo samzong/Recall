@@ -189,6 +189,8 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
         Span::styled(" copy  ", Style::default().fg(THEME.text_muted)),
         Span::styled("y", Style::default().fg(THEME.accent)),
         Span::styled(" ref  ", Style::default().fg(THEME.text_muted)),
+        Span::styled("Tab", Style::default().fg(THEME.accent)),
+        Span::styled(" select  ", Style::default().fg(THEME.text_muted)),
         Span::styled("e", Style::default().fg(THEME.accent)),
         Span::styled(" export  ", Style::default().fg(THEME.text_muted)),
         Span::styled("s", Style::default().fg(THEME.accent)),

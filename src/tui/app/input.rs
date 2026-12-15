@@ -11,6 +11,7 @@ impl App {
 
         match self.mode {
             AppMode::Search => self.handle_search_key(key, store),
+            AppMode::SelectedSessions => self.handle_selected_sessions_key(key, store),
             AppMode::Usage => self.handle_usage_key(key, store),
             AppMode::Viewing => {
                 let before = self.viewing.selected_msg;
@@ -72,6 +73,11 @@ impl App {
             return;
         }
 
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('a') {
+            self.toggle_all_listed_results();
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q')
                 if self.query.is_empty() && self.panel_focus == PanelFocus::SessionList =>
@@ -85,6 +91,9 @@ impl App {
                     self.query.clear();
                     self.cursor_pos = 0;
                     self.queue_search();
+                } else if !self.selection.is_empty() {
+                    self.selection.clear();
+                    self.status_message = Some("Selection cleared".to_string());
                 } else {
                     self.should_quit = true;
                 }
@@ -138,11 +147,18 @@ impl App {
             KeyCode::Char('y') if self.panel_focus == PanelFocus::Preview => {
                 self.copy_selected_search_session_ref();
             }
-            KeyCode::Enter if !self.results.is_empty() => {
-                self.enter_viewing(store);
+            KeyCode::Enter => {
+                if self.panel_focus == PanelFocus::SessionList && !self.selection.is_empty() {
+                    self.open_selected_sessions_menu();
+                } else if !self.results.is_empty() {
+                    self.enter_viewing(store);
+                }
             }
-            KeyCode::Tab => {
-                self.open_filters();
+            KeyCode::Tab if self.panel_focus == PanelFocus::SessionList => {
+                self.toggle_search_selection(true, store);
+            }
+            KeyCode::BackTab if self.panel_focus == PanelFocus::SessionList => {
+                self.toggle_search_selection(false, store);
             }
             _ => {}
         }
@@ -254,6 +270,9 @@ impl App {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 self.copy_current_viewing_session_ref();
             }
+            KeyCode::Tab => {
+                self.toggle_viewing_selection();
+            }
             KeyCode::Char('e') => {
                 self.start_export();
             }
@@ -306,8 +325,12 @@ impl App {
         }
         match key.code {
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
-                self.share_popup = None;
-                self.mode = AppMode::Viewing;
+                let origin =
+                    self.share_popup.take().map_or(ResumeOrigin::Viewing, |popup| popup.origin);
+                self.mode = match origin {
+                    ResumeOrigin::Search => AppMode::Search,
+                    ResumeOrigin::Viewing => AppMode::Viewing,
+                };
             }
             KeyCode::Char('o') | KeyCode::Char('O') => {
                 if let Some(url) = self.share_popup.as_ref().and_then(|popup| popup.url.clone()) {

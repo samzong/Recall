@@ -17,6 +17,7 @@ pub(crate) enum PendingCommandAction {
 
 pub(crate) enum AppMode {
     Search,
+    SelectedSessions,
     Usage,
     Viewing,
     SharePicker,
@@ -29,7 +30,7 @@ pub(crate) enum AppMode {
     ConfirmResume,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResumeOrigin {
     Search,
     Viewing,
@@ -49,6 +50,7 @@ pub(crate) struct SharePopup {
     pub(crate) url: Option<String>,
     pub(crate) message: String,
     pub(crate) is_error: bool,
+    pub(crate) origin: ResumeOrigin,
 }
 
 #[derive(Debug, Clone)]
