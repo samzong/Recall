@@ -20,6 +20,9 @@ recall usage         # usage dashboard
 recall export --project all > recall-export.jsonl # export all sessions
 recall import recall-export.jsonl --dry-run  # preview an import
 recall session list  # list sessions for agents/scripts
+recall session forget --id <session-id>  # hide a session from the index (keeps native files)
+recall session forget --list  # list forgotten sessions
+recall session unforget --source <source> --source-id <id>  # allow re-indexing a forgotten session
 recall session share --id <session-id> --format json  # publish one selected session
 recall share list --format json  # list published share URLs
 recall share unpublish <share-id> --yes  # take down one public page

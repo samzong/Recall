@@ -116,6 +116,10 @@ impl App {
     }
 
     pub(super) fn handle_selected_sessions_key(&mut self, key: KeyEvent, store: &Store) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
+            self.start_selected_sessions_forget();
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.mode = AppMode::Search;
@@ -141,6 +145,9 @@ impl App {
             KeyCode::Char('e') | KeyCode::Char('E') => {
                 let sessions = self.selection.sessions().to_vec();
                 self.start_export_sessions(sessions, ExportOrigin::Search);
+            }
+            KeyCode::Char('f') | KeyCode::Char('F') => {
+                self.start_selected_sessions_forget();
             }
             KeyCode::Char('c') | KeyCode::Char('C') => {
                 let sessions = self.selection.sessions().to_vec();

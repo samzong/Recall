@@ -1,0 +1,226 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+
+use super::*;
+use crate::config::AppConfig;
+use crate::db::store::{SessionTopologyWrite, Store};
+use crate::project_scope::ProjectScope;
+use crate::tui::ui::render;
+use crate::types::{Message, ParentLink, ParentRelation, Role, Session, ThreadRole};
+
+fn seed_session(store: &Store, id: &str, source_id: &str, title: &str, updated_at: i64) -> Session {
+    let mut session = crate::types::test_support::session(id);
+    session.source = "codex".to_string();
+    session.source_id = source_id.to_string();
+    session.title = title.to_string();
+    session.started_at = updated_at - 1_000;
+    session.updated_at = Some(updated_at);
+    session.message_count = 1;
+    let message = Message {
+        session_id: id.to_string(),
+        role: Role::User,
+        content: format!("content for {title}"),
+        timestamp: Some(updated_at),
+        seq: 0,
+    };
+    store.persist_session_with_usage(&session, &[message], &[], None).unwrap();
+    session
+}
+
+fn app_for_store(store: &Store) -> App {
+    let mut app =
+        App::new(store, vec![("codex".to_string(), "CDX".to_string())], AppConfig::default());
+    app.filters.active.scope = ProjectScope::Global;
+    app.update_scope_metrics(store);
+    app.load_recent(store);
+    app
+}
+
+fn render_text(app: &App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| render(frame, app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn search_ctrl_d_and_delete_confirm_forgets_single_session_and_refreshes() {
+    let store = Store::open_in_memory().unwrap();
+    seed_session(&store, "s1", "src-1", "First Session", 2000);
+    seed_session(&store, "s2", "src-2", "Second Session", 3000);
+    let mut app = app_for_store(&store);
+    assert_eq!(app.results.len(), 2);
+    assert_eq!(app.total_sessions, 2);
+
+    app.query = "abc".to_string();
+    app.cursor_pos = 3;
+    app.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(app.pending_forget.is_none());
+
+    app.query.clear();
+    app.cursor_pos = 0;
+    app.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(app.pending_forget.is_none());
+    assert_eq!(app.results.len(), 2);
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    let screen = render_text(&app, 90, 24);
+    assert!(screen.contains("Forget session"), "screen:\n{screen}");
+    assert!(screen.contains("Native agent files stay untouched"), "screen:\n{screen}");
+    assert!(screen.contains("recall session unforget --source codex --source-id src-2"));
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert_eq!(app.results.len(), 1);
+    assert_eq!(app.results[0].session.id, "s1");
+    assert_eq!(app.total_sessions, 1);
+    assert!(store.is_native_session_ignored("codex", "src-2").unwrap());
+    assert!(store.get_messages("s2").unwrap().is_empty());
+    assert!(app.status_message.as_deref().is_some_and(|msg| msg.contains("Forgot codex src-2")));
+}
+
+#[test]
+fn multi_select_ctrl_d_and_selected_sessions_f_batch_forget() {
+    let store = Store::open_in_memory().unwrap();
+    seed_session(&store, "s1", "src-1", "Alpha", 1000);
+    seed_session(&store, "s2", "src-2", "Beta", 2000);
+    seed_session(&store, "s3", "src-3", "Gamma", 3000);
+    let mut app = app_for_store(&store);
+
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
+    assert_eq!(app.selection.len(), 2);
+
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::SelectedSessions));
+    let modal = render_text(&app, 90, 24);
+    assert!(modal.contains("[f] forget"), "modal:\n{modal}");
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    let confirm = render_text(&app, 90, 24);
+    assert!(confirm.contains("Forget 2 sessions"), "confirm:\n{confirm}");
+
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::SelectedSessions));
+    assert_eq!(app.selection.len(), 2);
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
+
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(app.selection.is_empty());
+    assert_eq!(app.results.len(), 1);
+    assert_eq!(app.results[0].session.id, "s1");
+    assert_eq!(app.total_sessions, 1);
+    assert!(store.is_native_session_ignored("codex", "src-3").unwrap());
+    assert!(store.is_native_session_ignored("codex", "src-2").unwrap());
+    assert!(!store.is_native_session_ignored("codex", "src-1").unwrap());
+    assert!(app.status_message.as_deref().is_some_and(|msg| msg.contains("Forgot 2 sessions")));
+}
+
+#[test]
+fn viewing_forget_exits_root_and_pops_subagent_to_parent() {
+    let store = Store::open_in_memory().unwrap();
+    let parent = seed_session(&store, "parent", "src-parent", "Parent", 3000);
+    let mut child = crate::types::test_support::session("child");
+    child.source = "codex".to_string();
+    child.source_id = "src-child".to_string();
+    child.title = "Child".to_string();
+    child.started_at = 1000;
+    child.updated_at = Some(2000);
+    child.message_count = 1;
+    let child_msg = Message {
+        session_id: "child".to_string(),
+        role: Role::User,
+        content: "content for Child".to_string(),
+        timestamp: Some(2000),
+        seq: 0,
+    };
+    store
+        .persist_session_with_usage_and_events_with_topology(
+            &child,
+            &[child_msg],
+            &[],
+            None,
+            &[],
+            None,
+            &SessionTopologyWrite {
+                thread_role: Some(ThreadRole::Subagent),
+                parents: &[ParentLink {
+                    relation: ParentRelation::Spawn,
+                    source: "codex".to_string(),
+                    source_id: "src-parent".to_string(),
+                }],
+                parser_version: Some(1),
+            },
+        )
+        .unwrap();
+
+    let mut app = app_for_store(&store);
+    assert!(app.viewing.load(parent.clone(), &store));
+    app.mode = AppMode::Viewing;
+    assert_eq!(app.viewing.children.len(), 1);
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), &store);
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Viewing));
+    assert_eq!(app.viewing.session.as_ref().map(|s| s.id.as_str()), Some(child.id.as_str()));
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Viewing));
+    assert_eq!(app.viewing.session.as_ref().map(|s| s.id.as_str()), Some("parent"));
+    assert!(app.viewing.children.is_empty());
+    assert!(store.is_native_session_ignored("codex", "src-child").unwrap());
+
+    app.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(app.results.is_empty());
+    assert!(store.is_native_session_ignored("codex", "src-parent").unwrap());
+}
+
+#[test]
+fn forget_guards_team_sessions_and_in_flight_sync() {
+    let store = Store::open_in_memory().unwrap();
+    let local = seed_session(&store, "local", "src-local", "Local", 2000);
+    let mut app = app_for_store(&store);
+
+    let mut team = crate::types::test_support::session("team:abc");
+    team.source = "codex".to_string();
+    team.source_id = "team-src".to_string();
+    team.locations.push(crate::host::Location {
+        host: crate::host::Host { id: "team".into(), name: "team:alice".into(), revision: 0 },
+        directory: None,
+        source_file_path: None,
+        observed_at: 0,
+    });
+    app.results.insert(0, SearchResult { session: team, snippet: None });
+    app.selected_index = 0;
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(app.status_message.as_deref().is_some_and(|msg| msg.contains("Team remote sessions")));
+
+    app.selected_index = 1;
+    assert_eq!(app.results[1].session.id, local.id);
+    app.sync_in_flight = true;
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(!store.is_native_session_ignored("codex", "src-local").unwrap());
+    assert!(app.status_message.as_deref().is_some_and(|msg| msg.contains("Sync in progress")));
+}
