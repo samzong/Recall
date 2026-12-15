@@ -96,10 +96,34 @@ pub(crate) fn scan_for_sync_output(
     force: bool,
     format: Format,
 ) -> anyhow::Result<SyncScanOutput> {
+    scan_for_sync_output_with_issues(
+        session_dirs,
+        missing_dirs,
+        Vec::new(),
+        context,
+        since_ts,
+        include_events,
+        force,
+        format,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_for_sync_output_with_issues(
+    session_dirs: &[PathBuf],
+    missing_dirs: &[PathBuf],
+    extra_issues: Vec<crate::adapters::InventoryIssue>,
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+    force: bool,
+    format: Format,
+) -> anyhow::Result<SyncScanOutput> {
     if session_dirs.is_empty() {
         return Ok(file_scan::reconcile::unavailable_scan_output(context));
     }
     let (entries, mut issues) = collect_entries_with_issues(session_dirs, format);
+    issues.extend(extra_issues);
     issues.extend(file_scan::reconcile::missing_indexed_root_issues(context, missing_dirs));
     let mut live: HashSet<String> = entries.iter().map(|entry| entry.session_id.clone()).collect();
     let live_files: HashSet<PathBuf> =
@@ -127,6 +151,7 @@ pub(crate) fn scan_for_sync_output(
     })?;
     live.extend(parsed_ids.into_inner());
     file_scan::reconcile::retain_live_indexed_paths(&mut live, context, &live_files);
+    file_scan::reconcile::retain_outside_scanned_roots(&mut live, context, session_dirs);
     Ok(SyncScanOutput {
         scan,
         reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),

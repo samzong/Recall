@@ -291,3 +291,133 @@ fn droid_gemini_and_antigravity_reconcile_deleted_sessions() {
     assert!(a_live.contains(keep_id));
     assert!(!a_live.contains(gone_id));
 }
+
+#[test]
+fn unscanned_roots_and_fail_closed_subroots_preserve_live_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let active_root = dir.path().join("pi-active");
+    let other_root = dir.path().join("pi-project-other");
+    fs::create_dir_all(active_root.join("--tmp-a--")).unwrap();
+    fs::create_dir_all(other_root.join("--tmp-b--")).unwrap();
+    let active_keep = active_root.join("--tmp-a--/keep.jsonl");
+    let active_gone = active_root.join("--tmp-a--/gone.jsonl");
+    let other_live = other_root.join("--tmp-b--/outside.jsonl");
+    let pi_body = "{\"type\":\"session\",\"id\":\"s\",\"timestamp\":\"2026-10-01T00:00:00Z\"}\n\
+                   {\"type\":\"message\",\"timestamp\":\"2026-10-01T00:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n";
+    fs::write(&active_keep, pi_body).unwrap();
+    fs::write(&other_live, pi_body).unwrap();
+
+    let store = Store::open_in_memory().unwrap();
+    seed_session(&store, "pi", "keep", Some(&active_keep));
+    seed_session(&store, "pi", "gone", Some(&active_gone));
+    seed_session(&store, "pi", "outside", Some(&other_live));
+
+    let ctx = AdapterSyncContext::from_store_for_test(&store, "pi").unwrap();
+    let pi_live = live_set(
+        pi_session::scan_for_sync_output(
+            &[active_root],
+            &[],
+            &ctx,
+            Some(i64::MAX),
+            true,
+            false,
+            Format::Pi,
+        )
+        .unwrap()
+        .reconcile,
+    );
+    assert!(pi_live.contains("keep"));
+    assert!(pi_live.contains("outside"));
+    assert!(!pi_live.contains("gone"));
+
+    let agy_missing_brain = dir.path().join("agy-no-brain");
+    fs::create_dir_all(&agy_missing_brain).unwrap();
+    let agy_id = "77777777-7777-4777-8777-777777777777";
+    let agy_prev = agy_missing_brain
+        .join("brain")
+        .join(agy_id)
+        .join(".system_generated/logs/transcript.jsonl");
+    seed_session(&store, "antigravity-cli", agy_id, Some(&agy_prev));
+    let ctx = AdapterSyncContext::from_store_for_test(&store, "antigravity-cli").unwrap();
+    let agy_out = antigravity::scan_roots_for_sync_output(
+        &[agy_missing_brain],
+        &[],
+        AntigravityAdapter::Cli,
+        &ctx,
+        None,
+        true,
+        false,
+    )
+    .unwrap();
+    assert!(matches!(agy_out.reconcile, Some(ReconcilePlan::PartialInventory(_))));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let agy_perm_root = dir.path().join("agy-perm");
+        let conv_dir = agy_perm_root.join("brain").join(agy_id);
+        let locked = conv_dir.join(".system_generated");
+        fs::create_dir_all(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let ctx = AdapterSyncContext::from_store_for_test(&store, "antigravity-cli").unwrap();
+        let perm_out = antigravity::scan_roots_for_sync_output(
+            &[agy_perm_root],
+            &[],
+            AntigravityAdapter::Cli,
+            &ctx,
+            None,
+            true,
+            false,
+        )
+        .unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(perm_out.reconcile, Some(ReconcilePlan::PartialInventory(_))));
+
+        let omp_home = dir.path().join("omp-home");
+        let omp_primary = omp_home.join(".omp/agent/sessions");
+        let omp_profiles = omp_home.join(".omp/profiles");
+        fs::create_dir_all(&omp_primary).unwrap();
+        fs::create_dir_all(&omp_profiles).unwrap();
+        fs::set_permissions(&omp_profiles, fs::Permissions::from_mode(0o000)).unwrap();
+        let (dirs, missing, issues) =
+            crate::adapters::omp::resolve_omp_session_dirs_for_sync_from(&omp_home, None, None);
+        fs::set_permissions(&omp_profiles, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!dirs.is_empty());
+        assert!(!issues.is_empty());
+        let ctx = AdapterSyncContext::from_store_for_test(&store, "omp").unwrap();
+        let omp_out = pi_session::scan_for_sync_output_with_issues(
+            &dirs,
+            &missing,
+            issues,
+            &ctx,
+            None,
+            true,
+            false,
+            Format::Omp,
+        )
+        .unwrap();
+        assert!(matches!(omp_out.reconcile, Some(ReconcilePlan::PartialInventory(_))));
+    }
+
+    let gem_root = dir.path().join("gemini-shadow");
+    let gem_chats = gem_root.join("hash/chats");
+    fs::create_dir_all(&gem_chats).unwrap();
+    let gem_json = gem_chats.join("session-shadow.json");
+    let gem_jsonl = gem_chats.join("session-shadow.jsonl");
+    fs::write(
+        &gem_json,
+        r#"{"sessionId":"gem-real-id","messages":[{"type":"user","content":"hi","timestamp":"2026-10-01T00:00:00Z"}]}"#,
+    )
+    .unwrap();
+    fs::write(&gem_jsonl, "{mid-write").unwrap();
+    seed_session(&store, "gemini-cli", "gem-real-id", Some(&gem_json));
+    let ctx = AdapterSyncContext::from_store_for_test(&store, "gemini-cli").unwrap();
+    let gem_live = live_set(
+        gemini::scan_gemini_for_sync_output(&gem_root, &ctx, Some(i64::MAX), true, false)
+            .unwrap()
+            .reconcile,
+    );
+    assert!(gem_live.contains("gem-real-id"));
+}

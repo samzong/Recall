@@ -113,21 +113,33 @@ pub(crate) fn scan_gemini_for_sync_output(
     include_events: bool,
     force: bool,
 ) -> anyhow::Result<SyncScanOutput> {
-    let (files, issues) = collect_gemini_session_files_with_issues(root);
+    let (files, mut live_files, mut issues) = collect_gemini_session_files_with_issues(root);
     let mut combined = SyncScanResult::default();
     let mut live = HashSet::new();
-    let mut live_files = HashSet::new();
     context.scoped_force(force, || -> anyhow::Result<()> {
         for path in files {
             live_files.insert(path.clone());
             let fallback = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("unknown");
             live.insert(fallback.to_string());
-            let Some(snapshot) = file_scan::file_metadata_snapshot(&path) else {
-                continue;
+            let snapshot = match fs::metadata(&path) {
+                Ok(_) => match file_scan::file_metadata_snapshot(&path) {
+                    Some(snapshot) => snapshot,
+                    None => continue,
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    issues.push(InventoryIssue { path: path.clone(), category: error.kind() });
+                    continue;
+                }
             };
             let doc = match read_gemini_document(&path) {
                 Ok(doc) => doc,
                 Err(error) => {
+                    if let Some(io_err) = error.downcast_ref::<std::io::Error>()
+                        && io_err.kind() != std::io::ErrorKind::NotFound
+                    {
+                        issues.push(InventoryIssue { path: path.clone(), category: io_err.kind() });
+                    }
                     debug!("failed to parse gemini session {}: {error}", path.display());
                     continue;
                 }
@@ -169,6 +181,7 @@ pub(crate) fn scan_gemini_for_sync_output(
         Ok(())
     })?;
     file_scan::reconcile::retain_live_indexed_paths(&mut live, context, &live_files);
+    file_scan::reconcile::retain_outside_scanned_roots(&mut live, context, &[root.to_path_buf()]);
     Ok(SyncScanOutput {
         scan: combined,
         reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),
@@ -204,9 +217,12 @@ fn collect_gemini_session_files(root: &Path) -> Vec<PathBuf> {
     collect_gemini_session_files_with_issues(root).0
 }
 
-fn collect_gemini_session_files_with_issues(root: &Path) -> (Vec<PathBuf>, Vec<InventoryIssue>) {
+fn collect_gemini_session_files_with_issues(
+    root: &Path,
+) -> (Vec<PathBuf>, HashSet<PathBuf>, Vec<InventoryIssue>) {
     let mut by_stem: std::collections::HashMap<(PathBuf, String), PathBuf> =
         std::collections::HashMap::new();
+    let mut all_files = HashSet::new();
     let mut issues = Vec::new();
     for entry in WalkDir::new(root) {
         let entry = match entry {
@@ -231,6 +247,7 @@ fn collect_gemini_session_files_with_issues(root: &Path) -> (Vec<PathBuf>, Vec<I
         if ext.as_deref() != Some("json") && ext.as_deref() != Some("jsonl") {
             continue;
         }
+        all_files.insert(path.to_path_buf());
         let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
@@ -246,7 +263,7 @@ fn collect_gemini_session_files_with_issues(root: &Path) -> (Vec<PathBuf>, Vec<I
         }
         by_stem.insert(key, path.to_path_buf());
     }
-    (by_stem.into_values().collect(), issues)
+    (by_stem.into_values().collect(), all_files, issues)
 }
 
 fn parse_gemini_session_file(

@@ -7,7 +7,7 @@ pub(in crate::adapters) fn push_existing_unique_dir(
     seen: &mut HashSet<String>,
     dir: PathBuf,
 ) {
-    if !dir.exists() {
+    if !dir.is_dir() {
         return;
     }
 
@@ -35,8 +35,13 @@ pub(in crate::adapters) fn collect_entries_with_issues(
     for session_dir in session_dirs {
         match fs::metadata(session_dir) {
             Ok(meta) if meta.is_dir() => {}
-            Ok(_) => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(_) => {
+                issues.push(crate::adapters::InventoryIssue {
+                    path: session_dir.clone(),
+                    category: std::io::ErrorKind::Other,
+                });
+                continue;
+            }
             Err(error) => {
                 issues.push(crate::adapters::InventoryIssue {
                     path: session_dir.clone(),

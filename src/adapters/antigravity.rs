@@ -244,18 +244,37 @@ fn wal_path(db_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-pub(super) fn resolve_transcript_path(session_dir: &Path) -> Option<PathBuf> {
+pub(super) fn resolve_transcript_path_checked(
+    session_dir: &Path,
+) -> Result<Option<PathBuf>, crate::adapters::InventoryIssue> {
     let full_path =
         TRANSCRIPT_FULL_RELATIVE_PATH.iter().fold(session_dir.to_path_buf(), |acc, p| acc.join(p));
     let compact_path =
         TRANSCRIPT_RELATIVE_PATH.iter().fold(session_dir.to_path_buf(), |acc, p| acc.join(p));
-    if let Ok(meta) = fs::metadata(&full_path)
-        && meta.is_file()
-        && (meta.len() > 0 || !compact_path.is_file())
-    {
-        return Some(full_path);
+    let compact_is_file = match fs::metadata(&compact_path) {
+        Ok(meta) => meta.is_file(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(crate::adapters::InventoryIssue {
+                path: compact_path,
+                category: error.kind(),
+            });
+        }
+    };
+    match fs::metadata(&full_path) {
+        Ok(meta) if meta.is_file() && (meta.len() > 0 || !compact_is_file) => {
+            return Ok(Some(full_path));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(crate::adapters::InventoryIssue {
+                path: full_path,
+                category: error.kind(),
+            });
+        }
     }
-    compact_path.is_file().then_some(compact_path)
+    Ok(compact_is_file.then_some(compact_path))
 }
 
 fn sibling_compact_transcript_path(stat_target: &Path) -> Option<PathBuf> {

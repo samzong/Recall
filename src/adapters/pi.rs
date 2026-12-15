@@ -59,9 +59,10 @@ impl SourceAdapter for PiAdapter {
         include_events: bool,
         force: bool,
     ) -> anyhow::Result<Option<SyncScanOutput>> {
+        let (session_dirs, missing_dirs) = resolve_pi_session_dirs_for_sync()?;
         Ok(Some(pi_session::scan_for_sync_output(
-            &resolve_pi_session_dirs()?,
-            &[],
+            &session_dirs,
+            &missing_dirs,
             context,
             since_ts,
             include_events,
@@ -72,8 +73,13 @@ impl SourceAdapter for PiAdapter {
 }
 
 fn resolve_pi_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
+    Ok(resolve_pi_session_dirs_for_sync()?.0)
+}
+
+fn resolve_pi_session_dirs_for_sync() -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let mut session_dirs = Vec::new();
+    let mut missing_dirs = Vec::new();
     let mut seen = HashSet::new();
 
     let env_session_dir =
@@ -85,27 +91,37 @@ fn resolve_pi_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
         .unwrap_or_else(|| home.join(".pi").join("agent"));
 
     if let Some(session_dir) = env_session_dir.as_deref() {
-        push_existing_unique_dir(
-            &mut session_dirs,
-            &mut seen,
-            expand_home_path(session_dir.trim(), &home),
-        );
+        let candidate = expand_home_path(session_dir.trim(), &home);
+        if candidate.is_dir() {
+            push_existing_unique_dir(&mut session_dirs, &mut seen, candidate);
+        } else {
+            missing_dirs.push(candidate);
+        }
         if session_dirs.is_empty() {
             debug!("Pi session directory from PI_CODING_AGENT_SESSION_DIR not found, skipping Pi");
-            return Ok(session_dirs);
+            return Ok((session_dirs, missing_dirs));
         }
     } else if let Some(session_dir) = settings_session_dir(&agent_dir, &home) {
-        push_existing_unique_dir(&mut session_dirs, &mut seen, session_dir);
+        if session_dir.is_dir() {
+            push_existing_unique_dir(&mut session_dirs, &mut seen, session_dir);
+        } else {
+            missing_dirs.push(session_dir);
+        }
     }
     if env_session_dir.is_none() {
-        push_existing_unique_dir(&mut session_dirs, &mut seen, agent_dir.join("sessions"));
+        let default_dir = agent_dir.join("sessions");
+        if default_dir.is_dir() {
+            push_existing_unique_dir(&mut session_dirs, &mut seen, default_dir);
+        } else {
+            missing_dirs.push(default_dir);
+        }
     }
 
     if session_dirs.is_empty() {
         debug!("Pi session directory not found, skipping Pi");
     }
 
-    Ok(session_dirs)
+    Ok((session_dirs, missing_dirs))
 }
 
 fn settings_session_dir(agent_dir: &Path, home: &Path) -> Option<PathBuf> {

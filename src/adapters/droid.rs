@@ -128,6 +128,11 @@ pub(crate) fn scan_droid_for_sync_output(
         )
     })?;
     file_scan::reconcile::retain_live_indexed_paths(&mut live, context, &live_files);
+    file_scan::reconcile::retain_outside_scanned_roots(
+        &mut live,
+        context,
+        &[sessions_dir.to_path_buf()],
+    );
     Ok(SyncScanOutput {
         scan,
         reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),
@@ -141,7 +146,7 @@ fn resolve_sessions_dir() -> Option<PathBuf> {
 fn resolve_sessions_dir_from(env_dir: Option<String>, home: Option<PathBuf>) -> Option<PathBuf> {
     if let Some(raw) = env_dir.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
         let dir = expand_user_path(raw, home.as_deref());
-        if !dir.exists() {
+        if !dir.is_dir() {
             tracing::debug!("DROID_SESSIONS_DIR not found, skipping Droid");
             return None;
         }
@@ -149,7 +154,7 @@ fn resolve_sessions_dir_from(env_dir: Option<String>, home: Option<PathBuf>) -> 
     }
     let home = home?;
     let dir = home.join(".factory/sessions");
-    if !dir.exists() {
+    if !dir.is_dir() {
         tracing::debug!("~/.factory/sessions not found, skipping Droid");
         return None;
     }
@@ -193,8 +198,13 @@ fn collect_session_entries_with_issues(
     let mut issues = Vec::new();
     match fs::metadata(sessions_dir) {
         Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return (entries, issues),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (entries, issues),
+        Ok(_) => {
+            issues.push(InventoryIssue {
+                path: sessions_dir.to_path_buf(),
+                category: std::io::ErrorKind::Other,
+            });
+            return (entries, issues);
+        }
         Err(error) => {
             issues
                 .push(InventoryIssue { path: sessions_dir.to_path_buf(), category: error.kind() });

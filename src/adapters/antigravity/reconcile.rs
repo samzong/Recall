@@ -8,12 +8,12 @@ use walkdir::WalkDir;
 use super::{
     ACP_DIR, AntigravityAdapter, AntigravityScanData, CLI_DIR, DESKTOP_DIR,
     load_history_workspace_map, load_summaries_workspace_map, read_meta_cwd,
-    resolve_transcript_path, scan_for_sync_data,
+    resolve_transcript_path_checked, scan_for_sync_data,
 };
 use crate::adapters::file_scan::FileScanEntry;
 use crate::adapters::file_scan::reconcile::{
     build_reconcile_plan, missing_indexed_root_issues, retain_live_indexed_paths,
-    unavailable_scan_output,
+    retain_outside_scanned_roots, unavailable_scan_output,
 };
 use crate::adapters::{AdapterSyncContext, InventoryIssue, SyncScanOutput, SyncScanResult};
 
@@ -46,6 +46,10 @@ pub(in crate::adapters) fn scan_roots_for_sync_output(
     let mut issues = missing_indexed_root_issues(context, missing);
     context.scoped_force(force, || -> anyhow::Result<()> {
         for root_dir in roots {
+            let brain_dir = root_dir.join("brain");
+            if !brain_dir.exists() {
+                issues.extend(missing_indexed_root_issues(context, &[brain_dir]));
+            }
             let (scan_data, root_issues) = collect_antigravity_scan_data_with_issues(root_dir)?;
             issues.extend(root_issues);
             for entry in &scan_data.entries {
@@ -58,6 +62,7 @@ pub(in crate::adapters) fn scan_roots_for_sync_output(
         Ok(())
     })?;
     retain_live_indexed_paths(&mut live, context, &live_files);
+    retain_outside_scanned_roots(&mut live, context, roots);
     Ok(SyncScanOutput { scan: combined, reconcile: Some(build_reconcile_plan(live, issues)) })
 }
 
@@ -69,6 +74,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
     match fs::metadata(&brain_dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => {
+            issues.push(InventoryIssue { path: brain_dir, category: std::io::ErrorKind::Other });
             return Ok((
                 AntigravityScanData {
                     entries: Vec::new(),
@@ -185,8 +191,13 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
             continue;
         }
 
-        let Some(transcript_path) = resolve_transcript_path(path) else {
-            continue;
+        let transcript_path = match resolve_transcript_path_checked(path) {
+            Ok(Some(transcript_path)) => transcript_path,
+            Ok(None) => continue,
+            Err(issue) => {
+                issues.push(issue);
+                continue;
+            }
         };
 
         entries.push(FileScanEntry {

@@ -96,7 +96,29 @@ pub(in crate::adapters) fn scan_roots_for_sync_output(
     let mut combined = SyncScanResult::default();
     let mut claimed = HashSet::new();
     let mut live_files = HashSet::new();
+    let mut missing_subroots = Vec::new();
+    let mut scanned_roots = Vec::with_capacity(roots.len());
+    for root in roots {
+        match root {
+            SessionRoot::ConfigDir(dir) => {
+                scanned_roots.push(dir.clone());
+                for sub in ["projects", "transcripts"] {
+                    let subdir = dir.join(sub);
+                    if !subdir.exists() {
+                        missing_subroots.push(subdir);
+                    }
+                }
+            }
+            SessionRoot::ProjectsDir(dir) => {
+                scanned_roots.push(dir.clone());
+                if !dir.exists() {
+                    missing_subroots.push(dir.clone());
+                }
+            }
+        }
+    }
     let mut issues = file_scan::reconcile::missing_indexed_root_issues(context, missing_roots);
+    issues.extend(file_scan::reconcile::missing_indexed_root_issues(context, &missing_subroots));
     context.scoped_force(force, || -> anyhow::Result<()> {
         for root in roots {
             let mut indexes = root.indexes();
@@ -116,6 +138,7 @@ pub(in crate::adapters) fn scan_roots_for_sync_output(
     })?;
     let mut live = claimed;
     file_scan::reconcile::retain_live_indexed_paths(&mut live, context, &live_files);
+    file_scan::reconcile::retain_outside_scanned_roots(&mut live, context, &scanned_roots);
     Ok(SyncScanOutput {
         scan: combined,
         reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),
@@ -435,7 +458,13 @@ fn collect_transcript_entries_with_issues(
     let transcripts_dir = claude_dir.join("transcripts");
     match fs::metadata(&transcripts_dir) {
         Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return vec![],
+        Ok(_) => {
+            issues.push(InventoryIssue {
+                path: transcripts_dir,
+                category: std::io::ErrorKind::Other,
+            });
+            return vec![];
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
         Err(e) => {
             issues.push(InventoryIssue { path: transcripts_dir, category: e.kind() });
