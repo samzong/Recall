@@ -18,12 +18,12 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App) {
     let popup_area = Rect::new(area.x, y, area.width, popup_height);
 
     let block = Block::default()
-        .title(" Export to (Enter confirm, Esc cancel) ")
+        .title(" Export to (Tab .md/.jsonl, Enter confirm, Esc cancel) ")
         .borders(Borders::ALL)
         .border_style(Style::default().fg(THEME.accent))
         .style(Style::default().bg(THEME.popup_bg));
 
-    let input = Paragraph::new(app.export_path.as_str())
+    let input = Paragraph::new(app.export.path.as_str())
         .style(Style::default().fg(THEME.text).bg(THEME.popup_bg))
         .block(block);
 
@@ -31,7 +31,7 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App) {
     f.render_widget(input, popup_area);
 
     if popup_area.width > 2 && popup_area.height > 2 {
-        let cursor_offset = UnicodeWidthStr::width(&app.export_path[..app.export_cursor])
+        let cursor_offset = UnicodeWidthStr::width(&app.export.path[..app.export.cursor])
             .min(popup_area.width.saturating_sub(2) as usize) as u16;
         let cursor_x = (popup_area.x + 1 + cursor_offset).min(popup_area.right().saturating_sub(2));
         f.set_cursor_position((cursor_x, y + 1));

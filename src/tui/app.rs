@@ -69,8 +69,7 @@ pub(crate) struct App {
     pub(crate) sync_requested: bool,
     pub(crate) sync_in_flight: bool,
     pub(crate) status_message: Option<String>,
-    pub(crate) export_path: String,
-    pub(crate) export_cursor: usize,
+    pub(crate) export: ExportState,
     pub(crate) total_sessions: u64,
     pub(crate) total_messages: u64,
     pub(crate) settings_selected: usize,
@@ -95,6 +94,7 @@ mod actions;
 mod background;
 mod copy;
 mod export;
+pub(crate) use export::{ExportOrigin, ExportState};
 mod filter_input;
 mod filters;
 mod input;
@@ -187,8 +187,7 @@ impl App {
             sync_requested: false,
             sync_in_flight: false,
             status_message: None,
-            export_path: String::new(),
-            export_cursor: 0,
+            export: ExportState::default(),
             total_sessions: 0,
             total_messages: 0,
             settings_selected: 0,
