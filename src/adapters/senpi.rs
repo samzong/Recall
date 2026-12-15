@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::adapters::pi_session::{self, Format, USAGE_PARSER_VERSION};
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanResult,
+    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
 };
 
 pub(crate) struct SenpiAdapter;
@@ -46,6 +46,24 @@ impl SourceAdapter for SenpiAdapter {
             context,
             since_ts,
             include_events,
+            Format::Senpi,
+        )?))
+    }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        Ok(Some(pi_session::scan_for_sync_output(
+            &resolve_session_dirs()?,
+            &[],
+            context,
+            since_ts,
+            include_events,
+            force,
             Format::Senpi,
         )?))
     }

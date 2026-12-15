@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -8,7 +10,7 @@ use tracing::{debug, warn};
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, SyncScanResult, first_timestamp,
+    AdapterSyncContext, RawMessage, RawSession, SyncScanOutput, SyncScanResult, first_timestamp,
 };
 use crate::types::{ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role, ThreadRole};
 
@@ -21,6 +23,7 @@ pub(super) use messages::extract_usage_event;
 pub(super) use messages::parse_message;
 use messages::{extract_bash_execution_content, extract_content};
 pub(super) use paths::collect_entries;
+use paths::collect_entries_with_issues;
 #[cfg(test)]
 pub(super) use paths::decode_session_dir_name;
 use paths::extract_session_id_from_filename;
@@ -34,7 +37,7 @@ pub(super) const USAGE_PARSER_VERSION: u32 = 5;
 pub(super) const EVENT_PARSER_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Format {
+pub(crate) enum Format {
     Pi,
     Omp,
     PrimeAgent,
@@ -82,6 +85,77 @@ struct ParsedSession {
     usage_events: Vec<RawUsageEvent>,
     events: Vec<RawSessionEvent>,
     parent_session: Option<String>,
+}
+
+pub(crate) fn scan_for_sync_output(
+    session_dirs: &[PathBuf],
+    missing_dirs: &[PathBuf],
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+    force: bool,
+    format: Format,
+) -> anyhow::Result<SyncScanOutput> {
+    scan_for_sync_output_with_issues(
+        session_dirs,
+        missing_dirs,
+        Vec::new(),
+        context,
+        since_ts,
+        include_events,
+        force,
+        format,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_for_sync_output_with_issues(
+    session_dirs: &[PathBuf],
+    missing_dirs: &[PathBuf],
+    extra_issues: Vec<crate::adapters::InventoryIssue>,
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+    force: bool,
+    format: Format,
+) -> anyhow::Result<SyncScanOutput> {
+    if session_dirs.is_empty() {
+        return Ok(file_scan::reconcile::unavailable_scan_output(context));
+    }
+    let (entries, mut issues) = collect_entries_with_issues(session_dirs, format);
+    issues.extend(extra_issues);
+    issues.extend(file_scan::reconcile::missing_indexed_root_issues(context, missing_dirs));
+    let mut live: HashSet<String> = entries.iter().map(|entry| entry.session_id.clone()).collect();
+    let live_files: HashSet<PathBuf> =
+        entries.iter().map(|entry| entry.stat_target.clone()).collect();
+    let parsed_ids = RefCell::new(HashSet::new());
+    let scan = context.scoped_force(force, || {
+        file_scan::run_file_scan_with_options(
+            context,
+            since_ts,
+            file_scan::FileScanOptions {
+                stream_sessions: true,
+                usage_parser_version: Some(USAGE_PARSER_VERSION),
+                event_parser_version: include_events.then_some(format.event_parser_version()),
+                metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
+            },
+            entries,
+            |entry, mtime_ms| {
+                let raw = parse_session_file(entry, mtime_ms, include_events, format)?;
+                if let Some(session) = &raw {
+                    parsed_ids.borrow_mut().insert(session.source_id.clone());
+                }
+                Ok(raw)
+            },
+        )
+    })?;
+    live.extend(parsed_ids.into_inner());
+    file_scan::reconcile::retain_live_indexed_paths(&mut live, context, &live_files);
+    file_scan::reconcile::retain_outside_scanned_roots(&mut live, context, session_dirs);
+    Ok(SyncScanOutput {
+        scan,
+        reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),
+    })
 }
 
 pub(super) fn scan_for_sync(

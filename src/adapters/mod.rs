@@ -449,6 +449,9 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
+mod reconcile_tests;
+
+#[cfg(test)]
 mod tests {
     use super::all_adapters;
 

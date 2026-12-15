@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) mod reconcile;
+
 use anyhow::Result;
 use tracing::debug;
 
@@ -224,7 +226,8 @@ where
             source_file_path: entry.stat_target.to_str().map(str::to_string),
         });
 
-        if let Some(cutoff) = since_ts
+        if !context.is_force()
+            && let Some(cutoff) = since_ts
             && mtime_ms < cutoff
         {
             observations.extend(observation);
@@ -233,7 +236,8 @@ where
             continue;
         }
 
-        if let Some(old) = existing.get(&entry.session_id)
+        if !context.is_force()
+            && let Some(old) = existing.get(&entry.session_id)
             && !snapshot.requires_parse
             && (context.is_usage_only()
                 || old.updated_at == Some(mtime_ms)

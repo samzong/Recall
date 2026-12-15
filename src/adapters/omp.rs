@@ -7,7 +7,7 @@ use tracing::debug;
 use crate::adapters::paths;
 use crate::adapters::pi_session::{self, Format, USAGE_PARSER_VERSION, push_existing_unique_dir};
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanResult,
+    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
 };
 
 pub(crate) struct OmpAdapter;
@@ -51,11 +51,36 @@ impl SourceAdapter for OmpAdapter {
             Format::Omp,
         )?))
     }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        let (session_dirs, missing_dirs, issues) = resolve_omp_session_dirs_for_sync()?;
+        Ok(Some(pi_session::scan_for_sync_output_with_issues(
+            &session_dirs,
+            &missing_dirs,
+            issues,
+            context,
+            since_ts,
+            include_events,
+            force,
+            Format::Omp,
+        )?))
+    }
 }
 
 fn resolve_omp_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
+    Ok(resolve_omp_session_dirs_for_sync()?.0)
+}
+
+fn resolve_omp_session_dirs_for_sync()
+-> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>, Vec<crate::adapters::InventoryIssue>)> {
     let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
-    let session_dirs = resolve_omp_session_dirs_from(
+    let (session_dirs, missing_dirs, issues) = resolve_omp_session_dirs_for_sync_from(
         &home,
         paths::env_path_dir("XDG_DATA_HOME"),
         paths::env_path_dir("PI_CODING_AGENT_SESSION_DIR"),
@@ -63,54 +88,110 @@ fn resolve_omp_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
     if session_dirs.is_empty() {
         debug!("OMP session directory not found, skipping OMP");
     }
-    Ok(session_dirs)
+    Ok((session_dirs, missing_dirs, issues))
 }
 
+#[cfg(test)]
 fn resolve_omp_session_dirs_from(
     home: &Path,
     xdg_data_home: Option<PathBuf>,
     session_dir_override: Option<PathBuf>,
 ) -> Vec<PathBuf> {
+    resolve_omp_session_dirs_for_sync_from(home, xdg_data_home, session_dir_override).0
+}
+
+fn collect_omp_profile_dirs(
+    profiles: PathBuf,
+    suffix: &[&str],
+    session_dirs: &mut Vec<PathBuf>,
+    missing_dirs: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+    issues: &mut Vec<crate::adapters::InventoryIssue>,
+) {
+    match fs::read_dir(&profiles) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(entry) => {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            let target = suffix.iter().fold(path, |acc, part| acc.join(part));
+                            if target.is_dir() {
+                                push_existing_unique_dir(session_dirs, seen, target);
+                            } else {
+                                missing_dirs.push(target);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        issues.push(crate::adapters::InventoryIssue {
+                            path: profiles.clone(),
+                            category: error.kind(),
+                        });
+                    }
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            missing_dirs.push(profiles);
+        }
+        Err(error) => {
+            issues.push(crate::adapters::InventoryIssue { path: profiles, category: error.kind() });
+        }
+    }
+}
+
+pub(in crate::adapters) fn resolve_omp_session_dirs_for_sync_from(
+    home: &Path,
+    xdg_data_home: Option<PathBuf>,
+    session_dir_override: Option<PathBuf>,
+) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<crate::adapters::InventoryIssue>) {
     let mut session_dirs = Vec::new();
+    let mut missing_dirs = Vec::new();
+    let mut issues = Vec::new();
     let mut seen = HashSet::new();
 
     if let Some(session_dir) = session_dir_override {
-        push_existing_unique_dir(&mut session_dirs, &mut seen, session_dir);
+        if session_dir.is_dir() {
+            push_existing_unique_dir(&mut session_dirs, &mut seen, session_dir);
+        } else {
+            missing_dirs.push(session_dir);
+        }
     }
 
-    push_existing_unique_dir(
+    let primary = home.join(".omp").join("agent").join("sessions");
+    if primary.is_dir() {
+        push_existing_unique_dir(&mut session_dirs, &mut seen, primary);
+    } else {
+        missing_dirs.push(primary);
+    }
+
+    collect_omp_profile_dirs(
+        home.join(".omp").join("profiles"),
+        &["agent", "sessions"],
         &mut session_dirs,
+        &mut missing_dirs,
         &mut seen,
-        home.join(".omp").join("agent").join("sessions"),
+        &mut issues,
     );
 
-    let profiles = home.join(".omp").join("profiles");
-    if let Ok(entries) = fs::read_dir(profiles) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                push_existing_unique_dir(
-                    &mut session_dirs,
-                    &mut seen,
-                    path.join("agent").join("sessions"),
-                );
-            }
-        }
-    }
-
     let xdg_root = xdg_data_home.unwrap_or_else(|| home.join(".local").join("share"));
-    push_existing_unique_dir(&mut session_dirs, &mut seen, xdg_root.join("omp").join("sessions"));
-    let xdg_profiles = xdg_root.join("omp").join("profiles");
-    if let Ok(entries) = fs::read_dir(xdg_profiles) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                push_existing_unique_dir(&mut session_dirs, &mut seen, path.join("sessions"));
-            }
-        }
+    let xdg_primary = xdg_root.join("omp").join("sessions");
+    if xdg_primary.is_dir() {
+        push_existing_unique_dir(&mut session_dirs, &mut seen, xdg_primary);
+    } else {
+        missing_dirs.push(xdg_primary);
     }
+    collect_omp_profile_dirs(
+        xdg_root.join("omp").join("profiles"),
+        &["sessions"],
+        &mut session_dirs,
+        &mut missing_dirs,
+        &mut seen,
+        &mut issues,
+    );
 
-    session_dirs
+    (session_dirs, missing_dirs, issues)
 }
 
 #[cfg(test)]
