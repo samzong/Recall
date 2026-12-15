@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod archive;
 mod catalog;
+mod managed;
 pub(crate) mod transport;
 
 #[cfg(test)]
@@ -17,6 +18,7 @@ pub(crate) use archive::install_from_archive_with_root;
 pub(crate) use archive::run_install_from_archive;
 use archive::{find_unpacked_binary, unpack_archive, verify_sha256};
 use catalog::{fetch_catalog, select_latest, select_latest_from_extension};
+pub(crate) use managed::run_managed_subcommand;
 
 pub(crate) fn remote_binary(provider: &str) -> Result<PathBuf> {
     remote_binary_with_root(provider, &extension_root()?)

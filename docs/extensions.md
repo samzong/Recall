@@ -155,6 +155,12 @@ Core query surface in CLI protocol 2:
   controlled native-first restore that falls back to an index-only restore
   while preserving the original session id, sync identities, and local-only
   team retraction state.
+- `recall session delete [args...]` and `recall session trash [args...]` forward
+  directly to the managed `recall-delete` extension (`delete` / `trash`) and
+  unconditionally set `RECALL_BIN` to the active `recall` executable. When the
+  `delete` extension is not installed, `--help` prints install guidance and
+  exits `0`, while execution requests exit non-zero with
+  `recall ext install delete` guidance.
 - every session record carries `session.topology` (`thread_role` plus portable
   `parents[]`). Schema v7 event records retain `files` and nullable
   `command_evidence_status`, alongside `tool_call_id`, `is_meta`, and

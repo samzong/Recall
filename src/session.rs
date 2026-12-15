@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -127,7 +128,48 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
                 format,
             )
         }
+        SessionCommands::Delete { args } => {
+            cmd_session_managed_extension("delete", "delete", &args)
+        }
+        SessionCommands::Trash { args } => cmd_session_managed_extension("delete", "trash", &args),
     }
+}
+
+fn cmd_session_managed_extension(
+    ext_name: &str,
+    subcommand: &str,
+    args: &[OsString],
+) -> Result<()> {
+    if let Some(status) = crate::extension::run_managed_subcommand(ext_name, subcommand, args)? {
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        return Ok(());
+    }
+    if is_uninstalled_help_request(args) {
+        println!(
+            "Usage: recall session {subcommand} [ARGS]...\n\nRequires the official {ext_name} extension. Install it with:\n  recall ext install {ext_name}"
+        );
+        return Ok(());
+    }
+    anyhow::bail!(
+        "session {subcommand} requires the official {ext_name} extension; install it with: recall ext install {ext_name}"
+    );
+}
+
+fn is_uninstalled_help_request(args: &[OsString]) -> bool {
+    for arg in args {
+        if arg == "--" {
+            return false;
+        }
+        if arg == "-h" || arg == "--help" {
+            return true;
+        }
+        if arg.to_str().is_some_and(|value| value.starts_with('-')) {
+            return false;
+        }
+    }
+    false
 }
 
 fn resolve_session_ref(
@@ -213,6 +255,18 @@ fn source_label_for<'a>(source: &'a str, sources: &'a [(String, String)]) -> &'a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uninstalled_help_detection_rejects_flag_values_and_double_dash() {
+        let to_os = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(is_uninstalled_help_request(&to_os(&["--help"])));
+        assert!(is_uninstalled_help_request(&to_os(&["-h"])));
+        assert!(is_uninstalled_help_request(&to_os(&["list", "--help"])));
+        assert!(!is_uninstalled_help_request(&to_os(&["--id", "--help"])));
+        assert!(!is_uninstalled_help_request(&to_os(&["--", "--help"])));
+        assert!(!is_uninstalled_help_request(&to_os(&["--id", "abc"])));
+        assert!(!is_uninstalled_help_request(&[]));
+    }
 
     #[test]
     fn handoff_working_directory_keeps_existing_directory() {
