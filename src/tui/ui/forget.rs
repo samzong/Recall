@@ -23,30 +23,7 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App) {
 
     let count = pending.items.len();
     let width = area.width.min(78);
-    let desired_height: u16 = if count <= 1 {
-        10
-    } else {
-        let shown =
-            count.min(MAX_LISTED_FORGET_ITEMS) + usize::from(count > MAX_LISTED_FORGET_ITEMS);
-        (shown + 8).min(16) as u16
-    };
-    let height = desired_height.min(area.height);
-    let x = area.x + (area.width.saturating_sub(width)) / 2;
-    let y = area.y + (area.height.saturating_sub(height)) / 2;
-    let popup = Rect::new(x, y, width, height);
-
-    let title = if count <= 1 {
-        " Forget session ".to_string()
-    } else {
-        format!(" Forget {count} sessions ")
-    };
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(THEME.accent))
-        .style(Style::default().bg(THEME.popup_bg));
-
-    let inner_width = block.inner(popup).width as usize;
+    let inner_width = width.saturating_sub(2) as usize;
     let mut lines = vec![Line::from("")];
 
     if let [item] = pending.items.as_slice() {
@@ -125,7 +102,35 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App) {
         Span::styled("cancel", Style::default().fg(THEME.text)),
     ]));
 
+    let visual_rows: usize = lines
+        .iter()
+        .map(|line| {
+            let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+            if text.is_empty() || inner_width == 0 {
+                1
+            } else {
+                crate::tui::text_layout::wrap_visual_rows(&text, inner_width).len().max(1)
+            }
+        })
+        .sum();
+    let desired_height = (visual_rows.saturating_add(2)).min(u16::MAX as usize) as u16;
+    let height = desired_height.min(area.height);
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + (area.height.saturating_sub(height)) / 2;
+    let popup = Rect::new(x, y, width, height);
+
+    let title = if count <= 1 {
+        " Forget session ".to_string()
+    } else {
+        format!(" Forget {count} sessions ")
+    };
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(THEME.accent))
+        .style(Style::default().bg(THEME.popup_bg));
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
+
     f.render_widget(Clear, popup);
     f.render_widget(widget, popup);
 }

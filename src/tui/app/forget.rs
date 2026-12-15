@@ -132,7 +132,8 @@ impl App {
         self.results.retain(|result| !forgotten_ids.contains(&result.session.id));
         self.project_directories = store.list_project_directories().unwrap_or_default();
         self.update_scope_metrics(store);
-        self.usage.request_refresh();
+        self.viewing.invalidate_preview();
+        self.last_opened_preview = None;
 
         if self.query.trim().is_empty() {
             self.load_recent(store);
@@ -190,7 +191,17 @@ fn is_default_db_store(store: &Store) -> bool {
     let Ok(default_path) = Store::default_db_path() else {
         return false;
     };
-    store_path == default_path
+    paths_match_same_file(store_path, &default_path)
+}
+
+pub(super) fn paths_match_same_file(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

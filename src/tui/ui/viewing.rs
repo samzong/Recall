@@ -223,7 +223,14 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
             Span::styled(input.clone(), Style::default().fg(THEME.text)),
         ])
     } else if app.sync_requested || app.sync_in_flight {
-        Line::from(vec![Span::styled(" Syncing...", Style::default().fg(THEME.info))])
+        if let Some(ref msg) = app.status_message {
+            Line::from(vec![Span::styled(
+                format!(" Syncing... {msg}"),
+                Style::default().fg(THEME.info),
+            )])
+        } else {
+            Line::from(vec![Span::styled(" Syncing...", Style::default().fg(THEME.info))])
+        }
     } else if let Some(ref msg) = app.status_message {
         Line::from(vec![Span::styled(format!(" {msg}"), Style::default().fg(THEME.success))])
     } else if let Some(ref note) = app.viewing.search_status {

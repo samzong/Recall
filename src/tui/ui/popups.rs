@@ -247,7 +247,17 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     );
 
     let line = if app.sync_requested || app.sync_in_flight {
-        Line::from(vec![Span::styled(" Syncing...", Style::default().fg(THEME.info)), stats_span])
+        if let Some(ref msg) = app.status_message {
+            Line::from(vec![
+                Span::styled(format!(" Syncing... {msg}"), Style::default().fg(THEME.info)),
+                stats_span,
+            ])
+        } else {
+            Line::from(vec![
+                Span::styled(" Syncing...", Style::default().fg(THEME.info)),
+                stats_span,
+            ])
+        }
     } else if let Some(ref msg) = app.status_message {
         Line::from(vec![
             Span::styled(format!(" {msg}"), Style::default().fg(THEME.success)),

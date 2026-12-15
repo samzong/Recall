@@ -223,4 +223,35 @@ fn forget_guards_team_sessions_and_in_flight_sync() {
     assert!(matches!(app.mode, AppMode::Search));
     assert!(!store.is_native_session_ignored("codex", "src-local").unwrap());
     assert!(app.status_message.as_deref().is_some_and(|msg| msg.contains("Sync in progress")));
+    let syncing_screen = render_text(&app, 100, 24);
+    assert!(syncing_screen.contains("Sync in progress"), "screen:\n{syncing_screen}");
+}
+
+#[test]
+fn confirm_forget_narrow_terminal_and_symlink_db_path_matching() {
+    let store = Store::open_in_memory().unwrap();
+    seed_session(&store, "s1", "src-narrow-1", "Narrow Pane Session", 2000);
+    let mut app = app_for_store(&store);
+    app.viewing.preview_session_id = Some("s1".to_string());
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    let narrow = render_text(&app, 60, 24);
+    assert!(narrow.contains("[Y]"), "narrow screen:\n{narrow}");
+    assert!(narrow.contains("[N]"), "narrow screen:\n{narrow}");
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert!(app.viewing.preview_session_id.is_none());
+
+    #[cfg(unix)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        let db = real_dir.join("recall.db");
+        std::fs::write(&db, b"").unwrap();
+        let link_dir = dir.path().join("link");
+        std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+        assert!(super::paths_match_same_file(&db, &link_dir.join("recall.db")));
+    }
 }
