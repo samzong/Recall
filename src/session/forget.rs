@@ -225,9 +225,12 @@ fn cmd_session_unforget_restore(
     let _lock = utils::acquire_sync_lock()?;
     let store = Store::open()?;
     let config = AppConfig::load()?;
-    let identity = store.read_restore_identity(&source, &source_id, sync_id)?;
-    let was_native_ignored = store.is_native_session_ignored(&source, &source_id)?;
-    let removed_sync_ids = identity.as_ref().map(|id| id.sync_ids.clone()).unwrap_or_default();
+    let identity = store.read_restore_identity(
+        &source,
+        &source_id,
+        sync_id,
+        decoded.exported_id.as_deref(),
+    )?;
 
     let session_uuid = select_restore_session_uuid(
         &store,
@@ -240,79 +243,87 @@ fn cmd_session_unforget_restore(
         identity.as_ref().is_some_and(|id| id.team_retracted) || decoded.local_only;
     let primary_sync_id = identity.as_ref().and_then(|id| id.primary_sync_id.as_deref());
     let sync_ids: &[String] = identity.as_ref().map(|id| id.sync_ids.as_slice()).unwrap_or(&[]);
+    let allow_native = sync_id.is_none() || identity.as_ref().is_some_and(|id| id.matched_native);
 
-    let (restored_mode, native_bound, is_import) = if let Some(native) =
-        sync::scan_native_for_restore(&store, &config, &source, &source_id, session_uuid.clone())?
-    {
-        let topology = SessionTopologyWrite {
-            thread_role: native.topology.thread_role,
-            parents: &native.topology.parents,
-            parser_version: native.metadata_parser_version,
-        };
-        store.restore_controlled_session(
-            &native.session,
-            &native.messages,
-            &native.usage_events,
-            &native.excluded_codex_usage,
-            native.usage_parser_version,
-            &native.events,
-            native.event_parser_version,
-            &topology,
-            native.source_updated_at,
-            team_retracted,
-            primary_sync_id,
-            sync_ids,
-            sync_id,
-            true,
-        )?;
-        let git_branch = native.git_branch.as_deref().or(decoded.git_branch.as_deref());
-        let head_commit = native.head_commit.as_deref().or(decoded.head_commit.as_deref());
-        if git_branch.is_some() || head_commit.is_some() {
-            store.set_git_head(&session_uuid, git_branch, head_commit)?;
-        }
-        if let Some(settings) = crate::remote::load_settings()? {
-            settings.host.observe(&store.conn, &source, &source_id)?;
-        }
-        ("native", true, false)
+    let native_payload = if allow_native {
+        sync::scan_native_for_restore(&config, &source, &source_id, session_uuid.clone())?
     } else {
-        let mut session = decoded.data.session;
-        session.id = session_uuid.clone();
-        session.source = source.clone();
-        session.is_import = true;
-        let mut messages = decoded.data.messages;
-        for message in &mut messages {
-            message.session_id = session_uuid.clone();
-        }
-        let topology = SessionTopologyWrite {
-            thread_role: decoded.data.topology.thread_role,
-            parents: &decoded.data.topology.parents,
-            parser_version: None,
-        };
-        store.restore_controlled_session(
-            &session,
-            &messages,
-            &decoded.data.usage_events,
-            &[],
-            None,
-            &decoded.data.events,
-            None,
-            &topology,
-            None,
-            team_retracted,
-            primary_sync_id,
-            sync_ids,
-            sync_id,
-            false,
-        )?;
-        if decoded.git_branch.is_some() || decoded.head_commit.is_some() {
-            store.set_git_head(
-                &session_uuid,
-                decoded.git_branch.as_deref(),
-                decoded.head_commit.as_deref(),
-            )?;
-        }
-        ("index_only", false, true)
+        None
     };
+
+    let (restored_mode, native_bound, is_import, unforget_outcome) =
+        if let Some(native) = native_payload {
+            let topology = SessionTopologyWrite {
+                thread_role: native.topology.thread_role,
+                parents: &native.topology.parents,
+                parser_version: native.metadata_parser_version,
+            };
+            let outcome = store.restore_controlled_session(
+                &native.session,
+                &native.messages,
+                &native.usage_events,
+                &native.excluded_codex_usage,
+                native.usage_parser_version,
+                &native.events,
+                native.event_parser_version,
+                &topology,
+                native.source_updated_at,
+                team_retracted,
+                primary_sync_id,
+                sync_ids,
+                sync_id,
+                allow_native,
+                true,
+            )?;
+            let git_branch = native.git_branch.as_deref().or(decoded.git_branch.as_deref());
+            let head_commit = native.head_commit.as_deref().or(decoded.head_commit.as_deref());
+            if git_branch.is_some() || head_commit.is_some() {
+                store.set_git_head(&session_uuid, git_branch, head_commit)?;
+            }
+            if let Some(settings) = crate::remote::load_settings()? {
+                settings.host.observe(&store.conn, &source, &source_id)?;
+            }
+            ("native", true, false, outcome)
+        } else {
+            let mut session = decoded.data.session;
+            session.id = session_uuid.clone();
+            session.source = source.clone();
+            session.is_import = true;
+            let mut messages = decoded.data.messages;
+            for message in &mut messages {
+                message.session_id = session_uuid.clone();
+            }
+            let topology = SessionTopologyWrite {
+                thread_role: decoded.data.topology.thread_role,
+                parents: &decoded.data.topology.parents,
+                parser_version: None,
+            };
+            let outcome = store.restore_controlled_session(
+                &session,
+                &messages,
+                &decoded.data.usage_events,
+                &[],
+                None,
+                &decoded.data.events,
+                None,
+                &topology,
+                None,
+                team_retracted,
+                primary_sync_id,
+                sync_ids,
+                sync_id,
+                allow_native,
+                false,
+            )?;
+            if decoded.git_branch.is_some() || decoded.head_commit.is_some() {
+                store.set_git_head(
+                    &session_uuid,
+                    decoded.git_branch.as_deref(),
+                    decoded.head_commit.as_deref(),
+                )?;
+            }
+            ("index_only", false, true, outcome)
+        };
     store.run_pending_maintenance_locked()?;
 
     match format {
@@ -321,8 +332,8 @@ fn cmd_session_unforget_restore(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
                     "protocol_version": crate::PROTOCOL_VERSION,
-                    "removed_native": was_native_ignored,
-                    "removed_sync_ids": removed_sync_ids,
+                    "removed_native": unforget_outcome.removed_native,
+                    "removed_sync_ids": unforget_outcome.removed_sync_ids,
                     "restored_mode": restored_mode,
                     "session_id": session_uuid,
                     "source": source,

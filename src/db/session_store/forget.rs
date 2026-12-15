@@ -66,6 +66,7 @@ pub(crate) struct RestoreIdentity {
     pub(crate) primary_sync_id: Option<String>,
     pub(crate) sync_ids: Vec<String>,
     pub(crate) team_retracted: bool,
+    pub(crate) matched_native: bool,
 }
 
 impl Store {
@@ -272,24 +273,18 @@ fn forget_target_tx(
                 )
                 .optional()?;
             let Some((source, source_id, team_retracted)) = row else {
-                if let Some((source, source_id, primary_sync_id)) = tx
+                if let Some((source, source_id)) = tx
                     .query_row(
-                        "SELECT source, source_id, primary_sync_id
+                        "SELECT source, source_id
                          FROM ignored_native_sessions
                          WHERE original_session_id = ?1
                          LIMIT 1",
                         [id],
-                        |row| {
-                            Ok((
-                                row.get::<_, String>(0)?,
-                                row.get::<_, String>(1)?,
-                                row.get::<_, Option<String>>(2)?,
-                            ))
-                        },
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
                     )
                     .optional()?
                 {
-                    let mut sync_ids: Vec<String> = tx
+                    let sync_ids: Vec<String> = tx
                         .prepare(
                             "SELECT sync_id FROM ignored_sync_ids
                              WHERE original_session_id = ?1
@@ -297,12 +292,6 @@ fn forget_target_tx(
                         )?
                         .query_map([id], |row| row.get(0))?
                         .collect::<rusqlite::Result<_>>()?;
-                    if let Some(primary) = primary_sync_id
-                        && !sync_ids.contains(&primary)
-                    {
-                        sync_ids.push(primary);
-                        sync_ids.sort();
-                    }
                     return Ok(ForgetOutcome {
                         session_id: Some(id.clone()),
                         source,

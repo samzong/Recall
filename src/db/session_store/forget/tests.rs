@@ -214,14 +214,15 @@ fn controlled_restore_preserves_uuid_sync_ids_and_team_retracted() {
     store.forget_sessions(&[ForgetTarget::Id("keep-uuid-1".into())]).unwrap();
     assert!(store.get_session_by_id("keep-uuid-1").unwrap().is_none());
 
-    let identity = store.read_restore_identity("codex", "keep-src-1", None).unwrap().unwrap();
+    let identity = store.read_restore_identity("codex", "keep-src-1", None, None).unwrap().unwrap();
     assert_eq!(identity.original_session_id.as_deref(), Some("keep-uuid-1"));
     assert_eq!(identity.primary_sync_id.as_deref(), Some("sync-keep-1"));
     assert_eq!(identity.sync_ids, vec!["sync-keep-1", "sync-keep-2"]);
     assert!(identity.team_retracted);
+    assert!(identity.matched_native);
 
     let restored = sample_session("keep-uuid-1", "codex", "keep-src-1", true);
-    store
+    let outcome = store
         .restore_controlled_session(
             &restored,
             &[crate::types::test_support::message("keep-uuid-1", Role::User, "secret note", 0)],
@@ -236,9 +237,12 @@ fn controlled_restore_preserves_uuid_sync_ids_and_team_retracted() {
             identity.primary_sync_id.as_deref(),
             &identity.sync_ids,
             None,
+            true,
             false,
         )
         .unwrap();
+    assert!(outcome.removed_native);
+    assert_eq!(outcome.removed_sync_ids, vec!["sync-keep-1", "sync-keep-2"]);
 
     let fetched = store.get_session_by_id("keep-uuid-1").unwrap().unwrap();
     assert!(fetched.is_import);
@@ -312,4 +316,89 @@ fn import_jsonl_skips_forgotten_native_session_in_real_and_dry_run() {
     let decoded = import::decode_restore_jsonl_reader(Cursor::new(format!("{line}\n"))).unwrap();
     assert_eq!(decoded.exported_id.as_deref(), Some("orig-imp-1"));
     assert!(decoded.local_only);
+}
+
+#[test]
+fn restore_preserves_cross_device_sync_isolation_and_validates_sync_id() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .conn
+        .execute_batch(
+            "INSERT INTO ignored_native_sessions(source, source_id, original_session_id, primary_sync_id, team_retracted, ignored_at)
+             VALUES ('codex', 'shared-src', 'orig-a', 'sync-a', 0, 100);
+             INSERT INTO ignored_sync_ids(sync_id, original_session_id, source, source_id, team_retracted, ignored_at)
+             VALUES ('sync-a', 'orig-a', 'codex', 'shared-src', 0, 100),
+                    ('sync-b', 'orig-b', 'codex', 'shared-src', 1, 200),
+                    ('sync-other', 'orig-other', 'codex', 'other-src', 0, 300);",
+        )
+        .unwrap();
+
+    let mismatch =
+        store.read_restore_identity("codex", "shared-src", Some("sync-other"), Some("orig-b"));
+    assert!(mismatch.is_err());
+
+    let id_b = store
+        .read_restore_identity("codex", "shared-src", Some("sync-b"), Some("orig-b"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(id_b.original_session_id.as_deref(), Some("orig-b"));
+    assert_eq!(id_b.primary_sync_id.as_deref(), Some("sync-b"));
+    assert_eq!(id_b.sync_ids, vec!["sync-b"]);
+    assert!(id_b.team_retracted);
+    assert!(!id_b.matched_native);
+
+    let restored_b = sample_session("orig-b", "codex", "shared-src", true);
+    let outcome = store
+        .restore_controlled_session(
+            &restored_b,
+            &[crate::types::test_support::message("orig-b", Role::User, "remote b", 0)],
+            &[],
+            &[],
+            None,
+            &[],
+            None,
+            &SessionTopologyWrite { thread_role: None, parents: &[], parser_version: None },
+            None,
+            id_b.team_retracted,
+            id_b.primary_sync_id.as_deref(),
+            &id_b.sync_ids,
+            Some("sync-b"),
+            id_b.matched_native,
+            false,
+        )
+        .unwrap();
+    assert!(!outcome.removed_native);
+    assert_eq!(outcome.removed_sync_ids, vec!["sync-b"]);
+    assert!(store.is_native_session_ignored("codex", "shared-src").unwrap());
+    assert!(store.is_sync_id_ignored("sync-a").unwrap());
+    assert!(!store.is_sync_id_ignored("sync-b").unwrap());
+
+    let store2 = Store::open_in_memory().unwrap();
+    store2
+        .conn
+        .execute_batch(
+            "INSERT INTO ignored_native_sessions(source, source_id, original_session_id, primary_sync_id, team_retracted, ignored_at)
+             VALUES ('codex', 'shared-2', NULL, NULL, 0, 100);
+             INSERT INTO ignored_sync_ids(sync_id, original_session_id, source, source_id, team_retracted, ignored_at)
+             VALUES ('sync-remote-only', 'orig-remote', 'codex', 'shared-2', 0, 200);",
+        )
+        .unwrap();
+    let native_null =
+        store2.read_restore_identity("codex", "shared-2", None, None).unwrap().unwrap();
+    assert!(native_null.matched_native);
+    assert!(native_null.sync_ids.is_empty());
+
+    let store3 = Store::open_in_memory().unwrap();
+    store3
+        .conn
+        .execute_batch(
+            "INSERT INTO ignored_sync_ids(sync_id, original_session_id, source, source_id, team_retracted, ignored_at)
+             VALUES ('sync-x', 'orig-x', 'codex', 'ambig', 0, 100),
+                    ('sync-y', 'orig-y', 'codex', 'ambig', 0, 200);",
+        )
+        .unwrap();
+    assert!(store3.read_restore_identity("codex", "ambig", None, None).is_err());
+    let picked =
+        store3.read_restore_identity("codex", "ambig", None, Some("orig-y")).unwrap().unwrap();
+    assert_eq!(picked.sync_ids, vec!["sync-y"]);
 }

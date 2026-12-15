@@ -153,7 +153,8 @@ fn controlled_native_restore_bypasses_sync_window_and_preserves_retraction() {
     assert!(store.is_native_session_ignored("codex", "old-native-src").unwrap());
     assert!(store.get_session_by_id("old-native-uuid").unwrap().is_none());
 
-    let identity = store.read_restore_identity("codex", "old-native-src", None).unwrap().unwrap();
+    let identity =
+        store.read_restore_identity("codex", "old-native-src", None, None).unwrap().unwrap();
     assert_eq!(identity.original_session_id.as_deref(), Some("old-native-uuid"));
     assert!(identity.team_retracted);
 
@@ -183,6 +184,7 @@ fn controlled_native_restore_bypasses_sync_window_and_preserves_retraction() {
             identity.primary_sync_id.as_deref(),
             &identity.sync_ids,
             None,
+            true,
             true,
         )
         .unwrap();

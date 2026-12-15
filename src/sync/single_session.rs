@@ -116,7 +116,6 @@ pub(crate) struct NativeRestorePayload {
 }
 
 pub(crate) fn scan_native_for_restore(
-    store: &Store,
     config: &AppConfig,
     source: &str,
     native_id: &str,
@@ -257,7 +256,6 @@ pub(crate) fn scan_native_for_restore(
     } else {
         (None, None)
     };
-    let _ = store;
     Ok(Some(NativeRestorePayload {
         session,
         messages,
