@@ -31,6 +31,11 @@ def remove_cold_payload_projection(connection):
         "INSERT INTO sync_pending_snapshots VALUES (NEW.session_id) ON CONFLICT DO NOTHING; END;"
     )
 
+def remove_ignored_sessions(connection):
+    connection.execute('DROP INDEX IF EXISTS idx_ignored_sync_ids_source')
+    connection.execute('DROP TABLE IF EXISTS ignored_sync_ids')
+    connection.execute('DROP TABLE IF EXISTS ignored_native_sessions')
+
 def remove_team_lineage(connection):
     connection.execute('DROP TRIGGER IF EXISTS sessions_mutation_insert')
     connection.execute('DROP TRIGGER IF EXISTS sessions_mutation_update')
@@ -64,7 +69,8 @@ def seed_legacy_index(home, env, database, record, run):
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 34, current_version
+        assert current_version == 35, current_version
+        remove_ignored_sessions(connection)
         remove_short_projection(connection)
         remove_discovery_cache(connection)
         remove_sync_projection(connection)

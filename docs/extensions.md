@@ -145,6 +145,16 @@ Core query surface in CLI protocol 2:
   current host. Team fallback records keep `is_import` set to `true` and set
   `native_bound` to `false`. `recall export` keeps schema v7 records unchanged
   and omits `is_import` and `native_bound`.
+- `recall session forget` removes selected sessions from the local index and
+  records local native (`ignored_native_sessions`) and/or remote sync
+  (`ignored_sync_ids`) tombstones so local sync, single-session sync, import,
+  and remote pull do not re-add them. Use `--list --format json` to inspect
+  forgotten entries.
+- `recall session unforget` removes forgotten tombstones by `--source` +
+  `--source-id` and/or `--sync-id`. Pass `--restore-from <jsonl>` to perform a
+  controlled native-first restore that falls back to an index-only restore
+  while preserving the original session id, sync identities, and local-only
+  team retraction state.
 - every session record carries `session.topology` (`thread_role` plus portable
   `parents[]`). Schema v7 event records retain `files` and nullable
   `command_evidence_status`, alongside `tool_call_id`, `is_meta`, and

@@ -171,6 +171,41 @@ pub(crate) enum SessionCommands {
         #[arg(long, help = "Print the handoff prompt instead of executing the target")]
         print_prompt: bool,
     },
+    #[command(
+        about = "Remove sessions from the local index and prevent rescan, import, or remote pull from re-adding them"
+    )]
+    Forget {
+        #[arg(long = "id", help = "Recall session id; may be repeated")]
+        ids: Vec<String>,
+        #[arg(long, help = "File containing newline-delimited session ids")]
+        ids_file: Option<PathBuf>,
+        #[arg(long, help = "Source id or label")]
+        source: Option<String>,
+        #[arg(long, help = "Source-native session id")]
+        source_id: Option<String>,
+        #[arg(long, help = "List forgotten native sessions and remote sync ids")]
+        list: bool,
+        #[arg(long, value_enum, default_value_t = SessionActionFormat::Text)]
+        format: SessionActionFormat,
+    },
+    #[command(
+        about = "Clear a forgotten session tombstone and optionally restore the session into the index"
+    )]
+    Unforget {
+        #[arg(long, help = "Source id or label")]
+        source: Option<String>,
+        #[arg(long, help = "Source-native session id")]
+        source_id: Option<String>,
+        #[arg(long, help = "Remote sync id")]
+        sync_id: Option<String>,
+        #[arg(
+            long,
+            help = "Recall export JSONL file for controlled native-first or index-only restore"
+        )]
+        restore_from: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = SessionActionFormat::Text)]
+        format: SessionActionFormat,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

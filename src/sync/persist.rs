@@ -31,6 +31,13 @@ impl SyncJob {
         if self.options.target_session.as_deref().is_some_and(|target| target != raw_source_id) {
             return Ok(());
         }
+        if self.is_ignored_native(source_id, &raw_source_id)? {
+            if self.event_backfill.is_none() && existing.remove(&raw_source_id) {
+                self.store.purge_ignored_native_sessions_for_source(source_id)?;
+            }
+            self.stats.skipped += 1;
+            return Ok(());
+        }
 
         let repo_identity = self.repo_cache.resolve(raw.directory.as_deref())?;
         if !self

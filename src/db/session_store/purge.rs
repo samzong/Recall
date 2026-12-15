@@ -36,7 +36,7 @@ impl Store {
     }
 }
 
-fn purge_session_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
+pub(super) fn purge_session_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
     let identities = tx
         .prepare(
             "SELECT sync_id FROM session_sync WHERE session_id = ?1
@@ -52,10 +52,24 @@ fn purge_session_tx(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
         tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])?;
     }
     for identity in identities {
+        let orphan_digests = tx
+            .prepare(
+                "SELECT digest FROM sync_revisions WHERE sync_id = ?1
+                 AND NOT EXISTS (SELECT 1 FROM session_sync WHERE sync_id = ?1)
+                 AND NOT EXISTS (SELECT 1 FROM sync_aliases WHERE sync_id = ?1)
+                 AND digest NOT IN (SELECT current_revision FROM session_sync WHERE current_revision IS NOT NULL)",
+            )?
+            .query_map([&identity], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         tx.execute("DELETE FROM sync_revisions WHERE sync_id = ?1
             AND NOT EXISTS (SELECT 1 FROM session_sync WHERE sync_id = ?1)
             AND NOT EXISTS (SELECT 1 FROM sync_aliases WHERE sync_id = ?1)
             AND digest NOT IN (SELECT current_revision FROM session_sync WHERE current_revision IS NOT NULL)", [&identity])?;
+        for digest in orphan_digests {
+            let key = format!("v1/revisions/{digest}.json");
+            tx.execute("DELETE FROM remote_outbox WHERE canonical_key = ?1", [&key])?;
+            tx.execute("DELETE FROM remote_journal_outbox WHERE canonical_key = ?1", [&key])?;
+        }
     }
     tx.execute("DELETE FROM sync_state WHERE key = 'remote_full_scan'", [])?;
     Ok(())

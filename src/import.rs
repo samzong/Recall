@@ -66,6 +66,8 @@ struct ImportRecord {
 
 #[derive(Deserialize)]
 struct ImportSession {
+    #[serde(default)]
+    id: Option<String>,
     source: String,
     source_id: String,
     title: String,
@@ -94,6 +96,12 @@ struct ImportSession {
     source_file_path: Option<String>,
     #[serde(default)]
     topology: ImportTopology,
+    #[serde(default)]
+    git_branch: Option<String>,
+    #[serde(default)]
+    head_commit: Option<String>,
+    #[serde(default)]
+    local_only: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -180,6 +188,7 @@ pub(crate) fn import_jsonl<R: BufRead>(
 
         let key = (record.session.source.clone(), record.session.source_id.clone());
         if seen.contains(&key)
+            || store.is_native_session_ignored(&record.session.source, &record.session.source_id)?
             || store.session_meta(&record.session.source, &record.session.source_id)?.is_some()
         {
             summary.skipped += 1;
@@ -204,6 +213,61 @@ pub(crate) struct DecodedSession {
     pub(crate) usage_events: Vec<RawUsageEvent>,
     pub(crate) events: Vec<RawSessionEvent>,
     pub(crate) topology: crate::types::SessionTopology,
+}
+
+pub(crate) struct DecodedRestoreRecord {
+    pub(crate) data: DecodedSession,
+    pub(crate) exported_id: Option<String>,
+    pub(crate) local_only: bool,
+    pub(crate) git_branch: Option<String>,
+    pub(crate) head_commit: Option<String>,
+}
+
+pub(crate) fn decode_restore_jsonl(path: &std::path::Path) -> Result<DecodedRestoreRecord> {
+    let file = std::fs::File::open(path)
+        .map_err(|e| anyhow!("cannot open restore file {}: {e}", path.display()))?;
+    decode_restore_jsonl_reader(std::io::BufReader::new(file))
+}
+
+pub(crate) fn decode_restore_jsonl_reader<R: BufRead>(reader: R) -> Result<DecodedRestoreRecord> {
+    let mut found: Option<(usize, ImportRecord)> = None;
+    for (idx, line) in reader.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = line.map_err(|e| anyhow!("line {line_no}: read failed: {e}"))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let envelope: ImportEnvelope = serde_json::from_str(&line)
+            .map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
+        if envelope.record_type != RECORD_TYPE {
+            bail!("line {line_no}: unsupported record_type '{}'", envelope.record_type);
+        }
+        if !matches!(envelope.schema_version, 2..=7) {
+            bail!("line {line_no}: unsupported schema_version {}", envelope.schema_version);
+        }
+        let record: ImportRecord = serde_json::from_str(&line)
+            .map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
+        if record.messages.is_empty() && record.session.message_count > 0 {
+            bail!(
+                "line {line_no}: cannot restore metadata-only session record (--messages none); export with messages included"
+            );
+        }
+        if found.is_some() {
+            bail!("--restore-from expects a single session record");
+        }
+        found = Some((line_no, record));
+    }
+    let Some((line_no, record)) = found else {
+        bail!("--restore-from file contains no session records");
+    };
+    let exported_id =
+        record.session.id.as_deref().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
+    let local_only = record.session.local_only;
+    let git_branch = record.session.git_branch.clone();
+    let head_commit = record.session.head_commit.clone();
+    let initial_uuid = exported_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let data = decode_record(record, initial_uuid, line_no)?;
+    Ok(DecodedRestoreRecord { data, exported_id, local_only, git_branch, head_commit })
 }
 
 pub(crate) fn decode_remote(
