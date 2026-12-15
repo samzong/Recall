@@ -278,3 +278,73 @@ fn search_preview_focus_keeps_session_list_typing_and_renders_full_transcript_pr
     app.apply_sync_response(&store, Ok(()));
     assert!(app.viewing.local_preview.is_none());
 }
+
+#[test]
+fn copy_session_refs_formats_payload_and_updates_status() {
+    let (mut app, _store) = app_and_store();
+    let first = codex_search_result().session;
+    let second = copilot_search_result().session;
+    let mut captured = String::new();
+
+    app.copy_session_refs_with(std::slice::from_ref(&first), |text| {
+        captured = text.to_string();
+        Ok(())
+    });
+    assert_eq!(captured, "Recall sessions:\n- session1 [codex] Codex thread");
+    assert_eq!(app.status_message.as_deref(), Some("Copied session reference"));
+
+    app.copy_session_refs_with(&[first, second], |text| {
+        captured = text.to_string();
+        Ok(())
+    });
+    assert_eq!(
+        captured,
+        "Recall sessions:\n- session1 [codex] Codex thread\n- session1 [copilot-cli] Copilot session"
+    );
+    assert_eq!(app.status_message.as_deref(), Some("Copied 2 session references"));
+}
+
+#[test]
+fn copy_session_ref_shortcuts_guard_team_sessions_and_preserve_typing() {
+    let (mut app, store) = app_and_store();
+    let mut team = codex_search_result();
+    team.session.locations.push(crate::host::Location {
+        host: crate::host::Host {
+            id: "team".to_string(),
+            name: "team:alice".to_string(),
+            revision: 0,
+        },
+        directory: None,
+        source_file_path: None,
+        observed_at: 0,
+    });
+    let team_session = team.session.clone();
+    app.results = vec![team];
+
+    app.handle_search_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert_eq!(app.query, "y");
+    assert!(app.status_message.is_none());
+
+    app.handle_search_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL), &store);
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Team remote sessions cannot be copied as local Recall refs")
+    );
+
+    app.status_message = None;
+    app.panel_focus = PanelFocus::Preview;
+    app.handle_search_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Team remote sessions cannot be copied as local Recall refs")
+    );
+
+    app.status_message = None;
+    app.mode = AppMode::Viewing;
+    app.viewing.session = Some(team_session);
+    app.handle_viewing_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Team remote sessions cannot be copied as local Recall refs")
+    );
+}

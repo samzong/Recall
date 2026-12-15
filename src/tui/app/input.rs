@@ -67,6 +67,11 @@ impl App {
             return;
         }
 
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('y') {
+            self.copy_selected_search_session_ref();
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q')
                 if self.query.is_empty() && self.panel_focus == PanelFocus::SessionList =>
@@ -129,6 +134,9 @@ impl App {
             },
             KeyCode::Char('v') if self.panel_focus == PanelFocus::Preview => {
                 self.preview_selected_search_session(store);
+            }
+            KeyCode::Char('y') if self.panel_focus == PanelFocus::Preview => {
+                self.copy_selected_search_session_ref();
             }
             KeyCode::Enter if !self.results.is_empty() => {
                 self.enter_viewing(store);
@@ -209,6 +217,10 @@ impl App {
             self.retract_session_locally(id, store);
             return;
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('y') {
+            self.copy_current_viewing_session_ref();
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 self.back_out_of_viewing(store);
@@ -238,6 +250,9 @@ impl App {
             }
             KeyCode::Char('c') | KeyCode::Char('C') => {
                 self.copy_current_message();
+            }
+            KeyCode::Char('y') | KeyCode::Char('Y') => {
+                self.copy_current_viewing_session_ref();
             }
             KeyCode::Char('e') => {
                 self.start_export();

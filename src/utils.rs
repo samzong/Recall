@@ -242,6 +242,23 @@ pub(crate) fn sanitize_line(line: &str) -> String {
     out
 }
 
+pub(crate) fn normalize_single_line_title(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if matches!(ch, '\n' | '\r' | '\t') {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else if !ch.is_control() {
+            prev_space = ch == ' ';
+            out.push(ch);
+        }
+    }
+    out.trim_end().to_string()
+}
+
 pub(crate) fn format_message_time(ts: Option<i64>) -> String {
     let Some(ts) = ts else {
         return String::new();
