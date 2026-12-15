@@ -15,7 +15,9 @@ pub(crate) use persist::persist_raw_session_for_conformance;
 #[cfg(test)]
 use persist::{decide_existing_session_action, raw_session_metadata_changed};
 use scope::{delete_excluded_sessions_for_source, path_matches_scope, paths_match_excluded};
-pub(crate) use single_session::{SessionSyncFormat, run as run_single_session};
+pub(crate) use single_session::{
+    SessionSyncFormat, run as run_single_session, scan_native_for_restore,
+};
 
 use std::collections::{HashMap, HashSet};
 
@@ -176,6 +178,7 @@ pub(super) struct SyncJob {
     pub(super) labels: Vec<(String, String)>,
     pub(super) since_ts: Option<i64>,
     pub(super) path_excluder: Option<globset::GlobSet>,
+    pub(super) ignored_native: HashMap<String, HashSet<String>>,
     pub(super) repo_cache: RepoIdentityCache,
     pub(super) stats: SyncStats,
     pub(super) adapter_runs: Vec<AdapterRun>,
@@ -211,6 +214,7 @@ impl SyncJob {
             labels,
             since_ts,
             path_excluder,
+            ignored_native: HashMap::new(),
             repo_cache: RepoIdentityCache::default(),
             stats: SyncStats::default(),
             adapter_runs: Vec::new(),
@@ -226,6 +230,14 @@ impl SyncJob {
             job.progress = SyncProgress::for_terminal(selected);
         }
         Ok(job)
+    }
+
+    pub(super) fn is_ignored_native(&mut self, source: &str, source_id: &str) -> Result<bool> {
+        if !self.ignored_native.contains_key(source) {
+            let ids = self.store.ignored_native_source_ids(source)?;
+            self.ignored_native.insert(source.to_string(), ids);
+        }
+        Ok(self.ignored_native.get(source).is_some_and(|ids| ids.contains(source_id)))
     }
 
     fn passes_filters(&self, adapter: &dyn adapters::SourceAdapter) -> bool {
@@ -254,6 +266,18 @@ impl SyncJob {
         }
         self.progress.finish();
         self.report_progress()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_for_test(
+        options: SyncRunOptions,
+        store: Store,
+        config: AppConfig,
+        available_adapters: &[Box<dyn adapters::SourceAdapter>],
+    ) -> Result<Store> {
+        let mut job = Self::new(options, store, config, available_adapters)?;
+        job.run_with(available_adapters, None)?;
+        Ok(job.store)
     }
 
     fn sync_adapter(
@@ -288,6 +312,9 @@ impl SyncJob {
         let out_of_scope_before = self.stats.out_of_scope;
 
         let single_session = self.options.target_session.is_some();
+        if !single_session {
+            self.store.purge_ignored_native_sessions_for_source(source_id)?;
+        }
         let mut purged_excluded_ids = HashSet::new();
         if !single_session && let Some(matcher) = &self.path_excluder {
             let n = delete_excluded_sessions_for_source(

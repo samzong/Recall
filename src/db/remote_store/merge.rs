@@ -125,7 +125,9 @@ impl Store {
                 .conn
                 .query_row(
                     "SELECT digest FROM sync_revisions r
-                 WHERE digest > ?1 AND NOT EXISTS (SELECT 1 FROM sync_aliases a WHERE a.sync_id = r.sync_id)
+                 WHERE digest > ?1
+                   AND NOT EXISTS (SELECT 1 FROM sync_aliases a WHERE a.sync_id = r.sync_id)
+                   AND NOT EXISTS (SELECT 1 FROM ignored_sync_ids ig WHERE ig.sync_id = r.sync_id)
                  ORDER BY digest LIMIT 1",
                     [&cursor],
                     |row| row.get(0),
@@ -140,7 +142,9 @@ impl Store {
                 let read = self.conn.unchecked_transaction()?;
                 let version = ReadVersion::read(self)?;
                 let revision = self.remote_revision(&hash)?.context("missing cached revision")?;
-                if self.alias_session(&revision.sync_id)?.is_some() {
+                if self.alias_session(&revision.sync_id)?.is_some()
+                    || self.is_sync_id_ignored(&revision.sync_id)?
+                {
                     break;
                 }
                 let matched = self.legacy_match(&revision)?;
@@ -246,7 +250,9 @@ impl Store {
                         tx.commit()?;
                     }
                     Metadata::Locations { sync_id, .. } if !associations => {
-                        if self.alias_session(&sync_id)?.is_none() {
+                        if self.is_sync_id_ignored(&sync_id)?
+                            || self.alias_session(&sync_id)?.is_none()
+                        {
                             continue;
                         }
                         let Metadata::Locations { locations, .. } = self.metadata_body(&hash)?
@@ -385,6 +391,9 @@ impl Store {
         else {
             return Ok(None);
         };
+        if self.is_sync_id_ignored(&left.sync_id)? || self.is_sync_id_ignored(&right.sync_id)? {
+            return Ok(None);
+        }
         let (Some(a), Some(b)) =
             (self.alias_session(&left.sync_id)?, self.alias_session(&right.sync_id)?)
         else {

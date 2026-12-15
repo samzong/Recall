@@ -2,6 +2,9 @@
 mod eval_harness;
 
 #[cfg(test)]
+mod forget_restore;
+
+#[cfg(test)]
 mod regression;
 
 #[cfg(test)]

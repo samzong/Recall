@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from contract_schedule_git import check_schedule_git
-from contract_legacy import remove_discovery_cache, remove_sync_projection, remove_short_projection, remove_cold_payload_projection, remove_team_lineage, seed_legacy_index
+from contract_legacy import remove_discovery_cache, remove_ignored_sessions, remove_sync_projection, remove_short_projection, remove_cold_payload_projection, remove_team_lineage, seed_legacy_index
 
 
 def check_boundaries(binary, root, inherited):
@@ -51,12 +51,19 @@ def check_isolated_boundaries(binary, root, inherited):
     def seed_legacy(home, env, database):
         return seed_legacy_index(home, env, database, record, run)
 
-    for state in ("missing", "legacy", "legacy-shell", "existing"):
+    for state in ("missing", "legacy", "legacy-34", "legacy-shell", "existing"):
         home, env, database, _ = environment(f"import-{state}")
         source = home / "import.jsonl"
         source.write_text(json.dumps(record) + "\n")
         if state == "legacy":
             seed_legacy(home, env, database)
+        elif state == "legacy-34":
+            seed = home / "seed.jsonl"
+            seed.write_text(json.dumps(dict(record, session=dict(record["session"], source_id="existing-v34"))) + "\n")
+            run(env, home, "import", str(seed))
+            with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+                remove_ignored_sessions(connection)
+                connection.execute("PRAGMA user_version = 34")
         elif state == "legacy-shell":
             database.parent.mkdir(parents=True)
             with sqlite3.connect(database) as connection:
@@ -115,6 +122,7 @@ def check_isolated_boundaries(binary, root, inherited):
     seed.write_text(json.dumps(record) + "\n")
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+        remove_ignored_sessions(connection)
         remove_short_projection(connection)
         remove_discovery_cache(connection)
         remove_sync_projection(connection)
@@ -145,7 +153,7 @@ def check_isolated_boundaries(binary, root, inherited):
             f"PRAGMA user_version = 24;"
         )
     info = json.loads(run(env, home, "info", "--format", "json").stdout)
-    assert info["schemas"]["database"] == 34, info
+    assert info["schemas"]["database"] == 35, info
     with sqlite3.connect(database) as connection:
         with contextlib.closing(sqlite3.connect(":memory:")) as integrity_copy:
             connection.backup(integrity_copy)
@@ -158,7 +166,7 @@ def check_isolated_boundaries(binary, root, inherited):
         assert leftovers == 0, leftovers
         count, = connection.execute("SELECT COUNT(*) FROM sessions WHERE source_id = 'import-contract'").fetchone()
         assert count == 1, "v25 migration lost session"
-    print("PASS: info upgraded schema 24 with vec0 shadow tables to 34. Session preserved")
+    print("PASS: info upgraded schema 24 with vec0 shadow tables to 35. Session preserved")
 
     home, env, _, _ = environment("git-hook")
     repositories = [home / name for name in ("session-repo", "hook-repo")]

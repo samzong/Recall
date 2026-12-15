@@ -292,6 +292,16 @@ fn excluded_digest(paths: &[String], remotes: &[String]) -> Result<String> {
     }))?))
 }
 
+fn effective_excluded_digest(excluded_digest: &str, ignored_digest: &str) -> Result<String> {
+    if ignored_digest.is_empty() {
+        return Ok(excluded_digest.to_string());
+    }
+    Ok(crate::db::remote_store::digest(&serde_json::to_vec(&serde_json::json!({
+        "excluded": excluded_digest,
+        "ignored": ignored_digest,
+    }))?))
+}
+
 fn exchange(
     store: &Store,
     connection: &Connection,
@@ -303,7 +313,10 @@ fn exchange(
 ) -> Result<SyncSummary> {
     let epoch = store
         .bind_remote_epoch(&crate::db::remote_store::digest(&serde_json::to_vec(connection)?))?;
+    let effective_digest =
+        effective_excluded_digest(excluded_digest, &store.ignored_sync_digest()?)?;
     purge_excluded_sessions(store, excluded, excluded_remotes, false)?;
+    store.purge_ignored_remote_sessions()?;
     store.run_bounded_sync_projection(std::time::Duration::from_secs(2))?;
     progress.phase("Preparing sessions");
     store.prepare_remote(&connection.scope, excluded_remotes, &mut |done, total| {
@@ -314,7 +327,7 @@ fn exchange(
     let now_ms = chrono::Utc::now().timestamp_millis();
     let mut observed_writers = HashSet::new();
     let mut fast_remote_keys: Option<HashSet<String>> = None;
-    if store.remote_full_scan_fresh(&epoch, excluded_digest, now_ms)? {
+    if store.remote_full_scan_fresh(&epoch, &effective_digest, now_ms)? {
         progress.phase("Reading remote journal");
         match journal::discover(store, &epoch, transport, temporary.path(), &mut summary.downloaded)
         {
@@ -420,10 +433,11 @@ fn exchange(
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;
     purge_excluded_sessions(store, excluded, excluded_remotes, true)?;
+    store.purge_ignored_remote_sessions()?;
     if did_full_scan {
         store.mark_remote_full_scan(
             &epoch,
-            excluded_digest,
+            &effective_digest,
             chrono::Utc::now().timestamp_millis(),
         )?;
     }

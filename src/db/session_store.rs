@@ -1,5 +1,7 @@
+mod forget;
 mod purge;
 mod write;
+pub(crate) use forget::{ForgetTarget, RestoreIdentity};
 pub(super) use write::{clear_session_contents_tx, persist_session_with_usage_and_events_tx};
 
 use std::collections::{HashMap, HashSet};
