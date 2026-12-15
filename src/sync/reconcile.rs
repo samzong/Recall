@@ -115,7 +115,7 @@ impl SyncJob {
         reconcile: Option<adapters::ReconcilePlan>,
         existing: &mut ExistingState,
     ) -> Result<()> {
-        if !matches!(self.options.scope, ProjectScope::Global) {
+        if !matches!(self.options.scope, ProjectScope::Global) || self.options.usage_only {
             return Ok(());
         }
         let Some(reconcile) = reconcile else {
@@ -132,7 +132,7 @@ impl SyncJob {
                 let stale = existing
                     .meta
                     .keys()
-                    .filter(|id| !live.contains(*id))
+                    .filter(|id| !live.contains(*id) && !existing.imported_ids.contains(*id))
                     .cloned()
                     .collect::<Vec<_>>();
                 for source_id_to_delete in stale {
@@ -189,7 +189,8 @@ impl SyncJob {
             self.store.event_state_meta_map(source_id)?,
             self.store.metadata_state_meta_map(source_id)?,
         )
-        .with_usage_only(self.options.usage_only);
+        .with_usage_only(self.options.usage_only)
+        .with_force(self.options.force);
         Ok(match self.options.target_session.as_deref() {
             Some(target) => context.restricted_to(target),
             None => context,

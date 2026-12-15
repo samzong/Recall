@@ -15,9 +15,10 @@ use crate::adapters::invocation_probe::{
     probe_recent_files,
 };
 use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
-use crate::adapters::paths::{self, resolve_home_dir};
+use crate::adapters::paths;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
+    InventoryIssue, RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
+    SyncScanResult, first_timestamp,
 };
 use crate::types::{
     EvidenceVisibility, FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation,
@@ -67,28 +68,69 @@ impl SourceAdapter for ClaudeCodeAdapter {
             include_events,
         )?))
     }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        let (roots, missing) = resolve_claude_roots_for_sync()?;
+        Ok(Some(scan_roots_for_sync_output(
+            &roots,
+            &missing,
+            context,
+            since_ts,
+            include_events,
+            force,
+            "claude-code",
+        )?))
+    }
 }
 
 fn resolve_claude_dirs() -> anyhow::Result<Vec<PathBuf>> {
+    let (roots, _) = resolve_claude_roots_for_sync()?;
+    Ok(roots
+        .into_iter()
+        .map(|root| match root {
+            SessionRoot::ConfigDir(dir) | SessionRoot::ProjectsDir(dir) => dir,
+        })
+        .collect())
+}
+
+fn resolve_claude_roots_for_sync() -> anyhow::Result<(Vec<SessionRoot>, Vec<PathBuf>)> {
     if let Some(dir) = paths::env_path_dir("CLAUDE_CONFIG_DIR") {
-        let Some(dir) = paths::existing_dir(dir) else {
+        let Some(existing) = paths::existing_dir(dir.clone()) else {
             debug!("CLAUDE_CONFIG_DIR not found, skipping Claude Code");
-            return Ok(Vec::new());
+            return Ok((Vec::new(), vec![dir]));
         };
-        return Ok(vec![dir]);
+        return Ok((vec![SessionRoot::ConfigDir(existing)], Vec::new()));
     }
     let mut dirs = Vec::new();
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty())
-        && let Some(dir) = paths::existing_dir(PathBuf::from(xdg).join("claude-code"))
-    {
-        dirs.push(dir);
+    let mut missing = Vec::new();
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        let candidate = PathBuf::from(xdg).join("claude-code");
+        if let Some(dir) = paths::existing_dir(candidate.clone()) {
+            dirs.push(dir);
+        } else {
+            missing.push(candidate);
+        }
     }
-    if let Some(dir) = resolve_home_dir(".claude", "~/.claude not found, skipping Claude Code")?
-        && !dirs.iter().any(|existing| existing == &dir)
-    {
-        dirs.push(dir);
+    if let Some(home) = dirs::home_dir() {
+        let candidate = home.join(".claude");
+        if let Some(dir) = paths::existing_dir(candidate.clone()) {
+            if !dirs.iter().any(|existing| existing == &dir) {
+                dirs.push(dir);
+            }
+        } else {
+            debug!("~/.claude not found, skipping Claude Code");
+            missing.push(candidate);
+        }
+    } else {
+        anyhow::bail!("no home dir");
     }
-    Ok(dirs)
+    Ok((dirs.into_iter().map(SessionRoot::ConfigDir).collect(), missing))
 }
 
 mod events;
@@ -106,7 +148,7 @@ use probe::probe_invocation_nonce_in;
 #[cfg(test)]
 pub(crate) use scan::parse_conformance_fixture;
 use scan::*;
-pub(super) use scan::{SessionRoot, scan_roots, scan_roots_for_sync};
+pub(super) use scan::{SessionRoot, scan_roots, scan_roots_for_sync, scan_roots_for_sync_output};
 use usage::*;
 
 #[cfg(test)]

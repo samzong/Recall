@@ -11,15 +11,20 @@ use crate::adapters::paths;
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, SyncScanStats,
+    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
 };
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation, RawSessionEvent,
     RawUsageEvent, Role, ThreadRole,
 };
 
+mod sync;
 #[path = "opencode_v2.rs"]
 mod v2;
+
+pub(crate) use sync::{
+    scan_for_sync_conn, scan_for_sync_conn_with_options, scan_for_sync_output_with_options,
+};
 
 const MAX_SQL_VARS_PER_BATCH: usize = 900;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 2;
@@ -54,7 +59,7 @@ impl ScanOptions {
         native_topology: false,
     };
 
-    const OPENCODE_NATIVE: Self = Self {
+    pub(super) const OPENCODE_NATIVE: Self = Self {
         exclude_hidden_transcript: false,
         exclude_timeline_usage: false,
         zcode_tools: false,
@@ -142,6 +147,23 @@ impl SourceAdapter for OpenCodeAdapter {
             context,
             since_ts,
             include_events,
+            ScanOptions::OPENCODE_NATIVE,
+        )?))
+    }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        Ok(Some(scan_for_sync_output_with_options(
+            open_opencode_db()?,
+            context,
+            since_ts,
+            include_events,
+            force,
             ScanOptions::OPENCODE_NATIVE,
         )?))
     }
@@ -912,85 +934,6 @@ fn display_json_value(value: &Value) -> String {
         Value::String(text) => text.to_string(),
         other => other.to_string(),
     }
-}
-
-pub(crate) fn scan_for_sync_conn(
-    conn: &Connection,
-    context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-) -> anyhow::Result<SyncScanResult> {
-    scan_for_sync_conn_with_options(conn, context, since_ts, include_events, ScanOptions::default())
-}
-
-pub(crate) fn scan_for_sync_conn_with_options(
-    conn: &Connection,
-    context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-    options: ScanOptions,
-) -> anyhow::Result<SyncScanResult> {
-    let (sessions, filtered_sessions) =
-        load_session_rows(conn, since_ts, context.target_source_id(), options)?;
-    let existing = context.session_meta();
-    let usage_state = context.usage_state();
-    let event_state = context.event_state();
-    let metadata_state = context.metadata_state();
-    // Mixed sessions count both their legacy history and their V2 tail.
-    let legacy_ids: Vec<String> = sessions
-        .iter()
-        .filter(|s| !s.v2 || s.legacy_tail.is_some())
-        .map(|s| s.id.clone())
-        .collect();
-    let mut current_counts = load_message_counts(conn, &legacy_ids, options)?;
-    let v2_ids = sessions.iter().filter(|s| s.v2).map(|s| s.id.clone()).collect::<Vec<_>>();
-    let v2_tails: HashMap<String, i64> = sessions
-        .iter()
-        .filter(|s| s.v2)
-        .filter_map(|s| s.legacy_tail.map(|tail| (s.id.clone(), tail)))
-        .collect();
-    for chunk in v2_ids.chunks(MAX_SQL_VARS_PER_BATCH) {
-        for (sid, count) in v2::message_counts(conn, chunk, &v2_tails)? {
-            *current_counts.entry(sid).or_insert(0) += count;
-        }
-    }
-
-    let mut stats = SyncScanStats {
-        candidates: sessions.len() as u32,
-        filtered_sessions,
-        ..Default::default()
-    };
-    let mut candidates = Vec::new();
-
-    for session in sessions {
-        if let Some(old) = existing.get(&session.id) {
-            let current_message_count = current_counts.get(&session.id).copied().unwrap_or(0);
-            if session.time_updated == old.updated_at
-                && current_message_count == old.message_count
-                && crate::adapters::sync_state::session_state_is_current(
-                    USAGE_PARSER_VERSION,
-                    EVENT_PARSER_VERSION,
-                    usage_state.get(&session.id).copied(),
-                    event_state.get(&session.id).copied(),
-                    session.time_updated,
-                    include_events,
-                )
-                && crate::adapters::sync_state::parser_state_is_current(
-                    options.metadata_parser_version(session.v2),
-                    metadata_state.get(&session.id).copied(),
-                    session.time_updated,
-                )
-            {
-                stats.skipped_sessions += 1;
-                continue;
-            }
-        }
-        candidates.push(session);
-    }
-
-    let sessions = scan_session_messages(conn, candidates, include_events, options)?;
-    stats.parsed = sessions.len() as u32;
-    Ok(SyncScanResult { sessions, stats, observations: Vec::new() })
 }
 
 #[cfg(test)]

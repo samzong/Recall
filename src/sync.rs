@@ -504,4 +504,6 @@ pub(super) fn scan_adapter(
 }
 
 #[cfg(test)]
+mod reconcile_tests;
+#[cfg(test)]
 mod tests;

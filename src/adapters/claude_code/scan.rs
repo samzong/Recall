@@ -15,13 +15,24 @@ impl SessionRoot {
     }
 
     fn entries(&self, indexes: &mut SessionIndexes) -> Vec<FileScanEntry> {
+        let mut issues = Vec::new();
+        self.entries_with_issues(indexes, &mut issues)
+    }
+
+    fn entries_with_issues(
+        &self,
+        indexes: &mut SessionIndexes,
+        issues: &mut Vec<InventoryIssue>,
+    ) -> Vec<FileScanEntry> {
         match self {
             Self::ConfigDir(dir) => {
-                let mut entries = collect_project_entries(dir, indexes);
-                entries.extend(collect_transcript_entries(dir));
+                let mut entries = collect_project_entries_with_issues(dir, indexes, issues);
+                entries.extend(collect_transcript_entries_with_issues(dir, issues));
                 entries
             }
-            Self::ProjectsDir(dir) => collect_projects_root_entries(dir, indexes),
+            Self::ProjectsDir(dir) => {
+                collect_projects_root_entries_with_issues(dir, indexes, issues)
+            }
         }
     }
 }
@@ -68,6 +79,47 @@ pub(super) fn scan_claude_dirs_for_sync(
         include_events,
         "claude-code",
     )
+}
+
+pub(in crate::adapters) fn scan_roots_for_sync_output(
+    roots: &[SessionRoot],
+    missing_roots: &[PathBuf],
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+    force: bool,
+    source: &str,
+) -> anyhow::Result<SyncScanOutput> {
+    if roots.is_empty() {
+        return Ok(file_scan::reconcile::unavailable_scan_output(context));
+    }
+    let mut combined = SyncScanResult::default();
+    let mut claimed = HashSet::new();
+    let mut live_files = HashSet::new();
+    let mut issues = file_scan::reconcile::missing_indexed_root_issues(context, missing_roots);
+    context.scoped_force(force, || -> anyhow::Result<()> {
+        for root in roots {
+            let mut indexes = root.indexes();
+            let mut entries = root.entries_with_issues(&mut indexes, &mut issues);
+            claim_session_entries(&mut entries, &mut claimed);
+            live_files.extend(entries.iter().map(|entry| entry.stat_target.clone()));
+            combined.absorb(run_claude_file_scan(
+                entries,
+                &indexes,
+                context,
+                since_ts,
+                include_events,
+                source,
+            )?);
+        }
+        Ok(())
+    })?;
+    let mut live = claimed;
+    file_scan::reconcile::retain_live_indexed_paths(&mut live, context, &live_files);
+    Ok(SyncScanOutput {
+        scan: combined,
+        reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),
+    })
 }
 
 pub(in crate::adapters) fn scan_roots_for_sync(
@@ -178,7 +230,17 @@ fn scan_root_for_sync(
     let mut indexes = root.indexes();
     let mut entries = root.entries(&mut indexes);
     claim_session_entries(&mut entries, claimed);
+    run_claude_file_scan(entries, &indexes, context, since_ts, include_events, source)
+}
 
+fn run_claude_file_scan(
+    entries: Vec<FileScanEntry>,
+    indexes: &SessionIndexes,
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+    source: &str,
+) -> anyhow::Result<SyncScanResult> {
     file_scan::run_file_scan_with_options_and_mtime(
         context,
         since_ts,
@@ -191,7 +253,7 @@ fn scan_root_for_sync(
         entries,
         |entry| claude_entry_mtime_ms(&entry.stat_target),
         |entry, mtime_ms| {
-            parse_session_for_source(entry, mtime_ms, &indexes, include_events, source)
+            parse_session_for_source(entry, mtime_ms, indexes, include_events, source)
         },
     )
 }
@@ -236,34 +298,58 @@ fn load_session_index(claude_dir: &Path) -> HashMap<String, SessionMeta> {
     index
 }
 
+#[cfg(test)]
 pub(super) fn collect_project_entries(
     claude_dir: &Path,
     indexes: &mut SessionIndexes,
 ) -> Vec<FileScanEntry> {
-    collect_projects_root_entries(&claude_dir.join("projects"), indexes)
+    let mut issues = Vec::new();
+    collect_project_entries_with_issues(claude_dir, indexes, &mut issues)
 }
 
-fn collect_projects_root_entries(
+fn collect_project_entries_with_issues(
+    claude_dir: &Path,
+    indexes: &mut SessionIndexes,
+    issues: &mut Vec<InventoryIssue>,
+) -> Vec<FileScanEntry> {
+    collect_projects_root_entries_with_issues(&claude_dir.join("projects"), indexes, issues)
+}
+
+fn collect_projects_root_entries_with_issues(
     projects_dir: &Path,
     indexes: &mut SessionIndexes,
+    issues: &mut Vec<InventoryIssue>,
 ) -> Vec<FileScanEntry> {
-    if !projects_dir.exists() {
-        return vec![];
-    }
-
-    let mut entries = Vec::new();
-
     let project_dirs = match fs::read_dir(projects_dir) {
         Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
         Err(e) => {
             debug!("cannot read {}: {e}", projects_dir.display());
+            issues.push(InventoryIssue { path: projects_dir.to_path_buf(), category: e.kind() });
             return vec![];
         }
     };
 
-    for project_entry in project_dirs.flatten() {
+    let mut entries = Vec::new();
+    for project_entry in project_dirs {
+        let project_entry = match project_entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                issues
+                    .push(InventoryIssue { path: projects_dir.to_path_buf(), category: e.kind() });
+                continue;
+            }
+        };
         let project_path = project_entry.path();
-        if !project_path.is_dir() {
+        let metadata = match fs::metadata(&project_path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                issues.push(InventoryIssue { path: project_path, category: e.kind() });
+                continue;
+            }
+        };
+        if !metadata.is_dir() {
             continue;
         }
 
@@ -271,7 +357,17 @@ fn collect_projects_root_entries(
         let directory_hint = project_key_to_path(&dir_name);
         merge_project_session_summaries(&project_path, &mut indexes.project_summaries);
 
-        for file_entry in WalkDir::new(&project_path).into_iter().filter_map(|e| e.ok()) {
+        for file_entry in WalkDir::new(&project_path) {
+            let file_entry = match file_entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    issues.push(InventoryIssue {
+                        path: e.path().unwrap_or(&project_path).to_path_buf(),
+                        category: e.io_error().map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                    });
+                    continue;
+                }
+            };
             let file_path = file_entry.path();
             if file_path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
@@ -332,15 +428,34 @@ fn merge_project_session_summaries(
     }
 }
 
-fn collect_transcript_entries(claude_dir: &Path) -> Vec<FileScanEntry> {
+fn collect_transcript_entries_with_issues(
+    claude_dir: &Path,
+    issues: &mut Vec<InventoryIssue>,
+) -> Vec<FileScanEntry> {
     let transcripts_dir = claude_dir.join("transcripts");
-    if !transcripts_dir.exists() {
-        return vec![];
+    match fs::metadata(&transcripts_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return vec![],
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+        Err(e) => {
+            issues.push(InventoryIssue { path: transcripts_dir, category: e.kind() });
+            return vec![];
+        }
     }
 
     let mut entries = Vec::new();
 
-    for entry in WalkDir::new(&transcripts_dir).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(&transcripts_dir) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                issues.push(InventoryIssue {
+                    path: e.path().unwrap_or(&transcripts_dir).to_path_buf(),
+                    category: e.io_error().map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                });
+                continue;
+            }
+        };
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
             continue;

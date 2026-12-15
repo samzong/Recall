@@ -21,15 +21,44 @@ pub(in crate::adapters) fn collect_entries(
     session_dirs: &[PathBuf],
     format: Format,
 ) -> Vec<FileScanEntry> {
+    collect_entries_with_issues(session_dirs, format).0
+}
+
+pub(in crate::adapters) fn collect_entries_with_issues(
+    session_dirs: &[PathBuf],
+    format: Format,
+) -> (Vec<FileScanEntry>, Vec<crate::adapters::InventoryIssue>) {
     let mut entries = Vec::new();
+    let mut issues = Vec::new();
     let mut seen_files = HashSet::new();
 
     for session_dir in session_dirs {
-        if !session_dir.exists() {
-            continue;
+        match fs::metadata(session_dir) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                issues.push(crate::adapters::InventoryIssue {
+                    path: session_dir.clone(),
+                    category: error.kind(),
+                });
+                continue;
+            }
         }
 
-        for entry in WalkDir::new(session_dir).into_iter().filter_map(|entry| entry.ok()) {
+        for entry in WalkDir::new(session_dir) {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    issues.push(crate::adapters::InventoryIssue {
+                        path: error.path().unwrap_or(session_dir).to_path_buf(),
+                        category: error
+                            .io_error()
+                            .map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                    });
+                    continue;
+                }
+            };
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
                 continue;
@@ -59,7 +88,7 @@ pub(in crate::adapters) fn collect_entries(
         }
     }
 
-    entries
+    (entries, issues)
 }
 
 pub(in crate::adapters) fn extract_session_id_from_filename(stem: &str) -> Option<String> {

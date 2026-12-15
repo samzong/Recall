@@ -7,12 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tracing::{debug, warn};
-use walkdir::WalkDir;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::paths::{file_uri_to_path, resolve_home_dir};
-use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
+use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult};
 use crate::db::store::IndexedSessionMeta;
 
 const EVENT_PARSER_VERSION: u32 = 3;
@@ -112,6 +111,16 @@ impl SourceAdapter for AntigravityAdapter {
         }
         Ok(Some(combined))
     }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        Ok(Some(reconcile::scan_for_sync_output(*self, context, since_ts, include_events, force)?))
+    }
 }
 
 fn is_acp_only_conversation(source_id: &str) -> bool {
@@ -165,6 +174,16 @@ fn scan_for_sync_impl(
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
     let scan_data = collect_antigravity_scan_data(root_dir)?;
+    scan_for_sync_data(scan_data, adapter, context, since_ts, include_events)
+}
+
+pub(super) fn scan_for_sync_data(
+    scan_data: AntigravityScanData,
+    adapter: AntigravityAdapter,
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+) -> anyhow::Result<SyncScanResult> {
     let db_paths = &scan_data.db_paths;
     let live_cascade_ids = &scan_data.live_cascade_ids;
     let source_path_changed = |entry: &FileScanEntry| -> bool {
@@ -225,7 +244,7 @@ fn wal_path(db_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-fn resolve_transcript_path(session_dir: &Path) -> Option<PathBuf> {
+pub(super) fn resolve_transcript_path(session_dir: &Path) -> Option<PathBuf> {
     let full_path =
         TRANSCRIPT_FULL_RELATIVE_PATH.iter().fold(session_dir.to_path_buf(), |acc, p| acc.join(p));
     let compact_path =
@@ -266,10 +285,10 @@ fn antigravity_snapshot(
     ))
 }
 
-struct AntigravityScanData {
-    entries: Vec<FileScanEntry>,
-    db_paths: HashMap<String, PathBuf>,
-    live_cascade_ids: HashSet<String>,
+pub(super) struct AntigravityScanData {
+    pub(super) entries: Vec<FileScanEntry>,
+    pub(super) db_paths: HashMap<String, PathBuf>,
+    pub(super) live_cascade_ids: HashSet<String>,
 }
 
 #[cfg(test)]
@@ -281,106 +300,17 @@ fn collect_antigravity_entries(
 }
 
 fn collect_antigravity_scan_data(root_dir: &Path) -> anyhow::Result<AntigravityScanData> {
-    let brain_dir = root_dir.join("brain");
-    if !brain_dir.exists() {
-        return Ok(AntigravityScanData {
-            entries: Vec::new(),
-            db_paths: HashMap::new(),
-            live_cascade_ids: HashSet::new(),
-        });
-    }
-
-    let mut workspace_by_conversation = HashMap::new();
-    let summaries_path = root_dir.join("conversation_summaries.db");
-    match load_summaries_workspace_map(&summaries_path) {
-        Ok(map) => workspace_by_conversation.extend(map),
-        Err(err) => {
-            warn!("failed to read Antigravity workspaces {}: {err}", summaries_path.display());
-        }
-    }
-    let history_path = root_dir.join("history.jsonl");
-    match load_history_workspace_map(&history_path) {
-        Ok(map) => workspace_by_conversation.extend(map),
-        Err(err) => {
-            warn!("failed to read Antigravity workspaces {}: {err}", history_path.display());
-        }
-    }
-
-    let conversations_dir = root_dir.join("conversations");
-    let mut db_paths = HashMap::new();
-    let mut live_cascade_ids = HashSet::new();
-    if conversations_dir.is_dir() {
-        for walk_entry in WalkDir::new(&conversations_dir)
-            .min_depth(1)
-            .max_depth(1)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
-            let path = walk_entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if uuid::Uuid::try_parse(stem).is_err() {
-                continue;
-            }
-            match path.extension().and_then(|e| e.to_str()) {
-                Some("db") => {
-                    if fs::metadata(path).is_ok_and(|m| m.len() > 0) {
-                        live_cascade_ids.insert(stem.to_string());
-                    }
-                    db_paths.insert(stem.to_string(), path.to_path_buf());
-                }
-                Some("meta") => {
-                    if let Some(cwd) = read_meta_cwd(path) {
-                        workspace_by_conversation.entry(stem.to_string()).or_insert(cwd);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    let mut entries = Vec::new();
-    for walk_entry in
-        WalkDir::new(&brain_dir).min_depth(1).max_depth(1).into_iter().filter_map(|e| e.ok())
-    {
-        let path = walk_entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-
-        let Some(conversation_id) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if uuid::Uuid::try_parse(conversation_id).is_err() {
-            continue;
-        }
-
-        let Some(transcript_path) = resolve_transcript_path(path) else {
-            continue;
-        };
-
-        entries.push(FileScanEntry {
-            session_id: conversation_id.to_string(),
-            stat_target: transcript_path,
-            directory: workspace_by_conversation.get(conversation_id).cloned(),
-        });
-    }
-
-    Ok(AntigravityScanData { entries, db_paths, live_cascade_ids })
+    Ok(reconcile::collect_antigravity_scan_data_with_issues(root_dir)?.0)
 }
 
-fn read_meta_cwd(path: &Path) -> Option<String> {
+pub(super) fn read_meta_cwd(path: &Path) -> Option<String> {
     let content = fs::read_to_string(path).ok()?;
     let value: Value = serde_json::from_str(&content).ok()?;
     let cwd = value.get("cwd").and_then(Value::as_str)?.trim();
     (!cwd.is_empty()).then(|| cwd.to_string())
 }
 
-fn load_summaries_workspace_map(path: &Path) -> anyhow::Result<HashMap<String, String>> {
+pub(super) fn load_summaries_workspace_map(path: &Path) -> anyhow::Result<HashMap<String, String>> {
     if !path.is_file() {
         return Ok(HashMap::new());
     }
@@ -402,7 +332,7 @@ fn load_summaries_workspace_map(path: &Path) -> anyhow::Result<HashMap<String, S
     Ok(map)
 }
 
-fn load_history_workspace_map(path: &Path) -> anyhow::Result<HashMap<String, String>> {
+pub(super) fn load_history_workspace_map(path: &Path) -> anyhow::Result<HashMap<String, String>> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
@@ -546,6 +476,9 @@ fn parse_antigravity_session_for_entry(
     Ok(Some(raw))
 }
 
+mod reconcile;
+#[cfg(test)]
+pub(super) use reconcile::scan_roots_for_sync_output;
 mod subagent;
 #[cfg(test)]
 mod tests;

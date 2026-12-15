@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use crate::db::store::{IndexedSessionMeta, ParserStateMeta, SessionPath};
@@ -17,6 +17,7 @@ pub(crate) struct AdapterSyncContext<'a> {
     event_state: HashMap<String, ParserStateMeta>,
     metadata_state: HashMap<String, ParserStateMeta>,
     usage_only: bool,
+    force: Cell<bool>,
     scan_plan: Option<std::sync::Arc<super::scan_cache::ScanPlan>>,
     session_sink: Option<RefCell<&'a mut super::SessionSink<'a>>>,
 }
@@ -55,6 +56,7 @@ impl<'a> AdapterSyncContext<'a> {
             event_state,
             metadata_state,
             usage_only: false,
+            force: Cell::new(false),
             scan_plan: None,
             session_sink: None,
         }
@@ -79,6 +81,27 @@ impl<'a> AdapterSyncContext<'a> {
 
     pub(crate) fn is_usage_only(&self) -> bool {
         self.usage_only
+    }
+
+    pub(crate) fn with_force(self, force: bool) -> Self {
+        self.force.set(force);
+        self
+    }
+
+    pub(crate) fn is_force(&self) -> bool {
+        self.force.get()
+    }
+
+    pub(crate) fn scoped_force<R>(&self, force: bool, f: impl FnOnce() -> R) -> R {
+        struct Reset<'a>(&'a Cell<bool>, bool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        let previous = self.force.replace(self.force.get() || force);
+        let _reset = Reset(&self.force, previous);
+        f()
     }
 
     pub(crate) fn with_session_sink(mut self, sink: &'a mut SessionSink<'a>) -> Self {
