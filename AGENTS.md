@@ -70,7 +70,7 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Dependency vulnerabilities, Rust formatting, workspace Clippy (`--all-targets --features bench -- -D warnings`), and workspace unit/integration tests | `make check` | `ci.yml`: `check` (Ubuntu) |
 | CLI, MCP, schema, boundary, and `1.0` surface contracts | `make check` (`scripts/check-contracts target/debug/recall` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu runs native Linux systemd user schedule checks) and `windows-schedule` (Windows runs native Task Scheduler checks). Native macOS schedule checks run locally only. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
-| Cross-target release binaries (`linux-x86_64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
+| Cross-target release binaries (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
 Not covered by any check:
 
@@ -134,7 +134,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - Before tagging, make sure that `CHANGELOG.md` contains a non-empty section for the target version.
 - `.github/workflows/release.yml` owns tag validation, cross-target `scripts/release-smoke archive` execution, cross-version upgrade checks, and publication.
 - Release artifacts must come from the same commit that passed the gate.
-- After tagging, make sure that `release.yml` succeeds at the tagged commit and attaches all four platform archives.
+- After tagging, make sure that `release.yml` succeeds at the tagged commit and attaches all five platform archives.
 - For prereleases, make sure that GitHub marks the release `Pre-release` without moving `Latest` or `samzong/homebrew-tap`.
 - For stable releases, make sure that GitHub updates `Latest` and `samzong/homebrew-tap`, then run `python3 scripts/check-contracts` on a downloaded release binary.
 - Run the `merge-gate` scan before the next release cycle to audit post-release defects.
