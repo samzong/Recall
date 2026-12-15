@@ -249,7 +249,10 @@ pub(super) fn render_result_list(f: &mut Frame, app: &App, area: Rect) {
                         let title_budget = rem_after_source - loc_w;
                         (
                             location_raw,
-                            truncate_to_width(&normalize_list_title(&s.title), title_budget),
+                            truncate_to_width(
+                                &crate::utils::normalize_single_line_title(&s.title),
+                                title_budget,
+                            ),
                         )
                     };
                     let mut spans = vec![
@@ -375,23 +378,6 @@ pub(super) fn render_preview(f: &mut Frame, app: &App, area: Rect) {
     let p = Paragraph::new(lines).block(block).scroll((viewport_start as u16, 0));
     f.render_widget(p, area);
     render_vertical_scrollbar(f, area, pane.total_rows(), inner.height as usize, viewport_start);
-}
-
-fn normalize_list_title(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_space = false;
-    for ch in raw.chars() {
-        if matches!(ch, '\n' | '\r' | '\t') {
-            if !prev_space && !out.is_empty() {
-                out.push(' ');
-                prev_space = true;
-            }
-        } else if !ch.is_control() {
-            prev_space = ch == ' ';
-            out.push(ch);
-        }
-    }
-    out.trim_end().to_string()
 }
 
 #[cfg(test)]

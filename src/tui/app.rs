@@ -93,6 +93,7 @@ pub(crate) struct App {
 
 mod actions;
 mod background;
+mod copy;
 mod export;
 mod filter_input;
 mod filters;

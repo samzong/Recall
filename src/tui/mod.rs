@@ -4,6 +4,7 @@ pub(crate) mod layout;
 pub(crate) mod runner;
 pub(crate) mod search_state;
 pub(crate) mod search_worker;
+pub(crate) mod session_ref;
 pub(crate) mod share_state;
 pub(crate) mod sync_worker;
 pub(crate) mod text_layout;

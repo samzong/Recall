@@ -408,8 +408,12 @@ pub(crate) fn interleave<T>(local: Vec<T>, team: Vec<T>) -> Vec<T> {
     merged
 }
 
+pub(crate) fn is_team_session(session: &Session) -> bool {
+    session.locations.iter().any(|location| location.host.id == TEAM_HOST_ID)
+}
+
 pub(crate) fn preview_messages(session: &Session) -> Vec<Message> {
-    if !session.locations.iter().any(|location| location.host.id == TEAM_HOST_ID) {
+    if !is_team_session(session) {
         return Vec::new();
     }
     session
