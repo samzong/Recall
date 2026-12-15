@@ -3,6 +3,7 @@ use super::*;
 struct SessionListRow {
     session: Session,
     snippet: Option<String>,
+    is_team: bool,
 }
 
 pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
@@ -48,7 +49,11 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
         let results = engine.search_page(query, &filters, effective_limit, offset)?;
         results
             .into_iter()
-            .map(|result| SessionListRow { session: result.session, snippet: result.snippet })
+            .map(|result| SessionListRow {
+                session: result.session,
+                snippet: result.snippet,
+                is_team: false,
+            })
             .collect::<Vec<_>>()
     } else {
         let sort = match sort.unwrap_or(SessionSort::Newest) {
@@ -67,7 +72,7 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
                 sort,
             )?
             .into_iter()
-            .map(|session| SessionListRow { session, snippet: None })
+            .map(|session| SessionListRow { session, snippet: None, is_team: false })
             .collect::<Vec<_>>()
     };
 
@@ -118,7 +123,11 @@ fn merge_team_rows(
     }
     let team_rows: Vec<SessionListRow> = unseen
         .iter()
-        .map(|hit| SessionListRow { session: hit.to_session(), snippet: hit.excerpt.clone() })
+        .map(|hit| SessionListRow {
+            session: hit.to_session(),
+            snippet: hit.excerpt.clone(),
+            is_team: true,
+        })
         .collect();
     let mut merged = if query.is_some() {
         crate::team_federation::interleave(rows, team_rows)
@@ -211,6 +220,8 @@ fn session_list_row_json(
     let session = &row.session;
     let topology = store.session_topology(&session.id)?;
     let meta = store.team_meta(&session.id)?;
+    let native_bound =
+        !row.is_team && !session.is_import && store.has_native_binding(&session.id)?;
     let mut value = serde_json::json!({
         "id": session.id,
         "source": session.source,
@@ -230,6 +241,7 @@ fn session_list_row_json(
         "duration_minutes": session.duration_minutes,
         "source_file_path": session.source_file_path,
         "is_import": session.is_import,
+        "native_bound": native_bound,
         "locations": session.locations,
         "alternative_versions": session.alternative_versions,
         "topology": topology,
@@ -270,4 +282,117 @@ fn truncate_middle(value: &str, max_chars: usize) -> String {
     let suffix: String =
         value.chars().rev().take(tail).collect::<Vec<_>>().into_iter().rev().collect();
     format!("{prefix}...{suffix}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Role;
+
+    #[test]
+    fn list_row_json_reports_native_bound_for_local_imported_and_team_rows() {
+        let store = Store::open_in_memory().unwrap();
+        let sources = vec![("codex".to_string(), "CDX".to_string())];
+        let native = Session {
+            id: "native-1".into(),
+            source: "codex".into(),
+            source_id: "native-src".into(),
+            title: "Native".into(),
+            message_count: 1,
+            started_at: 100,
+            is_import: false,
+            ..crate::types::test_support::session("native-1")
+        };
+        store
+            .persist_session_with_usage(
+                &native,
+                &[crate::types::test_support::message("native-1", Role::User, "hi", 0)],
+                &[],
+                None,
+            )
+            .unwrap();
+        let native_row = SessionListRow {
+            session: store.get_session_by_id("native-1").unwrap().unwrap(),
+            snippet: None,
+            is_team: false,
+        };
+        let native_json = session_list_row_json(&store, &native_row, &sources).unwrap();
+        assert_eq!(native_json["is_import"], serde_json::json!(false));
+        assert_eq!(native_json["native_bound"], serde_json::json!(true));
+
+        let imported = Session {
+            id: "import-1".into(),
+            source: "codex".into(),
+            source_id: "import-src".into(),
+            title: "Imported".into(),
+            message_count: 1,
+            started_at: 200,
+            is_import: true,
+            ..crate::types::test_support::session("import-1")
+        };
+        store
+            .persist_session_with_usage(
+                &imported,
+                &[crate::types::test_support::message("import-1", Role::User, "hi", 0)],
+                &[],
+                None,
+            )
+            .unwrap();
+        let imported_row = SessionListRow {
+            session: store.get_session_by_id("import-1").unwrap().unwrap(),
+            snippet: None,
+            is_team: false,
+        };
+        let imported_json = session_list_row_json(&store, &imported_row, &sources).unwrap();
+        assert_eq!(imported_json["is_import"], serde_json::json!(true));
+        assert_eq!(imported_json["native_bound"], serde_json::json!(false));
+
+        let provisional = Session {
+            id: "provisional-1".into(),
+            source: "codex".into(),
+            source_id: "provisional-src".into(),
+            title: "Provisional".into(),
+            message_count: 1,
+            started_at: 250,
+            is_import: false,
+            ..crate::types::test_support::session("provisional-1")
+        };
+        store
+            .persist_session_with_usage(
+                &provisional,
+                &[crate::types::test_support::message("provisional-1", Role::User, "hi", 0)],
+                &[],
+                None,
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE native_bindings SET confirmed = 0 WHERE session_id = 'provisional-1'",
+                [],
+            )
+            .unwrap();
+        let provisional_row = SessionListRow {
+            session: store.get_session_by_id("provisional-1").unwrap().unwrap(),
+            snippet: None,
+            is_team: false,
+        };
+        let provisional_json = session_list_row_json(&store, &provisional_row, &sources).unwrap();
+        assert_eq!(provisional_json["is_import"], serde_json::json!(false));
+        assert_eq!(provisional_json["native_bound"], serde_json::json!(false));
+
+        let hit = crate::team_federation::TeamHit {
+            session_id: "team-1".into(),
+            source: "codex".into(),
+            title: Some("Team".into()),
+            author: Some("alice".into()),
+            source_id: Some("team-src".into()),
+            started_at: Some(300),
+            ..Default::default()
+        };
+        let team_row = SessionListRow { session: hit.to_session(), snippet: None, is_team: true };
+        let team_json = session_list_row_json(&store, &team_row, &sources).unwrap();
+        assert_eq!(team_json["is_import"], serde_json::json!(true));
+        assert_eq!(team_json["native_bound"], serde_json::json!(false));
+    }
 }
