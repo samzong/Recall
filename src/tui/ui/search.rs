@@ -564,7 +564,7 @@ mod tests {
 
         for width in [80u16, 120, 160] {
             let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
-            terminal.draw(|f| render_search(f, &app)).unwrap();
+            terminal.draw(|f| render_search(f, &app, &mut Vec::new())).unwrap();
             let area = terminal.backend().buffer().area;
             let list_inner = search_layout(area).list_inner();
             for row_offset in 0..2u16 {

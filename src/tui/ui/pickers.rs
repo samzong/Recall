@@ -265,7 +265,7 @@ pub(super) fn render_filter_picker(
                         icon_slots.push(crate::tui::icon_graphics::IconSlot {
                             x: icon_x,
                             y: icon_y,
-                            bitmap: *bitmap,
+                            bitmap,
                         });
                     }
                 }
@@ -409,10 +409,10 @@ mod bounds_tests {
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         app.share_picker =
             Some(SharePickerState { items: Vec::new(), selected: 0, local_preview: None });
-        let renderers = [
+        let renderers: [fn(&mut Frame, &App); 4] = [
             render_subagents_picker,
             render_handoff_target_picker,
-            render_filter_picker,
+            |frame, app| render_filter_picker(frame, app, &mut Vec::new()),
             render_share_picker,
         ];
         let mut failures = Vec::new();
