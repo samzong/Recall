@@ -52,13 +52,13 @@ pub(crate) enum Job {
 pub(crate) struct ScheduledRunArgs {
     #[arg(long)]
     pub(crate) job: String,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub(crate) aws_profile: Option<String>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub(crate) aws_default_profile: Option<String>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub(crate) aws_shared_credentials_file: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub(crate) aws_config_file: Option<PathBuf>,
 }
 

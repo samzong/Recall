@@ -210,7 +210,12 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
         AppMode::ExportInput => {
             match app.export.origin {
                 crate::tui::app::ExportOrigin::Viewing => viewing::render_viewing(f, app),
-                crate::tui::app::ExportOrigin::Search => search::render_search(f, app),
+                crate::tui::app::ExportOrigin::SelectedSessions => {
+                    search::render_search(f, app);
+                    if !app.selection.is_empty() {
+                        selection::render_selected_sessions_popup(f, app);
+                    }
+                }
             }
             popups::render_export_input(f, app);
         }

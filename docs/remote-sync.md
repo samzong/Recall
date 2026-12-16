@@ -22,6 +22,13 @@ revisions from the local index. Cached location metadata can remain locally.
 Core does not delete remote objects. A later synchronization can download an
 excluded replica again, then remove it locally before upload.
 
+`recall session forget` removes a session from the local index and records its
+portable sync IDs in `ignored_sync_ids`. Later remote synchronization runs skip
+revisions for ignored sync IDs during remote pull and do not delete remote
+objects. `recall session unforget` removes the tombstone and clears
+`remote_full_scan` so the next remote synchronization enumerates remote objects
+again.
+
 Core owns session identity, merging, index transactions, local scan ownership,
 and synchronization/recovery orchestration. A managed `recall-<provider>` owns
 provider configuration, SDK calls, and object transport. Extensions never

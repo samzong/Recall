@@ -484,6 +484,9 @@ pub(crate) fn load_bundled_inputs_from_store(
 ) -> anyhow::Result<Vec<BundledSessionInput>> {
     let mut inputs = Vec::with_capacity(selected.len());
     for item in selected {
+        if store.get_session_by_id(&item.session.id)?.is_none() {
+            continue;
+        }
         let messages = store.get_messages(&item.session.id)?;
         let events = store.list_session_events_for_session(&item.session.id)?;
         let usage_events = store.list_usage_events_for_session(&item.session.id)?;
@@ -502,6 +505,9 @@ pub(crate) fn load_bundled_inputs_from_store(
             display_title: item.display_title.clone(),
             spawn_anchor: item.spawn_anchor,
         });
+    }
+    if inputs.is_empty() {
+        anyhow::bail!("All selected sessions are already missing");
     }
     Ok(inputs)
 }

@@ -8,9 +8,10 @@ use super::{
     EVENT_PARSER_VERSION, MAX_SQL_VARS_PER_BATCH, ScanOptions, USAGE_PARSER_VERSION,
     load_message_counts, load_session_rows, scan_session_messages, v2,
 };
-use crate::adapters::file_scan::reconcile::{build_reconcile_plan, unavailable_scan_output};
+use crate::adapters::file_scan::reconcile::unavailable_scan_output;
 use crate::adapters::{
-    AdapterSyncContext, InventoryIssue, SyncScanOutput, SyncScanResult, SyncScanStats,
+    AdapterSyncContext, InventoryIssue, ReconcilePlan, SyncScanOutput, SyncScanResult,
+    SyncScanStats,
 };
 
 pub(crate) fn scan_for_sync_conn(
@@ -43,7 +44,8 @@ pub(crate) fn scan_for_sync_output_with_options(
     let Some(conn) = conn else {
         return Ok(unavailable_scan_output(context));
     };
-    let db_path = conn.path().map(PathBuf::from).unwrap_or_default();
+    let db_path_str = conn.path().filter(|path| !path.is_empty()).map(str::to_string);
+    let db_path = db_path_str.as_deref().map(PathBuf::from).unwrap_or_default();
     let snapshot = conn.unchecked_transaction()?;
     let native_v2 =
         options.native_topology && crate::adapters::sqlite_has_table(&snapshot, "session_v2")?;
@@ -63,7 +65,30 @@ pub(crate) fn scan_for_sync_output_with_options(
         options,
     )?;
     snapshot.commit()?;
-    Ok(SyncScanOutput { scan, reconcile: Some(build_reconcile_plan(live, issues)) })
+    let reconcile = if issues.is_empty() {
+        let imported = context.imported_source_ids();
+        let mut stale = HashSet::new();
+        if let Some(db_path_str) = db_path_str.as_deref() {
+            let canonical_db = std::fs::canonicalize(db_path_str).ok();
+            for indexed in context.session_paths() {
+                if !live.contains(&indexed.source_id)
+                    && !imported.contains(&indexed.source_id)
+                    && indexed.source_file_path.as_deref().is_some_and(|path| {
+                        path == db_path_str
+                            || canonical_db.as_deref().is_some_and(|canonical| {
+                                std::fs::canonicalize(path).ok().as_deref() == Some(canonical)
+                            })
+                    })
+                {
+                    stale.insert(indexed.source_id.clone());
+                }
+            }
+        }
+        ReconcilePlan::ExactTombstones(stale)
+    } else {
+        ReconcilePlan::PartialInventory(issues)
+    };
+    Ok(SyncScanOutput { scan, reconcile: Some(reconcile) })
 }
 
 fn load_all_session_ids(

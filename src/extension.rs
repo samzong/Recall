@@ -500,11 +500,17 @@ pub(crate) fn validate_extension_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(test))]
 fn extension_root() -> Result<PathBuf> {
     Ok(dirs::data_dir()
         .ok_or_else(|| anyhow!("cannot determine data directory"))?
         .join("recall")
         .join("extensions"))
+}
+
+#[cfg(test)]
+fn extension_root() -> Result<PathBuf> {
+    Ok(std::env::temp_dir().join(format!("recall-test-isolated-extensions-{}", std::process::id())))
 }
 
 fn installed_path(root: &Path) -> PathBuf {

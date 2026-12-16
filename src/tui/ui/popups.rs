@@ -373,6 +373,8 @@ mod bounds_tests {
                 source_id: "src1".into(),
                 source_label: "CDX".into(),
                 title: "Session".into(),
+                native_ignored: true,
+                sync_id: None,
             }],
             origin: ForgetOrigin::Search,
         });

@@ -331,7 +331,13 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?;
-            if existing_binding.is_none() {
+            let native_still_ignored = !unforget_native
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM ignored_native_sessions WHERE source = ?1 AND source_id = ?2)",
+                    params![session.source, session.source_id],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            if existing_binding.is_none() && !native_still_ignored {
                 tx.execute(
                     "INSERT INTO native_bindings(source, source_id, session_id, confirmed)
                      VALUES (?1, ?2, ?3, 0)",

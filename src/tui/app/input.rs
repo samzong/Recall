@@ -80,7 +80,7 @@ impl App {
         }
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
-            self.start_search_forget();
+            self.start_search_forget(store);
             return;
         }
 
@@ -161,7 +161,7 @@ impl App {
                 }
             }
             KeyCode::Delete if self.panel_focus == PanelFocus::Preview || self.query.is_empty() => {
-                self.start_search_forget();
+                self.start_search_forget(store);
             }
             KeyCode::Tab if self.panel_focus == PanelFocus::SessionList => {
                 self.toggle_search_selection(true, store);
@@ -247,7 +247,7 @@ impl App {
             return;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
-            self.start_viewing_forget();
+            self.start_viewing_forget(store);
             return;
         }
         match key.code {
@@ -307,7 +307,7 @@ impl App {
                 self.viewing.jump_match(true);
             }
             KeyCode::Delete => {
-                self.start_viewing_forget();
+                self.start_viewing_forget(store);
             }
             KeyCode::Char('N') => {
                 self.viewing.jump_match(false);

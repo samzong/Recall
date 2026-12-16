@@ -1,3 +1,4 @@
+mod query;
 mod restore;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,12 @@ pub(crate) struct RestoreIdentity {
     pub(crate) sync_ids: Vec<String>,
     pub(crate) team_retracted: bool,
     pub(crate) matched_native: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ForgetPreviewInfo {
+    pub(crate) native_ignored: bool,
+    pub(crate) sync_id: Option<String>,
 }
 
 impl Store {

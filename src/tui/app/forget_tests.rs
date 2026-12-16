@@ -255,3 +255,71 @@ fn confirm_forget_narrow_terminal_and_symlink_db_path_matching() {
         assert!(super::paths_match_same_file(&db, &link_dir.join("recall.db")));
     }
 }
+
+#[test]
+fn remote_only_forget_modal_and_status_report_sync_id_and_index_only() {
+    let store = Store::open_in_memory().unwrap();
+    let mut remote = seed_session(&store, "rem-1", "src-rem-1", "Remote Replica", 3000);
+    remote.is_import = true;
+    store.conn.execute("DELETE FROM native_bindings WHERE session_id = 'rem-1'", []).unwrap();
+    store
+        .conn
+        .execute("INSERT INTO session_sync(session_id, sync_id) VALUES ('rem-1', 'sync-rem-1')", [])
+        .unwrap();
+
+    let mut app = app_for_store(&store);
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    let screen = render_text(&app, 96, 24);
+    assert!(
+        screen.contains("recall session unforget --sync-id sync-rem-1"),
+        "remote modal screen:\n{screen}"
+    );
+    assert!(
+        screen.contains("Removes this remote replica from the local Recall index only."),
+        "remote modal screen:\n{screen}"
+    );
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(store.is_sync_id_ignored("sync-rem-1").unwrap());
+    assert!(!store.is_native_session_ignored("codex", "src-rem-1").unwrap());
+    let status = app.status_message.as_deref().unwrap_or("");
+    assert!(status.contains("--sync-id sync-rem-1"), "status: {status}");
+    assert!(status.contains("index only"), "status: {status}");
+}
+
+#[test]
+fn batch_forget_prunes_reconciled_missing_sessions_without_aborting_transaction() {
+    let store = Store::open_in_memory().unwrap();
+    seed_session(&store, "s1", "src-1", "Alpha", 1000);
+    seed_session(&store, "s2", "src-2", "Beta", 2000);
+    seed_session(&store, "s3", "src-3", "Gamma", 3000);
+    let mut app = app_for_store(&store);
+
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
+    assert_eq!(app.selection.len(), 2);
+
+    store.delete_session_data("codex", "src-2").unwrap();
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(app.selection.is_empty());
+    assert!(store.is_native_session_ignored("codex", "src-3").unwrap());
+    assert!(!store.is_native_session_ignored("codex", "src-2").unwrap());
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Forgot 1 session (1 already missing, native files untouched)")
+    );
+
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
+    store.delete_session_data("codex", "src-1").unwrap();
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
+    assert!(app.selection.is_empty());
+    assert_eq!(app.status_message.as_deref(), Some("Selected session is already missing"));
+}

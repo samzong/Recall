@@ -73,20 +73,21 @@ fn unquote_systemd_env_value(value: &str) -> String {
 }
 
 fn unescape_ansi_c(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let mut out = Vec::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch != '\\' {
-            out.push(ch);
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
             continue;
         }
         match chars.next() {
-            Some('\\') => out.push('\\'),
-            Some('\'') => out.push('\''),
-            Some('"') => out.push('"'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('t') => out.push('\t'),
+            Some('\\') => out.push(b'\\'),
+            Some('\'') => out.push(b'\''),
+            Some('"') => out.push(b'"'),
+            Some('n') => out.push(b'\n'),
+            Some('r') => out.push(b'\r'),
+            Some('t') => out.push(b'\t'),
             Some('x') => {
                 let mut hex = String::new();
                 for _ in 0..2 {
@@ -97,14 +98,17 @@ fn unescape_ansi_c(input: &str) -> String {
                     }
                 }
                 if let Ok(byte) = u8::from_str_radix(&hex, 16) {
-                    out.push(byte as char);
+                    out.push(byte);
                 }
             }
-            Some(other) => out.push(other),
-            None => out.push('\\'),
+            Some(other) => {
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+            }
+            None => out.push(b'\\'),
         }
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub(super) fn resolve_unit_dir_from_env(
@@ -366,7 +370,7 @@ pub(super) fn render_service(
     let stderr = escape_append_path(stderr)?;
     let stem = job.unit_stem();
     Ok(format!(
-        "[Unit]\nDescription=Recall scheduled sync ({stem})\n\n[Service]\nType=oneshot\nExecStart={exec_start}\n{env_lines}UMask=0077\nStandardOutput=append:{stdout}\nStandardError=append:{stderr}\n"
+        "[Unit]\nDescription=Recall scheduled sync ({stem})\n\n[Service]\nType=oneshot\nExecStart={exec_start}\n{env_lines}UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN\nUMask=0077\nStandardOutput=append:{stdout}\nStandardError=append:{stderr}\n"
     ))
 }
 

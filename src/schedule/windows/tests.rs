@@ -102,3 +102,36 @@ fn task_xml_roundtrips_utf16le_and_utf8_with_special_paths() {
         ParsedTask { enabled: false, interval: 3600, binary: r"C:\Recall\recall.exe".to_string() }
     );
 }
+
+#[test]
+fn scheduled_run_cli_accepts_hyphen_prefixed_aws_values() {
+    use clap::{Parser, Subcommand};
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(subcommand)]
+        command: TestCommands,
+    }
+
+    #[derive(Subcommand)]
+    enum TestCommands {
+        #[command(name = "__scheduled-run")]
+        ScheduledRun(super::super::ScheduledRunArgs),
+    }
+
+    let binary = Path::new(r"C:\Recall\recall.exe");
+    let aws = BTreeMap::from([
+        ("AWS_PROFILE", "-prod".to_string()),
+        ("AWS_DEFAULT_PROFILE", "--fallback".to_string()),
+        ("AWS_SHARED_CREDENTIALS_FILE", r"-creds\aws".to_string()),
+        ("AWS_CONFIG_FILE", "--config".to_string()),
+    ]);
+    let runner_args = runner_arguments(binary, Job::RemoteSync, &aws).unwrap();
+    let parsed = TestCli::try_parse_from(&runner_args[1..]).unwrap();
+    let TestCommands::ScheduledRun(args) = parsed.command;
+    assert_eq!(args.job, "remote-sync");
+    assert_eq!(args.aws_profile.as_deref(), Some("-prod"));
+    assert_eq!(args.aws_default_profile.as_deref(), Some("--fallback"));
+    assert_eq!(args.aws_shared_credentials_file.as_deref(), Some(Path::new(r"-creds\aws")));
+    assert_eq!(args.aws_config_file.as_deref(), Some(Path::new("--config")));
+}
