@@ -8,8 +8,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::host::{Host, Location};
 use crate::types::{Message, Role, Session};
 
-pub(crate) const TEAM_QUERY_TIMEOUT: Duration = Duration::from_millis(800);
-const MAX_STDOUT_BYTES: usize = 2 * 1024 * 1024;
+const QUERY_TIMEOUT: Duration = Duration::from_millis(800);
+const QUERY_STDOUT_BYTES: usize = 2 * 1024 * 1024;
+const GET_SESSION_TIMEOUT: Duration = Duration::from_secs(35);
+const GET_SESSION_STDOUT_BYTES: usize = 136 * 1024 * 1024 + 1;
 const TEAM_HOST_ID: &str = "team";
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,10 +163,7 @@ pub(crate) fn query(request: &TeamQueryRequest) -> TeamAnswer {
 }
 
 fn query_with_binary(binary: PathBuf, request: &TeamQueryRequest) -> TeamAnswer {
-    let Ok(payload) = serde_json::to_vec(request) else {
-        return TeamAnswer::default();
-    };
-    let Some(output) = invoke(binary, payload) else {
+    let Some(output) = invoke(binary, request) else {
         return TeamAnswer::default();
     };
     interpret(&output)
@@ -194,18 +193,28 @@ fn interpret(output: &[u8]) -> TeamAnswer {
     }
 }
 
-fn invoke(binary: PathBuf, payload: Vec<u8>) -> Option<Vec<u8>> {
+fn invoke(binary: PathBuf, request: &TeamQueryRequest) -> Option<Vec<u8>> {
+    let payload = serde_json::to_vec(request).ok()?;
+    let (max_bytes, timeout) = match request {
+        TeamQueryRequest::GetSession { .. } => (GET_SESSION_STDOUT_BYTES, GET_SESSION_TIMEOUT),
+        _ => (QUERY_STDOUT_BYTES, QUERY_TIMEOUT),
+    };
     std::thread::spawn(move || {
         let runtime =
             tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build().ok()?;
-        runtime.block_on(run_child(binary, payload))
+        runtime.block_on(run_child(binary, payload, max_bytes, timeout))
     })
     .join()
     .ok()
     .flatten()
 }
 
-async fn run_child(binary: PathBuf, payload: Vec<u8>) -> Option<Vec<u8>> {
+async fn run_child(
+    binary: PathBuf,
+    payload: Vec<u8>,
+    max_bytes: usize,
+    timeout: Duration,
+) -> Option<Vec<u8>> {
     let mut child = tokio::process::Command::new(binary)
         .arg("--recall-team-query")
         .stdin(Stdio::piped())
@@ -223,9 +232,9 @@ async fn run_child(binary: PathBuf, payload: Vec<u8>) -> Option<Vec<u8>> {
         };
         let read = async {
             let mut buffer = Vec::new();
-            let mut reader = stdout.take(MAX_STDOUT_BYTES as u64 + 1);
+            let mut reader = stdout.take(max_bytes as u64 + 1);
             reader.read_to_end(&mut buffer).await.ok()?;
-            (buffer.len() <= MAX_STDOUT_BYTES).then_some(buffer)
+            (buffer.len() <= max_bytes).then_some(buffer)
         };
         tokio::join!(write, read).1
     };
@@ -234,7 +243,7 @@ async fn run_child(binary: PathBuf, payload: Vec<u8>) -> Option<Vec<u8>> {
         let _ = child.wait().await;
         Some(output)
     };
-    match tokio::time::timeout(TEAM_QUERY_TIMEOUT, completed).await {
+    match tokio::time::timeout(timeout, completed).await {
         Ok(Some(output)) => Some(output),
         Ok(None) | Err(_) => {
             let _ = child.kill().await;
@@ -301,10 +310,7 @@ pub(crate) fn retract_session(session_id: &str) -> String {
     let Some(binary) = crate::extension::installed_extension_binary("team") else {
         return "not_installed".to_string();
     };
-    let Ok(payload) = serde_json::to_vec(&request) else {
-        return "unreachable".to_string();
-    };
-    let Some(output) = invoke(binary, payload) else {
+    let Some(output) = invoke(binary, &request) else {
         return "unreachable".to_string();
     };
     match serde_json::from_slice::<TeamQueryResponse>(&output) {
