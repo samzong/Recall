@@ -80,13 +80,19 @@ fn duplicate_session_ids_prefer_the_first_claude_root() {
     assert_eq!(sessions[0].messages[0].content, "preferred");
 
     let store = setup_store();
-    let result = scan_claude_dirs_for_sync(
-        &roots,
+    let session_roots: Vec<SessionRoot> =
+        roots.iter().cloned().map(SessionRoot::ConfigDir).collect();
+    let result = scan_roots_for_sync_output(
+        &session_roots,
+        &[],
         &AdapterSyncContext::from_store_for_test(&store, "claude-code").unwrap(),
         None,
         true,
+        false,
+        "claude-code",
     )
-    .unwrap();
+    .unwrap()
+    .scan;
     assert_eq!(result.sessions.len(), 1);
     assert_eq!(result.sessions[0].messages[0].content, "preferred");
 

@@ -11,9 +11,6 @@ impl Store {
         source_id: &str,
         original_session_id: Option<&str>,
     ) -> Result<bool> {
-        if !self.has_ignored_tables()? {
-            return Ok(false);
-        }
         let original_session_id = original_session_id.map(str::trim).filter(|id| !id.is_empty());
         self.conn
             .query_row(

@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use tracing::{debug, warn};
 
+#[cfg(test)]
+use crate::adapters::SyncScanResult;
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, SyncScanOutput, SyncScanResult, first_timestamp,
+    AdapterSyncContext, RawMessage, RawSession, SyncScanOutput, first_timestamp,
 };
 use crate::types::{ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role, ThreadRole};
 
@@ -156,28 +158,6 @@ pub(crate) fn scan_for_sync_output_with_issues(
         scan,
         reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),
     })
-}
-
-pub(super) fn scan_for_sync(
-    session_dirs: &[PathBuf],
-    context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-    format: Format,
-) -> anyhow::Result<SyncScanResult> {
-    let entries = collect_entries(session_dirs, format);
-    file_scan::run_file_scan_with_options(
-        context,
-        since_ts,
-        file_scan::FileScanOptions {
-            stream_sessions: true,
-            usage_parser_version: Some(USAGE_PARSER_VERSION),
-            event_parser_version: include_events.then_some(format.event_parser_version()),
-            metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
-        },
-        entries,
-        |entry, mtime_ms| parse_session_file(entry, mtime_ms, include_events, format),
-    )
 }
 
 fn normalize_parent_id(parent: &str) -> Option<String> {

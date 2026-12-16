@@ -97,15 +97,13 @@ pub(super) fn render_selected_sessions_popup(f: &mut Frame, app: &App) {
             Style::default().fg(THEME.text)
         };
         let source_label = app.source_label_for(&session.source);
-        let normalized = crate::utils::normalize_single_line_title(&session.title);
-        let title_text =
-            if normalized.trim().is_empty() { "(untitled)" } else { normalized.trim() };
+        let title_text = crate::utils::display_session_title(&session.title);
         let prefix = format!(" {}. [{source_label}] ", index + 1);
         let prefix_w = UnicodeWidthStr::width(prefix.as_str());
         let row_text = if inner_width <= prefix_w {
             truncate_to_width(&prefix, inner_width)
         } else {
-            format!("{prefix}{}", truncate_to_width(title_text, inner_width - prefix_w))
+            format!("{prefix}{}", truncate_to_width(&title_text, inner_width - prefix_w))
         };
         lines.push(Line::from(Span::styled(row_text, row_style)));
     }

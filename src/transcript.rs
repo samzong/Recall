@@ -6,12 +6,6 @@ fn format_session_date(started_at: i64) -> String {
         .unwrap_or_default()
 }
 
-fn normalized_title(session: &Session) -> String {
-    let normalized = crate::utils::normalize_single_line_title(&session.title);
-    let trimmed = normalized.trim();
-    if trimmed.is_empty() { "(untitled)".to_string() } else { trimmed.to_string() }
-}
-
 fn markdown_table_cell(raw: &str) -> String {
     crate::utils::normalize_single_line_title(raw).replace('|', "\\|")
 }
@@ -60,7 +54,7 @@ pub(crate) fn render_markdown_bundle(sessions: &[(Session, Vec<Message>)]) -> St
     let mut content = String::new();
     if sessions.len() == 1 {
         let (session, messages) = &sessions[0];
-        content.push_str(&format!("# {}\n\n", normalized_title(session)));
+        content.push_str(&format!("# {}\n\n", crate::utils::display_session_title(&session.title)));
         append_markdown_metadata(&mut content, session, messages.len());
         content.push_str("\n---\n\n");
         append_markdown_messages(&mut content, messages, "##");
@@ -71,7 +65,7 @@ pub(crate) fn render_markdown_bundle(sessions: &[(Session, Vec<Message>)]) -> St
     content.push_str("| # | Source | Session ID | Title | Date | Messages |\n");
     content.push_str("| --- | --- | --- | --- | --- | --- |\n");
     for (idx, (session, messages)) in sessions.iter().enumerate() {
-        let title = markdown_table_cell(&normalized_title(session));
+        let title = markdown_table_cell(&crate::utils::display_session_title(&session.title));
         let source = markdown_table_cell(&session.source);
         let id = markdown_table_cell(&session.id);
         let date = format_session_date(session.started_at);
@@ -92,7 +86,7 @@ pub(crate) fn render_markdown_bundle(sessions: &[(Session, Vec<Message>)]) -> St
             "## {}. [{}] {}\n\n",
             idx + 1,
             session.source,
-            normalized_title(session)
+            crate::utils::display_session_title(&session.title)
         ));
         append_markdown_metadata(&mut content, session, messages.len());
         content.push('\n');
@@ -107,35 +101,20 @@ mod tests {
 
     fn test_session(id: &str, source: &str, title: &str) -> Session {
         Session {
-            id: id.to_string(),
             source: source.to_string(),
             source_id: format!("src-{id}"),
             title: title.to_string(),
             directory: Some("/tmp/repo".to_string()),
-            repo_remote: None,
-            repo_slug: None,
-            repo_name: None,
             started_at: 1_700_000_000_000,
-            updated_at: None,
             message_count: 1,
-            entrypoint: None,
-            custom_title: None,
-            summary: None,
-            duration_minutes: None,
-            source_file_path: None,
-            is_import: false,
-            locations: Vec::new(),
-            alternative_versions: 0,
+            ..crate::types::test_support::session(id)
         }
     }
 
     fn test_message(session_id: &str, role: Role, seq: u32, content: &str) -> Message {
         Message {
-            session_id: session_id.to_string(),
-            role,
-            content: content.to_string(),
             timestamp: Some(1_700_000_000_000),
-            seq,
+            ..crate::types::test_support::message(session_id, role, content, seq)
         }
     }
 

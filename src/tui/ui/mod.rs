@@ -245,4 +245,4 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::tui) mod tests;

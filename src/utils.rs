@@ -259,6 +259,12 @@ pub(crate) fn normalize_single_line_title(raw: &str) -> String {
     out.trim_end().to_string()
 }
 
+pub(crate) fn display_session_title(raw: &str) -> String {
+    let normalized = normalize_single_line_title(raw);
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() { "(untitled)".to_string() } else { trimmed.to_string() }
+}
+
 pub(crate) fn format_message_time(ts: Option<i64>) -> String {
     let Some(ts) = ts else {
         return String::new();

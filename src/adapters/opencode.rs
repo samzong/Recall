@@ -10,9 +10,7 @@ use crate::adapters::paths;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
-use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
-};
+use crate::adapters::{RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput};
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation, RawSessionEvent,
     RawUsageEvent, Role, ThreadRole,
@@ -22,9 +20,9 @@ mod sync;
 #[path = "opencode_v2.rs"]
 mod v2;
 
-pub(crate) use sync::{
-    scan_for_sync_conn, scan_for_sync_conn_with_options, scan_for_sync_output_with_options,
-};
+#[cfg(test)]
+use sync::scan_for_sync_conn_with_options;
+pub(crate) use sync::{scan_for_sync_conn, scan_for_sync_output_with_options};
 
 const MAX_SQL_VARS_PER_BATCH: usize = 900;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 2;
@@ -130,25 +128,6 @@ impl SourceAdapter for OpenCodeAdapter {
             return Ok(vec![]);
         };
         scan_with_options(&conn, true, ScanOptions::OPENCODE_NATIVE)
-    }
-
-    fn scan_for_sync(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        let Some(conn) = open_opencode_db()? else {
-            return Ok(Some(SyncScanResult::default()));
-        };
-
-        Ok(Some(scan_for_sync_conn_with_options(
-            &conn,
-            context,
-            since_ts,
-            include_events,
-            ScanOptions::OPENCODE_NATIVE,
-        )?))
     }
 
     fn scan_for_sync_output(

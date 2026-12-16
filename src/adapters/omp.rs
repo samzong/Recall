@@ -7,7 +7,7 @@ use tracing::debug;
 use crate::adapters::paths;
 use crate::adapters::pi_session::{self, Format, USAGE_PARSER_VERSION, push_existing_unique_dir};
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
+    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
 };
 
 pub(crate) struct OmpAdapter;
@@ -35,21 +35,6 @@ impl SourceAdapter for OmpAdapter {
 
     fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
         pi_session::scan(&resolve_omp_session_dirs()?, Format::Omp)
-    }
-
-    fn scan_for_sync(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(pi_session::scan_for_sync(
-            &resolve_omp_session_dirs()?,
-            context,
-            since_ts,
-            include_events,
-            Format::Omp,
-        )?))
     }
 
     fn scan_for_sync_output(

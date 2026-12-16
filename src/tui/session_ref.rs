@@ -3,9 +3,7 @@ use crate::types::Session;
 pub(crate) fn format_session_refs(sessions: &[Session]) -> String {
     let mut out = String::from("Recall sessions:");
     for session in sessions {
-        let normalized = crate::utils::normalize_single_line_title(&session.title);
-        let title = normalized.trim();
-        let title = if title.is_empty() { "(untitled)" } else { title };
+        let title = crate::utils::display_session_title(&session.title);
         out.push_str(&format!("\n- {} [{}] {}", session.id, session.source, title));
     }
     out
@@ -17,25 +15,11 @@ mod tests {
 
     fn test_session(id: &str, source: &str, title: &str) -> Session {
         Session {
-            id: id.to_string(),
             source: source.to_string(),
             source_id: format!("src-{id}"),
             title: title.to_string(),
-            directory: None,
-            repo_remote: None,
-            repo_slug: None,
-            repo_name: None,
-            started_at: 0,
-            updated_at: None,
             message_count: 1,
-            entrypoint: None,
-            custom_title: None,
-            summary: None,
-            duration_minutes: None,
-            source_file_path: None,
-            is_import: false,
-            locations: Vec::new(),
-            alternative_versions: 0,
+            ..crate::types::test_support::session(id)
         }
     }
 

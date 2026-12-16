@@ -199,6 +199,16 @@ fn resolve_session_ref(
     }
 }
 
+fn read_ids_file(path: &Path) -> Result<Vec<String>> {
+    let content = fs::read_to_string(path)?;
+    Ok(content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(String::from)
+        .collect())
+}
+
 fn resolve_session_refs(
     store: &Store,
     sources: &[(String, String)],
@@ -208,14 +218,7 @@ fn resolve_session_refs(
     ids_file: Option<PathBuf>,
 ) -> Result<Vec<Session>> {
     if let Some(path) = ids_file {
-        let content = fs::read_to_string(&path)?;
-        ids.extend(
-            content
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .map(String::from),
-        );
+        ids.extend(read_ids_file(&path)?);
     }
 
     let mut sessions = Vec::new();

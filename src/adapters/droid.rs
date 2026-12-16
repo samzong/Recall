@@ -16,7 +16,7 @@ use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
     InventoryIssue, RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
-    SyncScanResult, first_timestamp,
+    first_timestamp,
 };
 use crate::types::{FileEvidence, FileOperation, RawUsageEvent, Role};
 
@@ -51,34 +51,6 @@ impl SourceAdapter for DroidAdapter {
             return Ok(vec![]);
         };
         scan_droid_sessions(&sessions_dir)
-    }
-
-    fn scan_for_sync(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        let Some(sessions_dir) = resolve_sessions_dir() else {
-            return Ok(Some(SyncScanResult {
-                sessions: vec![],
-                stats: Default::default(),
-                observations: Vec::new(),
-            }));
-        };
-        Ok(Some(file_scan::run_file_scan_with_options_and_snapshot(
-            context,
-            since_ts,
-            FileScanOptions {
-                stream_sessions: true,
-                usage_parser_version: Some(USAGE_PARSER_VERSION),
-                event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-                metadata_parser_version: None,
-            },
-            collect_session_entries(&sessions_dir),
-            droid_session_snapshot,
-            |entry, mtime| parse_droid_session_file(entry, mtime, include_events),
-        )?))
     }
 
     fn scan_for_sync_output(

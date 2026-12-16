@@ -55,20 +55,6 @@ impl SourceAdapter for ClaudeCodeAdapter {
         scan_claude_dirs(&resolve_claude_dirs()?)
     }
 
-    fn scan_for_sync(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(scan_claude_dirs_for_sync(
-            &resolve_claude_dirs()?,
-            context,
-            since_ts,
-            include_events,
-        )?))
-    }
-
     fn scan_for_sync_output(
         &self,
         context: &AdapterSyncContext,
@@ -148,7 +134,7 @@ use probe::probe_invocation_nonce_in;
 #[cfg(test)]
 pub(crate) use scan::parse_conformance_fixture;
 use scan::*;
-pub(super) use scan::{SessionRoot, scan_roots, scan_roots_for_sync, scan_roots_for_sync_output};
+pub(super) use scan::{SessionRoot, scan_roots, scan_roots_for_sync_output};
 use usage::*;
 
 #[cfg(test)]

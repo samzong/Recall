@@ -46,10 +46,7 @@ impl App {
             .into_iter()
             .filter(|session| !crate::team_federation::is_team_session(session))
             .map(|session| {
-                let normalized = crate::utils::normalize_single_line_title(&session.title);
-                let trimmed = normalized.trim();
-                let title =
-                    if trimmed.is_empty() { "(untitled)".to_string() } else { trimmed.to_string() };
+                let title = crate::utils::display_session_title(&session.title);
                 let preview = store.preview_forget_session(&session.id).ok().flatten();
                 let native_ignored = preview.as_ref().is_none_or(|info| info.native_ignored);
                 let sync_id = preview.and_then(|info| info.sync_id);
