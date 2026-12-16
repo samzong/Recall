@@ -5,8 +5,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::tui::app::App;
+use crate::tui::icon_graphics::{ICON_CELL_WIDTH, IconSlot, clip_icon_slots};
 use crate::tui::search_state::PanelFocus;
 use crate::tui::share_state::PendingCommandAction;
+use crate::tui::source_brand::source_icon_bitmap;
 use crate::tui::theme::THEME;
 
 use unicode_width::UnicodeWidthStr;
@@ -38,7 +40,7 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App) {
     }
 }
 
-pub(super) fn render_settings(f: &mut Frame, app: &App) {
+pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let width = area.width.min(70);
     let height = app
@@ -50,6 +52,7 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let block = Block::default()
         .title(" Settings (Enter/Space toggle, Esc close) ")
@@ -60,6 +63,7 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
     let mut lines = Vec::new();
     let selected_style = Style::default().bg(THEME.selected_bg).fg(THEME.selected_fg);
     let normal_style = Style::default().fg(THEME.text);
+    let use_source_icons = app.icon_mode.graphics_protocol().is_some();
 
     lines.push(Line::from(vec![
         Span::styled(" Time Scope: ", Style::default().fg(THEME.text_muted)),
@@ -70,16 +74,34 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
     ]));
     lines.push(Line::from(""));
 
+    let visible_lines = height.saturating_sub(2) as usize;
+    let selected_line = app.settings_selected + usize::from(app.settings_selected >= 1);
+    let scroll = selected_line.saturating_sub(visible_lines.saturating_sub(1)) as u16;
+
     for (index, (source_id, label)) in app.all_sources.iter().enumerate() {
         let enabled = app.config.is_source_enabled(source_id);
         let prefix = if enabled { "[x]" } else { "[ ]" };
         let style = if app.settings_selected == index + 1 { selected_style } else { normal_style };
-        lines.push(Line::from(Span::styled(format!(" {prefix} {label} ({source_id})"), style)));
+        let bitmap = if use_source_icons { source_icon_bitmap(source_id) } else { None };
+        let text = if let Some(bitmap) = bitmap {
+            let line_idx = index + 2;
+            let scroll_usize = scroll as usize;
+            if line_idx >= scroll_usize && line_idx < scroll_usize.saturating_add(visible_lines) {
+                let icon_x = popup.x.saturating_add(6);
+                let icon_y = popup.y.saturating_add(1 + (line_idx - scroll_usize) as u16);
+                if icon_x.saturating_add(ICON_CELL_WIDTH) < popup.right()
+                    && icon_y < popup.bottom().saturating_sub(1)
+                {
+                    icon_slots.push(IconSlot::new(icon_x, icon_y, bitmap));
+                }
+            }
+            format!(" {prefix}    {label} ({source_id})")
+        } else {
+            format!(" {prefix} {label} ({source_id})")
+        };
+        lines.push(Line::from(Span::styled(text, style)));
     }
 
-    let visible_lines = height.saturating_sub(2) as usize;
-    let selected_line = app.settings_selected + usize::from(app.settings_selected >= 1);
-    let scroll = selected_line.saturating_sub(visible_lines.saturating_sub(1)) as u16;
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false }).scroll((scroll, 0));
     f.render_widget(Clear, popup);
     f.render_widget(widget, popup);
@@ -378,9 +400,12 @@ mod bounds_tests {
             }],
             origin: ForgetOrigin::Search,
         });
-        let renderers = [
+        let renderers: [fn(&mut Frame, &App); 6] = [
             render_export_input,
-            render_settings,
+            |f, app| {
+                let mut slots = Vec::new();
+                render_settings(f, app, &mut slots);
+            },
             render_share_result,
             render_confirm_resume,
             crate::tui::ui::forget::render_confirm_forget,

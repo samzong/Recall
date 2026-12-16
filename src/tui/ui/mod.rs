@@ -204,7 +204,7 @@ pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<I
             popups::render_share_result(f, app);
         }
         AppMode::Filters => {
-            search::render_search(f, app, &mut hidden_slots);
+            search::render_search(f, app, icon_slots);
             search::render_filter_picker(f, app, icon_slots);
         }
         AppMode::HandoffTarget => {
@@ -228,8 +228,8 @@ pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<I
             popups::render_export_input(f, app);
         }
         AppMode::Settings => {
-            search::render_search(f, app, &mut hidden_slots);
-            popups::render_settings(f, app);
+            search::render_search(f, app, icon_slots);
+            popups::render_settings(f, app, icon_slots);
         }
         AppMode::ConfirmResume => {
             match app.pending_resume.as_ref().map(|p| p.origin) {

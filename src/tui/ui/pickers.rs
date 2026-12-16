@@ -219,6 +219,7 @@ pub(super) fn render_filter_picker(
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    crate::tui::icon_graphics::clip_icon_slots(icon_slots, popup);
     let block = Block::default()
         .title(title)
         .borders(Borders::ALL)
@@ -262,11 +263,8 @@ pub(super) fn render_filter_picker(
                         < popup.right()
                         && icon_y < popup.bottom().saturating_sub(1)
                     {
-                        icon_slots.push(crate::tui::icon_graphics::IconSlot {
-                            x: icon_x,
-                            y: icon_y,
-                            bitmap,
-                        });
+                        icon_slots
+                            .push(crate::tui::icon_graphics::IconSlot::new(icon_x, icon_y, bitmap));
                     }
                 }
                 lines.push(Line::from(Span::styled(text.clone(), style)));

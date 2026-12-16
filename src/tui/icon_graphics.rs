@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use crate::tui::agent_icon_data::{ICON_SIZE, IconBitmap};
@@ -16,13 +17,30 @@ pub(crate) struct IconSlot {
     pub(crate) x: u16,
     pub(crate) y: u16,
     pub(crate) bitmap: &'static IconBitmap,
+    pub(crate) bg: Color,
+}
+
+impl IconSlot {
+    pub(crate) fn new(x: u16, y: u16, bitmap: &'static IconBitmap) -> Self {
+        Self { x, y, bitmap, bg: Color::Reset }
+    }
+}
+
+pub(crate) fn clip_icon_slots(slots: &mut Vec<IconSlot>, rect: Rect) {
+    slots.retain(|slot| {
+        let overlaps_x = slot.x < rect.right() && slot.x.saturating_add(ICON_CELL_WIDTH) > rect.x;
+        let overlaps_y = slot.y >= rect.y && slot.y < rect.bottom();
+        !(overlaps_x && overlaps_y)
+    });
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct IconRenderer {
     protocol: Option<GraphicsProtocol>,
     kitty_uploaded_mask: u64,
-    previous_sixel_slots: Vec<(u16, u16)>,
+    last_area: Rect,
+    previous_sixel_slots: Vec<(u16, u16, u32, Color)>,
+    pending_sixel_clears: Vec<(u16, u16, Color)>,
 }
 
 impl IconRenderer {
@@ -31,7 +49,54 @@ impl IconRenderer {
             GraphicsProtocol::None => None,
             proto => Some(proto),
         };
-        Self { protocol, kitty_uploaded_mask: 0, previous_sixel_slots: Vec::new() }
+        Self {
+            protocol,
+            kitty_uploaded_mask: 0,
+            last_area: Rect::default(),
+            previous_sixel_slots: Vec::new(),
+            pending_sixel_clears: Vec::new(),
+        }
+    }
+
+    pub(crate) fn prepare_buffer(&mut self, buf: &mut Buffer, slots: &mut [IconSlot]) {
+        let area = buf.area;
+        if area != self.last_area {
+            self.last_area = area;
+            self.previous_sixel_slots.clear();
+            self.pending_sixel_clears.clear();
+        }
+        for slot in slots.iter_mut() {
+            if slot.y >= area.y
+                && slot.y < area.bottom()
+                && slot.x >= area.x
+                && slot.x < area.right()
+                && let Some(cell) = buf.cell((slot.x, slot.y))
+            {
+                slot.bg = cell.bg;
+            }
+        }
+
+        if self.protocol == Some(GraphicsProtocol::Kitty) {
+            self.stamp_kitty_placeholders(buf, slots);
+        } else if self.protocol == Some(GraphicsProtocol::Sixel) {
+            self.pending_sixel_clears.clear();
+            for &(old_x, old_y, _, _) in &self.previous_sixel_slots {
+                if slots.iter().any(|s| s.x == old_x && s.y == old_y) {
+                    continue;
+                }
+                if old_y >= area.y
+                    && old_y < area.bottom()
+                    && old_x >= area.x
+                    && old_x.saturating_add(1) < area.right()
+                    && let (Some(c0), Some(c1)) =
+                        (buf.cell((old_x, old_y)), buf.cell((old_x + 1, old_y)))
+                    && c0.symbol() == " "
+                    && c1.symbol() == " "
+                {
+                    self.pending_sixel_clears.push((old_x, old_y, c0.bg));
+                }
+            }
+        }
     }
 
     pub(crate) fn stamp_kitty_placeholders(&self, buf: &mut Buffer, slots: &[IconSlot]) {
@@ -91,23 +156,41 @@ impl IconRenderer {
         if self.protocol != Some(GraphicsProtocol::Sixel) {
             return Ok(());
         }
-        if slots.is_empty() && self.previous_sixel_slots.is_empty() {
+        let unchanged = self.pending_sixel_clears.is_empty()
+            && slots.len() == self.previous_sixel_slots.len()
+            && slots.iter().zip(&self.previous_sixel_slots).all(|(s, &(ox, oy, oid, obg))| {
+                s.x == ox && s.y == oy && s.bitmap.id == oid && s.bg == obg
+            });
+        if unchanged {
             return Ok(());
         }
+
         writer.write_all(b"\x1b7")?;
-        for &(old_x, old_y) in &self.previous_sixel_slots {
-            if !slots.iter().any(|s| s.x == old_x && s.y == old_y) {
-                write!(writer, "\x1b[{};{}H  ", old_y + 1, old_x + 1)?;
-            }
+        for &(cx, cy, cbg) in &self.pending_sixel_clears {
+            write!(writer, "\x1b[{};{}H", cy + 1, cx + 1)?;
+            write_sgr_bg(writer, cbg)?;
+            writer.write_all(b"  \x1b[0m")?;
         }
         for slot in slots {
+            let same_as_prev = self.previous_sixel_slots.iter().any(|&(ox, oy, oid, obg)| {
+                ox == slot.x && oy == slot.y && oid == slot.bitmap.id && obg == slot.bg
+            });
+            if same_as_prev {
+                continue;
+            }
+            // Erase any previous Sixel pixels at this cell before drawing the new icon
+            // so transparent P2=1 pixels never composite over a scrolled-away icon.
+            write!(writer, "\x1b[{};{}H", slot.y + 1, slot.x + 1)?;
+            write_sgr_bg(writer, slot.bg)?;
+            writer.write_all(b"  \x1b[0m")?;
             write!(writer, "\x1b[{};{}H", slot.y + 1, slot.x + 1)?;
             write_sixel_icon(writer, slot.bitmap)?;
         }
         writer.write_all(b"\x1b8")?;
         writer.flush()?;
+        self.pending_sixel_clears.clear();
         self.previous_sixel_slots.clear();
-        self.previous_sixel_slots.extend(slots.iter().map(|s| (s.x, s.y)));
+        self.previous_sixel_slots.extend(slots.iter().map(|s| (s.x, s.y, s.bitmap.id, s.bg)));
         Ok(())
     }
 
@@ -118,6 +201,31 @@ impl IconRenderer {
             self.kitty_uploaded_mask = 0;
         }
         self.previous_sixel_slots.clear();
+        self.pending_sixel_clears.clear();
+    }
+}
+
+fn write_sgr_bg<W: Write>(writer: &mut W, color: Color) -> io::Result<()> {
+    match color {
+        Color::Reset => writer.write_all(b"\x1b[49m"),
+        Color::Black => writer.write_all(b"\x1b[40m"),
+        Color::Red => writer.write_all(b"\x1b[41m"),
+        Color::Green => writer.write_all(b"\x1b[42m"),
+        Color::Yellow => writer.write_all(b"\x1b[43m"),
+        Color::Blue => writer.write_all(b"\x1b[44m"),
+        Color::Magenta => writer.write_all(b"\x1b[45m"),
+        Color::Cyan => writer.write_all(b"\x1b[46m"),
+        Color::Gray => writer.write_all(b"\x1b[47m"),
+        Color::DarkGray => writer.write_all(b"\x1b[100m"),
+        Color::LightRed => writer.write_all(b"\x1b[101m"),
+        Color::LightGreen => writer.write_all(b"\x1b[102m"),
+        Color::LightYellow => writer.write_all(b"\x1b[103m"),
+        Color::LightBlue => writer.write_all(b"\x1b[104m"),
+        Color::LightMagenta => writer.write_all(b"\x1b[105m"),
+        Color::LightCyan => writer.write_all(b"\x1b[106m"),
+        Color::White => writer.write_all(b"\x1b[107m"),
+        Color::Indexed(n) => write!(writer, "\x1b[48;5;{n}m"),
+        Color::Rgb(r, g, b) => write!(writer, "\x1b[48;2;{r};{g};{b}m"),
     }
 }
 
@@ -403,9 +511,7 @@ fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap) -> io::Result
 
 #[cfg(test)]
 mod tests {
-    use ratatui::layout::Rect;
-
-    use crate::tui::agent_icon_data::ICON_CLAUDE;
+    use crate::tui::agent_icon_data::{ICON_CLAUDE, ICON_CODEX};
 
     use super::*;
 
@@ -466,14 +572,47 @@ mod tests {
     fn kitty_placeholder_stamps_two_cells_with_image_id_color() {
         let renderer = IconRenderer::new(GraphicsProtocol::Kitty);
         let mut buf = Buffer::empty(Rect::new(0, 0, 10, 2));
-        renderer
-            .stamp_kitty_placeholders(&mut buf, &[IconSlot { x: 2, y: 1, bitmap: &ICON_CLAUDE }]);
+        renderer.stamp_kitty_placeholders(&mut buf, &[IconSlot::new(2, 1, &ICON_CLAUDE)]);
         let c0 = buf.cell((2, 1)).unwrap();
         let c1 = buf.cell((3, 1)).unwrap();
         assert_eq!(c0.symbol(), KITTY_PLACEHOLDER_CELL_0);
         assert_eq!(c1.symbol(), KITTY_PLACEHOLDER_CELL_1);
         assert_eq!(c0.fg, Color::Rgb(0, 0, ICON_CLAUDE.id as u8));
         assert_eq!(c1.fg, Color::Rgb(0, 0, ICON_CLAUDE.id as u8));
+    }
+
+    #[test]
+    fn sixel_flush_erases_before_redrawing_changed_icon_and_skips_unchanged() {
+        let mut renderer = IconRenderer::new(GraphicsProtocol::Sixel);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 10, 3));
+        let mut slots = vec![IconSlot::new(1, 1, &ICON_CLAUDE)];
+        renderer.prepare_buffer(&mut buf, &mut slots);
+
+        let mut out1 = Vec::new();
+        renderer.flush_sixel_icons(&mut out1, &slots).unwrap();
+        assert!(!out1.is_empty());
+
+        // Identical frame produces zero redundant output.
+        let mut out2 = Vec::new();
+        renderer.prepare_buffer(&mut buf, &mut slots);
+        renderer.flush_sixel_icons(&mut out2, &slots).unwrap();
+        assert!(out2.is_empty());
+
+        // Scrolled icon at same (x, y) erases old cell with spaces before writing new Sixel.
+        let mut slots3 = vec![IconSlot::new(1, 1, &ICON_CODEX)];
+        renderer.prepare_buffer(&mut buf, &mut slots3);
+        let mut out3 = Vec::new();
+        renderer.flush_sixel_icons(&mut out3, &slots3).unwrap();
+        let s3 = String::from_utf8(out3).unwrap();
+        assert!(s3.contains("  \x1b[0m\x1b[2;2H\x1bP0;1q"));
+    }
+
+    #[test]
+    fn clip_icon_slots_keeps_uncovered_slots_and_drops_overlapping_ones() {
+        let mut slots = vec![IconSlot::new(1, 5, &ICON_CLAUDE), IconSlot::new(20, 5, &ICON_CODEX)];
+        clip_icon_slots(&mut slots, Rect::new(15, 2, 40, 10));
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].x, 1);
     }
 
     #[test]

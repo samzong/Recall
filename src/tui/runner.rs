@@ -123,7 +123,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         icon_slots.clear();
         terminal.draw(|f| {
             ui::render_with_icons(f, &app, &mut icon_slots);
-            icon_renderer.stamp_kitty_placeholders(f.buffer_mut(), &icon_slots);
+            icon_renderer.prepare_buffer(f.buffer_mut(), &mut icon_slots);
         })?;
         let _ = icon_renderer.upload_kitty_icons(terminal.backend_mut(), &icon_slots);
         let _ = icon_renderer.flush_sixel_icons(terminal.backend_mut(), &icon_slots);

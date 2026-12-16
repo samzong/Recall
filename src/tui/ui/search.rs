@@ -6,7 +6,7 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
-use crate::tui::icon_graphics::{ICON_CELL_WIDTH, IconSlot};
+use crate::tui::icon_graphics::{ICON_CELL_WIDTH, IconSlot, clip_icon_slots};
 use crate::tui::layout::search_layout;
 use crate::tui::search_state::{FilterFocus, PanelFocus};
 use crate::tui::source_brand::{IconMode, source_brand_color, source_icon_bitmap};
@@ -91,7 +91,7 @@ pub(super) fn render_filters(f: &mut Frame, app: &App, area: Rect, icon_slots: &
                 && cursor_x.saturating_add(ICON_CELL_WIDTH) <= area.right()
                 && area.height > 0
             {
-                icon_slots.push(IconSlot { x: cursor_x, y: area.y, bitmap });
+                icon_slots.push(IconSlot::new(cursor_x, area.y, bitmap));
             }
             source_spans.push(Span::raw("  "));
             cursor_x = cursor_x.saturating_add(ICON_CELL_WIDTH);
@@ -146,11 +146,11 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App, icon_slots: &mut Ve
     if app.filters.editing.is_some() {
         super::pickers::render_filter_picker(f, app, icon_slots);
     } else {
-        render_filter_overview(f, app);
+        render_filter_overview(f, app, icon_slots);
     }
 }
 
-pub(super) fn render_filter_overview(f: &mut Frame, app: &App) {
+pub(super) fn render_filter_overview(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let width = area.width.min(68);
     let available_height = area.height.saturating_sub(2);
@@ -158,6 +158,7 @@ pub(super) fn render_filter_overview(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let block = Block::default()
         .title(" Filters ")
@@ -320,7 +321,7 @@ pub(super) fn render_result_list(
                     if let Some(bitmap) = icon_bitmap
                         && budget >= ICON_CELL_WIDTH as usize
                     {
-                        icon_slots.push(IconSlot { x: icon_x, y: row_y, bitmap });
+                        icon_slots.push(IconSlot::new(icon_x, row_y, bitmap));
                         spans.push(Span::raw("  "));
                     } else {
                         spans.push(Span::styled(
@@ -356,7 +357,7 @@ pub(super) fn render_result_list(
                         spans.push(span);
                     }
                     if let Some(bitmap) = icon_bitmap {
-                        icon_slots.push(IconSlot { x: icon_x, y: row_y, bitmap });
+                        icon_slots.push(IconSlot::new(icon_x, row_y, bitmap));
                         spans.push(Span::raw("  "));
                     } else {
                         spans.push(Span::styled(source_label.to_string(), source_style));
