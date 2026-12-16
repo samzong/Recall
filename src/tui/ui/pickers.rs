@@ -143,7 +143,11 @@ pub(super) fn render_handoff_target_picker(f: &mut Frame, app: &App) {
     f.render_widget(widget, rect);
 }
 
-pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
+pub(super) fn render_filter_picker(
+    f: &mut Frame,
+    app: &App,
+    icon_slots: &mut Vec<crate::tui::icon_graphics::IconSlot>,
+) {
     let project = app.filters.editing == Some(FilterFocus::Project);
     let picker = app.filters.picker();
     let area = f.area();
@@ -152,52 +156,60 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
     } else {
         (area.width.min(76), " Filters > Source ", "press / to filter", " No sources")
     };
-    let rows: Vec<Option<String>> = if project {
-        app.project_picker_rows()
-            .iter()
-            .map(|row| match *row {
-                ProjectPickerRow::All => {
-                    let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
-                    Some(format!(" {marker} All projects"))
-                }
-                ProjectPickerRow::Project(index) => {
-                    app.project_directories.get(index).map(|project| {
-                        let marker =
-                            if app.filters.project.as_deref() == Some(project.directory.as_str()) {
+    let rows: Vec<Option<(String, Option<&'static crate::tui::agent_icon_data::IconBitmap>)>> =
+        if project {
+            app.project_picker_rows()
+                .iter()
+                .map(|row| match *row {
+                    ProjectPickerRow::All => {
+                        let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
+                        Some((format!(" {marker} All projects"), None))
+                    }
+                    ProjectPickerRow::Project(index) => {
+                        app.project_directories.get(index).map(|project| {
+                            let marker = if app.filters.project.as_deref()
+                                == Some(project.directory.as_str())
+                            {
                                 "(*)"
                             } else {
                                 "( )"
                             };
-                        let path =
-                            truncate_start(&project.directory, width.saturating_sub(30) as usize);
-                        format!(" {marker} {path}  {}", project.sessions)
-                    })
-                }
-            })
-            .collect()
-    } else {
-        app.source_picker_rows()
-            .iter()
-            .map(|row| match *row {
-                SourcePickerRow::All => {
-                    let marker = if app.filters.sources.is_empty() { "(*)" } else { "( )" };
-                    Some(format!(" {marker} All enabled sources"))
-                }
-                SourcePickerRow::Source(index) => {
-                    app.all_sources.get(index).map(|(source_id, label)| {
-                        let marker =
-                            if app.source_is_selected_in_picker(source_id) { "[x]" } else { "[ ]" };
-                        format!(" {marker} {label} ({source_id})")
-                    })
-                }
-            })
-            .collect()
-    };
+                            let path = truncate_start(
+                                &project.directory,
+                                width.saturating_sub(30) as usize,
+                            );
+                            (format!(" {marker} {path}  {}", project.sessions), None)
+                        })
+                    }
+                })
+                .collect()
+        } else {
+            app.source_picker_rows()
+                .iter()
+                .map(|row| match *row {
+                    SourcePickerRow::All => {
+                        let marker = if app.filters.sources.is_empty() { "(*)" } else { "( )" };
+                        Some((format!(" {marker} All enabled sources"), None))
+                    }
+                    SourcePickerRow::Source(index) => {
+                        app.all_sources.get(index).map(|(source_id, label)| {
+                            let marker = if app.source_is_selected_in_picker(source_id) {
+                                "[x]"
+                            } else {
+                                "[ ]"
+                            };
+                            super::source_row(app, width, marker, source_id, label)
+                        })
+                    }
+                })
+                .collect()
+        };
     let desired_height = rows.len().saturating_add(7).min(u16::MAX as usize) as u16;
     let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    crate::tui::icon_graphics::clip_icon_slots(icon_slots, popup);
     let block = Block::default()
         .title(title)
         .borders(Borders::ALL)
@@ -231,9 +243,20 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
         lines.push(Line::from(Span::styled(empty, muted_style)));
     } else {
         for (offset, row) in rows[start..end].iter().enumerate() {
-            if let Some(text) = row {
+            if let Some((text, bitmap)) = row {
                 let style =
                     if start + offset == picker.selected { selected_style } else { normal_style };
+                if let Some(bitmap) = bitmap {
+                    let icon_x = popup.x.saturating_add(6);
+                    let icon_y = popup.y.saturating_add(3 + offset as u16);
+                    if icon_x.saturating_add(crate::tui::icon_graphics::ICON_CELL_WIDTH)
+                        < popup.right()
+                        && icon_y < popup.bottom().saturating_sub(1)
+                    {
+                        icon_slots
+                            .push(crate::tui::icon_graphics::IconSlot::new(icon_x, icon_y, bitmap));
+                    }
+                }
                 lines.push(Line::from(Span::styled(text.clone(), style)));
             }
         }
@@ -256,7 +279,7 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
         Span::styled(" clear input", muted_style),
     ]));
     f.render_widget(Clear, popup);
-    f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), popup);
+    f.render_widget(Paragraph::new(lines).block(block), popup);
     if picker.typing && popup.width > 2 && popup.height > 2 {
         let cursor_offset = UnicodeWidthStr::width(&picker.query[..picker.cursor])
             .saturating_add(9)
@@ -374,10 +397,10 @@ mod bounds_tests {
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
         app.share_picker =
             Some(SharePickerState { items: Vec::new(), selected: 0, local_preview: None });
-        let renderers = [
+        let renderers: [fn(&mut Frame, &App); 4] = [
             render_subagents_picker,
             render_handoff_target_picker,
-            render_filter_picker,
+            |frame, app| render_filter_picker(frame, app, &mut Vec::new()),
             render_share_picker,
         ];
         let mut failures = Vec::new();

@@ -91,6 +91,7 @@ pub(crate) struct App {
     pub(crate) project_directories: Vec<ProjectDirectory>,
     pub(crate) search_initialized: bool,
     pub(crate) usage: UsageState,
+    pub(crate) icon_mode: crate::tui::source_brand::IconMode,
 }
 
 mod actions;
@@ -213,6 +214,7 @@ impl App {
             project_directories: Vec::new(),
             search_initialized: true,
             usage: UsageState::default(),
+            icon_mode: crate::tui::source_brand::IconMode::Fallback,
         }
     }
 }

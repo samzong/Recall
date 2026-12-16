@@ -21,6 +21,8 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
 
     use crate::tui::app::App;
     use crate::tui::event::{AppEvent, poll_event};
+    use crate::tui::icon_graphics::{IconRenderer, detect_graphics_protocol};
+    use crate::tui::source_brand::{IconMode, IconStyle};
     use crate::tui::ui;
 
     let usage_mode = usage_start.is_some();
@@ -60,8 +62,22 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     }));
     enable_raw_mode()?;
     let guard = TerminalGuard;
+    let icon_style = IconStyle::from_env();
+    let graphics_protocol = detect_graphics_protocol(icon_style);
+    let icon_mode = IconMode::resolve(icon_style, graphics_protocol);
+    let mut icon_renderer = IconRenderer::new(graphics_protocol);
+    let mut icon_slots = Vec::new();
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
+    #[cfg(windows)]
+    let mut query = if graphics_protocol == crate::tui::source_brand::GraphicsProtocol::QuerySixel {
+        use std::io::Write;
+        stdout.write_all(b"\x1b[c")?;
+        stdout.flush()?;
+        Some((std::time::Instant::now(), crate::tui::event::DeviceAttributes::default()))
+    } else {
+        None
+    };
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
@@ -70,6 +86,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         Some(start) => App::new_for_usage(sources, config, start),
         None => App::new(&store, sources, config),
     };
+    app.icon_mode = icon_mode;
     if cfg!(debug_assertions) {
         app.status_message = Some(
             "Debug builds skip automatic startup sync; press Ctrl+S or run cargo run -- sync"
@@ -112,11 +129,49 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         while let Some(response) = usage_worker.try_recv() {
             app.apply_usage_response(response);
         }
-        terminal.draw(|f| ui::render(f, &app))?;
+        icon_slots.clear();
+        terminal.draw(|f| {
+            ui::render_with_icons(f, &app, &mut icon_slots);
+            icon_renderer.prepare_buffer(f.buffer_mut(), &mut icon_slots);
+        })?;
+        if icon_renderer.upload_kitty_icons(terminal.backend_mut(), &icon_slots).is_err()
+            || icon_renderer.flush_sixel_icons(terminal.backend_mut(), &icon_slots).is_err()
+        {
+            icon_renderer.cleanup(terminal.backend_mut());
+            icon_renderer = IconRenderer::new(crate::tui::source_brand::GraphicsProtocol::None);
+            app.icon_mode = IconMode::Fallback;
+            terminal.clear()?;
+            continue;
+        }
 
         let size = terminal.size()?;
         app.set_terminal_size(size.width, size.height);
-        match poll_event(tick_rate)? {
+        let event = poll_event(tick_rate)?;
+        #[cfg(windows)]
+        if let Some((start, probe)) = query.as_mut() {
+            use crate::tui::event::ProbeEvent;
+            let idle = matches!(event, AppEvent::Tick);
+            if idle && crossterm::event::poll(Duration::ZERO)? {
+                continue;
+            }
+            match probe.parse(&event, |key| app.handle_key(key, &store)) {
+                ProbeEvent::Pending => continue,
+                ProbeEvent::Reply { sixel } => {
+                    if sixel {
+                        let protocol = crate::tui::source_brand::GraphicsProtocol::Sixel;
+                        icon_renderer = IconRenderer::new(protocol);
+                        app.icon_mode = IconMode::Graphics(protocol);
+                    }
+                    query = None;
+                    continue;
+                }
+                ProbeEvent::Input if idle && start.elapsed() > Duration::from_secs(1) => {
+                    query = None
+                }
+                ProbeEvent::Input => {}
+            }
+        }
+        match event {
             AppEvent::Key(key) => app.handle_key(key, &store),
             AppEvent::MouseDown { column, row } => app.handle_mouse_down(column, row, &store),
             AppEvent::MouseDrag { column, row } => app.handle_mouse_drag(column, row, &store),
@@ -157,6 +212,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         }
     }
 
+    icon_renderer.cleanup(terminal.backend_mut());
     drop(guard);
     terminal.show_cursor()?;
 

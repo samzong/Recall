@@ -23,6 +23,10 @@ impl App {
         self.source_filter_label_for_selection(&self.filters.active.sources)
     }
 
+    pub(crate) fn active_explicit_sources(&self) -> Vec<String> {
+        self.normalized_source_selection(&self.filters.active.sources)
+    }
+
     pub(crate) fn draft_source_filter_label(&self) -> String {
         self.source_filter_label_for_selection(&self.filters.draft.sources)
     }

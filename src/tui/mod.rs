@@ -1,5 +1,7 @@
+pub(crate) mod agent_icon_data;
 pub(crate) mod app;
 pub(crate) mod event;
+pub(crate) mod icon_graphics;
 pub(crate) mod layout;
 pub(crate) mod runner;
 pub(crate) mod search_state;
@@ -7,6 +9,7 @@ pub(crate) mod search_worker;
 pub(crate) mod selection_state;
 pub(crate) mod session_ref;
 pub(crate) mod share_state;
+pub(crate) mod source_brand;
 pub(crate) mod sync_worker;
 pub(crate) mod text_layout;
 pub(crate) mod theme;

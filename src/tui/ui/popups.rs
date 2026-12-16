@@ -5,17 +5,19 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::tui::app::App;
+use crate::tui::icon_graphics::{IconSlot, clip_icon_slots};
 use crate::tui::search_state::PanelFocus;
 use crate::tui::share_state::PendingCommandAction;
 use crate::tui::theme::THEME;
 
 use unicode_width::UnicodeWidthStr;
 
-pub(super) fn render_export_input(f: &mut Frame, app: &App) {
+pub(super) fn render_export_input(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let popup_height = 3u16.min(area.height);
     let y = area.y + area.height.saturating_sub(popup_height + 1);
     let popup_area = Rect::new(area.x, y, area.width, popup_height);
+    clip_icon_slots(icon_slots, popup_area);
 
     let block = Block::default()
         .title(" Export to (Tab .md/.jsonl, Enter confirm, Esc cancel) ")
@@ -38,7 +40,7 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App) {
     }
 }
 
-pub(super) fn render_settings(f: &mut Frame, app: &App) {
+pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let width = area.width.min(70);
     let height = app
@@ -50,6 +52,7 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let block = Block::default()
         .title(" Settings (Enter/Space toggle, Esc close) ")
@@ -70,22 +73,30 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
     ]));
     lines.push(Line::from(""));
 
+    let visible_lines = height.saturating_sub(2) as usize;
+    let selected_line = app.settings_selected + usize::from(app.settings_selected >= 1);
+    let scroll = selected_line.saturating_sub(visible_lines.saturating_sub(1)) as u16;
+
     for (index, (source_id, label)) in app.all_sources.iter().enumerate() {
         let enabled = app.config.is_source_enabled(source_id);
         let prefix = if enabled { "[x]" } else { "[ ]" };
         let style = if app.settings_selected == index + 1 { selected_style } else { normal_style };
-        lines.push(Line::from(Span::styled(format!(" {prefix} {label} ({source_id})"), style)));
+        let (text, bitmap) = super::source_row(app, width, prefix, source_id, label);
+        if let Some(bitmap) = bitmap
+            && let Some(offset) = (index + 2).checked_sub(scroll as usize)
+            && offset < visible_lines
+        {
+            icon_slots.push(IconSlot::new(popup.x + 6, popup.y + 1 + offset as u16, bitmap));
+        }
+        lines.push(Line::from(Span::styled(text, style)));
     }
 
-    let visible_lines = height.saturating_sub(2) as usize;
-    let selected_line = app.settings_selected + usize::from(app.settings_selected >= 1);
-    let scroll = selected_line.saturating_sub(visible_lines.saturating_sub(1)) as u16;
-    let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false }).scroll((scroll, 0));
+    let widget = Paragraph::new(lines).block(block).scroll((scroll, 0));
     f.render_widget(Clear, popup);
     f.render_widget(widget, popup);
 }
 
-pub(super) fn render_share_result(f: &mut Frame, app: &App) {
+pub(super) fn render_share_result(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let Some(popup) = app.share_popup.as_ref() else {
         return;
     };
@@ -96,6 +107,7 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, rect);
 
     let border = if popup.is_error { THEME.error } else { THEME.success };
     let title = if popup.is_error { " Share failed " } else { " Session shared " };
@@ -153,7 +165,7 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App) {
     f.render_widget(widget, rect);
 }
 
-pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
+pub(super) fn render_confirm_resume(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let Some(pending) = app.pending_resume.as_ref() else {
         return;
     };
@@ -164,6 +176,7 @@ pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let block_title = match pending.action {
         PendingCommandAction::Resume => " Resume session ",
@@ -378,7 +391,7 @@ mod bounds_tests {
             }],
             origin: ForgetOrigin::Search,
         });
-        let renderers = [
+        let renderers: [fn(&mut Frame, &App, &mut Vec<IconSlot>); 6] = [
             render_export_input,
             render_settings,
             render_share_result,
@@ -391,7 +404,12 @@ mod bounds_tests {
             for (width, height) in [(0, 0), (1, 1), (5, 3), (12, 4), (80, 24)] {
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-                    terminal.draw(|frame| render(frame, &app)).unwrap();
+                    terminal
+                        .draw(|frame| {
+                            let mut slots = Vec::new();
+                            render(frame, &app, &mut slots);
+                        })
+                        .unwrap();
                     if width > 0 && height > 0 {
                         let cursor = terminal.get_cursor_position().unwrap();
                         assert!(cursor.x < width && cursor.y < height);
