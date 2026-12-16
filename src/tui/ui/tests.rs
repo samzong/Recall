@@ -393,3 +393,49 @@ fn buffer_row(buffer: &ratatui::buffer::Buffer, y: u16, width: u16) -> String {
     }
     row
 }
+
+#[test]
+fn graphics_mode_renders_icon_slots_and_omits_session_list_abbreviations() {
+    use crate::tui::source_brand::{GraphicsProtocol, IconMode};
+
+    let mut app = test_app();
+    app.results = vec![numbered_session_result(1)];
+    app.filters.active.sources = vec!["codex".to_string()];
+    app.icon_mode = IconMode::Graphics(GraphicsProtocol::Kitty);
+
+    let backend = TestBackend::new(100, 24);
+    let mut terminal = Terminal::new(backend).unwrap();
+    let mut slots = Vec::new();
+    terminal.draw(|f| render_with_icons(f, &app, &mut slots)).unwrap();
+
+    // Expect 1 icon in active filter bar + 1 icon in session list.
+    assert_eq!(slots.len(), 2);
+    let rendered = (0..24)
+        .map(|y| buffer_row(terminal.backend().buffer(), y, 100))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!rendered.contains("CDX"), "graphics mode should omit abbreviation in list/filter");
+    assert!(rendered.contains("Session 1"));
+
+    // Narrow window must still keep layout intact without panicking or hiding timestamps.
+    let narrow_backend = TestBackend::new(28, 12);
+    let mut narrow_term = Terminal::new(narrow_backend).unwrap();
+    let mut narrow_slots = Vec::new();
+    narrow_term.draw(|f| render_with_icons(f, &app, &mut narrow_slots)).unwrap();
+    assert!(!narrow_slots.is_empty());
+
+    // Fallback & Off modes emit zero icon slots and render readable abbreviations.
+    for mode in [IconMode::Fallback, IconMode::Off] {
+        app.icon_mode = mode;
+        let fb_backend = TestBackend::new(100, 24);
+        let mut fb_term = Terminal::new(fb_backend).unwrap();
+        let mut fb_slots = Vec::new();
+        fb_term.draw(|f| render_with_icons(f, &app, &mut fb_slots)).unwrap();
+        assert!(fb_slots.is_empty());
+        let fb_rendered = (0..24)
+            .map(|y| buffer_row(fb_term.backend().buffer(), y, 100))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(fb_rendered.contains("CDX"));
+    }
+}

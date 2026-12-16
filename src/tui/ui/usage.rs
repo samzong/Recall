@@ -195,14 +195,12 @@ fn build_usage_source_lines(
     ))];
 
     for source in &report.by_source {
-        let brand = crate::tui::source_brand::source_brand(&source.source);
-        let label = format!("{} {}", brand.mark, app.source_label_for(&source.source));
         lines.push(usage_bar_line(
-            &label,
+            app.source_label_for(&source.source),
             source.tokens.total_tokens,
             source_max,
             inner_width,
-            brand.color,
+            THEME.highlight,
         ));
     }
     if report.by_source.is_empty() {

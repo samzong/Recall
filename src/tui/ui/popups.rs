@@ -7,7 +7,6 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use crate::tui::app::App;
 use crate::tui::search_state::PanelFocus;
 use crate::tui::share_state::PendingCommandAction;
-use crate::tui::source_brand::source_brand;
 use crate::tui::theme::THEME;
 
 use unicode_width::UnicodeWidthStr;
@@ -74,15 +73,8 @@ pub(super) fn render_settings(f: &mut Frame, app: &App) {
     for (index, (source_id, label)) in app.all_sources.iter().enumerate() {
         let enabled = app.config.is_source_enabled(source_id);
         let prefix = if enabled { "[x]" } else { "[ ]" };
-        let selected = app.settings_selected == index + 1;
-        let style = if selected { selected_style } else { normal_style };
-        let brand = source_brand(source_id);
-        let mark_style = if selected { selected_style } else { Style::default().fg(brand.color) };
-        lines.push(Line::from(vec![
-            Span::styled(format!(" {prefix} "), style),
-            Span::styled(brand.mark, mark_style),
-            Span::styled(format!(" {label} ({source_id})"), style),
-        ]));
+        let style = if app.settings_selected == index + 1 { selected_style } else { normal_style };
+        lines.push(Line::from(Span::styled(format!(" {prefix} {label} ({source_id})"), style)));
     }
 
     let visible_lines = height.saturating_sub(2) as usize;

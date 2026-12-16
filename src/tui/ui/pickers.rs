@@ -143,7 +143,11 @@ pub(super) fn render_handoff_target_picker(f: &mut Frame, app: &App) {
     f.render_widget(widget, rect);
 }
 
-pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
+pub(super) fn render_filter_picker(
+    f: &mut Frame,
+    app: &App,
+    icon_slots: &mut Vec<crate::tui::icon_graphics::IconSlot>,
+) {
     let project = app.filters.editing == Some(FilterFocus::Project);
     let picker = app.filters.picker();
     let area = f.area();
@@ -152,48 +156,64 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
     } else {
         (area.width.min(76), " Filters > Source ", "press / to filter", " No sources")
     };
-    let rows: Vec<Option<String>> = if project {
-        app.project_picker_rows()
-            .iter()
-            .map(|row| match *row {
-                ProjectPickerRow::All => {
-                    let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
-                    Some(format!(" {marker} All projects"))
-                }
-                ProjectPickerRow::Project(index) => {
-                    app.project_directories.get(index).map(|project| {
-                        let marker =
-                            if app.filters.project.as_deref() == Some(project.directory.as_str()) {
+    let use_source_icons = !project && app.icon_mode.graphics_protocol().is_some();
+    let rows: Vec<Option<(String, Option<&'static crate::tui::agent_icon_data::IconBitmap>)>> =
+        if project {
+            app.project_picker_rows()
+                .iter()
+                .map(|row| match *row {
+                    ProjectPickerRow::All => {
+                        let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
+                        Some((format!(" {marker} All projects"), None))
+                    }
+                    ProjectPickerRow::Project(index) => {
+                        app.project_directories.get(index).map(|project| {
+                            let marker = if app.filters.project.as_deref()
+                                == Some(project.directory.as_str())
+                            {
                                 "(*)"
                             } else {
                                 "( )"
                             };
-                        let path =
-                            truncate_start(&project.directory, width.saturating_sub(30) as usize);
-                        format!(" {marker} {path}  {}", project.sessions)
-                    })
-                }
-            })
-            .collect()
-    } else {
-        app.source_picker_rows()
-            .iter()
-            .map(|row| match *row {
-                SourcePickerRow::All => {
-                    let marker = if app.filters.sources.is_empty() { "(*)" } else { "( )" };
-                    Some(format!(" {marker} All enabled sources"))
-                }
-                SourcePickerRow::Source(index) => {
-                    app.all_sources.get(index).map(|(source_id, label)| {
-                        let marker =
-                            if app.source_is_selected_in_picker(source_id) { "[x]" } else { "[ ]" };
-                        let brand = crate::tui::source_brand::source_brand(source_id);
-                        format!(" {marker} {} {label} ({source_id})", brand.mark)
-                    })
-                }
-            })
-            .collect()
-    };
+                            let path = truncate_start(
+                                &project.directory,
+                                width.saturating_sub(30) as usize,
+                            );
+                            (format!(" {marker} {path}  {}", project.sessions), None)
+                        })
+                    }
+                })
+                .collect()
+        } else {
+            app.source_picker_rows()
+                .iter()
+                .map(|row| match *row {
+                    SourcePickerRow::All => {
+                        let marker = if app.filters.sources.is_empty() { "(*)" } else { "( )" };
+                        Some((format!(" {marker} All enabled sources"), None))
+                    }
+                    SourcePickerRow::Source(index) => {
+                        app.all_sources.get(index).map(|(source_id, label)| {
+                            let marker = if app.source_is_selected_in_picker(source_id) {
+                                "[x]"
+                            } else {
+                                "[ ]"
+                            };
+                            let bitmap = if use_source_icons {
+                                crate::tui::source_brand::source_icon_bitmap(source_id)
+                            } else {
+                                None
+                            };
+                            if bitmap.is_some() {
+                                (format!(" {marker}    {label} ({source_id})"), bitmap)
+                            } else {
+                                (format!(" {marker} {label} ({source_id})"), None)
+                            }
+                        })
+                    }
+                })
+                .collect()
+        };
     let desired_height = rows.len().saturating_add(7).min(u16::MAX as usize) as u16;
     let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
@@ -232,9 +252,23 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
         lines.push(Line::from(Span::styled(empty, muted_style)));
     } else {
         for (offset, row) in rows[start..end].iter().enumerate() {
-            if let Some(text) = row {
+            if let Some((text, bitmap)) = row {
                 let style =
                     if start + offset == picker.selected { selected_style } else { normal_style };
+                if let Some(bitmap) = bitmap {
+                    let icon_x = popup.x.saturating_add(6);
+                    let icon_y = popup.y.saturating_add(3 + offset as u16);
+                    if icon_x.saturating_add(crate::tui::icon_graphics::ICON_CELL_WIDTH)
+                        < popup.right()
+                        && icon_y < popup.bottom().saturating_sub(1)
+                    {
+                        icon_slots.push(crate::tui::icon_graphics::IconSlot {
+                            x: icon_x,
+                            y: icon_y,
+                            bitmap: *bitmap,
+                        });
+                    }
+                }
                 lines.push(Line::from(Span::styled(text.clone(), style)));
             }
         }

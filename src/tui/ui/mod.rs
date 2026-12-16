@@ -18,6 +18,7 @@ use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::tui::app::App;
+use crate::tui::icon_graphics::IconSlot;
 use crate::tui::share_state::{AppMode, ForgetOrigin, ResumeOrigin};
 use crate::tui::theme::THEME;
 
@@ -175,11 +176,18 @@ pub(super) fn format_compact(value: i64) -> String {
         value.to_string()
     }
 }
+#[cfg(test)]
 pub(crate) fn render(f: &mut Frame, app: &App) {
+    let mut slots = Vec::new();
+    render_with_icons(f, app, &mut slots);
+}
+
+pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
+    let mut hidden_slots = Vec::new();
     match app.mode {
-        AppMode::Search => search::render_search(f, app),
+        AppMode::Search => search::render_search(f, app, icon_slots),
         AppMode::SelectedSessions => {
-            search::render_search(f, app);
+            search::render_search(f, app, &mut hidden_slots);
             selection::render_selected_sessions_popup(f, app);
         }
         AppMode::Usage => usage::render_usage_dashboard(f, app),
@@ -190,14 +198,14 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
         }
         AppMode::ShareResult => {
             match app.share_popup.as_ref().map(|p| p.origin) {
-                Some(ResumeOrigin::Search) => search::render_search(f, app),
+                Some(ResumeOrigin::Search) => search::render_search(f, app, &mut hidden_slots),
                 _ => viewing::render_viewing(f, app),
             }
             popups::render_share_result(f, app);
         }
         AppMode::Filters => {
-            search::render_search(f, app);
-            search::render_filter_picker(f, app);
+            search::render_search(f, app, &mut hidden_slots);
+            search::render_filter_picker(f, app, icon_slots);
         }
         AppMode::HandoffTarget => {
             viewing::render_viewing(f, app);
@@ -211,7 +219,7 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
             match app.export.origin {
                 crate::tui::app::ExportOrigin::Viewing => viewing::render_viewing(f, app),
                 crate::tui::app::ExportOrigin::SelectedSessions => {
-                    search::render_search(f, app);
+                    search::render_search(f, app, &mut hidden_slots);
                     if !app.selection.is_empty() {
                         selection::render_selected_sessions_popup(f, app);
                     }
@@ -220,13 +228,13 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
             popups::render_export_input(f, app);
         }
         AppMode::Settings => {
-            search::render_search(f, app);
+            search::render_search(f, app, &mut hidden_slots);
             popups::render_settings(f, app);
         }
         AppMode::ConfirmResume => {
             match app.pending_resume.as_ref().map(|p| p.origin) {
                 Some(ResumeOrigin::Viewing) => viewing::render_viewing(f, app),
-                _ => search::render_search(f, app),
+                _ => search::render_search(f, app, &mut hidden_slots),
             }
             popups::render_confirm_resume(f, app);
         }
@@ -234,10 +242,10 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
             match app.pending_forget.as_ref().map(|p| p.origin) {
                 Some(ForgetOrigin::Viewing) => viewing::render_viewing(f, app),
                 Some(ForgetOrigin::SelectedSessions) => {
-                    search::render_search(f, app);
+                    search::render_search(f, app, &mut hidden_slots);
                     selection::render_selected_sessions_popup(f, app);
                 }
-                _ => search::render_search(f, app),
+                _ => search::render_search(f, app, &mut hidden_slots),
             }
             forget::render_confirm_forget(f, app);
         }
