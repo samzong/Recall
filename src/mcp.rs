@@ -217,7 +217,10 @@ impl RecallMcp {
                 .await
                 .ok()
                 .flatten()
-                .ok_or(message)
+                .ok_or_else(|| match &*lock_index(&self.index) {
+                    IndexState::Ready(store) if store_is_empty(store) => EMPTY_INDEX.to_string(),
+                    _ => message,
+                })
             }
         };
         Ok(json_result(result.map_err(|message| empty_detail(Some(message)))))
@@ -597,11 +600,7 @@ fn get_session(
         .get_session_by_id(&args.session_id)
         .map_err(|error| SessionReadError::Failed(error.to_string()))?
         .ok_or_else(|| {
-            SessionReadError::Missing(if store_is_empty(store) {
-                EMPTY_INDEX.to_string()
-            } else {
-                format!("{SESSION_NOT_FOUND} {}", args.session_id)
-            })
+            SessionReadError::Missing(format!("{SESSION_NOT_FOUND} {}", args.session_id))
         })?;
     get_ready(store, args, session).map_err(SessionReadError::Failed)
 }
