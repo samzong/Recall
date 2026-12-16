@@ -81,19 +81,26 @@ impl IconRenderer {
         } else if self.protocol == Some(GraphicsProtocol::Sixel) {
             self.pending_sixel_clears.clear();
             for &(old_x, old_y, _, _) in &self.previous_sixel_slots {
-                if slots.iter().any(|s| s.x == old_x && s.y == old_y) {
-                    continue;
-                }
-                if old_y >= area.y
-                    && old_y < area.bottom()
-                    && old_x >= area.x
-                    && old_x.saturating_add(1) < area.right()
-                    && let (Some(c0), Some(c1)) =
-                        (buf.cell((old_x, old_y)), buf.cell((old_x + 1, old_y)))
-                    && c0.symbol() == " "
-                    && c1.symbol() == " "
-                {
-                    self.pending_sixel_clears.push((old_x, old_y, c0.bg));
+                for cx in [old_x, old_x.saturating_add(1)] {
+                    let covered_by_new = slots
+                        .iter()
+                        .any(|s| s.y == old_y && (cx == s.x || cx == s.x.saturating_add(1)));
+                    if covered_by_new {
+                        continue;
+                    }
+                    if old_y >= area.y
+                        && old_y < area.bottom()
+                        && cx >= area.x
+                        && cx < area.right()
+                        && let Some(cell) = buf.cell((cx, old_y))
+                        && cell.symbol() == " "
+                        && !self
+                            .pending_sixel_clears
+                            .iter()
+                            .any(|&(px, py, _)| px == cx && py == old_y)
+                    {
+                        self.pending_sixel_clears.push((cx, old_y, cell.bg));
+                    }
                 }
             }
         }
@@ -169,7 +176,7 @@ impl IconRenderer {
         for &(cx, cy, cbg) in &self.pending_sixel_clears {
             write!(writer, "\x1b[{};{}H", cy + 1, cx + 1)?;
             write_sgr_bg(writer, cbg)?;
-            writer.write_all(b"  \x1b[0m")?;
+            writer.write_all(b" \x1b[0m")?;
         }
         for slot in slots {
             let same_as_prev = self.previous_sixel_slots.iter().any(|&(ox, oy, oid, obg)| {
@@ -605,6 +612,18 @@ mod tests {
         renderer.flush_sixel_icons(&mut out3, &slots3).unwrap();
         let s3 = String::from_utf8(out3).unwrap();
         assert!(s3.contains("  \x1b[0m\x1b[2;2H\x1bP0;1q"));
+
+        // Closing a popup where cell x gets text ('d') and cell x+1 stays space (' ')
+        // still clears cell x+1 individually so no half-cell Sixel sliver remains.
+        buf.cell_mut((1, 1)).unwrap().set_symbol("d");
+        buf.cell_mut((2, 1)).unwrap().set_symbol(" ");
+        let mut empty_slots = Vec::new();
+        renderer.prepare_buffer(&mut buf, &mut empty_slots);
+        let mut out4 = Vec::new();
+        renderer.flush_sixel_icons(&mut out4, &empty_slots).unwrap();
+        let s4 = String::from_utf8(out4).unwrap();
+        assert!(s4.contains("\x1b[2;3H\x1b[49m \x1b[0m"));
+        assert!(!s4.contains("\x1b[2;2H"));
     }
 
     #[test]

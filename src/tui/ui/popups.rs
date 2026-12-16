@@ -13,11 +13,12 @@ use crate::tui::theme::THEME;
 
 use unicode_width::UnicodeWidthStr;
 
-pub(super) fn render_export_input(f: &mut Frame, app: &App) {
+pub(super) fn render_export_input(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let popup_height = 3u16.min(area.height);
     let y = area.y + area.height.saturating_sub(popup_height + 1);
     let popup_area = Rect::new(area.x, y, area.width, popup_height);
+    clip_icon_slots(icon_slots, popup_area);
 
     let block = Block::default()
         .title(" Export to (Tab .md/.jsonl, Enter confirm, Esc cancel) ")
@@ -107,7 +108,7 @@ pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<Ico
     f.render_widget(widget, popup);
 }
 
-pub(super) fn render_share_result(f: &mut Frame, app: &App) {
+pub(super) fn render_share_result(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let Some(popup) = app.share_popup.as_ref() else {
         return;
     };
@@ -118,6 +119,7 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, rect);
 
     let border = if popup.is_error { THEME.error } else { THEME.success };
     let title = if popup.is_error { " Share failed " } else { " Session shared " };
@@ -175,7 +177,7 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App) {
     f.render_widget(widget, rect);
 }
 
-pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
+pub(super) fn render_confirm_resume(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let Some(pending) = app.pending_resume.as_ref() else {
         return;
     };
@@ -186,6 +188,7 @@ pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let block_title = match pending.action {
         PendingCommandAction::Resume => " Resume session ",
@@ -400,12 +403,9 @@ mod bounds_tests {
             }],
             origin: ForgetOrigin::Search,
         });
-        let renderers: [fn(&mut Frame, &App); 6] = [
+        let renderers: [fn(&mut Frame, &App, &mut Vec<IconSlot>); 6] = [
             render_export_input,
-            |f, app| {
-                let mut slots = Vec::new();
-                render_settings(f, app, &mut slots);
-            },
+            render_settings,
             render_share_result,
             render_confirm_resume,
             crate::tui::ui::forget::render_confirm_forget,
@@ -416,7 +416,12 @@ mod bounds_tests {
             for (width, height) in [(0, 0), (1, 1), (5, 3), (12, 4), (80, 24)] {
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-                    terminal.draw(|frame| render(frame, &app)).unwrap();
+                    terminal
+                        .draw(|frame| {
+                            let mut slots = Vec::new();
+                            render(frame, &app, &mut slots);
+                        })
+                        .unwrap();
                     if width > 0 && height > 0 {
                         let cursor = terminal.get_cursor_position().unwrap();
                         assert!(cursor.x < width && cursor.y < height);

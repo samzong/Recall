@@ -183,12 +183,11 @@ pub(crate) fn render(f: &mut Frame, app: &App) {
 }
 
 pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
-    let mut hidden_slots = Vec::new();
     match app.mode {
         AppMode::Search => search::render_search(f, app, icon_slots),
         AppMode::SelectedSessions => {
-            search::render_search(f, app, &mut hidden_slots);
-            selection::render_selected_sessions_popup(f, app);
+            search::render_search(f, app, icon_slots);
+            selection::render_selected_sessions_popup(f, app, icon_slots);
         }
         AppMode::Usage => usage::render_usage_dashboard(f, app),
         AppMode::Viewing => viewing::render_viewing(f, app),
@@ -198,10 +197,10 @@ pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<I
         }
         AppMode::ShareResult => {
             match app.share_popup.as_ref().map(|p| p.origin) {
-                Some(ResumeOrigin::Search) => search::render_search(f, app, &mut hidden_slots),
+                Some(ResumeOrigin::Search) => search::render_search(f, app, icon_slots),
                 _ => viewing::render_viewing(f, app),
             }
-            popups::render_share_result(f, app);
+            popups::render_share_result(f, app, icon_slots);
         }
         AppMode::Filters => {
             search::render_search(f, app, icon_slots);
@@ -219,13 +218,13 @@ pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<I
             match app.export.origin {
                 crate::tui::app::ExportOrigin::Viewing => viewing::render_viewing(f, app),
                 crate::tui::app::ExportOrigin::SelectedSessions => {
-                    search::render_search(f, app, &mut hidden_slots);
+                    search::render_search(f, app, icon_slots);
                     if !app.selection.is_empty() {
-                        selection::render_selected_sessions_popup(f, app);
+                        selection::render_selected_sessions_popup(f, app, icon_slots);
                     }
                 }
             }
-            popups::render_export_input(f, app);
+            popups::render_export_input(f, app, icon_slots);
         }
         AppMode::Settings => {
             search::render_search(f, app, icon_slots);
@@ -234,20 +233,20 @@ pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<I
         AppMode::ConfirmResume => {
             match app.pending_resume.as_ref().map(|p| p.origin) {
                 Some(ResumeOrigin::Viewing) => viewing::render_viewing(f, app),
-                _ => search::render_search(f, app, &mut hidden_slots),
+                _ => search::render_search(f, app, icon_slots),
             }
-            popups::render_confirm_resume(f, app);
+            popups::render_confirm_resume(f, app, icon_slots);
         }
         AppMode::ConfirmForget => {
             match app.pending_forget.as_ref().map(|p| p.origin) {
                 Some(ForgetOrigin::Viewing) => viewing::render_viewing(f, app),
                 Some(ForgetOrigin::SelectedSessions) => {
-                    search::render_search(f, app, &mut hidden_slots);
-                    selection::render_selected_sessions_popup(f, app);
+                    search::render_search(f, app, icon_slots);
+                    selection::render_selected_sessions_popup(f, app, icon_slots);
                 }
-                _ => search::render_search(f, app, &mut hidden_slots),
+                _ => search::render_search(f, app, icon_slots),
             }
-            forget::render_confirm_forget(f, app);
+            forget::render_confirm_forget(f, app, icon_slots);
         }
     }
 }

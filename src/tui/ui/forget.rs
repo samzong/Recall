@@ -6,13 +6,14 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
+use crate::tui::icon_graphics::{IconSlot, clip_icon_slots};
 use crate::tui::theme::THEME;
 
 use super::truncate_to_width;
 
 const MAX_LISTED_FORGET_ITEMS: usize = 5;
 
-pub(super) fn render_confirm_forget(f: &mut Frame, app: &App) {
+pub(super) fn render_confirm_forget(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let Some(pending) = app.pending_forget.as_ref() else {
         return;
     };
@@ -132,6 +133,7 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let title = if count <= 1 {
         " Forget session ".to_string()
