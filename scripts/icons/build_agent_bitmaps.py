@@ -26,8 +26,8 @@ SIZE = 16
 SUPERSAMPLE = 4  # 4x4 = 16 samples per pixel -> exact 0..=15 4-bit alpha
 PAD = 1.0  # 1px padding on 16x16 canvas -> 14x14 active icon box
 
-# (svg_stem, stable_kitty_id, (r, g, b))
-ICONS: list[tuple[str, int, tuple[int, int, int]]] = [
+# (icon_name, stable_kitty_id, (r, g, b)) or (icon_name, stable_kitty_id, (r, g, b), svg_stem)
+ICONS: list[tuple[str, int, tuple[int, int, int]] | tuple[str, int, tuple[int, int, int], str]] = [
     ("claude", 1, (217, 119, 87)),
     ("codex", 2, (16, 163, 127)),
     ("opencode", 3, (245, 166, 35)),
@@ -60,6 +60,15 @@ ICONS: list[tuple[str, int, tuple[int, int, int]]] = [
     ("junie", 30, (74, 222, 128)),
     ("zedindustries", 31, (59, 130, 246)),
     ("warp", 32, (1, 164, 255)),
+    ("cherrystudio", 33, (239, 83, 80)),
+    ("codewhale", 34, (56, 189, 248)),
+    ("roo", 35, (62, 180, 137)),
+    ("mistralvibe", 36, (255, 112, 0)),
+    ("zcode", 37, (72, 187, 120)),
+    ("primeagent", 38, (168, 85, 247)),
+    ("gjc", 39, (96, 165, 250)),
+    ("senpi", 40, (244, 114, 182), "pi"),
+    ("rxagent", 41, (45, 212, 191)),
 ]
 
 
@@ -187,8 +196,10 @@ def rasterize_4bit(contours: list[list[tuple[float, float]]]) -> bytes:
 
 def generate(output: Path) -> None:
     entries: list[tuple[str, int, tuple[int, int, int], bytes]] = []
-    for name, icon_id, rgb in ICONS:
-        svg_path = MARKS_DIR / f"{name}.svg"
+    for spec in ICONS:
+        name, icon_id, rgb = spec[0], spec[1], spec[2]
+        svg_stem = spec[3] if len(spec) == 4 else name
+        svg_path = MARKS_DIR / f"{svg_stem}.svg"
         if not svg_path.is_file():
             raise FileNotFoundError(f"missing SVG mark: {svg_path}")
         contours = svg_to_polygons(svg_path)

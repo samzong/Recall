@@ -48,10 +48,20 @@ identify third-party tools and do not imply affiliation or endorsement.
 | `junie` | `junie` | JetBrains Junie via Lobe Icons (MIT) |
 | `zedindustries` | `zed` | Zed Industries via Simple Icons (CC0-1.0) |
 | `warp` | `warp` | Warp via Simple Icons (CC0-1.0) |
+| `cherrystudio` | `cherry-studio` | Cherry Studio via Lobe Icons (MIT) |
+| `codewhale` | `codewhale` | Codewhale (`codewhale-hq/Codewhale`, MIT) |
+| `roo` | `roo` | Roo Code (`RooCodeInc/Roo-Code`, Apache-2.0) |
+| `mistralvibe` | `mistral-vibe` | Mistral AI (`mistralai/mistral-vibe`, Apache-2.0) |
+| `zcode` | `zcode` | Z.ai via Lobe Icons (MIT) |
+| `primeagent` | `prime-agent` | Prime Intellect (proprietary) |
+| `gjc` | `gjc` | Simplified monochrome silhouette inspired by Gajae Code (`Yeachan-Heo/gajae-code`) |
+| `senpi` | `senpi` | Reuses `pi` mark with distinct brand tint for Senpi (`code-yeongyu/senpi`) |
+| `rxagent` | `rx-agent` | Rx (`samzong/Rx`) |
 
 ## MIT License (icon packaging & build script)
 
 Copyright (c) 2023 LobeHub
+Copyright (c) 2024-2025 DeepSeek-TUI Contributors
 Copyright (c) 2025 qintmb
 Copyright (c) 2026 herdr-kit contributors
 

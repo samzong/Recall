@@ -1,11 +1,12 @@
 use ratatui::style::Color;
 
 use crate::tui::agent_icon_data::{
-    ICON_AGY, ICON_AMP, ICON_CLAUDE, ICON_CLINE, ICON_CODEBUDDY, ICON_CODEX, ICON_COPILOT,
-    ICON_CRUSH, ICON_CURSOR, ICON_DEEPSEEK, ICON_DEVIN, ICON_DROID, ICON_GEMINI, ICON_GOOSE,
-    ICON_GROK, ICON_JUNIE, ICON_KILO, ICON_KIMCHI, ICON_KIMI, ICON_KIRO, ICON_MINIMAX, ICON_MUSE,
-    ICON_OMP, ICON_OPENCODE, ICON_OPENHANDS, ICON_PI, ICON_QODERCLI, ICON_QWEN, ICON_TRAE,
-    ICON_WARP, ICON_XIAOMIMIMO, ICON_ZEDINDUSTRIES, IconBitmap,
+    ICON_AGY, ICON_AMP, ICON_CHERRYSTUDIO, ICON_CLAUDE, ICON_CLINE, ICON_CODEBUDDY, ICON_CODEWHALE,
+    ICON_CODEX, ICON_COPILOT, ICON_CRUSH, ICON_CURSOR, ICON_DEEPSEEK, ICON_DEVIN, ICON_DROID,
+    ICON_GEMINI, ICON_GJC, ICON_GOOSE, ICON_GROK, ICON_JUNIE, ICON_KILO, ICON_KIMCHI, ICON_KIMI,
+    ICON_KIRO, ICON_MINIMAX, ICON_MISTRALVIBE, ICON_MUSE, ICON_OMP, ICON_OPENCODE, ICON_OPENHANDS,
+    ICON_PI, ICON_PRIMEAGENT, ICON_QODERCLI, ICON_QWEN, ICON_ROO, ICON_RXAGENT, ICON_SENPI,
+    ICON_TRAE, ICON_WARP, ICON_XIAOMIMIMO, ICON_ZCODE, ICON_ZEDINDUSTRIES, IconBitmap,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +100,15 @@ fn source_icon_bitmap(source: &str) -> Option<&'static IconBitmap> {
         "junie" => &ICON_JUNIE,
         "zed" => &ICON_ZEDINDUSTRIES,
         "warp" => &ICON_WARP,
+        "cherry-studio" => &ICON_CHERRYSTUDIO,
+        "codewhale" => &ICON_CODEWHALE,
+        "roo" => &ICON_ROO,
+        "mistral-vibe" => &ICON_MISTRALVIBE,
+        "zcode" => &ICON_ZCODE,
+        "prime-agent" => &ICON_PRIMEAGENT,
+        "gjc" => &ICON_GJC,
+        "senpi" => &ICON_SENPI,
+        "rx-agent" => &ICON_RXAGENT,
         _ => return None,
     })
 }
@@ -111,19 +121,7 @@ pub(crate) fn source_brand_color(source: &str) -> Color {
         let (r, g, b) = bitmap.rgb;
         return Color::Rgb(r, g, b);
     }
-    let (r, g, b) = match source {
-        "roo" => (62, 180, 137),
-        "zcode" => (72, 187, 120),
-        "mistral-vibe" => (255, 112, 0),
-        "cherry-studio" => (239, 83, 80),
-        "codewhale" => (56, 189, 248),
-        "gjc" => (96, 165, 250),
-        "prime-agent" => (168, 85, 247),
-        "rx-agent" => (45, 212, 191),
-        "senpi" => (244, 114, 182),
-        _ => (120, 200, 120),
-    };
-    Color::Rgb(r, g, b)
+    Color::Rgb(120, 200, 120)
 }
 
 #[cfg(test)]
@@ -161,7 +159,23 @@ mod tests {
         assert_eq!(source_icon_bitmap("antigravity"), source_icon_bitmap("antigravity-cli"));
         assert_eq!(source_icon_bitmap("copilot-cli"), source_icon_bitmap("copilot-chat"));
         assert_eq!(source_icon_bitmap("claude-code"), source_icon_bitmap("openclaude"));
-        assert!(source_icon_bitmap("roo").is_none());
+        assert_ne!(source_icon_bitmap("pi"), source_icon_bitmap("senpi"));
+        assert_eq!(
+            source_icon_bitmap("pi").unwrap().alpha,
+            source_icon_bitmap("senpi").unwrap().alpha
+        );
+        assert!(source_icon_bitmap("unknown-source").is_none());
         assert_ne!(source_brand_color("claude-code"), source_brand_color("codex"));
+    }
+
+    #[test]
+    fn every_registered_adapter_has_an_icon_bitmap() {
+        for adapter in crate::adapters::all_adapters() {
+            assert!(
+                source_icon_bitmap(adapter.id()).is_some(),
+                "missing icon bitmap for registered adapter {}",
+                adapter.id()
+            );
+        }
     }
 }
