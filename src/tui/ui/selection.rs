@@ -7,6 +7,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::share::MAX_BUNDLE_SESSIONS;
 use crate::tui::app::App;
+use crate::tui::icon_graphics::{IconSlot, clip_icon_slots};
 use crate::tui::theme::THEME;
 
 use super::truncate_to_width;
@@ -46,7 +47,11 @@ pub(super) fn selection_checkbox(
     (4, Some(span))
 }
 
-pub(super) fn render_selected_sessions_popup(f: &mut Frame, app: &App) {
+pub(super) fn render_selected_sessions_popup(
+    f: &mut Frame,
+    app: &App,
+    icon_slots: &mut Vec<IconSlot>,
+) {
     let area = f.area();
     let available_height = area.height.saturating_sub(1);
     if area.width == 0 || available_height == 0 {
@@ -62,6 +67,7 @@ pub(super) fn render_selected_sessions_popup(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (available_height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let title = if count == 1 {
         " 1 session selected ".to_string()

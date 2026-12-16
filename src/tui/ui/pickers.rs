@@ -156,7 +156,6 @@ pub(super) fn render_filter_picker(
     } else {
         (area.width.min(76), " Filters > Source ", "press / to filter", " No sources")
     };
-    let use_source_icons = !project && app.icon_mode.graphics_protocol().is_some();
     let rows: Vec<Option<(String, Option<&'static crate::tui::agent_icon_data::IconBitmap>)>> =
         if project {
             app.project_picker_rows()
@@ -199,16 +198,7 @@ pub(super) fn render_filter_picker(
                             } else {
                                 "[ ]"
                             };
-                            let bitmap = if use_source_icons {
-                                crate::tui::source_brand::source_icon_bitmap(source_id)
-                            } else {
-                                None
-                            };
-                            if bitmap.is_some() {
-                                (format!(" {marker}    {label} ({source_id})"), bitmap)
-                            } else {
-                                (format!(" {marker} {label} ({source_id})"), None)
-                            }
+                            super::source_row(app, width, marker, source_id, label)
                         })
                     }
                 })
@@ -289,7 +279,7 @@ pub(super) fn render_filter_picker(
         Span::styled(" clear input", muted_style),
     ]));
     f.render_widget(Clear, popup);
-    f.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), popup);
+    f.render_widget(Paragraph::new(lines).block(block), popup);
     if picker.typing && popup.width > 2 && popup.height > 2 {
         let cursor_offset = UnicodeWidthStr::width(&picker.query[..picker.cursor])
             .saturating_add(9)

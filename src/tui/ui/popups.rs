@@ -5,19 +5,19 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use crate::tui::app::App;
-use crate::tui::icon_graphics::{ICON_CELL_WIDTH, IconSlot, clip_icon_slots};
+use crate::tui::icon_graphics::{IconSlot, clip_icon_slots};
 use crate::tui::search_state::PanelFocus;
 use crate::tui::share_state::PendingCommandAction;
-use crate::tui::source_brand::source_icon_bitmap;
 use crate::tui::theme::THEME;
 
 use unicode_width::UnicodeWidthStr;
 
-pub(super) fn render_export_input(f: &mut Frame, app: &App) {
+pub(super) fn render_export_input(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let popup_height = 3u16.min(area.height);
     let y = area.y + area.height.saturating_sub(popup_height + 1);
     let popup_area = Rect::new(area.x, y, area.width, popup_height);
+    clip_icon_slots(icon_slots, popup_area);
 
     let block = Block::default()
         .title(" Export to (Tab .md/.jsonl, Enter confirm, Esc cancel) ")
@@ -63,7 +63,6 @@ pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<Ico
     let mut lines = Vec::new();
     let selected_style = Style::default().bg(THEME.selected_bg).fg(THEME.selected_fg);
     let normal_style = Style::default().fg(THEME.text);
-    let use_source_icons = app.icon_mode.graphics_protocol().is_some();
 
     lines.push(Line::from(vec![
         Span::styled(" Time Scope: ", Style::default().fg(THEME.text_muted)),
@@ -82,32 +81,22 @@ pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<Ico
         let enabled = app.config.is_source_enabled(source_id);
         let prefix = if enabled { "[x]" } else { "[ ]" };
         let style = if app.settings_selected == index + 1 { selected_style } else { normal_style };
-        let bitmap = if use_source_icons { source_icon_bitmap(source_id) } else { None };
-        let text = if let Some(bitmap) = bitmap {
-            let line_idx = index + 2;
-            let scroll_usize = scroll as usize;
-            if line_idx >= scroll_usize && line_idx < scroll_usize.saturating_add(visible_lines) {
-                let icon_x = popup.x.saturating_add(6);
-                let icon_y = popup.y.saturating_add(1 + (line_idx - scroll_usize) as u16);
-                if icon_x.saturating_add(ICON_CELL_WIDTH) < popup.right()
-                    && icon_y < popup.bottom().saturating_sub(1)
-                {
-                    icon_slots.push(IconSlot::new(icon_x, icon_y, bitmap));
-                }
-            }
-            format!(" {prefix}    {label} ({source_id})")
-        } else {
-            format!(" {prefix} {label} ({source_id})")
-        };
+        let (text, bitmap) = super::source_row(app, width, prefix, source_id, label);
+        if let Some(bitmap) = bitmap
+            && let Some(offset) = (index + 2).checked_sub(scroll as usize)
+            && offset < visible_lines
+        {
+            icon_slots.push(IconSlot::new(popup.x + 6, popup.y + 1 + offset as u16, bitmap));
+        }
         lines.push(Line::from(Span::styled(text, style)));
     }
 
-    let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false }).scroll((scroll, 0));
+    let widget = Paragraph::new(lines).block(block).scroll((scroll, 0));
     f.render_widget(Clear, popup);
     f.render_widget(widget, popup);
 }
 
-pub(super) fn render_share_result(f: &mut Frame, app: &App) {
+pub(super) fn render_share_result(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let Some(popup) = app.share_popup.as_ref() else {
         return;
     };
@@ -118,6 +107,7 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, rect);
 
     let border = if popup.is_error { THEME.error } else { THEME.success };
     let title = if popup.is_error { " Share failed " } else { " Session shared " };
@@ -175,7 +165,7 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App) {
     f.render_widget(widget, rect);
 }
 
-pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
+pub(super) fn render_confirm_resume(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let Some(pending) = app.pending_resume.as_ref() else {
         return;
     };
@@ -186,6 +176,7 @@ pub(super) fn render_confirm_resume(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
+    clip_icon_slots(icon_slots, popup);
 
     let block_title = match pending.action {
         PendingCommandAction::Resume => " Resume session ",
@@ -400,12 +391,9 @@ mod bounds_tests {
             }],
             origin: ForgetOrigin::Search,
         });
-        let renderers: [fn(&mut Frame, &App); 6] = [
+        let renderers: [fn(&mut Frame, &App, &mut Vec<IconSlot>); 6] = [
             render_export_input,
-            |f, app| {
-                let mut slots = Vec::new();
-                render_settings(f, app, &mut slots);
-            },
+            render_settings,
             render_share_result,
             render_confirm_resume,
             crate::tui::ui::forget::render_confirm_forget,
@@ -416,7 +404,12 @@ mod bounds_tests {
             for (width, height) in [(0, 0), (1, 1), (5, 3), (12, 4), (80, 24)] {
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-                    terminal.draw(|frame| render(frame, &app)).unwrap();
+                    terminal
+                        .draw(|frame| {
+                            let mut slots = Vec::new();
+                            render(frame, &app, &mut slots);
+                        })
+                        .unwrap();
                     if width > 0 && height > 0 {
                         let cursor = terminal.get_cursor_position().unwrap();
                         assert!(cursor.x < width && cursor.y < height);

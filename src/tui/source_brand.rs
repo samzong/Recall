@@ -31,6 +31,8 @@ impl IconStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GraphicsProtocol {
     None,
+    #[cfg(windows)]
+    QuerySixel,
     Kitty,
     Sixel,
 }
@@ -48,20 +50,22 @@ impl IconMode {
             IconStyle::Off => Self::Off,
             IconStyle::Auto => match protocol {
                 GraphicsProtocol::None => Self::Fallback,
+                #[cfg(windows)]
+                GraphicsProtocol::QuerySixel => Self::Fallback,
                 proto => Self::Graphics(proto),
             },
         }
     }
 
-    pub(crate) fn graphics_protocol(self) -> Option<GraphicsProtocol> {
+    pub(crate) fn bitmap(self, id: &str) -> Option<&'static IconBitmap> {
         match self {
-            Self::Graphics(proto) => Some(proto),
-            Self::Off | Self::Fallback => None,
+            Self::Graphics(_) => source_icon_bitmap(id),
+            Self::Fallback | Self::Off => None,
         }
     }
 }
 
-pub(crate) fn source_icon_bitmap(source: &str) -> Option<&'static IconBitmap> {
+fn source_icon_bitmap(source: &str) -> Option<&'static IconBitmap> {
     Some(match source {
         "claude-code" | "openclaude" => &ICON_CLAUDE,
         "codex" => &ICON_CODEX,

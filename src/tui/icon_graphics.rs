@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
+use unicode_width::UnicodeWidthStr;
 
 use crate::tui::agent_icon_data::{ICON_SIZE, IconBitmap};
 use crate::tui::source_brand::{GraphicsProtocol, IconStyle};
@@ -41,6 +42,7 @@ pub(crate) struct IconRenderer {
     last_area: Rect,
     previous_sixel_slots: Vec<(u16, u16, u32, Color)>,
     pending_sixel_clears: Vec<(u16, u16, Color)>,
+    sixel_size: usize,
 }
 
 impl IconRenderer {
@@ -55,6 +57,7 @@ impl IconRenderer {
             last_area: Rect::default(),
             previous_sixel_slots: Vec::new(),
             pending_sixel_clears: Vec::new(),
+            sixel_size: ICON_SIZE,
         }
     }
 
@@ -62,6 +65,9 @@ impl IconRenderer {
         let area = buf.area;
         if area != self.last_area {
             self.last_area = area;
+            if self.protocol == Some(GraphicsProtocol::Sixel) {
+                self.sixel_size = sixel_cell_size();
+            }
             self.previous_sixel_slots.clear();
             self.pending_sixel_clears.clear();
         }
@@ -81,19 +87,21 @@ impl IconRenderer {
         } else if self.protocol == Some(GraphicsProtocol::Sixel) {
             self.pending_sixel_clears.clear();
             for &(old_x, old_y, _, _) in &self.previous_sixel_slots {
-                if slots.iter().any(|s| s.x == old_x && s.y == old_y) {
-                    continue;
-                }
-                if old_y >= area.y
-                    && old_y < area.bottom()
-                    && old_x >= area.x
-                    && old_x.saturating_add(1) < area.right()
-                    && let (Some(c0), Some(c1)) =
-                        (buf.cell((old_x, old_y)), buf.cell((old_x + 1, old_y)))
-                    && c0.symbol() == " "
-                    && c1.symbol() == " "
-                {
-                    self.pending_sixel_clears.push((old_x, old_y, c0.bg));
+                for cx in [old_x, old_x.saturating_add(1)] {
+                    let covered_by_new = slots
+                        .iter()
+                        .any(|s| s.y == old_y && (cx == s.x || cx == s.x.saturating_add(1)));
+                    if covered_by_new {
+                        continue;
+                    }
+                    let inside_wide_char = cx > area.x
+                        && buf.cell((cx - 1, old_y)).is_some_and(|left| left.symbol().width() > 1);
+                    if !inside_wide_char
+                        && let Some(cell) = buf.cell((cx, old_y))
+                        && cell.symbol() == " "
+                    {
+                        self.pending_sixel_clears.push((cx, old_y, cell.bg));
+                    }
                 }
             }
         }
@@ -169,7 +177,7 @@ impl IconRenderer {
         for &(cx, cy, cbg) in &self.pending_sixel_clears {
             write!(writer, "\x1b[{};{}H", cy + 1, cx + 1)?;
             write_sgr_bg(writer, cbg)?;
-            writer.write_all(b"  \x1b[0m")?;
+            writer.write_all(b" \x1b[0m")?;
         }
         for slot in slots {
             let same_as_prev = self.previous_sixel_slots.iter().any(|&(ox, oy, oid, obg)| {
@@ -178,13 +186,11 @@ impl IconRenderer {
             if same_as_prev {
                 continue;
             }
-            // Erase any previous Sixel pixels at this cell before drawing the new icon
-            // so transparent P2=1 pixels never composite over a scrolled-away icon.
             write!(writer, "\x1b[{};{}H", slot.y + 1, slot.x + 1)?;
             write_sgr_bg(writer, slot.bg)?;
             writer.write_all(b"  \x1b[0m")?;
             write!(writer, "\x1b[{};{}H", slot.y + 1, slot.x + 1)?;
-            write_sixel_icon(writer, slot.bitmap)?;
+            write_sixel_icon(writer, slot.bitmap, self.sixel_size)?;
         }
         writer.write_all(b"\x1b8")?;
         writer.flush()?;
@@ -196,7 +202,11 @@ impl IconRenderer {
 
     pub(crate) fn cleanup<W: Write>(&mut self, writer: &mut W) {
         if self.protocol == Some(GraphicsProtocol::Kitty) && self.kitty_uploaded_mask != 0 {
-            let _ = writer.write_all(b"\x1b_Ga=d,d=A,q=2\x1b\\");
+            for id in 1..64 {
+                if self.kitty_uploaded_mask & (1 << id) != 0 {
+                    let _ = write!(writer, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\");
+                }
+            }
             let _ = writer.flush();
             self.kitty_uploaded_mask = 0;
         }
@@ -230,160 +240,53 @@ fn write_sgr_bg<W: Write>(writer: &mut W, color: Color) -> io::Result<()> {
 }
 
 pub(crate) fn detect_graphics_protocol(style: IconStyle) -> GraphicsProtocol {
-    if style == IconStyle::Off {
+    use std::env::{var, var_os};
+
+    if style == IconStyle::Off
+        || crossterm::style::Colored::ansi_color_disabled()
+        || ["TMUX", "STY", "SSH_CONNECTION", "SSH_TTY", "ZELLIJ"]
+            .iter()
+            .any(|key| var_os(key).is_some())
+    {
         return GraphicsProtocol::None;
     }
-    if is_multiplexed_or_remote(
-        std::env::var_os("TMUX").is_some(),
-        std::env::var_os("STY").is_some(),
-        std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some(),
-    ) {
+    let term = var("TERM").unwrap_or_default();
+    if term == "dumb" || term.starts_with("screen") || term.starts_with("tmux") {
         return GraphicsProtocol::None;
     }
-
-    let term = std::env::var("TERM").unwrap_or_default();
-    let term_program = std::env::var("TERM_PROGRAM").unwrap_or_default();
-    let kitty_window = std::env::var_os("KITTY_WINDOW_ID").is_some();
-
-    #[cfg(unix)]
+    let program = var("TERM_PROGRAM").unwrap_or_default();
+    let version = var("TERM_PROGRAM_VERSION").unwrap_or_default();
+    if term == "xterm-kitty"
+        && var_os("KITTY_WINDOW_ID").is_some()
+        && let Some(dir) = var_os("KITTY_INSTALLATION_DIR")
     {
-        if let Some(reply) = probe_unix_terminal() {
-            return classify_probe_reply(&reply, &term, &term_program, kitty_window);
-        }
-        GraphicsProtocol::None
-    }
-
-    #[cfg(windows)]
-    {
-        let wt_session = std::env::var_os("WT_SESSION").is_some();
-        classify_windows_env(&term, &term_program, kitty_window, wt_session)
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (term, term_program, kitty_window);
-        GraphicsProtocol::None
-    }
-}
-
-fn is_multiplexed_or_remote(has_tmux: bool, has_screen: bool, has_ssh: bool) -> bool {
-    has_tmux || has_screen || has_ssh
-}
-
-fn supports_kitty_placeholders(term: &str, term_program: &str, kitty_window: bool) -> bool {
-    if kitty_window {
-        return true;
-    }
-    let term_lower = term.to_ascii_lowercase();
-    let prog_lower = term_program.to_ascii_lowercase();
-    term_lower.contains("kitty")
-        || term_lower.contains("ghostty")
-        || prog_lower.contains("kitty")
-        || prog_lower.contains("ghostty")
-}
-
-#[cfg(any(unix, test))]
-fn classify_probe_reply(
-    reply: &[u8],
-    term: &str,
-    term_program: &str,
-    kitty_window: bool,
-) -> GraphicsProtocol {
-    let has_kitty_ack = reply.windows(10).any(|w| w == b"_Gi=31;OK\x1b")
-        || reply.windows(9).any(|w| w == b"_Gi=31;OK");
-    if has_kitty_ack && supports_kitty_placeholders(term, term_program, kitty_window) {
-        return GraphicsProtocol::Kitty;
-    }
-    if da1_supports_sixel(reply) {
-        return GraphicsProtocol::Sixel;
-    }
-    GraphicsProtocol::None
-}
-
-#[cfg(any(windows, test))]
-fn classify_windows_env(
-    term: &str,
-    term_program: &str,
-    kitty_window: bool,
-    wt_session: bool,
-) -> GraphicsProtocol {
-    if supports_kitty_placeholders(term, term_program, kitty_window) {
-        return GraphicsProtocol::Kitty;
-    }
-    let prog_lower = term_program.to_ascii_lowercase();
-    if wt_session || prog_lower.contains("wezterm") || prog_lower.contains("mintty") {
-        return GraphicsProtocol::Sixel;
-    }
-    GraphicsProtocol::None
-}
-
-#[cfg(any(unix, test))]
-fn da1_supports_sixel(reply: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(reply);
-    let Some(start) = text.rfind("\x1b[?") else {
-        return false;
-    };
-    let rest = &text[start + 3..];
-    let Some(end) = rest.find('c') else {
-        return false;
-    };
-    rest[..end].split(';').any(|param| param == "4")
-}
-
-#[cfg(unix)]
-fn probe_unix_terminal() -> Option<Vec<u8>> {
-    use std::fs::OpenOptions;
-    use std::io::Read;
-    use std::os::fd::AsRawFd;
-    use std::time::{Duration, Instant};
-
-    #[repr(C)]
-    struct PollFd {
-        fd: i32,
-        events: i16,
-        revents: i16,
-    }
-
-    const POLLIN: i16 = 0x0001;
-
-    unsafe extern "C" {
-        fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
-    }
-
-    let mut tty = OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
-    tty.write_all(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c").ok()?;
-    tty.flush().ok()?;
-
-    let fd = tty.as_raw_fd();
-    let deadline = Instant::now() + Duration::from_millis(80);
-    let mut reply = Vec::with_capacity(128);
-    let mut chunk = [0u8; 64];
-
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        let mut pfd = PollFd { fd, events: POLLIN, revents: 0 };
-        let rc = unsafe { poll(&mut pfd, 1, remaining.as_millis().min(80) as i32) };
-        if rc <= 0 || (pfd.revents & POLLIN) == 0 {
-            break;
-        }
-        match tty.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                reply.extend_from_slice(&chunk[..n]);
-                if reply.contains(&b'c') && reply.windows(3).any(|w| w == b"\x1b[?") {
-                    break;
-                }
-                if reply.len() >= 256 {
-                    break;
-                }
-            }
-            Err(_) => break,
+        let integration = std::path::Path::new(&dir).join("shell-integration/ssh");
+        if integration.join("kitten").is_file() && !integration.join("askpass.py").exists() {
+            return GraphicsProtocol::Kitty;
         }
     }
-    Some(reply)
+    match (term.as_str(), program.as_str()) {
+        ("xterm-ghostty", "ghostty") if version_at_least(&version, (1, 0)) => {
+            GraphicsProtocol::Kitty
+        }
+        (_, "kitty") if version_at_least(&version, (0, 28)) => GraphicsProtocol::Kitty,
+        (_, "WezTerm") if version.get(..8).is_some_and(|date| date >= "20221119") => {
+            GraphicsProtocol::Sixel
+        }
+        (_, "iTerm.app") if version_at_least(&version, (3, 5)) => GraphicsProtocol::Sixel,
+        ("foot" | "foot-extra" | "mlterm", _) => GraphicsProtocol::Sixel,
+        #[cfg(windows)]
+        (_, "" | "Windows_Terminal") if var_os("WT_SESSION").is_some() => {
+            GraphicsProtocol::QuerySixel
+        }
+        _ => GraphicsProtocol::None,
+    }
+}
+
+fn version_at_least(version: &str, minimum: (u32, u32)) -> bool {
+    let mut parts = version.split('.');
+    let mut part = || parts.next()?.parse::<u32>().ok();
+    matches!((part(), part()), (Some(major), Some(minor)) if (major, minor) >= minimum)
 }
 
 fn expand_rgba(bitmap: &IconBitmap) -> [u8; ICON_SIZE * ICON_SIZE * 4] {
@@ -445,15 +348,26 @@ fn alpha_at(bitmap: &IconBitmap, x: usize, y: usize) -> u8 {
     if idx.is_multiple_of(2) { byte >> 4 } else { byte & 0x0f }
 }
 
-fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap) -> io::Result<()> {
+fn sixel_cell_size() -> usize {
+    let Ok(window) = crossterm::terminal::window_size() else {
+        return ICON_SIZE;
+    };
+    let width = window.width.checked_div(window.columns).unwrap_or(0);
+    let height = window.height.checked_div(window.rows).unwrap_or(0);
+    match width.saturating_mul(ICON_CELL_WIDTH).min(height) {
+        0 => ICON_SIZE,
+        size => usize::from(size).min(2 * ICON_SIZE),
+    }
+}
+
+fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap, size: usize) -> io::Result<()> {
     let (r, g, b) = bitmap.rgb;
     let pct = |c: u8| (u16::from(c) * 100 + 127) / 255;
     let dim_pct = |c: u8| (u16::from(c) * 55 + 127) / 255;
 
-    // P2=1 keeps unset pixels transparent so terminal/selection background shows through.
     write!(
         writer,
-        "\x1bP0;1q\"1;1;{ICON_SIZE};{ICON_SIZE}#1;2;{};{};{}#2;2;{};{};{}",
+        "\x1bP0;1q\"1;1;{size};{size}#1;2;{};{};{}#2;2;{};{};{}",
         pct(r),
         pct(g),
         pct(b),
@@ -462,23 +376,23 @@ fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap) -> io::Result
         dim_pct(b),
     )?;
 
-    let bands = ICON_SIZE.div_ceil(6);
+    let bands = size.div_ceil(6);
     for band in 0..bands {
         let y0 = band * 6;
-        let mut full_row = [0u8; ICON_SIZE];
-        let mut mid_row = [0u8; ICON_SIZE];
+        let mut full_row = [0u8; 2 * ICON_SIZE];
+        let mut mid_row = [0u8; 2 * ICON_SIZE];
         let mut any_full = false;
         let mut any_mid = false;
 
-        for x in 0..ICON_SIZE {
+        for x in 0..size {
             let mut full_bits = 0u8;
             let mut mid_bits = 0u8;
             for bit in 0..6 {
                 let y = y0 + bit;
-                if y >= ICON_SIZE {
+                if y >= size {
                     break;
                 }
-                let a = alpha_at(bitmap, x, y);
+                let a = alpha_at(bitmap, x * ICON_SIZE / size, y * ICON_SIZE / size);
                 if a >= 8 {
                     full_bits |= 1 << bit;
                     any_full = true;
@@ -493,14 +407,14 @@ fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap) -> io::Result
 
         if any_full {
             writer.write_all(b"#1")?;
-            writer.write_all(&full_row)?;
+            writer.write_all(&full_row[..size])?;
         }
         if any_mid {
             if any_full {
                 writer.write_all(b"$")?;
             }
             writer.write_all(b"#2")?;
-            writer.write_all(&mid_row)?;
+            writer.write_all(&mid_row[..size])?;
         }
         if band + 1 < bands {
             writer.write_all(b"-")?;
@@ -522,50 +436,6 @@ mod tests {
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_encode(b"foo"), "Zm9v");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
-    }
-
-    #[test]
-    fn probe_reply_selects_kitty_sixel_or_fallback() {
-        let kitty_reply = b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c";
-        assert_eq!(
-            classify_probe_reply(kitty_reply, "xterm-ghostty", "ghostty", false),
-            GraphicsProtocol::Kitty
-        );
-        assert_eq!(
-            classify_probe_reply(kitty_reply, "xterm-256color", "", true),
-            GraphicsProtocol::Kitty
-        );
-
-        let wt_sixel_reply = b"\x1b[?61;4;6;7;14;21;22c";
-        assert_eq!(
-            classify_probe_reply(wt_sixel_reply, "xterm-256color", "", false),
-            GraphicsProtocol::Sixel
-        );
-
-        let plain_reply = b"\x1b[?62;22c";
-        assert_eq!(
-            classify_probe_reply(plain_reply, "xterm-256color", "Apple_Terminal", false),
-            GraphicsProtocol::None
-        );
-    }
-
-    #[test]
-    fn tmux_screen_and_ssh_always_disable_graphics() {
-        assert!(is_multiplexed_or_remote(true, false, false));
-        assert!(is_multiplexed_or_remote(false, true, false));
-        assert!(is_multiplexed_or_remote(false, false, true));
-        assert!(!is_multiplexed_or_remote(false, false, false));
-    }
-
-    #[test]
-    fn windows_env_selects_sixel_for_windows_terminal() {
-        assert_eq!(classify_windows_env("", "", false, true), GraphicsProtocol::Sixel);
-        assert_eq!(classify_windows_env("", "WezTerm", false, false), GraphicsProtocol::Sixel);
-        assert_eq!(
-            classify_windows_env("xterm-ghostty", "", false, false),
-            GraphicsProtocol::Kitty
-        );
-        assert_eq!(classify_windows_env("", "", false, false), GraphicsProtocol::None);
     }
 
     #[test]
@@ -605,6 +475,18 @@ mod tests {
         renderer.flush_sixel_icons(&mut out3, &slots3).unwrap();
         let s3 = String::from_utf8(out3).unwrap();
         assert!(s3.contains("  \x1b[0m\x1b[2;2H\x1bP0;1q"));
+
+        // Closing a popup where cell x gets text ('d') and cell x+1 stays space (' ')
+        // still clears cell x+1 individually so no half-cell Sixel sliver remains.
+        buf.cell_mut((1, 1)).unwrap().set_symbol("d");
+        buf.cell_mut((2, 1)).unwrap().set_symbol(" ");
+        let mut empty_slots = Vec::new();
+        renderer.prepare_buffer(&mut buf, &mut empty_slots);
+        let mut out4 = Vec::new();
+        renderer.flush_sixel_icons(&mut out4, &empty_slots).unwrap();
+        let s4 = String::from_utf8(out4).unwrap();
+        assert!(s4.contains("\x1b[2;3H\x1b[49m \x1b[0m"));
+        assert!(!s4.contains("\x1b[2;2H"));
     }
 
     #[test]
@@ -624,7 +506,7 @@ mod tests {
         assert!(kitty_str.ends_with("\x1b\\"));
 
         let mut sixel_buf = Vec::new();
-        write_sixel_icon(&mut sixel_buf, &ICON_CLAUDE).unwrap();
+        write_sixel_icon(&mut sixel_buf, &ICON_CLAUDE, ICON_SIZE).unwrap();
         let sixel_str = String::from_utf8(sixel_buf).unwrap();
         assert!(sixel_str.starts_with("\x1bP0;1q\"1;1;16;16#1;2;"));
         assert!(sixel_str.ends_with("\x1b\\"));

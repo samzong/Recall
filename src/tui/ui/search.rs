@@ -9,7 +9,7 @@ use crate::tui::app::App;
 use crate::tui::icon_graphics::{ICON_CELL_WIDTH, IconSlot, clip_icon_slots};
 use crate::tui::layout::search_layout;
 use crate::tui::search_state::{FilterFocus, PanelFocus};
-use crate::tui::source_brand::{IconMode, source_brand_color, source_icon_bitmap};
+use crate::tui::source_brand::{IconMode, source_brand_color};
 use crate::tui::text_layout::wrap_visual_rows;
 use crate::tui::theme::THEME;
 use crate::types::Role;
@@ -61,65 +61,42 @@ pub(super) fn render_search_box(f: &mut Frame, app: &App, area: Rect) {
 }
 
 pub(super) fn render_filters(f: &mut Frame, app: &App, area: Rect, icon_slots: &mut Vec<IconSlot>) {
-    let source_label = app.source_filter_label();
     let project_label = truncate_label(&app.project_filter_label(), 20);
     let time_label = app.time_filter_label();
     let sort_label = app.sort_label();
 
     let explicit_sources = app.active_explicit_sources();
-    let mut source_spans = Vec::new();
-    let use_graphics_filter = app.icon_mode.graphics_protocol().is_some()
-        && !explicit_sources.is_empty()
-        && explicit_sources.iter().take(2).all(|id| source_icon_bitmap(id).is_some());
-
-    if use_graphics_filter {
-        // " S:[" is 4 columns wide from area.x.
-        let mut cursor_x = area.x.saturating_add(4);
-        source_spans.push(Span::styled(
-            "[",
-            Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD),
-        ));
+    let chip = Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD);
+    let mut spans = vec![Span::styled(" S:", Style::default().fg(THEME.text_muted))];
+    if app.icon_mode == IconMode::Off || explicit_sources.is_empty() {
+        spans.push(Span::styled(format!("[{}]", app.source_filter_label()), chip));
+    } else {
+        spans.push(Span::styled("[", chip));
+        let mut x = area.x.saturating_add(4);
         for (idx, id) in explicit_sources.iter().take(2).enumerate() {
             if idx > 0 {
-                source_spans.push(Span::styled(
-                    " ",
-                    Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD),
-                ));
-                cursor_x = cursor_x.saturating_add(1);
+                let separator = if app.icon_mode == IconMode::Fallback { ", " } else { " " };
+                spans.push(Span::styled(separator, chip));
+                x = x.saturating_add(separator.len() as u16);
             }
-            if let Some(bitmap) = source_icon_bitmap(id)
-                && cursor_x.saturating_add(ICON_CELL_WIDTH) <= area.right()
+            if let Some(bitmap) = app.icon_mode.bitmap(id)
+                && x.saturating_add(ICON_CELL_WIDTH) <= area.right()
                 && area.height > 0
             {
-                icon_slots.push(IconSlot::new(cursor_x, area.y, bitmap));
+                icon_slots.push(IconSlot::new(x, area.y, bitmap));
+                spans.push(Span::raw("  "));
+                x = x.saturating_add(ICON_CELL_WIDTH);
+            } else {
+                let label = app.source_label_for(id);
+                spans.push(Span::styled(label, chip.fg(source_brand_color(id))));
+                x = x.saturating_add(label.width() as u16);
             }
-            source_spans.push(Span::raw("  "));
-            cursor_x = cursor_x.saturating_add(ICON_CELL_WIDTH);
         }
         if explicit_sources.len() > 2 {
-            source_spans.push(Span::styled(
-                format!(" +{}", explicit_sources.len() - 2),
-                Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD),
-            ));
+            spans.push(Span::styled(format!(", +{}", explicit_sources.len() - 2), chip));
         }
-        source_spans.push(Span::styled(
-            "]",
-            Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD),
-        ));
-    } else {
-        let filter_fg = if app.icon_mode == IconMode::Fallback && explicit_sources.len() == 1 {
-            source_brand_color(&explicit_sources[0])
-        } else {
-            THEME.accent
-        };
-        source_spans.push(Span::styled(
-            format!("[{source_label}]"),
-            Style::default().fg(filter_fg).add_modifier(Modifier::BOLD),
-        ));
+        spans.push(Span::styled("]", chip));
     }
-
-    let mut spans = vec![Span::styled(" S:", Style::default().fg(THEME.text_muted))];
-    spans.extend(source_spans);
     spans.extend([
         Span::styled("  P:", Style::default().fg(THEME.text_muted)),
         Span::styled(
@@ -264,11 +241,7 @@ pub(super) fn render_result_list(
             let s = &result.session;
             let age = crate::utils::format_age(s.started_at);
             let source_label = app.source_label_for(&s.source);
-            let icon_bitmap = if app.icon_mode.graphics_protocol().is_some() {
-                source_icon_bitmap(&s.source)
-            } else {
-                None
-            };
+            let icon_bitmap = app.icon_mode.bitmap(&s.source);
             let selected = i == app.selected_index;
             let active_selected = focused && selected;
             let passive_selected = selected && !focused;

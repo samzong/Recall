@@ -37,6 +37,60 @@ pub(crate) fn poll_event(tick_rate: Duration) -> Result<AppEvent> {
     Ok(AppEvent::Tick)
 }
 
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(crate) struct DeviceAttributes {
+    keys: Vec<KeyEvent>,
+    parameters: String,
+}
+
+#[cfg(any(windows, test))]
+pub(crate) enum ProbeEvent {
+    Pending,
+    Reply { sixel: bool },
+    Input,
+}
+
+#[cfg(any(windows, test))]
+impl DeviceAttributes {
+    pub(crate) fn parse(
+        &mut self,
+        event: &AppEvent,
+        mut replay: impl FnMut(KeyEvent),
+    ) -> ProbeEvent {
+        let AppEvent::Key(key) = event else {
+            self.flush(replay);
+            return ProbeEvent::Input;
+        };
+        match (self.keys.last().map(|k| k.code), key.code) {
+            (Some(KeyCode::Esc | KeyCode::Char('\x1b')), KeyCode::Char('['))
+            | (Some(KeyCode::Char('[')), KeyCode::Char('?')) => {}
+            (Some(KeyCode::Char('?' | '0'..='9' | ';')), KeyCode::Char(c @ ('0'..='9' | ';')))
+                if self.parameters.len() < 96 =>
+            {
+                self.parameters.push(c)
+            }
+            (_, KeyCode::Char('c')) if !self.parameters.is_empty() => {
+                let sixel = self.parameters.split(';').skip(1).any(|p| p == "4");
+                return ProbeEvent::Reply { sixel };
+            }
+            _ => {
+                self.flush(&mut replay);
+                if !matches!(key.code, KeyCode::Esc | KeyCode::Char('\x1b' | '[')) {
+                    return ProbeEvent::Input;
+                }
+            }
+        }
+        self.keys.push(*key);
+        ProbeEvent::Pending
+    }
+
+    fn flush(&mut self, replay: impl FnMut(KeyEvent)) {
+        self.parameters.clear();
+        self.keys.drain(..).for_each(replay);
+    }
+}
+
 pub(crate) fn cursor_prev(text: &str, cursor: usize) -> usize {
     text[..cursor].char_indices().last().map(|(i, _)| i).unwrap_or(0)
 }
@@ -84,6 +138,25 @@ impl crate::tui::search_state::PickerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_attributes_preserve_user_keys_and_require_sixel_in_the_feature_list() {
+        let key = |ch| KeyEvent::from(KeyCode::Char(ch));
+        for (reply, expected) in [("\x1b[?61;4;22c", true), ("[?64;14;24c", false)] {
+            let mut probe = DeviceAttributes::default();
+            let mut input = Vec::new();
+            let mut sixel = None;
+            for ch in format!("z[x[{reply}").chars() {
+                match probe.parse(&AppEvent::Key(key(ch)), |k| input.push(k)) {
+                    ProbeEvent::Input => input.push(key(ch)),
+                    ProbeEvent::Pending => {}
+                    ProbeEvent::Reply { sixel: supported } => sixel = Some(supported),
+                }
+            }
+            assert_eq!(sixel, Some(expected));
+            assert_eq!(input, [key('z'), key('['), key('x'), key('[')]);
+        }
+    }
 
     #[test]
     fn text_editing_preserves_utf8_cursor_boundaries() {
