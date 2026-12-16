@@ -1,6 +1,6 @@
 # Recall
 
-<img align="right" src="docs/recall-overview/assets/recall.png" alt="" width="96" height="96">
+<img align="right" src="docs/images/recall-logo.svg" alt="" width="96" height="96">
 
 > Local-first search across every AI coding session on your machine.
 
