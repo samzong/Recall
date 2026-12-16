@@ -39,14 +39,21 @@ fn oversized_metadata_respects_inline_budget_contract() {
         ),
         (
             "get_session",
-            to_json(get_session(
-                &index,
-                &GetSessionArgs {
-                    session_id: "s1".into(),
-                    max_chars: Some(100),
-                    ..Default::default()
-                },
-            )),
+            to_json(
+                get_session(
+                    &index,
+                    &GetSessionArgs {
+                        session_id: "s1".into(),
+                        max_chars: Some(100),
+                        ..Default::default()
+                    },
+                )
+                .map_err(|error| match error {
+                    SessionReadError::Missing(message) | SessionReadError::Failed(message) => {
+                        message
+                    }
+                }),
+            ),
         ),
     ];
     let oversized: Vec<_> = responses

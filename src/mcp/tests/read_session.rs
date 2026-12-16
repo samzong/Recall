@@ -180,7 +180,9 @@ fn get_session_without_events_preserves_json_bytes_and_skips_event_read() {
     assert!(detail.events_truncated.is_none());
     let event_error = get_session(&index, &GetSessionArgs { include_events: true, ..args })
         .expect_err("include_events must read the event table");
-    assert!(event_error.contains("session_events"));
+    assert!(
+        matches!(event_error, SessionReadError::Failed(message) if message.contains("session_events"))
+    );
 }
 
 #[test]
@@ -357,18 +359,23 @@ fn get_session_cursor_reads_the_rest_of_a_long_message() {
     assert_eq!(text, original);
 }
 
-#[test]
-fn get_session_missing_id_is_a_tool_error() {
+#[tokio::test(flavor = "current_thread")]
+async fn get_session_missing_id_is_a_tool_error() {
     let store = setup();
     store.insert_session(&session("s1", "codex", "title", 1_000)).unwrap();
-    let index = ready(store);
+    let server = RecallMcp {
+        index: Arc::new(Mutex::new(ready(store))),
+        team_read: Arc::default(),
+        current_session: CurrentSessionContext::default(),
+    };
     let args = GetSessionArgs { session_id: "missing".into(), ..Default::default() };
-    let error = get_session(&index, &args).expect_err("missing session");
-    assert!(error.contains(SESSION_NOT_FOUND));
-    assert_eq!(
-        json_result(get_session(&index, &args).map_err(|message| empty_detail(Some(message))))
-            .is_error,
-        Some(true)
+    let response = server.get_session(Parameters(args)).await.unwrap();
+    assert_eq!(response.is_error, Some(true));
+    assert!(
+        response.structured_content.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .contains(SESSION_NOT_FOUND)
     );
 }
 

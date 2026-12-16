@@ -121,23 +121,8 @@ pub(super) struct SessionEventDetail {
 pub(super) fn get_ready(
     store: &Store,
     args: &GetSessionArgs,
+    session: Session,
 ) -> std::result::Result<SessionDetail, String> {
-    if args.max_bytes.is_some() || args.evidence_part.is_some() {
-        return Err("evidence parameters require event_ref".into());
-    }
-    let Some(session) =
-        store.get_session_by_id(&args.session_id).map_err(|error| error.to_string())?
-    else {
-        if let Some(detail) = team::session_detail(&args.session_id) {
-            return Ok(detail);
-        }
-        let message = if store_is_empty(store) {
-            EMPTY_INDEX.to_string()
-        } else {
-            format!("{SESSION_NOT_FOUND} {}", args.session_id)
-        };
-        return Err(message);
-    };
     let window = MessageWindow {
         from_seq: args.from_seq,
         to_seq: args.to_seq,
