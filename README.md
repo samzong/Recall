@@ -1,3 +1,5 @@
+<img align="right" src="docs/recall-overview/assets/recall.png" alt="" width="96" height="96">
+
 # Recall
 
 > Local-first search across every AI coding session on your machine.
