@@ -1,6 +1,50 @@
 # Changelog
 
 
+## [1.1.0-rc.3](https://github.com/samzong/Recall/compare/v1.1.0-rc.2...v1.1.0-rc.3) (2026-12-16)
+
+
+### Notes
+
+* **tui:** `Tab` and `Shift+Tab` now select sessions in the session list. Press `Ctrl+F` to open the filter bar.
+* **session:** `recall session delete` and `recall session trash` forward to the managed `recall-delete` extension after its initial catalog release.
+
+
+### Features
+
+* **schedule:** add Linux systemd user sync scheduling ([#502](https://github.com/samzong/Recall/issues/502))
+* **schedule:** add Windows Task Scheduler sync scheduling ([#503](https://github.com/samzong/Recall/issues/503))
+* **release:** build linux arm64 archives ([#507](https://github.com/samzong/Recall/issues/507))
+* **tui:** copy self-describing session references ([#515](https://github.com/samzong/Recall/issues/515))
+* **session:** expose native binding metadata in session JSON ([#516](https://github.com/samzong/Recall/issues/516))
+* **tui:** upgrade session export with Markdown, JSONL, and async writes ([#517](https://github.com/samzong/Recall/issues/517))
+* **session:** add session forget tombstones and controlled restore ([#518](https://github.com/samzong/Recall/issues/518))
+* **tui:** add cross-search session multi-select and batch actions ([#519](https://github.com/samzong/Recall/issues/519))
+* **session:** bridge session delete and trash to managed delete extension ([#520](https://github.com/samzong/Recall/issues/520))
+* **tui:** add session forget confirmation and batch forget ([#521](https://github.com/samzong/Recall/issues/521))
+
+
+### Fixes
+
+* **schedule:** harden Linux unit resolution and Windows Task Scheduler lifecycle ([#504](https://github.com/samzong/Recall/issues/504))
+* **team:** federate target_project file history and guard git lineage ([#506](https://github.com/samzong/Recall/issues/506))
+* **sync:** restore native titles and count windows skill paths ([#510](https://github.com/samzong/Recall/issues/510))
+* **sync:** reconcile deleted native sessions across primary adapters ([#514](https://github.com/samzong/Recall/issues/514))
+* harden post-rc.2 sync, forget, schedule, TUI, and test isolation ([#522](https://github.com/samzong/Recall/issues/522))
+* require explicit Y for TUI forget and tighten git head commit window ([#524](https://github.com/samzong/Recall/issues/524))
+
+
+### Refactors
+
+* remove unreachable scan_for_sync overrides and duplicate helpers ([#523](https://github.com/samzong/Recall/issues/523))
+
+
+### Documentation
+
+* **overview:** upgrade recall-overview to briefing v0.7.0 with PDF export ([#500](https://github.com/samzong/Recall/issues/500))
+* **overview:** upgrade recall-overview to briefing v0.8.0 ([#505](https://github.com/samzong/Recall/issues/505))
+
+
 ## [1.1.0-rc.2](https://github.com/samzong/Recall/compare/v1.1.0-rc.1...v1.1.0-rc.2) (2026-12-12)
 
 
