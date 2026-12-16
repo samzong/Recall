@@ -187,7 +187,8 @@ pub(super) fn render_filter_picker(f: &mut Frame, app: &App) {
                     app.all_sources.get(index).map(|(source_id, label)| {
                         let marker =
                             if app.source_is_selected_in_picker(source_id) { "[x]" } else { "[ ]" };
-                        format!(" {marker} {label} ({source_id})")
+                        let brand = crate::tui::source_brand::source_brand(source_id);
+                        format!(" {marker} {} {label} ({source_id})", brand.mark)
                     })
                 }
             })

@@ -8,6 +8,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::tui::app::App;
 use crate::tui::layout::search_layout;
 use crate::tui::search_state::{FilterFocus, PanelFocus};
+use crate::tui::source_brand::source_brand;
 use crate::tui::text_layout::wrap_visual_rows;
 use crate::tui::theme::THEME;
 use crate::types::Role;
@@ -207,6 +208,8 @@ pub(super) fn render_result_list(f: &mut Frame, app: &App, area: Rect) {
             let s = &result.session;
             let age = crate::utils::format_age(s.started_at);
             let source_label = app.source_label_for(&s.source);
+            let brand = source_brand(&s.source);
+            let source_badge = format!("{} {source_label}", brand.mark);
             let selected = i == app.selected_index;
             let active_selected = focused && selected;
             let passive_selected = selected && !focused;
@@ -236,16 +239,17 @@ pub(super) fn render_result_list(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 let budget = inner_width - age_w - check_w;
                 let source_style =
-                    if selected { selected_text_style } else { Style::default().fg(THEME.source) };
+                    if selected { selected_text_style } else { Style::default().fg(brand.color) };
                 let title_style =
                     if selected { selected_text_style } else { Style::default().fg(THEME.text) };
-                let source_w = UnicodeWidthStr::width(source_label);
+                let source_w = UnicodeWidthStr::width(source_badge.as_str());
                 if source_w + 1 >= budget {
                     let mut spans = Vec::with_capacity(3);
                     if let Some(span) = check_span {
                         spans.push(span);
                     }
-                    spans.push(Span::styled(truncate_to_width(source_label, budget), source_style));
+                    spans
+                        .push(Span::styled(truncate_to_width(&source_badge, budget), source_style));
                     spans.push(Span::styled(age_text, muted_style));
                     Line::from(spans)
                 } else {
@@ -273,7 +277,7 @@ pub(super) fn render_result_list(f: &mut Frame, app: &App, area: Rect) {
                     if let Some(span) = check_span {
                         spans.push(span);
                     }
-                    spans.push(Span::styled(source_label.to_string(), source_style));
+                    spans.push(Span::styled(source_badge, source_style));
                     spans.push(Span::raw(" "));
                     spans.push(Span::styled(location_text, muted_style));
                     if !title_text.is_empty() {
