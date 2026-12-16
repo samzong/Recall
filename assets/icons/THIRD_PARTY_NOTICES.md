@@ -61,6 +61,7 @@ identify third-party tools and do not imply affiliation or endorsement.
 ## MIT License (icon packaging & build script)
 
 Copyright (c) 2023 LobeHub
+Copyright (c) 2024-2025 DeepSeek-TUI Contributors
 Copyright (c) 2025 qintmb
 Copyright (c) 2026 herdr-kit contributors
 
