@@ -153,6 +153,16 @@ fn ctrl_a_toggles_only_listed_results_skips_team_and_preserves_out_of_list_selec
     app.handle_search_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
     assert!(!app.selection.contains("team-1"));
     assert!(app.status_message.as_deref().unwrap().contains("Team remote sessions"));
+
+    app.selection.clear();
+    app.results = vec![sample_result("solo", "codex", "Single listed", 1)];
+    app.handle_search_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL), &store);
+    assert_eq!(app.status_message.as_deref(), Some("Selected 1 listed result (1 total selected)"));
+    app.handle_search_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL), &store);
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Unselected 1 listed result (0 total selected)")
+    );
 }
 
 #[test]
@@ -181,12 +191,11 @@ fn selected_sessions_modal_renders_and_dispatches_actions_and_guards_share_cap()
 
     app.handle_selected_sessions_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE), &store);
     assert!(matches!(app.mode, AppMode::ExportInput));
-    assert_eq!(app.export.origin, ExportOrigin::Search);
+    assert_eq!(app.export.origin, ExportOrigin::SelectedSessions);
     assert_eq!(app.export.sessions.len(), 2);
     app.handle_export_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &store);
-    assert!(matches!(app.mode, AppMode::Search));
+    assert!(matches!(app.mode, AppMode::SelectedSessions));
 
-    app.open_selected_sessions_menu();
     app.handle_selected_sessions_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE), &store);
     assert!(matches!(app.mode, AppMode::Viewing));
     assert_eq!(app.viewing.session.as_ref().unwrap().id, "s1");
@@ -202,15 +211,21 @@ fn selected_sessions_modal_renders_and_dispatches_actions_and_guards_share_cap()
     assert!(matches!(app.mode, AppMode::Search));
 
     for idx in 0..=MAX_BUNDLE_SESSIONS {
-        app.selection.toggle(
-            sample_result(&format!("cap-{idx}"), "codex", &format!("Cap {idx}"), 1).session,
-        );
+        let session =
+            sample_result(&format!("cap-{idx}"), "codex", &format!("Cap {idx}"), 1).session;
+        store.insert_session(&session).unwrap();
+        app.selection.toggle(session);
     }
     app.open_selected_sessions_menu();
     let cap_modal = render_text(&app, 96, 18);
-    assert!(cap_modal.contains("(max 64)"));
+    assert!(cap_modal.contains(&format!("(max {MAX_BUNDLE_SESSIONS})")));
     app.handle_selected_sessions_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE), &store);
-    assert!(app.status_message.as_deref().unwrap().contains("at most 64 non-empty sessions"));
+    assert!(
+        app.status_message
+            .as_deref()
+            .unwrap()
+            .contains(&format!("at most {MAX_BUNDLE_SESSIONS} non-empty sessions"))
+    );
     assert!(matches!(app.mode, AppMode::SelectedSessions));
 
     app.share_popup = Some(SharePopup {
@@ -229,4 +244,62 @@ fn selected_sessions_modal_renders_and_dispatches_actions_and_guards_share_cap()
     app.handle_selected_sessions_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), &store);
     assert!(app.selection.is_empty());
     assert!(matches!(app.mode, AppMode::Search));
+}
+
+#[test]
+fn tab_scrolls_result_viewport_and_selected_modal_supports_wheel_preview_and_status_line() {
+    let (mut app, store) = test_app_and_store();
+    app.terminal_area = ratatui::layout::Rect::new(0, 0, 90, 12);
+    app.results = (0..12)
+        .map(|i| {
+            let result = sample_result(&format!("s{i}"), "codex", &format!("Session {i}"), 1);
+            store.insert_session(&result.session).unwrap();
+            result
+        })
+        .collect();
+
+    for _ in 0..8 {
+        app.handle_search_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
+    }
+    assert_eq!(app.selected_index, 8);
+    assert!(app.result_scroll_offset > 0);
+    let scrolled_down = app.result_scroll_offset;
+
+    for _ in 0..8 {
+        app.handle_search_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT), &store);
+    }
+    assert_eq!(app.selected_index, 0);
+    assert!(app.result_scroll_offset < scrolled_down);
+
+    app.selection.clear();
+    for i in 0..10 {
+        app.selection.toggle(app.results[i].session.clone());
+    }
+    app.open_selected_sessions_menu();
+    assert_eq!(app.selection.menu_cursor(), 0);
+    app.handle_scroll_down(&store);
+    assert_eq!(app.selection.menu_cursor(), 1);
+    app.handle_scroll_up(&store);
+    assert_eq!(app.selection.menu_cursor(), 0);
+
+    app.status_message = Some("Status line visible".to_string());
+    let screen_22 = render_text(&app, 90, 22);
+    let last_line = screen_22.lines().last().unwrap_or("");
+    assert!(last_line.contains("Status line visible"), "last_line: {last_line}");
+
+    app.handle_selected_sessions_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::SelectedSessions));
+
+    for i in 0..10 {
+        store.delete_session_data("codex", &format!("src-s{i}")).unwrap();
+    }
+    app.selected_index = app.results.len() - 1;
+    app.result_scroll_offset = app.results.len() - 1;
+    app.handle_selected_sessions_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::Search));
+    assert!(app.selection.is_empty());
+    assert_eq!(app.results.len(), 2);
+    assert!(app.selected_index < app.results.len());
+    assert!(app.result_scroll_offset < app.results.len());
+    assert_eq!(app.status_message.as_deref(), Some("All selected sessions are already missing"));
 }

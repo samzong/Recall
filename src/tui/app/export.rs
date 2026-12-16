@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 use super::*;
 use crate::export::{ExportIncludes, ExportOptions, write_jsonl_with_policy};
@@ -15,7 +16,7 @@ const MULTI_TEXT_SEPARATOR: &str =
 pub(crate) enum ExportOrigin {
     #[default]
     Viewing,
-    Search,
+    SelectedSessions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,7 @@ impl ExportFormat {
 
 pub(crate) struct ExportResponse {
     request_id: u64,
+    skipped_missing: usize,
     result: Result<String, String>,
 }
 
@@ -49,6 +51,7 @@ pub(crate) struct ExportState {
     pub(crate) cursor: usize,
     pub(crate) origin: ExportOrigin,
     pub(crate) sessions: Vec<Session>,
+    pub(super) skipped_missing: usize,
     request_id: u64,
     rx: Option<mpsc::Receiver<ExportResponse>>,
 }
@@ -94,6 +97,12 @@ fn load_export_pairs(
 ) -> Result<Vec<(Session, Vec<Message>)>> {
     let mut pairs = Vec::with_capacity(sessions.len());
     for session in sessions {
+        let is_viewing_fallback =
+            viewing_fallback.is_some_and(|(viewed_id, _)| viewed_id == session.id);
+        let is_team = crate::team_federation::is_team_session(session);
+        if !is_team && !is_viewing_fallback && store.get_session_by_id(&session.id)?.is_none() {
+            continue;
+        }
         let mut messages = store.get_messages(&session.id)?;
         if messages.is_empty()
             && let Some((viewed_id, viewed_messages)) = viewing_fallback
@@ -102,6 +111,9 @@ fn load_export_pairs(
             messages = viewed_messages.to_vec();
         }
         pairs.push((session.clone(), messages));
+    }
+    if pairs.is_empty() {
+        bail!("All selected sessions are already missing");
     }
     Ok(pairs)
 }
@@ -188,11 +200,11 @@ impl App {
         if sessions.is_empty() {
             return;
         }
-        let cwd = std::env::current_dir()
-            .ok()
-            .map(|p| p.display().to_string())
-            .or_else(|| dirs::home_dir().map(|h| h.display().to_string()))
-            .unwrap_or_default();
+        if self.export.rx.is_some() {
+            self.status_message = Some("Export already in progress".to_string());
+            return;
+        }
+        let base_dir = std::env::current_dir().ok().or_else(dirs::home_dir);
         let default_name = if sessions.len() == 1 {
             let session = &sessions[0];
             let safe_title: String = session
@@ -212,10 +224,15 @@ impl App {
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M");
             format!("recall-{}-sessions-{stamp}.md", sessions.len())
         };
-        self.export.path = format!("{cwd}/{default_name}");
+        let default_path = match base_dir {
+            Some(dir) => dir.join(&default_name),
+            None => PathBuf::from(&default_name),
+        };
+        self.export.path = default_path.display().to_string();
         self.export.cursor = self.export.path.len();
         self.export.origin = origin;
         self.export.sessions = sessions;
+        self.export.skipped_missing = 0;
         self.mode = AppMode::ExportInput;
     }
 
@@ -226,6 +243,7 @@ impl App {
                 self.export.path.clear();
                 self.export.cursor = 0;
                 self.export.sessions.clear();
+                self.export.skipped_missing = 0;
             }
             KeyCode::Tab => {
                 self.export.path = toggle_export_extension(&self.export.path);
@@ -235,9 +253,10 @@ impl App {
                 let path = std::mem::take(&mut self.export.path);
                 let sessions = std::mem::take(&mut self.export.sessions);
                 let origin = self.export.origin;
+                let prior_missing = std::mem::take(&mut self.export.skipped_missing);
                 self.export.cursor = 0;
                 self.restore_mode_from_export_origin();
-                self.spawn_export(path, sessions, origin, store);
+                self.spawn_export(path, sessions, origin, prior_missing, store);
             }
             KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Left | KeyCode::Right => {
                 edit_text(&mut self.export.path, &mut self.export.cursor, key.code);
@@ -249,7 +268,10 @@ impl App {
     fn restore_mode_from_export_origin(&mut self) {
         self.mode = match self.export.origin {
             ExportOrigin::Viewing => AppMode::Viewing,
-            ExportOrigin::Search => AppMode::Search,
+            ExportOrigin::SelectedSessions if !self.selection.is_empty() => {
+                AppMode::SelectedSessions
+            }
+            ExportOrigin::SelectedSessions => AppMode::Search,
         };
     }
 
@@ -258,9 +280,14 @@ impl App {
         path: String,
         sessions: Vec<Session>,
         origin: ExportOrigin,
+        prior_missing: usize,
         store: &Store,
     ) {
         if sessions.is_empty() {
+            return;
+        }
+        if self.export.rx.is_some() {
+            self.status_message = Some("Export already in progress".to_string());
             return;
         }
         let path = path.trim().to_string();
@@ -269,7 +296,42 @@ impl App {
             return;
         }
         let format = ExportFormat::from_path(&path);
-        let has_team = sessions.iter().any(crate::team_federation::is_team_session);
+        let requested_count = sessions.len() + prior_missing;
+        let mut present = Vec::with_capacity(sessions.len());
+        let mut missing_ids = HashSet::new();
+        for session in sessions {
+            let is_team = crate::team_federation::is_team_session(&session);
+            let is_viewing = origin == ExportOrigin::Viewing
+                && self.viewing.session.as_ref().is_some_and(|v| v.id == session.id);
+            if is_team || is_viewing {
+                present.push(session);
+                continue;
+            }
+            match store.get_session_by_id(&session.id) {
+                Ok(Some(fresh)) => present.push(fresh),
+                Ok(None) => {
+                    missing_ids.insert(session.id);
+                }
+                Err(_) => present.push(session),
+            }
+        }
+        let skipped_missing = prior_missing + missing_ids.len();
+        if !missing_ids.is_empty() {
+            self.prune_missing_results(&missing_ids, store);
+            if origin == ExportOrigin::SelectedSessions && self.selection.is_empty() {
+                self.mode = AppMode::Search;
+            }
+        }
+        if present.is_empty() {
+            self.status_message = Some(if requested_count <= 1 {
+                "Selected session is already missing".to_string()
+            } else {
+                "All selected sessions are already missing".to_string()
+            });
+            return;
+        }
+
+        let has_team = present.iter().any(crate::team_federation::is_team_session);
         if has_team && format == ExportFormat::Jsonl {
             self.status_message =
                 Some("Export failed: team remote sessions cannot be exported as JSONL".to_string());
@@ -289,11 +351,11 @@ impl App {
             std::thread::spawn(move || {
                 let result = Store::open_read_only_at(&db_path)
                     .and_then(|ro_store| {
-                        write_from_store(&ro_store, &sessions, format, Path::new(&path))
+                        write_from_store(&ro_store, &present, format, Path::new(&path))
                     })
                     .map(|()| path)
                     .map_err(|error| error.to_string());
-                let _ = tx.send(ExportResponse { request_id, result });
+                let _ = tx.send(ExportResponse { request_id, skipped_missing, result });
             });
             return;
         }
@@ -306,7 +368,7 @@ impl App {
         } else {
             None
         };
-        let payload = serialize_in_memory(store, &sessions, format, viewing_fallback);
+        let payload = serialize_in_memory(store, &present, format, viewing_fallback);
         std::thread::spawn(move || {
             let result = payload
                 .and_then(|bytes| {
@@ -316,7 +378,7 @@ impl App {
                 })
                 .map(|()| path)
                 .map_err(|error| error.to_string());
-            let _ = tx.send(ExportResponse { request_id, result });
+            let _ = tx.send(ExportResponse { request_id, skipped_missing, result });
         });
     }
 
@@ -338,6 +400,9 @@ impl App {
             return;
         }
         self.status_message = Some(match response.result {
+            Ok(path) if response.skipped_missing > 0 => {
+                format!("Exported to {path} ({} already missing)", response.skipped_missing)
+            }
             Ok(path) => format!("Exported to {path}"),
             Err(error) => format!("Export failed: {error}"),
         });

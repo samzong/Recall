@@ -31,10 +31,22 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App) {
         let prefix_w = UnicodeWidthStr::width(prefix.as_str());
         let title_text = truncate_to_width(&item.title, inner_width.saturating_sub(prefix_w));
         let id_text = truncate_to_width(&item.source_id, inner_width.saturating_sub(10));
-        let unforget_cmd = format!(
-            "recall session unforget --source {} --source-id {}",
-            item.source, item.source_id
-        );
+        let (notice, unforget_cmd) = if item.native_ignored {
+            (
+                " Removes from the Recall index only. Native agent files stay untouched.",
+                format!(
+                    "recall session unforget --source {} --source-id {}",
+                    item.source, item.source_id
+                ),
+            )
+        } else {
+            let cmd = match item.sync_id.as_deref() {
+                Some(sync_id) => format!("recall session unforget --sync-id {sync_id}"),
+                None => "recall session forget --list, then recall session unforget --sync-id <id>"
+                    .to_string(),
+            };
+            (" Removes this remote replica from the local Recall index only.", cmd)
+        };
         let unforget_text = truncate_to_width(&unforget_cmd, inner_width.saturating_sub(12));
 
         lines.push(Line::from(vec![
@@ -51,10 +63,7 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App) {
             Span::styled(id_text, Style::default().fg(THEME.text)),
         ]));
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            " Removes from the Recall index only. Native agent files stay untouched.",
-            Style::default().fg(THEME.text),
-        )));
+        lines.push(Line::from(Span::styled(notice, Style::default().fg(THEME.text))));
         lines.push(Line::from(vec![
             Span::styled(" Re-enable: ", Style::default().fg(THEME.text_muted)),
             Span::styled(unforget_text, Style::default().fg(THEME.highlight)),
@@ -75,17 +84,22 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App) {
                 Style::default().fg(THEME.text_muted),
             )));
         }
+        let any_native = pending.items.iter().any(|item| item.native_ignored);
+        let notice = if any_native {
+            " Removes from the Recall index only. Native agent files stay untouched."
+        } else {
+            " Removes these remote replicas from the local Recall index only."
+        };
+        let reenable_cmd = if any_native {
+            "recall session forget --list, then recall session unforget"
+        } else {
+            "recall session forget --list, then recall session unforget --sync-id <id>"
+        };
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            " Removes from the Recall index only. Native agent files stay untouched.",
-            Style::default().fg(THEME.text),
-        )));
+        lines.push(Line::from(Span::styled(notice, Style::default().fg(THEME.text))));
         lines.push(Line::from(vec![
             Span::styled(" Re-enable: ", Style::default().fg(THEME.text_muted)),
-            Span::styled(
-                "recall session forget --list, then recall session unforget",
-                Style::default().fg(THEME.highlight),
-            ),
+            Span::styled(reenable_cmd, Style::default().fg(THEME.highlight)),
         ]));
     }
 

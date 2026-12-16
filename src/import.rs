@@ -188,7 +188,11 @@ pub(crate) fn import_jsonl<R: BufRead>(
 
         let key = (record.session.source.clone(), record.session.source_id.clone());
         if seen.contains(&key)
-            || store.is_native_session_ignored(&record.session.source, &record.session.source_id)?
+            || store.is_session_ignored_for_import(
+                &record.session.source,
+                &record.session.source_id,
+                record.session.id.as_deref(),
+            )?
             || store.session_meta(&record.session.source, &record.session.source_id)?.is_some()
         {
             summary.skipped += 1;

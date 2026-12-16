@@ -372,6 +372,11 @@ fn restore_preserves_cross_device_sync_isolation_and_validates_sync_id() {
     assert!(store.is_native_session_ignored("codex", "shared-src").unwrap());
     assert!(store.is_sync_id_ignored("sync-a").unwrap());
     assert!(!store.is_sync_id_ignored("sync-b").unwrap());
+    assert_eq!(store.purge_ignored_native_sessions_for_source("codex").unwrap(), 0);
+    assert!(store.get_session_by_id("orig-b").unwrap().is_some());
+    let native_tombstones = store.list_ignored_native_sessions(Some("codex")).unwrap();
+    assert_eq!(native_tombstones.len(), 1);
+    assert_eq!(native_tombstones[0].original_session_id.as_deref(), Some("orig-a"));
 
     let store2 = Store::open_in_memory().unwrap();
     store2

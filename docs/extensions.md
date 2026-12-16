@@ -141,10 +141,11 @@ Core query surface in CLI protocol 2:
   `--include metadata,messages,usage,events`.
 - `recall session show --format json` and `recall session list --format json`
   include `is_import` and `native_bound` on each session object. `native_bound`
-  is `true` only when the session has a confirmed local native binding on the
-  current host. Team fallback records keep `is_import` set to `true` and set
-  `native_bound` to `false`. `recall export` keeps schema v7 records unchanged
-  and omits `is_import` and `native_bound`.
+  is `true` only when the local index holds a confirmed local native binding on
+  the current host. It does not prove that the native file still exists on disk
+  before the next sync. Team fallback records keep `is_import` set to `true` and
+  set `native_bound` to `false`. `recall export` keeps schema v7 records
+  unchanged and omits `is_import` and `native_bound`.
 - `recall session forget` removes selected sessions from the local index and
   records local native (`ignored_native_sessions`) and/or remote sync
   (`ignored_sync_ids`) tombstones so local sync, single-session sync, import,

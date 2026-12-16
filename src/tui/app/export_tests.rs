@@ -85,8 +85,8 @@ fn export_defaults_to_markdown_toggles_with_tab_and_restores_origin() {
     assert!(app.export.sessions.is_empty());
 
     app.mode = AppMode::Search;
-    app.start_export_sessions(vec![first, second], ExportOrigin::Search);
-    assert_eq!(app.export.origin, ExportOrigin::Search);
+    app.start_export_sessions(vec![first, second], ExportOrigin::SelectedSessions);
+    assert_eq!(app.export.origin, ExportOrigin::SelectedSessions);
     assert!(app.export.path.contains("recall-2-sessions-"));
     assert!(app.export.path.ends_with(".md"));
 
@@ -118,7 +118,7 @@ fn async_export_writes_md_txt_and_roundtrip_jsonl_from_file_backed_store() {
     );
 
     let md_path = dir.path().join("bundle.md");
-    app.start_export_sessions(vec![first.clone(), second.clone()], ExportOrigin::Search);
+    app.start_export_sessions(vec![first.clone(), second.clone()], ExportOrigin::SelectedSessions);
     app.export.path = md_path.display().to_string();
     app.export.cursor = app.export.path.len();
     app.handle_export_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
@@ -130,7 +130,7 @@ fn async_export_writes_md_txt_and_roundtrip_jsonl_from_file_backed_store() {
     assert!(md.contains("Implemented sync"));
 
     let txt_path = dir.path().join("bundle.txt");
-    app.start_export_sessions(vec![first.clone(), second.clone()], ExportOrigin::Search);
+    app.start_export_sessions(vec![first.clone(), second.clone()], ExportOrigin::SelectedSessions);
     app.export.path = txt_path.display().to_string();
     app.export.cursor = app.export.path.len();
     app.handle_export_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
@@ -140,7 +140,7 @@ fn async_export_writes_md_txt_and_roundtrip_jsonl_from_file_backed_store() {
     assert!(txt.contains("Session: Implement Sync"));
 
     let jsonl_path = dir.path().join("bundle.jsonl");
-    app.start_export_sessions(vec![first, second], ExportOrigin::Search);
+    app.start_export_sessions(vec![first, second], ExportOrigin::SelectedSessions);
     app.export.path = jsonl_path.display().to_string();
     app.export.cursor = app.export.path.len();
     app.handle_export_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
@@ -187,9 +187,12 @@ fn export_input_renders_over_both_search_and_viewing_origins() {
     let mut app = App::new(&store, vec![("codex".into(), "CDX".into())], AppConfig::default());
     let session = sample_session("s1", "codex", "Render check");
 
-    for origin in [ExportOrigin::Search, ExportOrigin::Viewing] {
+    for origin in [ExportOrigin::Viewing, ExportOrigin::SelectedSessions] {
         if origin == ExportOrigin::Viewing {
             app.viewing.session = Some(session.clone());
+        }
+        if origin == ExportOrigin::SelectedSessions {
+            app.selection.toggle(session.clone());
         }
         app.start_export_sessions(vec![session.clone()], origin);
         let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
@@ -219,4 +222,55 @@ fn jsonl_export_rejects_team_virtual_sessions() {
 
     assert!(app.export.rx.is_none());
     assert!(app.status_message.as_deref().unwrap().contains("cannot be exported as JSONL"));
+}
+
+#[test]
+fn export_guards_in_flight_job_and_skips_missing_selected_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("recall.db");
+    let store = Store::open_at(&db_path).unwrap();
+    let first = sample_session("s1", "codex", "Kept Session");
+    let second = sample_session("s2", "codex", "Reconciled Away");
+    store.insert_session(&first).unwrap();
+    store.insert_session(&second).unwrap();
+    store
+        .insert_messages(&[
+            sample_message("s1", 0, Role::User, "Kept message"),
+            sample_message("s2", 0, Role::User, "Vanished message"),
+        ])
+        .unwrap();
+
+    let mut app = App::new(&store, vec![("codex".into(), "CDX".into())], AppConfig::default());
+    let (_tx, rx) = mpsc::channel();
+    app.export.rx = Some(rx);
+    app.start_export_sessions(vec![first.clone()], ExportOrigin::SelectedSessions);
+    assert!(!matches!(app.mode, AppMode::ExportInput));
+    assert_eq!(app.status_message.as_deref(), Some("Export already in progress"));
+    app.export.rx = None;
+
+    app.results = vec![
+        SearchResult { session: first.clone(), snippet: None },
+        SearchResult { session: second.clone(), snippet: None },
+    ];
+    app.selected_index = 1;
+    app.result_scroll_offset = 1;
+    app.selection.toggle(first.clone());
+    app.selection.toggle(second.clone());
+    store.delete_session_data("codex", "src-s2").unwrap();
+
+    let md_path = dir.path().join("partial.md");
+    app.start_export_sessions(vec![first, second], ExportOrigin::SelectedSessions);
+    app.export.path = md_path.display().to_string();
+    app.export.cursor = app.export.path.len();
+    app.handle_export_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
+    drain_export(&mut app);
+
+    let md = std::fs::read_to_string(&md_path).unwrap();
+    assert!(md.contains("Kept message"));
+    assert!(!md.contains("Reconciled Away"));
+    assert_eq!(app.selection.len(), 1);
+    assert_eq!(app.results.len(), 1);
+    assert_eq!(app.selected_index, 0);
+    assert_eq!(app.result_scroll_offset, 0);
+    assert!(app.status_message.as_deref().unwrap().contains("(1 already missing)"));
 }

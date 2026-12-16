@@ -48,7 +48,8 @@ pub(super) fn selection_checkbox(
 
 pub(super) fn render_selected_sessions_popup(f: &mut Frame, app: &App) {
     let area = f.area();
-    if area.width == 0 || area.height == 0 {
+    let available_height = area.height.saturating_sub(1);
+    if area.width == 0 || available_height == 0 {
         return;
     }
 
@@ -56,9 +57,10 @@ pub(super) fn render_selected_sessions_popup(f: &mut Frame, app: &App) {
     let count = sessions.len();
     let width = area.width.min(82);
     let desired_height = count.saturating_add(7).clamp(8, 22) as u16;
-    let height = desired_height.min(area.height);
+    let max_height = area.height.saturating_sub(2).max(1);
+    let height = desired_height.min(max_height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
-    let y = area.y + (area.height.saturating_sub(height)) / 2;
+    let y = area.y + (available_height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
 
     let title = if count == 1 {
@@ -120,7 +122,11 @@ pub(super) fn render_selected_sessions_popup(f: &mut Frame, app: &App) {
         let muted = Style::default().fg(THEME.text_muted);
         let share_key_style = if share_disabled { muted } else { active_key };
         let share_label_style = if share_disabled { muted } else { active_label };
-        let share_suffix = if non_empty > MAX_BUNDLE_SESSIONS { " (max 64)  " } else { "  " };
+        let share_suffix = if non_empty > MAX_BUNDLE_SESSIONS {
+            format!(" (max {MAX_BUNDLE_SESSIONS})  ")
+        } else {
+            "  ".to_string()
+        };
 
         lines.push(Line::from(""));
         lines.push(Line::from(vec![

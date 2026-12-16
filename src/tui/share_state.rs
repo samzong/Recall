@@ -45,6 +45,8 @@ pub(crate) struct PendingForgetItem {
     pub(crate) source_id: String,
     pub(crate) source_label: String,
     pub(crate) title: String,
+    pub(crate) native_ignored: bool,
+    pub(crate) sync_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -138,7 +140,7 @@ impl SharePickerState {
         self.items.iter().filter(|item| item.checked).count()
     }
 
-    pub(crate) fn toggle_selected(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn toggle_selected(&mut self) -> Result<(), String> {
         let checked_count = self.checked_count();
         let Some(item) = self.items.get_mut(self.selected) else {
             return Ok(());
@@ -151,7 +153,7 @@ impl SharePickerState {
             item.checked = false;
             Ok(())
         } else if checked_count >= MAX_BUNDLE_SESSIONS {
-            Err("Maximum 64 sessions per bundle")
+            Err(format!("Maximum {MAX_BUNDLE_SESSIONS} sessions per bundle"))
         } else {
             item.checked = true;
             Ok(())

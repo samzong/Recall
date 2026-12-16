@@ -37,6 +37,8 @@ fn manager_unit_dir_follows_manager_xdg_then_home_then_passwd() {
         quoted_spaces.get("XDG_CONFIG_HOME").map(String::as_str),
         Some("/home/alice/My Config")
     );
+    let utf8_escaped = parse_show_environment("XDG_CONFIG_HOME=$'/home/caf\\xc3\\xa9/config'\n");
+    assert_eq!(utf8_escaped.get("XDG_CONFIG_HOME").map(String::as_str), Some("/home/café/config"));
     assert_eq!(
         resolve_unit_dir(
             Some("/home/alice/My Config/systemd/user /etc/systemd/user"),
@@ -152,9 +154,21 @@ fn rendered_units_roundtrip_special_characters_and_reject_control_chars() {
     )
     .unwrap();
     let service = render_service(Job::RemoteSync, binary, stdout, stderr, &environment).unwrap();
+    let local_service =
+        render_service(Job::LocalSync, binary, stdout, stderr, &environment).unwrap();
     let timer = render_timer(Job::RemoteSync, 1800);
     assert!(service.contains("UMask=0077\n"));
     assert!(service.contains("Type=oneshot\n"));
+    assert!(
+        service.contains(
+            "UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN\n"
+        )
+    );
+    assert!(
+        local_service.contains(
+            "UnsetEnvironment=AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN\n"
+        )
+    );
     assert!(service.contains("%%100 $HOME"));
     assert!(!service.contains("$$HOME"));
     assert!(service.contains("Environment=\"AWS_PROFILE=team%%1\\\"quote\"\n"));

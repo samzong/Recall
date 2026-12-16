@@ -283,6 +283,11 @@ def main():
         assert len(listed["sessions"]) == 1, listed
         session_id = listed["sessions"][0]["id"]
         assert listed["sessions"][0]["source_id"] == ID, listed
+        assert type(listed["sessions"][0].get("is_import")) is bool, listed
+        assert type(listed["sessions"][0].get("native_bound")) is bool, listed
+        shown = json.loads(run("session", "show", "--id", session_id, "--format", "json").stdout)
+        assert type(shown["session"].get("is_import")) is bool, shown
+        assert type(shown["session"].get("native_bound")) is bool, shown
         bin_dir = home / "bin"
         bin_dir.mkdir()
         launcher = bin_dir / "rx-agent"
@@ -307,6 +312,8 @@ def main():
             record = records[0]
             assert record["schema_version"] == 7 and record["record_type"] == "session", record
             assert record["session"]["source_id"] == ID, record
+            assert "is_import" not in record["session"], record
+            assert "native_bound" not in record["session"], record
             assert len(record["messages"]) == 4 and len(record["usage_events"]) == 3, record
             assert {"read", "write"} <= {event.get("name") for event in record["events"]}, record
         usage_global = json.loads(run("usage", "--json").stdout)

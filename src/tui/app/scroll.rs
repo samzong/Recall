@@ -7,6 +7,7 @@ impl App {
                 PanelFocus::SessionList => self.scroll_result_list_up(store),
                 PanelFocus::Preview => self.move_preview_selection(true),
             },
+            AppMode::SelectedSessions => self.selection.move_cursor(false),
             AppMode::Viewing if self.viewing.selected_msg > 0 => {
                 self.viewing.selected_msg -= 1;
                 self.anchor_viewing_scroll();
@@ -43,6 +44,7 @@ impl App {
                 PanelFocus::SessionList => self.scroll_result_list_down(store),
                 PanelFocus::Preview => self.move_preview_selection(false),
             },
+            AppMode::SelectedSessions => self.selection.move_cursor(true),
             AppMode::Viewing if self.viewing.selected_msg + 1 < self.viewing.messages.len() => {
                 self.viewing.selected_msg += 1;
                 self.anchor_viewing_scroll();

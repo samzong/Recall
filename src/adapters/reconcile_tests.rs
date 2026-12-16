@@ -102,6 +102,7 @@ fn claude_code_reconcile_tracks_live_and_fails_closed_on_missing_or_unreadable_r
 fn opencode_reconcile_tracks_live_rows_and_fails_closed_when_db_missing() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("opencode.db");
+    let custom_db_path = dir.path().join("opencode-custom.db");
     let conn = rusqlite::Connection::open(&db_path).unwrap();
     conn.execute_batch(
         "CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, time_updated INTEGER, title TEXT);
@@ -117,6 +118,16 @@ fn opencode_reconcile_tracks_live_rows_and_fails_closed_when_db_missing() {
     let store = Store::open_in_memory().unwrap();
     seed_session(&store, "opencode", "oc-keep", Some(&db_path));
     seed_session(&store, "opencode", "oc-gone", Some(&db_path));
+    seed_session(&store, "opencode", "oc-custom", Some(&custom_db_path));
+    let mut imported = Session {
+        source: "opencode".to_string(),
+        source_id: "oc-imported".to_string(),
+        source_file_path: db_path.to_str().map(str::to_string),
+        is_import: true,
+        ..crate::types::test_support::session("opencode-oc-imported")
+    };
+    imported.updated_at = Some(1_796_000_000_000);
+    store.insert_session(&imported).unwrap();
 
     for force in [false, true] {
         let conn = opencode::open_readonly(&db_path).unwrap();
@@ -130,9 +141,10 @@ fn opencode_reconcile_tracks_live_rows_and_fails_closed_when_db_missing() {
             opencode::ScanOptions::OPENCODE_NATIVE,
         )
         .unwrap();
-        let live = live_set(output.reconcile);
-        assert!(live.contains("oc-keep"));
-        assert!(!live.contains("oc-gone"));
+        assert_eq!(
+            output.reconcile,
+            Some(ReconcilePlan::ExactTombstones(HashSet::from(["oc-gone".to_string()])))
+        );
     }
 
     let ctx = AdapterSyncContext::from_store_for_test(&store, "opencode").unwrap();

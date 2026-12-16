@@ -23,6 +23,7 @@ Asset names:
 ```text
 recall-<name>-v<version>-aarch64-apple-darwin.tar.gz
 recall-<name>-v<version>-x86_64-apple-darwin.tar.gz
+recall-<name>-v<version>-aarch64-unknown-linux-gnu.tar.gz
 recall-<name>-v<version>-x86_64-unknown-linux-gnu.tar.gz
 recall-<name>-v<version>-x86_64-pc-windows-msvc.zip
 ```

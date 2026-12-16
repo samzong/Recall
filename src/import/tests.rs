@@ -459,3 +459,52 @@ fn metadata_only_records_cannot_shadow_complete_imports() {
         assert_eq!(store.stats().unwrap(), (1, 1));
     }
 }
+
+#[test]
+fn import_skips_sessions_forgotten_by_sync_id_only() {
+    let store = setup();
+    store
+        .conn
+        .execute_batch(
+            "INSERT INTO ignored_sync_ids(sync_id, original_session_id, source, source_id, team_retracted, ignored_at)
+             VALUES ('sync-pair', 'orig-pair', 'codex', 'ignored-sync-pair', 0, 100),
+                    ('sync-orig', 'orig-only-id', NULL, NULL, 0, 200);",
+        )
+        .unwrap();
+
+    let by_source_pair = serde_json::json!({
+        "schema_version": 7,
+        "record_type": "session",
+        "session": {
+            "id": "different-uuid",
+            "source": "codex",
+            "source_id": "ignored-sync-pair",
+            "title": "Ignored by source pair",
+            "started_at": 100,
+            "message_count": 1
+        },
+        "messages": [{"seq": 0, "role": "user", "content": "hello"}]
+    })
+    .to_string();
+    let by_orig_id = serde_json::json!({
+        "schema_version": 7,
+        "record_type": "session",
+        "session": {
+            "id": "orig-only-id",
+            "source": "claude-code",
+            "source_id": "new-src-id",
+            "title": "Ignored by original id",
+            "started_at": 100,
+            "message_count": 1
+        },
+        "messages": [{"seq": 0, "role": "user", "content": "hello"}]
+    })
+    .to_string();
+    let payload = format!("{by_source_pair}\n{by_orig_id}\n");
+
+    for dry_run in [true, false] {
+        let summary = import_jsonl(&store, dry_run, payload.as_bytes()).unwrap();
+        assert_eq!(summary, ImportSummary { total: 2, imported: 0, skipped: 2 });
+    }
+    assert_eq!(store.stats().unwrap(), (0, 0));
+}

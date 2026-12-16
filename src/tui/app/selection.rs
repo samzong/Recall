@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -58,13 +59,9 @@ impl App {
         self.selection.toggle(session);
         self.status_message = None;
         if move_down {
-            if self.selected_index + 1 < self.results.len() {
-                self.selected_index += 1;
-                self.load_preview(store);
-            }
-        } else if self.selected_index > 0 {
-            self.selected_index -= 1;
-            self.load_preview(store);
+            self.scroll_result_list_down(store);
+        } else {
+            self.scroll_result_list_up(store);
         }
     }
 
@@ -103,8 +100,9 @@ impl App {
         }
         let total = self.selection.len();
         let verb = if outcome.selected_listed { "Selected" } else { "Unselected" };
+        let noun = if outcome.changed == 1 { "result" } else { "results" };
         self.status_message =
-            Some(format!("{verb} {} listed results ({total} total selected)", outcome.changed));
+            Some(format!("{verb} {} listed {noun} ({total} total selected)", outcome.changed));
     }
 
     pub(super) fn open_selected_sessions_menu(&mut self) {
@@ -117,7 +115,7 @@ impl App {
 
     pub(super) fn handle_selected_sessions_key(&mut self, key: KeyEvent, store: &Store) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('d') {
-            self.start_selected_sessions_forget();
+            self.start_selected_sessions_forget(store);
             return;
         }
         match key.code {
@@ -143,11 +141,20 @@ impl App {
                 self.status_message = Some("Selection cleared".to_string());
             }
             KeyCode::Char('e') | KeyCode::Char('E') => {
-                let sessions = self.selection.sessions().to_vec();
-                self.start_export_sessions(sessions, ExportOrigin::Search);
+                let (sessions, missing) = self.revalidate_selection(store);
+                if sessions.is_empty() {
+                    self.mode = AppMode::Search;
+                    self.status_message =
+                        Some("All selected sessions are already missing".to_string());
+                    return;
+                }
+                self.start_export_sessions(sessions, ExportOrigin::SelectedSessions);
+                if missing > 0 && matches!(self.mode, AppMode::ExportInput) {
+                    self.export.skipped_missing = missing;
+                }
             }
             KeyCode::Char('f') | KeyCode::Char('F') => {
-                self.start_selected_sessions_forget();
+                self.start_selected_sessions_forget(store);
             }
             KeyCode::Char('c') | KeyCode::Char('C') => {
                 let sessions = self.selection.sessions().to_vec();
@@ -167,11 +174,55 @@ impl App {
         }
     }
 
+    pub(super) fn prune_missing_results(&mut self, missing_ids: &HashSet<String>, store: &Store) {
+        if missing_ids.is_empty() {
+            return;
+        }
+        self.selection.remove_ids(missing_ids);
+        let before_len = self.results.len();
+        self.results.retain(|result| !missing_ids.contains(&result.session.id));
+        if self.results.len() != before_len {
+            if self.results.is_empty() {
+                self.selected_index = 0;
+                self.result_scroll_offset = 0;
+                self.panel_focus = PanelFocus::SessionList;
+            } else {
+                self.selected_index = self.selected_index.min(self.results.len() - 1);
+                self.result_scroll_offset = self.result_scroll_offset.min(self.results.len() - 1);
+            }
+            self.viewing.invalidate_preview();
+            self.load_preview(store);
+        }
+    }
+
+    fn revalidate_selection(&mut self, store: &Store) -> (Vec<Session>, usize) {
+        let mut present = Vec::with_capacity(self.selection.len());
+        let mut missing_ids = HashSet::new();
+        for session in self.selection.sessions() {
+            match store.get_session_by_id(&session.id) {
+                Ok(Some(fresh)) => present.push(fresh),
+                Ok(None) => {
+                    missing_ids.insert(session.id.clone());
+                }
+                Err(_) => present.push(session.clone()),
+            }
+        }
+        let missing_count = missing_ids.len();
+        self.prune_missing_results(&missing_ids, store);
+        (present, missing_count)
+    }
+
     fn share_selected_sessions(&mut self, store: &Store) {
         if self.share_publish_rx.is_some() {
             return;
         }
-        let items = match build_selected_share_items(self.selection.sessions()) {
+        let (present, _) = self.revalidate_selection(store);
+        if present.is_empty() {
+            self.mode = AppMode::Search;
+            self.status_message = Some("All selected sessions are already missing".to_string());
+            return;
+        }
+        let items = match build_selected_share_items(&present) {
             Ok(items) => items,
             Err(message) => {
                 self.status_message = Some(message);
@@ -182,7 +233,13 @@ impl App {
     }
 
     fn preview_selected_sessions(&mut self, store: &Store) {
-        let items = match build_selected_share_items(self.selection.sessions()) {
+        let (present, _) = self.revalidate_selection(store);
+        if present.is_empty() {
+            self.mode = AppMode::Search;
+            self.status_message = Some("All selected sessions are already missing".to_string());
+            return;
+        }
+        let items = match build_selected_share_items(&present) {
             Ok(items) => items,
             Err(message) => {
                 self.status_message = Some(message);
@@ -195,7 +252,6 @@ impl App {
         } else {
             None
         };
-        self.mode = AppMode::Search;
         self.dispatch_preview(PreviewTarget::SharePicker, move || {
             let inputs = match db_path {
                 Some(path) => Store::open_read_only_at(&path)
