@@ -1,6 +1,73 @@
 # Changelog
 
 
+## [1.1.0](https://github.com/samzong/Recall/compare/v1.0.0...v1.1.0) (2026-12-16)
+
+
+### Features
+
+* **team:** add core additive seams and offline archive install ([#496](https://github.com/samzong/Recall/pull/496))
+* **schedule:** add Linux systemd user sync scheduling ([#502](https://github.com/samzong/Recall/pull/502))
+* **schedule:** add Windows Task Scheduler sync scheduling ([#503](https://github.com/samzong/Recall/pull/503))
+* **release:** build linux arm64 archives ([#507](https://github.com/samzong/Recall/pull/507))
+* **tui:** copy self-describing session references ([#515](https://github.com/samzong/Recall/pull/515))
+* **session:** expose native binding metadata in session JSON ([#516](https://github.com/samzong/Recall/pull/516))
+* **tui:** upgrade session export with Markdown, JSONL, and async writes ([#517](https://github.com/samzong/Recall/pull/517))
+* **session:** add session forget tombstones and controlled restore ([#518](https://github.com/samzong/Recall/pull/518))
+* **tui:** add cross-search session multi-select and batch actions ([#519](https://github.com/samzong/Recall/pull/519))
+* **session:** bridge session delete and trash to managed delete extension ([#520](https://github.com/samzong/Recall/pull/520))
+* **tui:** add session forget confirmation and batch forget ([#521](https://github.com/samzong/Recall/pull/521))
+* Recall can show icons for all 44 session sources when it detects Kitty graphics or Sixel. It falls back to abbreviations in SSH and tmux sessions. ([#531](https://github.com/samzong/Recall/pull/531), [#534](https://github.com/samzong/Recall/pull/534))
+
+
+### Fixes
+
+* **usage:** reject fractional and out-of-range token counts ([#487](https://github.com/samzong/Recall/pull/487))
+* **sync:** commit event backfill and metadata invalidation atomically ([#489](https://github.com/samzong/Recall/pull/489))
+* **mcp:** preserve unrelated host errors during uninstall ([#490](https://github.com/samzong/Recall/pull/490))
+* **tui:** open HTML previews without blocking input ([#492](https://github.com/samzong/Recall/pull/492))
+* **share:** redact equivalent local path representations ([#491](https://github.com/samzong/Recall/pull/491))
+* **extension:** commit active versions before executable mirrors ([#493](https://github.com/samzong/Recall/pull/493))
+* **export:** write plain-text session exports atomically ([#486](https://github.com/samzong/Recall/pull/486))
+* **copilot-chat:** reject corrupt replay and sparse arrays ([#488](https://github.com/samzong/Recall/pull/488))
+* **release:** derive expected schema version in release-smoke ([#498](https://github.com/samzong/Recall/pull/498))
+* **schedule:** harden Linux unit resolution and Windows Task Scheduler lifecycle ([#504](https://github.com/samzong/Recall/pull/504))
+* **team:** federate target_project file history and guard git lineage ([#506](https://github.com/samzong/Recall/pull/506))
+* **sync:** restore native titles and count windows skill paths ([#510](https://github.com/samzong/Recall/pull/510))
+* **sync:** reconcile deleted native sessions across primary adapters ([#514](https://github.com/samzong/Recall/pull/514))
+* harden post-rc.2 sync, forget, schedule, TUI, and test isolation ([#522](https://github.com/samzong/Recall/pull/522))
+* require explicit Y for TUI forget and tighten git head commit window ([#524](https://github.com/samzong/Recall/pull/524))
+* **team:** allow large session reads without delaying search ([#530](https://github.com/samzong/Recall/pull/530))
+* **tui:** update ui unit tests and clippy deref for icon_slots signature
+* **tui:** clear previous sixel icons on redraw, clip popups, and add settings icons
+* **tui:** clear retired sixel cells individually and clip icons under all popups
+* **tui:** keep terminal replies out of search and fit agent icons to their cells
+* **tui:** sharpen agent icons and keep them outside row highlights ([#536](https://github.com/samzong/Recall/pull/536))
+* **tui:** restore the generated marker on the agent icon table ([#537](https://github.com/samzong/Recall/pull/537))
+
+
+### Performance
+
+* **search:** prefetch small indexes for scattered session matches ([#532](https://github.com/samzong/Recall/pull/532))
+
+
+### Refactors
+
+* remove unreachable scan_for_sync overrides and duplicate helpers ([#523](https://github.com/samzong/Recall/pull/523))
+
+
+### Documentation
+
+* **extensions:** align dispatch and install diagrams with single-authority state ([#494](https://github.com/samzong/Recall/pull/494))
+* **overview:** add bilingual Recall overview briefing deck ([#495](https://github.com/samzong/Recall/pull/495))
+* **overview:** upgrade recall-overview to briefing v0.7.0 with PDF export ([#500](https://github.com/samzong/Recall/pull/500))
+* **overview:** upgrade recall-overview to briefing v0.8.0 ([#505](https://github.com/samzong/Recall/pull/505))
+* **brand:** use the afterimage mark in the README and overview ([#527](https://github.com/samzong/Recall/pull/527))
+* **brand:** use transparent marks on the page background ([#528](https://github.com/samzong/Recall/pull/528))
+* **icons:** add Codewhale MIT copyright notice
+* **brand:** match the readme to the organization logo ([#535](https://github.com/samzong/Recall/pull/535))
+
+
 ## [1.1.0-rc.4](https://github.com/samzong/Recall/compare/v1.1.0-rc.3...v1.1.0-rc.4) (2026-12-16)
 
 
