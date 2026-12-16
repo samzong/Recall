@@ -1,3 +1,5 @@
+mod prefetch;
+
 use super::query::{
     apply_session_candidates, apply_short_cjk, cjk_trigram_fallback, is_short_cjk_token,
     short_cjk_tokens, token_uses_trigram, tokenize_query, trigram_fts5_query, unicode61_fts5_query,
@@ -363,6 +365,9 @@ impl SearchEngine<'_> {
             && filters.time_range == TimeRange::All
             && filters.thread_role.is_none()
             && filters.excluded_session_id.is_none();
+        if unfiltered && table == "messages_fts" {
+            prefetch::dense_search(self.conn, &match_query)?;
+        }
         let mut sql = if unfiltered {
             format!(
                 "WITH ranked AS MATERIALIZED (
