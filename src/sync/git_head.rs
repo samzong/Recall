@@ -43,7 +43,7 @@ pub(super) fn select_live_git_head(
         (Some(branch_name), Some(sha), Some(committed_at_ms))
             if !is_default_or_trunk_branch(branch_name, head.default_branch.as_deref())
                 && committed_at_ms >= started_at_ms.saturating_sub(GIT_HEAD_CLOCK_SKEW_MS)
-                && committed_at_ms <= last_activity_ms.saturating_add(LIVE_GIT_HEAD_WINDOW_MS) =>
+                && committed_at_ms <= last_activity_ms.saturating_add(GIT_HEAD_CLOCK_SKEW_MS) =>
         {
             Some(sha)
         }
@@ -120,6 +120,13 @@ mod tests {
         assert_eq!(
             select_live_git_head(now - 300_000, Some(now - 1_000), now, &live_commit),
             (Some("feat/x"), Some(live_commit.head_commit.as_deref().unwrap()))
+        );
+
+        let later_commit =
+            head(Some("feat/x"), Some("f".repeat(40).as_str()), Some(now - 10_000), Some("main"));
+        assert_eq!(
+            select_live_git_head(now - 900_000, Some(now - 600_000), now, &later_commit),
+            (Some("feat/x"), None)
         );
     }
 }

@@ -105,6 +105,9 @@ fn multi_select_ctrl_d_and_selected_sessions_f_batch_forget() {
     app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
     assert!(matches!(app.mode, AppMode::ConfirmForget));
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    assert!(!store.is_native_session_ignored("codex", "src-3").unwrap());
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), &store);
 
     assert!(matches!(app.mode, AppMode::Search));
     assert!(app.selection.is_empty());
