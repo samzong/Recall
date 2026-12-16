@@ -106,20 +106,7 @@ impl Store {
         Ok(outcome)
     }
 
-    fn has_ignored_tables(&self) -> Result<bool> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ignored_native_sessions')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(Into::into)
-    }
-
     pub(crate) fn ignored_native_source_ids(&self, source: &str) -> Result<HashSet<String>> {
-        if !self.has_ignored_tables()? {
-            return Ok(HashSet::new());
-        }
         let mut stmt =
             self.conn.prepare("SELECT source_id FROM ignored_native_sessions WHERE source = ?1")?;
         let rows = stmt.query_map([source], |row| row.get(0))?;
@@ -127,9 +114,6 @@ impl Store {
     }
 
     pub(crate) fn is_native_session_ignored(&self, source: &str, source_id: &str) -> Result<bool> {
-        if !self.has_ignored_tables()? {
-            return Ok(false);
-        }
         self.conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM ignored_native_sessions WHERE source = ?1 AND source_id = ?2)",
@@ -140,9 +124,6 @@ impl Store {
     }
 
     pub(crate) fn is_sync_id_ignored(&self, sync_id: &str) -> Result<bool> {
-        if !self.has_ignored_tables()? {
-            return Ok(false);
-        }
         self.conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM ignored_sync_ids WHERE sync_id = ?1)",
@@ -153,9 +134,6 @@ impl Store {
     }
 
     pub(crate) fn ignored_sync_digest(&self) -> Result<String> {
-        if !self.has_ignored_tables()? {
-            return Ok(String::new());
-        }
         let mut stmt =
             self.conn.prepare("SELECT sync_id FROM ignored_sync_ids ORDER BY sync_id ASC")?;
         let ids: Vec<String> =
@@ -170,9 +148,6 @@ impl Store {
         &self,
         source: Option<&str>,
     ) -> Result<Vec<IgnoredNativeEntry>> {
-        if !self.has_ignored_tables()? {
-            return Ok(Vec::new());
-        }
         let mut stmt = self.conn.prepare(
             "SELECT source, source_id, original_session_id, primary_sync_id, team_retracted, ignored_at
              FROM ignored_native_sessions
@@ -196,9 +171,6 @@ impl Store {
         &self,
         source: Option<&str>,
     ) -> Result<Vec<IgnoredSyncEntry>> {
-        if !self.has_ignored_tables()? {
-            return Ok(Vec::new());
-        }
         let mut stmt = self.conn.prepare(
             "SELECT sync_id, original_session_id, source, source_id, team_retracted, ignored_at
              FROM ignored_sync_ids

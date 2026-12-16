@@ -210,51 +210,23 @@ fn ensure_systemd_safe(text: &str) -> Result<()> {
     Ok(())
 }
 
-fn escape_exec_binary(text: &str) -> Result<String> {
+fn escape_systemd_quoted(prefix: Option<&str>, text: &str, escape_dollar: bool) -> Result<String> {
+    if let Some(prefix) = prefix {
+        ensure_systemd_safe(prefix)?;
+    }
     ensure_systemd_safe(text)?;
-    let mut out = String::with_capacity(text.len() + 2);
+    let mut out = String::with_capacity(prefix.map_or(0, |p| p.len() + 1) + text.len() + 2);
     out.push('"');
+    if let Some(prefix) = prefix {
+        out.push_str(prefix);
+        out.push('=');
+    }
     for ch in text.chars() {
         match ch {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '%' => out.push_str("%%"),
-            _ => out.push(ch),
-        }
-    }
-    out.push('"');
-    Ok(out)
-}
-
-fn escape_exec_arg(text: &str) -> Result<String> {
-    ensure_systemd_safe(text)?;
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '%' => out.push_str("%%"),
-            '$' => out.push_str("$$"),
-            _ => out.push(ch),
-        }
-    }
-    out.push('"');
-    Ok(out)
-}
-
-fn escape_env_assignment(name: &str, value: &str) -> Result<String> {
-    ensure_systemd_safe(name)?;
-    ensure_systemd_safe(value)?;
-    let mut out = String::with_capacity(name.len() + value.len() + 4);
-    out.push('"');
-    out.push_str(name);
-    out.push('=');
-    for ch in value.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '%' => out.push_str("%%"),
+            '$' if escape_dollar => out.push_str("$$"),
             _ => out.push(ch),
         }
     }
@@ -355,15 +327,15 @@ pub(super) fn render_service(
     ensure!(binary.is_absolute(), "Recall executable path must be absolute");
     let binary_text = binary.to_str().context("Recall executable path must be valid UTF-8")?;
     let mut exec_tokens = Vec::with_capacity(1 + job.arguments().len());
-    exec_tokens.push(escape_exec_binary(binary_text)?);
+    exec_tokens.push(escape_systemd_quoted(None, binary_text, false)?);
     for arg in job.arguments() {
-        exec_tokens.push(escape_exec_arg(arg)?);
+        exec_tokens.push(escape_systemd_quoted(None, arg, true)?);
     }
     let exec_start = exec_tokens.join(" ");
     let mut env_lines = String::new();
     for (name, value) in environment {
         env_lines.push_str("Environment=");
-        env_lines.push_str(&escape_env_assignment(name, value)?);
+        env_lines.push_str(&escape_systemd_quoted(Some(name), value, false)?);
         env_lines.push('\n');
     }
     let stdout = escape_append_path(stdout)?;

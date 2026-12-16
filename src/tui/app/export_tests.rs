@@ -5,35 +5,20 @@ use std::io::BufReader;
 
 fn sample_session(id: &str, source: &str, title: &str) -> Session {
     Session {
-        id: id.to_string(),
         source: source.to_string(),
         source_id: format!("src-{id}"),
         title: title.to_string(),
         directory: Some("/tmp/project".to_string()),
-        repo_remote: None,
-        repo_slug: None,
-        repo_name: None,
         started_at: 1_700_000_000_000,
-        updated_at: None,
         message_count: 1,
-        entrypoint: None,
-        custom_title: None,
-        summary: None,
-        duration_minutes: None,
-        source_file_path: None,
-        is_import: false,
-        locations: Vec::new(),
-        alternative_versions: 0,
+        ..crate::types::test_support::session(id)
     }
 }
 
 fn sample_message(session_id: &str, seq: u32, role: Role, text: &str) -> Message {
     Message {
-        session_id: session_id.to_string(),
-        role,
-        content: text.to_string(),
         timestamp: Some(1_700_000_000_000),
-        seq,
+        ..crate::types::test_support::message(session_id, role, text, seq)
     }
 }
 
@@ -181,8 +166,6 @@ fn async_export_writes_md_txt_and_roundtrip_jsonl_from_file_backed_store() {
 
 #[test]
 fn export_input_renders_over_both_search_and_viewing_origins() {
-    use ratatui::{Terminal, backend::TestBackend};
-
     let store = Store::open_in_memory().unwrap();
     let mut app = App::new(&store, vec![("codex".into(), "CDX".into())], AppConfig::default());
     let session = sample_session("s1", "codex", "Render check");
@@ -195,10 +178,7 @@ fn export_input_renders_over_both_search_and_viewing_origins() {
             app.selection.toggle(session.clone());
         }
         app.start_export_sessions(vec![session.clone()], origin);
-        let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
-        terminal.draw(|frame| crate::tui::ui::render(frame, &app)).unwrap();
-        let rendered: String =
-            terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+        let rendered = crate::tui::ui::tests::render_to_text(&app, 90, 20);
         assert!(rendered.contains("Tab .md/.jsonl"), "missing popup title: {rendered}");
     }
 }

@@ -1,9 +1,7 @@
-use crate::adapters::claude_code::{
-    self, SessionRoot, scan_roots, scan_roots_for_sync, scan_roots_for_sync_output,
-};
+use crate::adapters::claude_code::{self, SessionRoot, scan_roots, scan_roots_for_sync_output};
 use crate::adapters::paths;
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
+    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
 };
 use std::path::PathBuf;
 
@@ -30,15 +28,6 @@ impl SourceAdapter for CherryStudioAdapter {
 
     fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
         scan_roots(&resolve_roots(), SOURCE)
-    }
-
-    fn scan_for_sync(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(scan_roots_for_sync(&resolve_roots(), context, since_ts, include_events, SOURCE)?))
     }
 
     fn scan_for_sync_output(

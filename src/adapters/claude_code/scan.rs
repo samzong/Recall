@@ -66,21 +66,6 @@ pub(in crate::adapters) fn scan_roots(
     Ok(sessions)
 }
 
-pub(super) fn scan_claude_dirs_for_sync(
-    claude_dirs: &[PathBuf],
-    context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-) -> anyhow::Result<SyncScanResult> {
-    scan_roots_for_sync(
-        &claude_dirs.iter().cloned().map(SessionRoot::ConfigDir).collect::<Vec<_>>(),
-        context,
-        since_ts,
-        include_events,
-        "claude-code",
-    )
-}
-
 pub(in crate::adapters) fn scan_roots_for_sync_output(
     roots: &[SessionRoot],
     missing_roots: &[PathBuf],
@@ -143,28 +128,6 @@ pub(in crate::adapters) fn scan_roots_for_sync_output(
         scan: combined,
         reconcile: Some(file_scan::reconcile::build_reconcile_plan(live, issues)),
     })
-}
-
-pub(in crate::adapters) fn scan_roots_for_sync(
-    roots: &[SessionRoot],
-    context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-    source: &str,
-) -> anyhow::Result<SyncScanResult> {
-    let mut combined = SyncScanResult::default();
-    let mut claimed = HashSet::new();
-    for root in roots {
-        combined.absorb(scan_root_for_sync(
-            root,
-            context,
-            since_ts,
-            include_events,
-            &mut claimed,
-            source,
-        )?);
-    }
-    Ok(combined)
 }
 
 fn parse_session_for_source(
@@ -242,6 +205,7 @@ pub(super) fn claude_entry_mtime_ms(path: &Path) -> Option<i64> {
     Some(jsonl_ms)
 }
 
+#[cfg(test)]
 fn scan_root_for_sync(
     root: &SessionRoot,
     context: &AdapterSyncContext,

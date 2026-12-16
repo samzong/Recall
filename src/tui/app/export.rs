@@ -118,11 +118,12 @@ fn load_export_pairs(
     Ok(pairs)
 }
 
-fn write_from_store(
+fn write_export<W: Write>(
     store: &Store,
     sessions: &[Session],
     format: ExportFormat,
-    path: &Path,
+    viewing_fallback: Option<(&str, &[Message])>,
+    writer: &mut W,
 ) -> Result<()> {
     match format {
         ExportFormat::Jsonl => {
@@ -135,55 +136,15 @@ fn write_from_store(
                 limit: None,
                 includes: ExportIncludes::full(),
             };
-            crate::session::write_file_atomically(path, |file| {
-                write_jsonl_with_policy(store, &options, file, false, false)
-            })
-        }
-        ExportFormat::Markdown => {
-            let pairs = load_export_pairs(store, sessions, None)?;
-            let content = transcript::render_markdown_bundle(&pairs);
-            crate::session::write_file_atomically(path, |file| {
-                Ok(file.write_all(content.as_bytes())?)
-            })
-        }
-        ExportFormat::Text => {
-            let pairs = load_export_pairs(store, sessions, None)?;
-            let content = render_text_bundle(&pairs);
-            crate::session::write_file_atomically(path, |file| {
-                Ok(file.write_all(content.as_bytes())?)
-            })
-        }
-    }
-}
-
-fn serialize_in_memory(
-    store: &Store,
-    sessions: &[Session],
-    format: ExportFormat,
-    viewing_fallback: Option<(&str, &[Message])>,
-) -> Result<Vec<u8>> {
-    match format {
-        ExportFormat::Jsonl => {
-            let options = ExportOptions {
-                session_ids: sessions.iter().map(|s| s.id.clone()).collect(),
-                sources: None,
-                time_range: TimeRange::All,
-                scope: ProjectScope::Global,
-                thread_role: None,
-                limit: None,
-                includes: ExportIncludes::full(),
-            };
-            let mut buffer = Vec::new();
-            write_jsonl_with_policy(store, &options, &mut buffer, false, false)?;
-            Ok(buffer)
+            write_jsonl_with_policy(store, &options, writer, false, false)
         }
         ExportFormat::Markdown => {
             let pairs = load_export_pairs(store, sessions, viewing_fallback)?;
-            Ok(transcript::render_markdown_bundle(&pairs).into_bytes())
+            Ok(writer.write_all(transcript::render_markdown_bundle(&pairs).as_bytes())?)
         }
         ExportFormat::Text => {
             let pairs = load_export_pairs(store, sessions, viewing_fallback)?;
-            Ok(render_text_bundle(&pairs).into_bytes())
+            Ok(writer.write_all(render_text_bundle(&pairs).as_bytes())?)
         }
     }
 }
@@ -351,7 +312,9 @@ impl App {
             std::thread::spawn(move || {
                 let result = Store::open_read_only_at(&db_path)
                     .and_then(|ro_store| {
-                        write_from_store(&ro_store, &present, format, Path::new(&path))
+                        crate::session::write_file_atomically(Path::new(&path), |file| {
+                            write_export(&ro_store, &present, format, None, file)
+                        })
                     })
                     .map(|()| path)
                     .map_err(|error| error.to_string());
@@ -368,7 +331,9 @@ impl App {
         } else {
             None
         };
-        let payload = serialize_in_memory(store, &present, format, viewing_fallback);
+        let mut buffer = Vec::new();
+        let payload =
+            write_export(store, &present, format, viewing_fallback, &mut buffer).map(|()| buffer);
         std::thread::spawn(move || {
             let result = payload
                 .and_then(|bytes| {

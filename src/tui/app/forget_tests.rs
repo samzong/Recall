@@ -1,11 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{Terminal, backend::TestBackend};
 
 use super::*;
 use crate::config::AppConfig;
 use crate::db::store::{SessionTopologyWrite, Store};
 use crate::project_scope::ProjectScope;
-use crate::tui::ui::render;
+use crate::tui::ui::tests::render_to_text as render_text;
 use crate::types::{Message, ParentLink, ParentRelation, Role, Session, ThreadRole};
 
 fn seed_session(store: &Store, id: &str, source_id: &str, title: &str, updated_at: i64) -> Session {
@@ -34,16 +33,6 @@ fn app_for_store(store: &Store) -> App {
     app.update_scope_metrics(store);
     app.load_recent(store);
     app
-}
-
-fn render_text(app: &App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|frame| render(frame, app)).unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..height)
-        .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[test]

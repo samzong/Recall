@@ -17,31 +17,17 @@ fn test_app() -> App {
 fn numbered_session_result(n: usize) -> SearchResult {
     SearchResult {
         session: Session {
-            id: format!("session{n}"),
             source: "codex".to_string(),
             source_id: format!("source{n}"),
             title: format!("Session {n}"),
-            directory: None,
-            repo_remote: None,
-            repo_slug: None,
-            repo_name: None,
-            started_at: 0,
-            updated_at: None,
             message_count: 1,
-            entrypoint: None,
-            custom_title: None,
-            summary: None,
-            duration_minutes: None,
-            source_file_path: None,
-            is_import: false,
-            locations: Vec::new(),
-            alternative_versions: 0,
+            ..crate::types::test_support::session(&format!("session{n}"))
         },
         snippet: None,
     }
 }
 
-fn render_to_text(app: &App, width: u16, height: u16) -> String {
+pub(in crate::tui) fn render_to_text(app: &App, width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|f| render(f, app)).unwrap();
@@ -122,13 +108,7 @@ fn render_share_result_popup_shows_share_url() {
         origin: ResumeOrigin::Viewing,
     });
 
-    let backend = TestBackend::new(100, 18);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal.draw(|f| render(f, &app)).unwrap();
-    let rendered = (0..18)
-        .map(|y| buffer_row(terminal.backend().buffer(), y, 100))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = render_to_text(&app, 100, 18);
 
     assert!(rendered.contains("https://recall-share.pages.dev/source1"));
 }
@@ -145,13 +125,7 @@ fn render_handoff_target_picker_fits_short_terminal() {
         .collect();
     app.handoff_target_selected = 16;
 
-    let backend = TestBackend::new(90, 18);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal.draw(|f| render(f, &app)).unwrap();
-    let rendered = (0..18)
-        .map(|y| buffer_row(terminal.backend().buffer(), y, 90))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = render_to_text(&app, 90, 18);
 
     assert!(rendered.contains("Target16 (t16)"));
     assert!(!rendered.contains("Target0 (t0)"));

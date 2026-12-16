@@ -1,30 +1,17 @@
-use ratatui::{Terminal, backend::TestBackend};
-
 use super::*;
+use crate::tui::ui::tests::render_to_text as render_text;
 use crate::types::{SearchResult, Session};
 
 fn sample_result(id: &str, source: &str, title: &str, message_count: u32) -> SearchResult {
     SearchResult {
         session: Session {
-            id: id.to_string(),
             source: source.to_string(),
             source_id: format!("src-{id}"),
             title: title.to_string(),
             directory: Some("/tmp/repo".to_string()),
-            repo_remote: None,
-            repo_slug: None,
-            repo_name: None,
             started_at: 1_700_000_000_000,
-            updated_at: None,
             message_count,
-            entrypoint: None,
-            custom_title: None,
-            summary: None,
-            duration_minutes: None,
-            source_file_path: None,
-            is_import: false,
-            locations: Vec::new(),
-            alternative_versions: 0,
+            ..crate::types::test_support::session(id)
         },
         snippet: None,
     }
@@ -49,17 +36,6 @@ fn test_app_and_store() -> (App, Store) {
         AppConfig::default(),
     );
     (app, store)
-}
-
-fn render_text(app: &App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|frame| crate::tui::ui::render(frame, app)).unwrap();
-    (0..height)
-        .map(|y| {
-            (0..width).map(|x| terminal.backend().buffer()[(x, y)].symbol()).collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[test]

@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -67,14 +66,7 @@ pub(super) fn cmd_session_forget(
     }
 
     if let Some(path) = ids_file {
-        let content = fs::read_to_string(&path)?;
-        ids.extend(
-            content
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .map(String::from),
-        );
+        ids.extend(super::read_ids_file(&path)?);
     }
 
     let mut targets = Vec::new();

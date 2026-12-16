@@ -126,17 +126,19 @@ logs and the remote connection.
 Core resolves the storage provider from its managed extension directory without
 PATH lookup. On macOS, the plist sets `HOME` and a fixed `PATH`
 (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`). On Linux,
-the service inherits the `systemd --user` manager environment and explicitly
-sets `HOME`, `PATH` (including the installing `git` directory when outside the
-standard system directories), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and
-`XDG_STATE_HOME`. On Windows, the task inherits the user registry environment
-except `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`,
-which the scheduled runner clears so scheduled remote sync reads saved AWS
-profiles and credential files consistently across platforms. For remote sync, all three platforms preserve `AWS_PROFILE`,
+the service inherits the `systemd --user` environment and sets `HOME`, `PATH`
+(including a nonstandard `git` directory), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+and `XDG_STATE_HOME`. On Linux, the service also unsets `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. On Windows, the scheduled
+runner inherits the user registry environment and clears those same three
+variables. Scheduled remote sync then reads saved AWS profiles and credential
+files the same way on all platforms.
+
+For remote sync, all three platforms preserve `AWS_PROFILE`,
 `AWS_DEFAULT_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, and `AWS_CONFIG_FILE` when
 set during install. Relative AWS file paths become absolute. Reinstall the
-schedule after changing those paths. Credential values are never copied into
-schedule files, and shell profiles are not loaded.
+schedule after you change those paths. Schedule files never store credential
+values, and scheduled runs do not load shell profiles.
 
 Connect before installing the schedule. If no remote connection exists, the job
 exits with code 1 and writes the diagnostic to `remote-sync.stderr.log`. Install

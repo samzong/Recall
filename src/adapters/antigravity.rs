@@ -98,20 +98,6 @@ impl SourceAdapter for AntigravityAdapter {
         Ok(sessions)
     }
 
-    fn scan_for_sync(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        let mut combined = SyncScanResult::default();
-        for root_dir in resolve_antigravity_dirs(*self)? {
-            let part = scan_for_sync_impl(&root_dir, *self, context, since_ts, include_events)?;
-            combined.absorb(part);
-        }
-        Ok(Some(combined))
-    }
-
     fn scan_for_sync_output(
         &self,
         context: &AdapterSyncContext,
@@ -166,6 +152,7 @@ fn resolve_antigravity_dirs(adapter: AntigravityAdapter) -> anyhow::Result<Vec<P
     Ok(dirs)
 }
 
+#[cfg(test)]
 fn scan_for_sync_impl(
     root_dir: &Path,
     adapter: AntigravityAdapter,

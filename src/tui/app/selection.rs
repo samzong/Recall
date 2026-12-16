@@ -25,10 +25,7 @@ fn build_selected_share_items(sessions: &[Session]) -> Result<Vec<SharePickerIte
         .into_iter()
         .enumerate()
         .map(|(index, session)| {
-            let normalized = crate::utils::normalize_single_line_title(&session.title);
-            let trimmed = normalized.trim();
-            let display_title =
-                if trimmed.is_empty() { "(untitled)".to_string() } else { trimmed.to_string() };
+            let display_title = crate::utils::display_session_title(&session.title);
             SharePickerItem {
                 session: session.clone(),
                 parent_id: None,
