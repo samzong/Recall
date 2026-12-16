@@ -81,14 +81,14 @@ pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<Ico
         let enabled = app.config.is_source_enabled(source_id);
         let prefix = if enabled { "[x]" } else { "[ ]" };
         let style = if app.settings_selected == index + 1 { selected_style } else { normal_style };
-        let (text, bitmap) = super::source_row(app, width, prefix, source_id, label);
+        let (line, bitmap) = super::source_row(app, width, prefix, source_id, label);
         if let Some(bitmap) = bitmap
             && let Some(offset) = (index + 2).checked_sub(scroll as usize)
             && offset < visible_lines
         {
             icon_slots.push(IconSlot::new(popup.x + 6, popup.y + 1 + offset as u16, bitmap));
         }
-        lines.push(Line::from(Span::styled(text, style)));
+        lines.push(line.style(style));
     }
 
     let widget = Paragraph::new(lines).block(block).scroll((scroll, 0));

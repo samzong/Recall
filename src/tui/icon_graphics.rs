@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -57,7 +57,7 @@ impl IconRenderer {
             last_area: Rect::default(),
             previous_sixel_slots: Vec::new(),
             pending_sixel_clears: Vec::new(),
-            sixel_size: ICON_SIZE,
+            sixel_size: DEFAULT_SIXEL_SIZE,
         }
     }
 
@@ -266,7 +266,7 @@ pub(crate) fn detect_graphics_protocol(style: IconStyle) -> GraphicsProtocol {
         }
     }
     match (term.as_str(), program.as_str()) {
-        ("xterm-ghostty", "ghostty") if version_at_least(&version, (1, 0)) => {
+        ("xterm-ghostty" | "xterm-256color", "ghostty") if version_at_least(&version, (1, 0)) => {
             GraphicsProtocol::Kitty
         }
         (_, "kitty") if version_at_least(&version, (0, 28)) => GraphicsProtocol::Kitty,
@@ -289,23 +289,12 @@ fn version_at_least(version: &str, minimum: (u32, u32)) -> bool {
     matches!((part(), part()), (Some(major), Some(minor)) if (major, minor) >= minimum)
 }
 
-fn expand_rgba(bitmap: &IconBitmap) -> [u8; ICON_SIZE * ICON_SIZE * 4] {
-    let mut rgba = [0u8; ICON_SIZE * ICON_SIZE * 4];
-    let (r, g, b) = bitmap.rgb;
-    for (byte_idx, &packed) in bitmap.alpha.iter().enumerate() {
-        let a0 = (packed >> 4) * 17;
-        let a1 = (packed & 0x0f) * 17;
-        let p0 = byte_idx * 8;
-        rgba[p0] = r;
-        rgba[p0 + 1] = g;
-        rgba[p0 + 2] = b;
-        rgba[p0 + 3] = a0;
-        rgba[p0 + 4] = r;
-        rgba[p0 + 5] = g;
-        rgba[p0 + 6] = b;
-        rgba[p0 + 7] = a1;
+impl IconBitmap {
+    pub(crate) fn rgba(&self) -> io::Result<[u8; ICON_SIZE * ICON_SIZE * 4]> {
+        let mut pixels = [0; ICON_SIZE * ICON_SIZE * 4];
+        flate2::bufread::ZlibDecoder::new(self.zlib_rgba).read_exact(&mut pixels)?;
+        Ok(pixels)
     }
-    rgba
 }
 
 fn base64_encode(input: &[u8]) -> String {
@@ -333,34 +322,30 @@ fn base64_encode(input: &[u8]) -> String {
 }
 
 fn write_kitty_upload<W: Write>(writer: &mut W, bitmap: &IconBitmap) -> io::Result<()> {
-    let rgba = expand_rgba(bitmap);
-    let encoded = base64_encode(&rgba);
+    let encoded = base64_encode(bitmap.zlib_rgba);
     write!(
         writer,
-        "\x1b_Ga=T,U=1,f=32,s={ICON_SIZE},v={ICON_SIZE},c={ICON_CELL_WIDTH},r=1,i={},q=2;{encoded}\x1b\\",
+        "\x1b_Ga=T,U=1,f=32,o=z,s={ICON_SIZE},v={ICON_SIZE},c={ICON_CELL_WIDTH},r=1,i={},q=2;{encoded}\x1b\\",
         bitmap.id
     )
 }
 
-fn alpha_at(bitmap: &IconBitmap, x: usize, y: usize) -> u8 {
-    let idx = y * ICON_SIZE + x;
-    let byte = bitmap.alpha[idx / 2];
-    if idx.is_multiple_of(2) { byte >> 4 } else { byte & 0x0f }
-}
+const DEFAULT_SIXEL_SIZE: usize = 16;
 
 fn sixel_cell_size() -> usize {
     let Ok(window) = crossterm::terminal::window_size() else {
-        return ICON_SIZE;
+        return DEFAULT_SIXEL_SIZE;
     };
     let width = window.width.checked_div(window.columns).unwrap_or(0);
     let height = window.height.checked_div(window.rows).unwrap_or(0);
     match width.saturating_mul(ICON_CELL_WIDTH).min(height) {
-        0 => ICON_SIZE,
-        size => usize::from(size).min(2 * ICON_SIZE),
+        0 => DEFAULT_SIXEL_SIZE,
+        size => usize::from(size).min(ICON_SIZE),
     }
 }
 
 fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap, size: usize) -> io::Result<()> {
+    let rgba = bitmap.rgba()?;
     let (r, g, b) = bitmap.rgb;
     let pct = |c: u8| (u16::from(c) * 100 + 127) / 255;
     let dim_pct = |c: u8| (u16::from(c) * 55 + 127) / 255;
@@ -379,8 +364,8 @@ fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap, size: usize) 
     let bands = size.div_ceil(6);
     for band in 0..bands {
         let y0 = band * 6;
-        let mut full_row = [0u8; 2 * ICON_SIZE];
-        let mut mid_row = [0u8; 2 * ICON_SIZE];
+        let mut full_row = [0u8; ICON_SIZE];
+        let mut mid_row = [0u8; ICON_SIZE];
         let mut any_full = false;
         let mut any_mid = false;
 
@@ -392,11 +377,19 @@ fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap, size: usize) 
                 if y >= size {
                     break;
                 }
-                let a = alpha_at(bitmap, x * ICON_SIZE / size, y * ICON_SIZE / size);
-                if a >= 8 {
+                let cols = x * ICON_SIZE / size..(x + 1) * ICON_SIZE / size;
+                let rows = y * ICON_SIZE / size..(y + 1) * ICON_SIZE / size;
+                let samples = (cols.len() * rows.len()) as u32;
+                let mut alpha = 0;
+                for row in rows {
+                    for col in cols.clone() {
+                        alpha += u32::from(rgba[(row * ICON_SIZE + col) * 4 + 3]);
+                    }
+                }
+                if alpha >= 128 * samples {
                     full_bits |= 1 << bit;
                     any_full = true;
-                } else if a >= 4 {
+                } else if alpha >= 64 * samples {
                     mid_bits |= 1 << bit;
                     any_mid = true;
                 }
@@ -502,11 +495,11 @@ mod tests {
         let mut kitty_buf = Vec::new();
         write_kitty_upload(&mut kitty_buf, &ICON_CLAUDE).unwrap();
         let kitty_str = String::from_utf8(kitty_buf).unwrap();
-        assert!(kitty_str.starts_with("\x1b_Ga=T,U=1,f=32,s=16,v=16,c=2,r=1,i=1,q=2;"));
+        assert!(kitty_str.starts_with("\x1b_Ga=T,U=1,f=32,o=z,s=96,v=96,c=2,r=1,i=1,q=2;"));
         assert!(kitty_str.ends_with("\x1b\\"));
 
         let mut sixel_buf = Vec::new();
-        write_sixel_icon(&mut sixel_buf, &ICON_CLAUDE, ICON_SIZE).unwrap();
+        write_sixel_icon(&mut sixel_buf, &ICON_CLAUDE, DEFAULT_SIXEL_SIZE).unwrap();
         let sixel_str = String::from_utf8(sixel_buf).unwrap();
         assert!(sixel_str.starts_with("\x1bP0;1q\"1;1;16;16#1;2;"));
         assert!(sixel_str.ends_with("\x1b\\"));

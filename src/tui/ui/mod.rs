@@ -22,18 +22,22 @@ use crate::tui::icon_graphics::IconSlot;
 use crate::tui::share_state::{AppMode, ForgetOrigin, ResumeOrigin};
 use crate::tui::theme::THEME;
 
-fn source_row(
+fn source_row<'a>(
     app: &App,
     width: u16,
     marker: &str,
-    id: &str,
+    id: &'a str,
     label: &str,
-) -> (String, Option<&'static crate::tui::agent_icon_data::IconBitmap>) {
+) -> (Line<'a>, Option<&'static crate::tui::agent_icon_data::IconBitmap>) {
     let available = width.saturating_sub(2) as usize;
     if let Some(bitmap) = app.icon_mode.bitmap(id)
         && 8 + id.width() <= available
     {
-        return (format!(" {marker}    {id}"), Some(bitmap));
+        let prefix = Span::styled(
+            format!(" {marker}    "),
+            Style::default().fg(THEME.text).bg(THEME.popup_bg),
+        );
+        return (Line::from(vec![prefix, Span::raw(id)]), Some(bitmap));
     }
     let text = if 8 + label.width() + id.width() <= available {
         format!(" {marker} {label} ({id})")
@@ -42,7 +46,7 @@ fn source_row(
     } else {
         format!(" {marker} {label}")
     };
-    (text, None)
+    (Line::from(text), None)
 }
 
 pub(super) fn highlight_spans(

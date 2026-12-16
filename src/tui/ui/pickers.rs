@@ -156,14 +156,14 @@ pub(super) fn render_filter_picker(
     } else {
         (area.width.min(76), " Filters > Source ", "press / to filter", " No sources")
     };
-    let rows: Vec<Option<(String, Option<&'static crate::tui::agent_icon_data::IconBitmap>)>> =
+    let rows: Vec<Option<(Line<'_>, Option<&'static crate::tui::agent_icon_data::IconBitmap>)>> =
         if project {
             app.project_picker_rows()
                 .iter()
                 .map(|row| match *row {
                     ProjectPickerRow::All => {
                         let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
-                        Some((format!(" {marker} All projects"), None))
+                        Some((Line::from(format!(" {marker} All projects")), None))
                     }
                     ProjectPickerRow::Project(index) => {
                         app.project_directories.get(index).map(|project| {
@@ -178,7 +178,7 @@ pub(super) fn render_filter_picker(
                                 &project.directory,
                                 width.saturating_sub(30) as usize,
                             );
-                            (format!(" {marker} {path}  {}", project.sessions), None)
+                            (Line::from(format!(" {marker} {path}  {}", project.sessions)), None)
                         })
                     }
                 })
@@ -189,7 +189,7 @@ pub(super) fn render_filter_picker(
                 .map(|row| match *row {
                     SourcePickerRow::All => {
                         let marker = if app.filters.sources.is_empty() { "(*)" } else { "( )" };
-                        Some((format!(" {marker} All enabled sources"), None))
+                        Some((Line::from(format!(" {marker} All enabled sources")), None))
                     }
                     SourcePickerRow::Source(index) => {
                         app.all_sources.get(index).map(|(source_id, label)| {
@@ -223,7 +223,6 @@ pub(super) fn render_filter_picker(
     } else {
         picker.selected + 1 - visible_rows
     };
-    let end = (start + visible_rows).min(rows.len());
     let filter_value = if picker.query.is_empty() && !picker.typing {
         Span::styled(hint, muted_style)
     } else {
@@ -242,8 +241,8 @@ pub(super) fn render_filter_picker(
     if rows.is_empty() {
         lines.push(Line::from(Span::styled(empty, muted_style)));
     } else {
-        for (offset, row) in rows[start..end].iter().enumerate() {
-            if let Some((text, bitmap)) = row {
+        for (offset, row) in rows.into_iter().skip(start).take(visible_rows).enumerate() {
+            if let Some((line, bitmap)) = row {
                 let style =
                     if start + offset == picker.selected { selected_style } else { normal_style };
                 if let Some(bitmap) = bitmap {
@@ -257,7 +256,7 @@ pub(super) fn render_filter_picker(
                             .push(crate::tui::icon_graphics::IconSlot::new(icon_x, icon_y, bitmap));
                     }
                 }
-                lines.push(Line::from(Span::styled(text.clone(), style)));
+                lines.push(line.style(style));
             }
         }
     }

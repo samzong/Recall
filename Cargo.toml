@@ -66,6 +66,9 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+[profile.release.package.clap_builder]
+opt-level = "z"
+
 [profile.release.package.ureq]
 opt-level = "z"
 

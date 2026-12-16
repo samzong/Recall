@@ -160,10 +160,9 @@ mod tests {
         assert_eq!(source_icon_bitmap("copilot-cli"), source_icon_bitmap("copilot-chat"));
         assert_eq!(source_icon_bitmap("claude-code"), source_icon_bitmap("openclaude"));
         assert_ne!(source_icon_bitmap("pi"), source_icon_bitmap("senpi"));
-        assert_eq!(
-            source_icon_bitmap("pi").unwrap().alpha,
-            source_icon_bitmap("senpi").unwrap().alpha
-        );
+        let alpha =
+            |id| source_icon_bitmap(id).unwrap().rgba().unwrap().into_iter().skip(3).step_by(4);
+        assert!(alpha("pi").eq(alpha("senpi")));
         assert!(source_icon_bitmap("unknown-source").is_none());
         assert_ne!(source_brand_color("claude-code"), source_brand_color("codex"));
     }

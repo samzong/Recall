@@ -1,9 +1,10 @@
 # Recall Agent Icons — Third-party notices & provenance
 
-The monochrome SVG marks in `assets/icons/marks/` are pre-baked at build time
-into compact 16×16 4-bit alpha bitmaps (`src/tui/agent_icon_data.rs`, 131 bytes
-per icon) by `scripts/icons/build_agent_bitmaps.py`. No external fonts or
-runtime downloads are required.
+Recall embeds 96×96 RGBA icons compressed with zlib. No external fonts or
+runtime downloads are required. To regenerate `src/tui/agent_icon_data.rs`
+from the SVG marks in `assets/icons/marks/`, run
+`uv run --with fonttools python scripts/icons/build_agent_bitmaps.py`
+and then `cargo fmt --all`.
 
 The base mark set is derived from
 [hhdebb/herdr-radar](https://github.com/hhdebb/herdr-radar) (MIT, originally
