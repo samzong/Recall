@@ -68,6 +68,7 @@ enum IndexState {
 #[derive(Clone)]
 struct RecallMcp {
     index: Arc<Mutex<IndexState>>,
+    team_read: Arc<tokio::sync::Mutex<()>>,
     current_session: CurrentSessionContext,
 }
 
@@ -140,6 +141,7 @@ impl RecallMcp {
     fn new(db: Option<&Path>) -> Self {
         Self {
             index: Arc::new(Mutex::new(IndexState::open(db))),
+            team_read: Arc::default(),
             current_session: CurrentSessionContext::from_env(),
         }
     }
@@ -192,7 +194,7 @@ impl RecallMcp {
             open_world_hint = false
         )
     )]
-    fn get_session(
+    async fn get_session(
         &self,
         Parameters(args): Parameters<GetSessionArgs>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -202,10 +204,23 @@ impl RecallMcp {
                     .map_err(|message| serde_json::json!({"message":message})),
             ));
         }
-        Ok(json_result(
-            get_session(&lock_index(&self.index), &args)
-                .map_err(|message| empty_detail(Some(message))),
-        ))
+        let local = get_session(&lock_index(&self.index), &args);
+        let result = match local {
+            Ok(detail) => Ok(detail),
+            Err(SessionReadError::Failed(message)) => Err(message),
+            Err(SessionReadError::Missing(message)) => {
+                let permit = self.team_read.clone().lock_owned().await;
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    team::session_detail(&args.session_id)
+                })
+                .await
+                .ok()
+                .flatten()
+                .ok_or(message)
+            }
+        };
+        Ok(json_result(result.map_err(|message| empty_detail(Some(message)))))
     }
 
     #[tool(
@@ -247,6 +262,7 @@ impl RecallMcp {
 
 #[cfg(feature = "bench")]
 pub(crate) struct GetSessionBenchmark {
+    runtime: tokio::runtime::Runtime,
     server: RecallMcp,
     max_messages: u32,
     tail: bool,
@@ -256,8 +272,10 @@ pub(crate) struct GetSessionBenchmark {
 impl GetSessionBenchmark {
     pub(crate) fn new(store: Store, max_messages: u32, tail: bool) -> Self {
         Self {
+            runtime: tokio::runtime::Builder::new_current_thread().build().unwrap(),
             server: RecallMcp {
                 index: Arc::new(Mutex::new(IndexState::Ready(store))),
+                team_read: Arc::default(),
                 current_session: CurrentSessionContext::default(),
             },
             max_messages,
@@ -267,14 +285,14 @@ impl GetSessionBenchmark {
 
     pub(crate) fn run(&self) -> Vec<u8> {
         let result = self
-            .server
-            .get_session(Parameters(GetSessionArgs {
+            .runtime
+            .block_on(self.server.get_session(Parameters(GetSessionArgs {
                 session_id: "claude-code:session-0".to_string(),
                 max_messages: Some(self.max_messages),
                 tail: self.tail,
                 include_events: false,
                 ..Default::default()
-            }))
+            })))
             .expect("benchmark get_session");
         serde_json::to_vec(&result).expect("serialize benchmark get_session")
     }
@@ -556,14 +574,36 @@ fn opt_trimmed(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
+#[derive(Debug)]
+enum SessionReadError {
+    Missing(String),
+    Failed(String),
+}
+
 fn get_session(
     index: &IndexState,
     args: &GetSessionArgs,
-) -> std::result::Result<SessionDetail, String> {
-    match index {
-        IndexState::Unavailable { message, .. } => Err(message.clone()),
-        IndexState::Ready(store) => get_ready(store, args),
+) -> std::result::Result<SessionDetail, SessionReadError> {
+    let store = match index {
+        IndexState::Unavailable { message, .. } => {
+            return Err(SessionReadError::Failed(message.clone()));
+        }
+        IndexState::Ready(store) => store,
+    };
+    if args.max_bytes.is_some() || args.evidence_part.is_some() {
+        return Err(SessionReadError::Failed("evidence parameters require event_ref".into()));
     }
+    let session = store
+        .get_session_by_id(&args.session_id)
+        .map_err(|error| SessionReadError::Failed(error.to_string()))?
+        .ok_or_else(|| {
+            SessionReadError::Missing(if store_is_empty(store) {
+                EMPTY_INDEX.to_string()
+            } else {
+                format!("{SESSION_NOT_FOUND} {}", args.session_id)
+            })
+        })?;
+    get_ready(store, args, session).map_err(SessionReadError::Failed)
 }
 
 fn get_event_evidence(

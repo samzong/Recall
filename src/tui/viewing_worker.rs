@@ -109,13 +109,21 @@ pub(crate) struct ViewingResponse {
 
 pub(crate) struct ViewingWorker {
     request_tx: Sender<ViewingRequest>,
+    team_tx: Option<Sender<ViewingRequest>>,
     response_rx: Receiver<ViewingResponse>,
 }
 
 impl ViewingWorker {
     pub(crate) fn spawn(path: PathBuf) -> Self {
-        let (request_tx, request_rx) = mpsc::channel::<ViewingRequest>();
         let (response_tx, response_rx) = mpsc::channel();
+        let team_tx = crate::team_federation::is_installed()
+            .then(|| Self::spawn_reader(path.clone(), response_tx.clone()));
+        let request_tx = Self::spawn_reader(path, response_tx);
+        Self { request_tx, team_tx, response_rx }
+    }
+
+    fn spawn_reader(path: PathBuf, response_tx: Sender<ViewingResponse>) -> Sender<ViewingRequest> {
+        let (request_tx, request_rx) = mpsc::channel::<ViewingRequest>();
         std::thread::spawn(move || {
             let store = Store::open_read_only_at(&path);
             while let Ok(mut request) = request_rx.recv() {
@@ -139,10 +147,15 @@ impl ViewingWorker {
                 }
             }
         });
-        Self { request_tx, response_rx }
+        request_tx
     }
 
     pub(crate) fn refresh(&self, request: ViewingRequest) -> bool {
+        if crate::team_federation::is_team_session(&request.session)
+            && let Some(tx) = &self.team_tx
+        {
+            return tx.send(request).is_ok();
+        }
         self.request_tx.send(request).is_ok()
     }
 
