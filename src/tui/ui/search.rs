@@ -233,6 +233,7 @@ pub(super) fn render_result_list(
     let start = app.result_list_start(visible_rows);
     let end = (start + visible_rows).min(app.results.len());
 
+    let mut highlight_x = list_inner.x;
     let items: Vec<ListItem> = app.results[start..end]
         .iter()
         .enumerate()
@@ -242,26 +243,22 @@ pub(super) fn render_result_list(
             let age = crate::utils::format_age(s.started_at);
             let source_label = app.source_label_for(&s.source);
             let icon_bitmap = app.icon_mode.bitmap(&s.source);
-            let selected = i == app.selected_index;
-            let active_selected = focused && selected;
-            let passive_selected = selected && !focused;
-            let selected_text_style = if active_selected {
-                Style::default().fg(THEME.selected_fg)
-            } else if passive_selected {
-                Style::default().fg(THEME.border_focus).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            };
+            let passive_selected = !focused && i == app.selected_index;
+            let selected_text_style =
+                Style::default().fg(THEME.border_focus).add_modifier(Modifier::BOLD);
 
             let age_text = format!("  {age}");
             let age_w = UnicodeWidthStr::width(age_text.as_str());
-            let muted_style =
-                if selected { selected_text_style } else { Style::default().fg(THEME.text_muted) };
+            let muted_style = if passive_selected {
+                selected_text_style
+            } else {
+                Style::default().fg(THEME.text_muted)
+            };
 
             let (check_w, check_span) = super::selection::selection_checkbox(
                 app,
                 &s.id,
-                selected,
+                passive_selected,
                 selected_text_style,
                 muted_style,
             );
@@ -274,37 +271,37 @@ pub(super) fn render_result_list(
                     IconMode::Off => THEME.source,
                     IconMode::Fallback | IconMode::Graphics(_) => source_brand_color(&s.source),
                 };
-                let source_style =
-                    if selected { selected_text_style } else { Style::default().fg(source_color) };
-                let title_style =
-                    if selected { selected_text_style } else { Style::default().fg(THEME.text) };
-                let source_w = if icon_bitmap.is_some() {
+                let source_style = if passive_selected {
+                    selected_text_style
+                } else {
+                    Style::default().fg(source_color)
+                };
+                let title_style = if passive_selected {
+                    selected_text_style
+                } else {
+                    Style::default().fg(THEME.text)
+                };
+                let mut spans = Vec::with_capacity(6);
+                if let Some(span) = check_span {
+                    spans.push(span);
+                }
+                let source_w = if let Some(bitmap) = icon_bitmap
+                    && budget >= ICON_CELL_WIDTH as usize
+                {
+                    let icon_x = list_inner.x + check_w as u16;
+                    icon_slots.push(IconSlot::new(icon_x, list_inner.y + offset as u16, bitmap));
+                    if i == app.selected_index {
+                        let gap = if budget > ICON_CELL_WIDTH as usize + 1 { 1 } else { 2 };
+                        highlight_x = icon_x + ICON_CELL_WIDTH + gap;
+                    }
+                    spans.push(Span::raw("  "));
                     ICON_CELL_WIDTH as usize
                 } else {
+                    spans.push(Span::styled(truncate_to_width(source_label, budget), source_style));
                     UnicodeWidthStr::width(source_label)
                 };
-                let row_y = list_inner.y + offset as u16;
-                let icon_x = list_inner.x + check_w as u16;
 
-                if source_w + 1 >= budget {
-                    let mut spans = Vec::with_capacity(3);
-                    if let Some(span) = check_span {
-                        spans.push(span);
-                    }
-                    if let Some(bitmap) = icon_bitmap
-                        && budget >= ICON_CELL_WIDTH as usize
-                    {
-                        icon_slots.push(IconSlot::new(icon_x, row_y, bitmap));
-                        spans.push(Span::raw("  "));
-                    } else {
-                        spans.push(Span::styled(
-                            truncate_to_width(source_label, budget),
-                            source_style,
-                        ));
-                    }
-                    spans.push(Span::styled(age_text, muted_style));
-                    Line::from(spans)
-                } else {
+                if source_w + 1 < budget {
                     let host_label = truncate_to_width(&crate::host::label(&s.locations), 18);
                     let location_raw = if s.alternative_versions > 0 {
                         format!("[{host_label}] +{} versions ", s.alternative_versions)
@@ -325,31 +322,17 @@ pub(super) fn render_result_list(
                             ),
                         )
                     };
-                    let mut spans = Vec::with_capacity(6);
-                    if let Some(span) = check_span {
-                        spans.push(span);
-                    }
-                    if let Some(bitmap) = icon_bitmap {
-                        icon_slots.push(IconSlot::new(icon_x, row_y, bitmap));
-                        spans.push(Span::raw("  "));
-                    } else {
-                        spans.push(Span::styled(source_label.to_string(), source_style));
-                    }
                     spans.push(Span::raw(" "));
                     spans.push(Span::styled(location_text, muted_style));
                     if !title_text.is_empty() {
                         spans.push(Span::styled(title_text, title_style));
                     }
-                    spans.push(Span::styled(age_text, muted_style));
-                    Line::from(spans)
                 }
+                spans.push(Span::styled(age_text, muted_style));
+                Line::from(spans)
             };
 
-            ListItem::new(line).style(if active_selected {
-                Style::default().bg(THEME.selected_bg).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            })
+            ListItem::new(line)
         })
         .collect();
 
@@ -358,8 +341,11 @@ pub(super) fn render_result_list(
     if focused && app.selected_index >= start && app.selected_index < end {
         let row_y = list_inner.y + (app.selected_index - start) as u16;
         f.buffer_mut().set_style(
-            Rect::new(list_inner.x, row_y, list_inner.width, 1),
-            Style::default().bg(THEME.selected_bg).add_modifier(Modifier::BOLD),
+            Rect::new(highlight_x, row_y, list_inner.right() - highlight_x, 1),
+            Style::default()
+                .fg(THEME.selected_fg)
+                .bg(THEME.selected_bg)
+                .add_modifier(Modifier::BOLD),
         );
     }
     render_vertical_scrollbar(f, area, app.results.len(), visible_rows, start);
