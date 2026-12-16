@@ -71,7 +71,7 @@ impl App {
 
     pub(super) fn handle_confirm_forget_key(&mut self, key: KeyEvent, store: &Store) {
         match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+            KeyCode::Char('y') | KeyCode::Char('Y') => {
                 self.confirm_forget(store);
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
