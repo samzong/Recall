@@ -1,5 +1,7 @@
 # Recall
 
+<img align="right" src="docs/recall-overview/assets/recall.png" alt="" width="96" height="96">
+
 > Local-first search across every AI coding session on your machine.
 
 Jump between Claude Code, Codex, and whatever comes next; Recall pulls those scattered local sessions into one searchable index, tracks usage when token metadata is available, and drops you back into the original CLI.
