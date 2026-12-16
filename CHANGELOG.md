@@ -1,6 +1,38 @@
 # Changelog
 
 
+## [1.1.0-rc.4](https://github.com/samzong/Recall/compare/v1.1.0-rc.3...v1.1.0-rc.4) (2026-12-16)
+
+
+### Features
+
+* Recall can show icons for all 44 session sources when it detects Kitty graphics or Sixel. It falls back to abbreviations in SSH and tmux sessions. ([#531](https://github.com/samzong/Recall/pull/531), [#534](https://github.com/samzong/Recall/pull/534))
+
+
+### Fixes
+
+* **team:** allow large session reads without delaying search ([#530](https://github.com/samzong/Recall/pull/530))
+* **tui:** update ui unit tests and clippy deref for icon_slots signature
+* **tui:** clear previous sixel icons on redraw, clip popups, and add settings icons
+* **tui:** clear retired sixel cells individually and clip icons under all popups
+* **tui:** keep terminal replies out of search and fit agent icons to their cells
+* **tui:** sharpen agent icons and keep them outside row highlights ([#536](https://github.com/samzong/Recall/pull/536))
+* **tui:** restore the generated marker on the agent icon table ([#537](https://github.com/samzong/Recall/pull/537))
+
+
+### Performance
+
+* **search:** prefetch small indexes for scattered session matches ([#532](https://github.com/samzong/Recall/pull/532))
+
+
+### Documentation
+
+* **brand:** use the afterimage mark in the README and overview ([#527](https://github.com/samzong/Recall/pull/527))
+* **brand:** use transparent marks on the page background ([#528](https://github.com/samzong/Recall/pull/528))
+* **icons:** add Codewhale MIT copyright notice
+* **brand:** match the readme to the organization logo ([#535](https://github.com/samzong/Recall/pull/535))
+
+
 ## [1.1.0-rc.3](https://github.com/samzong/Recall/compare/v1.1.0-rc.2...v1.1.0-rc.3) (2026-12-16)
 
 
