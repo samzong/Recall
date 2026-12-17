@@ -234,7 +234,7 @@ printf '%s' '{"name":"r2","version":"0.1.0","protocol":2,"min_recall":"0.6.3"}'
     )
     .unwrap();
     let error = super::remote_binary_with_root("r2", root.path()).unwrap_err().to_string();
-    assert!(error.contains("recall ext upgrade r2"), "{error}");
+    assert!(error.contains("recall ext install r2"), "{error}");
     write_executable(
         &binary,
         r#"#!/bin/sh
@@ -513,3 +513,6 @@ fn committed_package_runs_after_mirror_failure_and_install_repairs_it() {
     assert!(run_external_with_root(vec!["probe".into()], root.path()).is_err());
     assert!(super::remote_binary_with_root("probe", root.path()).is_err());
 }
+
+#[cfg(unix)]
+mod origins;
