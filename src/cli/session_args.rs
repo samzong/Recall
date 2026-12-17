@@ -167,6 +167,13 @@ pub(crate) enum SessionCommands {
         #[arg(long, value_enum, default_value_t = SessionActionFormat::Text)]
         format: SessionActionFormat,
     },
+    #[command(about = "List explicit Team retractions in commit order as JSON")]
+    Retractions {
+        #[arg(long, help = "Read after this operation ID. An unknown ID restarts the list")]
+        after: Option<String>,
+        #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+    },
     #[command(about = "Handoff one selected session to a new target agent session")]
     Handoff {
         #[command(flatten)]

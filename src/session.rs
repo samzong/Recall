@@ -115,6 +115,14 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             cmd_session_command(&selector, print_command, format, SessionAction::OpenApp)
         }
         SessionCommands::Retract { selector, format } => cmd_session_retract(&selector, format),
+        SessionCommands::Retractions { after, limit } => {
+            let page = Store::open()?.retractions(after.as_deref(), limit)?;
+            let mut value = serde_json::to_value(page)?;
+            value["protocol_version"] = crate::PROTOCOL_VERSION.into();
+            value["retraction_version"] = 1.into();
+            println!("{value}");
+            Ok(())
+        }
         SessionCommands::Handoff { selector, to, print_prompt } => {
             cmd_session_handoff(&selector, &to, print_prompt)
         }

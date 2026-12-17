@@ -279,7 +279,7 @@ def main():
         check_initial_sync(run)
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 37}, info
+        assert info["schemas"] == {"export_record": 7, "database": 38}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed

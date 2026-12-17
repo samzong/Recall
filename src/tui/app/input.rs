@@ -3,6 +3,7 @@ use super::*;
 impl App {
     pub(crate) fn handle_key(&mut self, key: KeyEvent, store: &Store) {
         self.status_message = None;
+        self.retraction_rx = None;
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_quit = true;
@@ -64,7 +65,12 @@ impl App {
         }
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('x') {
-            let id = self.results.get(self.selected_index).map(|result| result.session.id.clone());
+            let id = self
+                .results
+                .get(self.selected_index)
+                .map(|result| &result.session)
+                .filter(|session| !crate::team_federation::is_team_session(session))
+                .map(|session| session.id.clone());
             self.retract_session_locally(id, store);
             return;
         }
@@ -238,7 +244,12 @@ impl App {
             return;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('x') {
-            let id = self.viewing.session.as_ref().map(|session| session.id.clone());
+            let id = self
+                .viewing
+                .session
+                .as_ref()
+                .filter(|session| !crate::team_federation::is_team_session(session))
+                .map(|session| session.id.clone());
             self.retract_session_locally(id, store);
             return;
         }
@@ -317,22 +328,37 @@ impl App {
     }
 
     fn retract_session_locally(&mut self, id: Option<String>, store: &Store) {
-        let Some(id) = id else { return };
-        match store.mark_session_retracted(&id) {
-            Ok(true) => {
+        let result = id.map_or(Ok(None), |id| store.mark_session_retracted(&id));
+        match result {
+            Ok(Some((index_id, record))) => {
+                let (tx, rx) = mpsc::channel();
+                self.retraction_rx = Some(rx);
                 std::thread::spawn(move || {
-                    let _ = crate::team_federation::retract_session(&id);
+                    let (_, outcome) = crate::team_federation::retract_session(index_id, record);
+                    let _ = tx.send(outcome);
                 });
-                self.status_message =
-                    Some("Marked session local-only and asked the team service to hide it".into());
+                self.status_message = Some("Excluded from Team uploads. Contacting Team...".into());
             }
-            Ok(false) => {
+            Ok(None) => {
                 self.status_message = Some("Only your own local sessions can be retracted".into());
             }
             Err(error) => {
                 self.status_message = Some(format!("Retract failed: {error}"));
             }
         }
+    }
+
+    pub(crate) fn poll_retraction(&mut self) {
+        let Some(rx) = &self.retraction_rx else { return };
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                crate::team_federation::RetractionOutcome::Unconfirmed
+            }
+        };
+        self.retraction_rx = None;
+        self.status_message = Some(format!("Excluded from Team uploads. {}", outcome.message()));
     }
 
     fn handle_share_result_key(&mut self, key: KeyEvent) {

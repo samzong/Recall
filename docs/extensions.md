@@ -86,9 +86,32 @@ locally. Skipping a source sync does not prevent these calls.
 For a report that reads only the local index, use `recall export`.
 A local index can include imports and copies from personal remote sync.
 
-`recall session retract` marks the local session as excluded from Team sync
-before Core attempts to notify Team. Read `team_status` in the JSON result.
-A successful local change alone does not establish that Team withdrew a remote copy.
+Run `recall session retract --id <id> --format json` or press Ctrl+X on a local session in the TUI.
+Core excludes the session from Team uploads and records the request in one transaction.
+It then asks the installed Team client to deliver the request without starting a service.
+Repeating the request for the same local session reuses its `operation_id`.
+
+Read `local_only` for the local exclusion and `team_status` for contact with the client.
+Only `team_outcome: deleted` confirms deletion of the tracked copies.
+An `anonymized` session still needs maintainer action.
+For `pending` or `action_required`, run `recall team status`.
+An absent or incompatible client, a timeout or missing upload history can leave the outcome `unconfirmed`.
+After you restore access to the original account, run `recall team sync` to retry pending requests.
+
+`recall session retractions [--after <operation_id>] [--limit <count>]` returns one JSON object.
+It uses `protocol_version: 2` and `retraction_version: 1`.
+The default limit is 256. Valid limits range from 1 through 1000.
+Each entry in `records` contains an `operation_id` and a `session_key` in commit order.
+The key is the lowercase hexadecimal SHA-256 digest of the UTF-8 local session ID.
+Only explicit requests create records. Restoring a local-only flag, moving a session or forgetting it creates no request.
+
+Bind upload history to the database generation in `index_id`.
+Save deliveries for the original destinations before you save the last operation ID.
+If `has_more` is true, pass that ID to `--after` for the next page.
+An unknown ID returns the first page with `reset: true`. Deduplicate by operation ID.
+The index keeps requests across restarts and `forget` for its lifetime.
+A new database has a different generation. Restoring a backup loses later requests unless Team already saved them.
+Keep pending deliveries across either change. Never infer a destination from the current login.
 
 ## Manifest
 

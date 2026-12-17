@@ -8,6 +8,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::host::{Host, Location};
 use crate::types::{Message, Role, Session};
 
+mod retraction;
+pub(crate) use retraction::{RetractionOutcome, retract_session};
+
 const QUERY_TIMEOUT: Duration = Duration::from_millis(800);
 const QUERY_STDOUT_BYTES: usize = 2 * 1024 * 1024;
 const GET_SESSION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -51,8 +54,10 @@ pub(crate) enum TeamQueryRequest {
         #[serde(skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
-    RetractSession {
-        session_id: String,
+    DeliverRetraction {
+        index_id: String,
+        #[serde(flatten)]
+        record: crate::db::team_store::Retraction,
     },
 }
 
@@ -197,12 +202,14 @@ fn invoke(binary: PathBuf, request: &TeamQueryRequest) -> Option<Vec<u8>> {
     let payload = serde_json::to_vec(request).ok()?;
     let (max_bytes, timeout) = match request {
         TeamQueryRequest::GetSession { .. } => (GET_SESSION_STDOUT_BYTES, GET_SESSION_TIMEOUT),
+        TeamQueryRequest::DeliverRetraction { .. } => (QUERY_STDOUT_BYTES, Duration::from_secs(10)),
         _ => (QUERY_STDOUT_BYTES, QUERY_TIMEOUT),
     };
+    let delivery = matches!(request, TeamQueryRequest::DeliverRetraction { .. });
     std::thread::spawn(move || {
         let runtime =
             tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build().ok()?;
-        runtime.block_on(run_child(binary, payload, max_bytes, timeout))
+        runtime.block_on(run_child(binary, payload, max_bytes, timeout, delivery))
     })
     .join()
     .ok()
@@ -214,8 +221,13 @@ async fn run_child(
     payload: Vec<u8>,
     max_bytes: usize,
     timeout: Duration,
+    delivery: bool,
 ) -> Option<Vec<u8>> {
-    let mut child = tokio::process::Command::new(binary)
+    let mut command = tokio::process::Command::new(binary);
+    if delivery {
+        command.env("RECALL_BIN", std::env::current_exe().ok()?);
+    }
+    let mut child = command
         .arg("--recall-team-query")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -240,8 +252,8 @@ async fn run_child(
     };
     let completed = async {
         let output = exchange.await?;
-        let _ = child.wait().await;
-        Some(output)
+        let status = child.wait().await;
+        (!delivery || status.ok()?.success()).then_some(output)
     };
     match tokio::time::timeout(timeout, completed).await {
         Ok(Some(output)) => Some(output),
@@ -300,24 +312,6 @@ pub(crate) fn get_session(session_id: &str) -> Option<(TeamHit, TeamAnswer)> {
     let position = answer.hits.iter().position(|hit| hit.session_id == session_id)?;
     let hit = answer.hits.swap_remove(position);
     Some((hit, answer))
-}
-
-pub(crate) fn retract_session(session_id: &str) -> String {
-    if !is_installed() {
-        return "not_installed".to_string();
-    }
-    let request = TeamQueryRequest::RetractSession { session_id: session_id.to_string() };
-    let Some(binary) = crate::extension::installed_extension_binary("team") else {
-        return "not_installed".to_string();
-    };
-    let Some(output) = invoke(binary, &request) else {
-        return "unreachable".to_string();
-    };
-    match serde_json::from_slice::<TeamQueryResponse>(&output) {
-        Ok(TeamQueryResponse::Hits { .. }) => "notified".to_string(),
-        Ok(TeamQueryResponse::Error { error }) => error.code.label().to_string(),
-        Err(_) => "unreachable".to_string(),
-    }
 }
 
 impl TeamHit {
