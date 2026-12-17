@@ -22,121 +22,15 @@ Do not reuse its numeric cursor or send change records to `recall import`.
 
 ## Try two indexes and a retry
 
-Save this block as `consume.py`. Use Python 3.9 or later on macOS or Linux.
+Use Python 3.9 or later on macOS or Linux. Run [consume.py](../examples/consume.py) from the repository root.
 The demo uses two temporary Recall indexes and a separate, in-memory SQLite destination.
 Only the demo imports synthetic sessions, retracts a copy and forgets a copy.
 
-```python
-import json
-import os
-import re
-import sqlite3
-import subprocess
-import tempfile
-
-
-def destination(path):
-    db = sqlite3.connect(path)
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS progress (
-            connection TEXT PRIMARY KEY, cursor TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS copies (
-            connection TEXT, stream TEXT, copy TEXT, stable TEXT, body TEXT NOT NULL,
-            PRIMARY KEY (connection, stream, copy, stable));
-        CREATE VIEW IF NOT EXISTS conversations AS
-            SELECT stable, min(body) AS body FROM copies
-            GROUP BY stable HAVING count(DISTINCT body) = 1;
-    """)
-    return db
-
-
-def read_page(remote, cursor, env=None):
-    result = subprocess.run(
-        ["recall", "export", "--project", "https://" + remote,
-         "--changes", cursor, "--limit", "50"],
-        env=env, capture_output=True, check=True)
-    head, *events, tail = map(json.loads, result.stdout.splitlines())
-    stream = head["stream_id"]
-    if (head["record_type"] != "scope" or head["changes_version"] != 1
-            or head["protocol_version"] != 2 or head["remote"] != remote
-            or head["sources"] is not None or not re.fullmatch("[0-9a-f]{64}", stream)):
-        raise ValueError("Unexpected change stream")
-    last = int(head["after"])
-    if (cursor == "0" and last != 0) or (cursor != "0" and cursor != f"{stream}.{last}"):
-        raise ValueError("Unexpected starting position")
-    for event in events:
-        revision = int(event["revision"])
-        if (revision <= last or not event["copy_id"]
-                or not re.fullmatch("[0-9a-f]{64}", event["stable_id"])
-                or event["record_type"] not in ("upsert", "retract", "delete")):
-            raise ValueError("Invalid change")
-        last = revision
-    if (tail["record_type"] != "cursor" or tail["count"] != len(events)
-            or tail["cursor"] != f"{stream}.{last}"):
-        raise ValueError("Incomplete change page")
-    return stream, events, tail["cursor"]
-
-
-def sync_page(db, connection, remote, env=None):
-    row = db.execute("SELECT cursor FROM progress WHERE connection=?", (connection,)).fetchone()
-    cursor = row[0] if row else "0"
-    stream, events, next_cursor = read_page(remote, cursor, env)
-    with db:
-        for event in events:
-            key = (connection, stream, event["copy_id"], event["stable_id"])
-            if event["record_type"] == "upsert" and event["thread_role"] != "subagent":
-                body = json.dumps([(m["seq"], m["role"], m["content"]) for m in event["messages"]])
-                db.execute("INSERT OR REPLACE INTO copies VALUES (?,?,?,?,?)", (*key, body))
-            else:
-                db.execute("DELETE FROM copies WHERE connection=? AND stream=? "
-                           "AND copy=? AND stable=?", key)
-        db.execute("INSERT OR REPLACE INTO progress VALUES (?,?)", (connection, next_cursor))
-    return events
-
-
-def demo():
-    if os.name != "posix":
-        raise SystemExit("Run this demo on macOS or Linux")
-    remote = "example.org/acme/widget"
-    sample = {
-        "record_type": "session", "schema_version": 7,
-        "session": {"source": "codex", "source_id": "example",
-                    "title": "Batch reads", "started_at": 1700000000000,
-                    "repo_remote": remote},
-        "messages": [{"seq": 0, "role": "user", "content": "Why batch reads?"}],
-    }
-    db = destination(":memory:")
-
-    def step(label, connection, env):
-        events = sync_page(db, connection, remote, env)
-        total = db.execute("SELECT count(*) FROM conversations").fetchone()[0]
-        print(label, len(events), total)
-        return events
-
-    with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-        left, right = [{"PATH": os.environ["PATH"], "HOME": h, "XDG_DATA_HOME": h}
-                       for h in (a, b)]
-        for env in (left, right):
-            subprocess.run(["recall", "import", "-"], input=json.dumps(sample).encode(),
-                           env=env, capture_output=True, check=True)
-        first = step("first", "left", left)[0]
-        with db:
-            db.execute("DELETE FROM progress")
-        step("retry", "left", left)
-        second = step("replica", "right", right)[0]
-        for action, event, connection, env in (("retract", first, "left", left),
-                                                ("forget", second, "right", right)):
-            subprocess.run(["recall", "session", action, "--id", event["copy_id"]],
-                           env=env, capture_output=True, check=True)
-            step(action, connection, env)
-        step("idle", "right", right)
-
-
-if __name__ == "__main__":
-    demo()
+```sh
+python3 examples/consume.py
 ```
 
-Run `python3 consume.py`. The columns show the step, changes received and visible conversations.
+The columns show the step, changes received and visible conversations.
 
 ```text
 first 1 1
@@ -159,7 +53,8 @@ The example excludes subagents. If a copy becomes a subagent, the example remove
    Export reads the index. It does not scan agent files.
 3. Use one private destination database per user and trusted set of sources. Use one writer per subscription.
    Assign a unique connection name to each index and selection. Keep the same name across restarts.
-4. In the directory with `consume.py`, run this code with your remote and a private database path.
+4. Copy [consume.py](../examples/consume.py) to a private directory outside your checkout.
+   In that directory, run this code with your remote.
    Repeat the loop on each poll. A nonzero exit or invalid page raises an exception. Retry from saved progress.
 
 ```python
@@ -181,6 +76,45 @@ Add `--source codex,claude-code` to restrict sources. Validate the sorted source
 A limit of zero means all changes. A single conversation can still be large.
 The command redacts detected credentials and replaces known home and project paths in titles and messages.
 Review your data policy before transmission. These transformations cannot guarantee anonymity.
+
+## Watch a repository after sync
+
+For a long-running app, replace the one-time loop with one worker per subscription.
+Run this example in the same private directory. Keep the connection name across restarts.
+The worker uses `RECALL_BIN` if set. Otherwise it runs `recall` from your PATH.
+
+```python
+from consume import Watch
+
+watch = Watch()
+watch.run("conversations.sqlite", "laptop-widget", "github.com/acme/widget")
+```
+
+The worker reads pages immediately until it gets an empty page. It then polls every 60 seconds.
+Recall does not send notifications. If your app runs `recall sync`, call `watch.wake()` when the command exits.
+Run the command on a separate thread in the same process. The call to `wake()` returns without waiting for the worker.
+The worker also polls for changes from other processes.
+
+In the thread that runs sync, pass the same remote to `sync_project` and `watch.run`.
+A failed sync can leave committed changes.
+
+```python
+import os
+import subprocess
+
+def sync_project(remote):
+    binary = os.environ.get("RECALL_BIN", "recall")
+    try:
+        subprocess.run([binary, "sync", "--project", "https://" + remote], check=True)
+    finally:
+        watch.wake()
+```
+
+A wake-up only requests a read. The worker can combine several requests and never starts a sync.
+An empty page says nothing about other repositories or the success of a sync.
+To stop the worker after the current page, call `watch.stop()` and join its thread.
+If the export fails, `run()` raises an exception. Keep other workers running.
+Before you restart with a new `Watch`, resolve the error or [reconcile the index](#recover-and-change-indexes).
 
 ## Implement the change protocol
 
