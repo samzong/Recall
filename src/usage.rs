@@ -1,3 +1,4 @@
+mod annual;
 pub(crate) mod project;
 
 use std::cmp::Reverse;
@@ -67,8 +68,13 @@ pub(crate) fn run_cli(args: UsageArgs) -> Result<()> {
         }));
     }
 
-    run_usage_sync_job()?;
+    if !args.no_sync {
+        run_usage_sync_job()?;
+    }
     let store = Store::open()?;
+    if args.no_sync {
+        store.conn.pragma_update(None, "query_only", true)?;
+    }
 
     if args.projects {
         let report = build_project_usage_report(&store, resolved_sources.as_deref(), time_range)?;
@@ -76,8 +82,11 @@ pub(crate) fn run_cli(args: UsageArgs) -> Result<()> {
         return Ok(());
     }
 
-    let report = match args.project.as_deref() {
-        Some(project) => {
+    let report = match (args.year, args.project.as_deref()) {
+        (Some(year), project) => {
+            annual::report(&store, resolved_sources.as_deref(), project, year)?
+        }
+        (None, Some(project)) => {
             let scope = store.resolve_cli_project_selector(project)?;
             let envelope = scope.envelope();
             let mut report = build_usage_report_for_target(
@@ -89,7 +98,7 @@ pub(crate) fn run_cli(args: UsageArgs) -> Result<()> {
             report.scope = Some(envelope);
             report
         }
-        None => {
+        (None, None) => {
             build_usage_report(&store, &UsageFilters { sources: resolved_sources, time_range })?
         }
     };

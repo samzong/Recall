@@ -114,6 +114,7 @@ pub(crate) fn run_search(
             offset: 0,
             all: false,
             sync: false,
+            local_only: false,
             sort: Some(SessionSort::Relevance),
             format: SessionListFormat::Json,
         });

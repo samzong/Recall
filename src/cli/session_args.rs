@@ -35,6 +35,8 @@ pub(crate) struct SessionListArgs {
     pub(crate) all: bool,
     #[arg(long, help = "Run incremental sync before listing")]
     pub(crate) sync: bool,
+    #[arg(long, help = "List only sessions in the local index without contacting Team")]
+    pub(crate) local_only: bool,
     #[arg(long, value_enum, help = "Sort order")]
     pub(crate) sort: Option<SessionSort>,
     #[arg(long, value_enum, default_value_t = SessionListFormat::Table)]
@@ -57,6 +59,8 @@ pub(crate) enum SessionCommands {
     Show {
         #[command(flatten)]
         selector: SessionSelector,
+        #[arg(long, help = "Search only the local index without contacting Team")]
+        local_only: bool,
         #[arg(long, help = "Include messages in structured output")]
         messages: bool,
         #[arg(long, help = "Comma-separated: metadata,messages,usage,events")]

@@ -14,10 +14,10 @@ pub(super) struct ExportArgs {
     limit: usize,
     #[arg(
         long,
-        help = "Comma-separated JSONL fields: metadata,messages,usage,events,events-hot,usage-ownership"
+        help = "Comma-separated JSONL fields: metadata,messages,usage,events,events-hot,usage-ownership,event-files,skills"
     )]
     include: Option<String>,
-    #[arg(long, value_enum, default_value_t = crate::export::MessageMode::All, help = "Export all messages or omit message bodies")]
+    #[arg(long, value_enum, default_value_t = crate::export::MessageMode::All, help = "Export full messages, omit them, or write 512-character message_previews with original lengths")]
     messages: crate::export::MessageMode,
     #[arg(long, help = "Emit a scope record before session records, including empty results")]
     with_scope: bool,
@@ -91,11 +91,11 @@ impl ExportArgs {
                 with_scope,
                 reject_secrets,
                 crate::export::ExportTransform {
-                    events_hot: false,
                     filter_event_files_to_project,
                     redact_secrets,
                     strip_host_paths,
                     since_cursor,
+                    ..Default::default()
                 },
             )?;
         }
