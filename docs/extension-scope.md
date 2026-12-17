@@ -28,9 +28,10 @@ session records. This opt-in mode emits one scope record even for zero sessions:
 {"record_type":"scope","protocol_version":2,"scope":{"kind":"repository","value":"example.com/group/repo","repository":{"remote":"example.com/group/repo","slug":"group/repo","name":"repo"},"directory":"/repo","sources":["codex","claude-code"],"time":"all","thread_role":null,"limit":null}}
 ```
 
-The remaining lines keep the session record schema. Without `--with-scope`,
-export emits only session records. Strip the scope record before passing the
-stream to consumers that accept only session records, including `recall import`.
+Session lines keep the session record schema. With `--since-cursor`, export
+adds a final cursor record even when no sessions match. Pass only session
+records to `recall import`. See [Import Recall conversations into your app](export.md)
+for a complete example that reads both the scope and the cursor.
 
 `--source codex,claude-code` selects either source in one query. IDs and labels
 are case-insensitive, surrounding whitespace is ignored, and duplicates resolve
