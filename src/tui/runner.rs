@@ -69,6 +69,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     let mut icon_slots = Vec::new();
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
+    #[cfg(windows)]
     let mut query = if graphics_protocol == crate::tui::source_brand::GraphicsProtocol::QuerySixel {
         use std::io::Write;
         stdout.write_all(b"\x1b[16t\x1b[c")?;
@@ -146,6 +147,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         let size = terminal.size()?;
         app.set_terminal_size(size.width, size.height);
         let event = poll_event(tick_rate)?;
+        #[cfg(windows)]
         if let Some((start, probe)) = query.as_mut() {
             use crate::tui::event::ProbeEvent;
             let idle = matches!(event, AppEvent::Tick);

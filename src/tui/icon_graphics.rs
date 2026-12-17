@@ -49,13 +49,6 @@ pub(crate) struct IconRenderer {
 
 impl IconRenderer {
     pub(crate) fn new(protocol: GraphicsProtocol) -> Self {
-        Self::new_with_cell_size(protocol, None)
-    }
-
-    pub(crate) fn new_with_cell_size(
-        protocol: GraphicsProtocol,
-        probed_cell_size: Option<(u16, u16)>,
-    ) -> Self {
         let protocol = match protocol {
             GraphicsProtocol::None => None,
             proto => Some(proto),
@@ -66,10 +59,20 @@ impl IconRenderer {
             last_area: Rect::default(),
             previous_sixel_slots: Vec::new(),
             pending_sixel_clears: Vec::new(),
-            probed_cell_size,
+            probed_cell_size: None,
             sixel_size: DEFAULT_SIXEL_SIZE,
             sixel_cell_height: DEFAULT_SIXEL_SIZE,
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn new_with_cell_size(
+        protocol: GraphicsProtocol,
+        probed_cell_size: Option<(u16, u16)>,
+    ) -> Self {
+        let mut renderer = Self::new(protocol);
+        renderer.probed_cell_size = probed_cell_size;
+        renderer
     }
 
     pub(crate) fn prepare_buffer(&mut self, buf: &mut Buffer, slots: &mut [IconSlot]) {
@@ -296,7 +299,10 @@ pub(crate) fn detect_graphics_protocol(style: IconStyle) -> GraphicsProtocol {
         (_, "iTerm.app") if version_at_least(&version, (3, 5)) => GraphicsProtocol::Sixel,
         ("foot" | "foot-extra" | "mlterm", _) => GraphicsProtocol::Sixel,
         (_, "pebrel") => GraphicsProtocol::None,
+        #[cfg(windows)]
         _ => GraphicsProtocol::QuerySixel,
+        #[cfg(not(windows))]
+        _ => GraphicsProtocol::None,
     }
 }
 

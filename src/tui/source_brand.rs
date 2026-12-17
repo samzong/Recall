@@ -37,6 +37,7 @@ impl IconStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GraphicsProtocol {
     None,
+    #[cfg(windows)]
     QuerySixel,
     Kitty,
     Sixel,
@@ -54,7 +55,9 @@ impl IconMode {
         match style {
             IconStyle::Off => Self::Off,
             IconStyle::Auto | IconStyle::Kitty | IconStyle::Sixel => match protocol {
-                GraphicsProtocol::None | GraphicsProtocol::QuerySixel => Self::Fallback,
+                GraphicsProtocol::None => Self::Fallback,
+                #[cfg(windows)]
+                GraphicsProtocol::QuerySixel => Self::Fallback,
                 proto => Self::Graphics(proto),
             },
         }
@@ -160,10 +163,12 @@ mod tests {
 
     #[test]
     fn shared_brand_sources_have_distinct_tinted_icons() {
-        assert_ne!(source_icon_bitmap("antigravity"), source_icon_bitmap("antigravity-cli"));
-        assert_ne!(source_icon_bitmap("copilot-cli"), source_icon_bitmap("copilot-chat"));
-        assert_ne!(source_icon_bitmap("claude-code"), source_icon_bitmap("openclaude"));
-        assert_ne!(source_icon_bitmap("pi"), source_icon_bitmap("senpi"));
+        let rgb = |id| source_icon_bitmap(id).unwrap().rgb;
+        assert_ne!(rgb("antigravity"), rgb("antigravity-cli"));
+        assert_ne!(rgb("copilot-cli"), rgb("copilot-chat"));
+        assert_ne!(rgb("claude-code"), rgb("openclaude"));
+        assert_ne!(rgb("pi"), rgb("senpi"));
+        assert_ne!(rgb("copilot-cli"), rgb("qoder"));
         let alpha =
             |id| source_icon_bitmap(id).unwrap().rgba().unwrap().into_iter().skip(3).step_by(4);
         assert!(alpha("pi").eq(alpha("senpi")));
