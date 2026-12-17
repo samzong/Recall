@@ -1,7 +1,7 @@
 # Import Recall conversations into your app
 
 Run `recall export --changes` on the machine that holds the index. Your app reads JSON Lines from stdout.
-Poll for changes and store progress in your app. You need no Recall extension or access to `recall.db`.
+Wait for changes and store progress in your app. You need no Recall extension or access to `recall.db`.
 
 ## Get the CLI
 
@@ -15,7 +15,7 @@ export PATH="$PWD/target/debug:$PATH"
 recall export --help
 ```
 
-Use a test index first. Opening an older writable index upgrades it to database schema 36.
+Use a test index first. Opening an older writable index upgrades it to database schema 37.
 Older binaries cannot open the upgraded index. Back up your index before you switch versions.
 Plain `export` still writes schema 7 sessions. The older `--since-cursor` skips retractions and sends no deletions.
 Do not reuse its numeric cursor or send change records to `recall import`.
@@ -77,9 +77,59 @@ A limit of zero means all changes. A single conversation can still be large.
 The command redacts detected credentials and replaces known home and project paths in titles and messages.
 Review your data policy before transmission. These transformations cannot guarantee anonymity.
 
+## Wait for committed changes
+
+Run `recall export wait --help` to make sure that your build supports notifications.
+Each call returns one JSON object. Two apps can watch the same projects independently.
+A watermark records what you observed across projects. Each change cursor records what you processed in one stream.
+
+1. Get the initial watermark before reading any pages.
+2. Read each stream from its saved cursor until you get an empty page.
+3. Pass the original watermark to the next wait. Keep the same project order.
+4. Save the new watermark in memory. Read the affected streams again. Repeat from step 3 with this watermark.
+
+```sh
+recall export wait --project https://example.org/a/one --project https://example.org/a/two
+```
+
+Set `mark` to the returned `watermark`. After the initial reads, run the next command.
+
+```sh
+recall export wait --project https://example.org/a/one --project https://example.org/a/two --after "$mark" --timeout-ms 60000
+```
+
+For example, if the second project changes, the result has this shape. The example shortens the watermark.
+
+```json
+{"wait_version":1,"status":"changed","changed":[1],"watermark":"…"}
+```
+
+| Status | Action |
+| --- | --- |
+| `initial` | Read all selected streams. The first call returns immediately. |
+| `changed` | Read the projects at the zero-based positions in `changed`. One position can cover multiple commits. |
+| `timeout` | No selected project changed. Recheck progress periodically and after resume. |
+| `reset` | The index generation, selection or watermark failed validation. Recheck every stream from saved progress. |
+
+Only `changed` returns a nonempty list. All four results exit successfully.
+Treat the watermark as opaque. Never use it as a cursor.
+On failure, discard incomplete output and restart from step 1.
+If a cursor fails validation, pause that stream and [reconcile it](#recover-and-change-indexes). Continue other streams.
+After a backup restore, reconcile even if the cursor still works.
+
+Use a remote URL or `all` for `--changes`. For ordinary exports, you can also watch an absolute directory and its children.
+Directory selection follows the native session filter of an absolute path export.
+To cover a checkout with an origin, watch both the root directory and its remote URL.
+Combine matching positions before you export that checkout once.
+
+The timeout defaults to 60000 milliseconds. Use 0 for an immediate result or up to 300000 for a longer wait.
+Allow extra time for process startup and index access. To cancel, terminate the child and wait for it to exit.
+A wait never scans sources or starts a service. It reports committed session writes, moves, retractions and deletions.
+A failed sync can leave committed changes. An event backfill alone can leave the session unchanged.
+
 ## Watch a repository after sync
 
-For a long-running app, replace the one-time loop with one worker per subscription.
+Use one worker per independent subscription with [consume.py](../examples/consume.py).
 Run this example in the same private directory. Keep the connection name across restarts.
 The worker uses `RECALL_BIN` if set. Otherwise it runs `recall` from your PATH.
 
@@ -90,31 +140,11 @@ watch = Watch()
 watch.run("conversations.sqlite", "laptop-widget", "github.com/acme/widget")
 ```
 
-The worker reads pages immediately until it gets an empty page. It then polls every 60 seconds.
-Recall does not send notifications. If your app runs `recall sync`, call `watch.wake()` when the command exits.
-Run the command on a separate thread in the same process. The call to `wake()` returns without waiting for the worker.
-The worker also polls for changes from other processes.
-
-In the thread that runs sync, pass the same remote to `sync_project` and `watch.run`.
-A failed sync can leave committed changes.
-
-```python
-import os
-import subprocess
-
-def sync_project(remote):
-    binary = os.environ.get("RECALL_BIN", "recall")
-    try:
-        subprocess.run([binary, "sync", "--project", "https://" + remote], check=True)
-    finally:
-        watch.wake()
-```
-
-A wake-up only requests a read. The worker can combine several requests and never starts a sync.
-An empty page says nothing about other repositories or the success of a sync.
-To stop the worker after the current page, call `watch.stop()` and join its thread.
-If the export fails, `run()` raises an exception. Keep other workers running.
-Before you restart with a new `Watch`, resolve the error or [reconcile the index](#recover-and-change-indexes).
+The worker takes a watermark before its first read and waits after each empty page.
+It rechecks progress after 60 seconds without a notification. A sync in another process can wake it earlier.
+You can still call `watch.wake()` in your app to request an immediate read.
+To cancel a wait, call `watch.stop()` and join the worker thread. A page in progress finishes first.
+If an export fails, `run()` raises an exception. Resolve the error before restarting that worker.
 
 ## Implement the change protocol
 

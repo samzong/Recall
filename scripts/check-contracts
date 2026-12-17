@@ -16,6 +16,7 @@ import tomllib
 
 sys.dont_write_bytecode = True
 from contract_boundaries import check_boundaries
+from contract_export_wait import check_export_wait, check_initial_sync
 from contract_v1_surface import check_v1_surface
 
 
@@ -275,10 +276,10 @@ def main():
             return result
 
         assert run("--version").stdout.strip() == f"recall {version}"
-        run("sync", "--source", "rx-agent", "--project", "all")
+        check_initial_sync(run)
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 36}, info
+        assert info["schemas"] == {"export_record": 7, "database": 37}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed
@@ -343,7 +344,7 @@ def main():
             connection.create_function("recall_sha256", 1, lambda value: hashlib.sha256(value.encode()).hexdigest())
             connection.execute("UPDATE sessions SET repo_remote = 'github.com/recall/contract'")
         mcp(binary, env, home, session_id)
-        database, = home.rglob("recall.db")
+        check_export_wait(run, binary, env, home, session_id, database)
         with sqlite3.connect(database) as connection:
             connection.execute(f"PRAGMA user_version = {info['schemas']['database'] + 1}")
         before = database.read_bytes()

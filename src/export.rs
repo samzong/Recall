@@ -16,6 +16,7 @@ use crate::types::{
 mod changes;
 mod stream;
 mod transform;
+pub(crate) mod wait;
 
 pub(crate) use changes::write_changes;
 use stream::write_streamed_session;

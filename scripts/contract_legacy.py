@@ -32,6 +32,11 @@ def remove_cold_payload_projection(connection):
     )
 
 def remove_post_v34_schema(connection):
+    for name, in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'export_mark_*'"
+    ).fetchall():
+        connection.execute('DROP TRIGGER "' + name.replace('"', '""') + '"')
+    connection.execute('DROP TABLE IF EXISTS export_marks')
     connection.execute('DROP TRIGGER IF EXISTS export_delete')
     connection.execute('DROP TRIGGER IF EXISTS export_move')
     connection.execute('DROP TABLE IF EXISTS export_removals')
@@ -73,7 +78,7 @@ def seed_legacy_index(home, env, database, record, run):
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 36, current_version
+        assert current_version == 37, current_version
         remove_post_v34_schema(connection)
         remove_short_projection(connection)
         remove_discovery_cache(connection)
