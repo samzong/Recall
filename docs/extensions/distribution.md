@@ -1,99 +1,95 @@
-# Extension Distribution
+# Extension distribution
 
-### Current Binary Releases
+Use `recall ext` (short for `recall extension`) to manage packages.
+Recall 1.1.0 supports the official catalog and local archives.
+Both paths install native executables in the same directory.
+See [extension design](../extensions.md) for command dispatch and the manifest contract.
 
-Official business extensions release from their `recall-org/recall-<name>`
-repositories. The `recall-org/extensions` repository owns the registry and
-`recall-probe` reference implementation.
+## Install, upgrade, remove
 
-1. Run the extension repository's checks and increase its package version.
-2. Follow that repository's release procedure to publish a version tag.
-   Business extensions use `v<version>`. The probe uses `recall-probe-v<version>`.
-3. The release workflow compares the tag, package metadata, and manifest.
-   It builds archives for macOS, Linux, and Windows, then publishes release
-   assets and `checksums.txt`.
-4. Run `catalog-sync.yml` in `recall-org/extensions` with the extension name and
-   release tag. The workflow inspects release archives and adds an immutable
-   entry to `catalog.json`.
-5. The registry deploys the catalog to GitHub Pages. Core does not publish
-   extension binaries or commit catalog updates.
+### Install from the catalog
 
-Asset names:
+Use `recall ext list --available` to see the newest compatible version of each
+catalog package on this machine. An `unsupported` entry has no compatible build.
+For example, try [Probe](https://github.com/recall-org/extensions), the reference extension.
 
-```text
-recall-<name>-v<version>-aarch64-apple-darwin.tar.gz
-recall-<name>-v<version>-x86_64-apple-darwin.tar.gz
-recall-<name>-v<version>-aarch64-unknown-linux-gnu.tar.gz
-recall-<name>-v<version>-x86_64-unknown-linux-gnu.tar.gz
-recall-<name>-v<version>-x86_64-pc-windows-msvc.zip
+```sh
+recall ext list --available
+recall ext install probe
+recall ext list
+recall probe --help
 ```
 
-```mermaid
-flowchart TD
-  Tag["extension repository version tag"] --> Build["validate and build target archives"]
-  Build --> Release["GitHub Release assets and checksums.txt"]
-  Release --> Catalog["registry catalog-sync.yml"]
-  Catalog --> Pages["registry GitHub Pages catalog"]
-  Pages --> Install["recall ext install / upgrade"]
-  Pages --> Mirror["Recall Pages mirror every six hours"]
-  Mirror --> Legacy["older Recall clients"]
+The installed list now includes `probe` and its version. The last command
+prints help from the installed executable. `recall ext list` and `recall --help`
+read local records and work offline. The available list requires network access
+and includes only catalog names.
+
+### Install or update from a local archive
+
+Install only packages from a source you trust. Recall runs the executable
+to read its manifest before installation finishes. The executable runs with
+your user permissions, without a sandbox.
+
+Get a `.tar.gz` or `.zip` archive for your operating system and CPU.
+For the example below, replace `ARCHIVE` with the path to a Probe archive.
+Replace `SHA256` with the 64 hexadecimal digits from a trusted source.
+
+```sh
+recall ext install probe --from-archive ARCHIVE --sha256 SHA256
+recall ext list
+recall probe --recall-extension-manifest
 ```
 
-### Catalog
+`--from-archive` skips the catalog. The package name can be absent from
+the catalog. `--sha256` is optional and requires `--from-archive`.
+If you supply the digest, Recall compares it with the archive before extraction.
+A mismatch stops installation. Without the digest, Recall skips that comparison.
 
-The [recall-org/extensions](https://github.com/recall-org/extensions) repository
-owns `catalog.json`. Its primary URL is:
+The archive must contain `recall-<name>` (`recall-<name>.exe` on Windows).
+Keep the total size of extracted files at or below 256 MiB. Use regular
+files and directories with relative paths. Recall rejects symbolic links
+and parent directory components. It runs `--recall-extension-manifest` and
+requires a matching name, a valid package version and a
+[compatible manifest](../extensions.md#manifest).
 
-```text
-https://recall-org.github.io/extensions/catalog.json
-```
+To update offline, repeat the install command with the new archive and digest.
+Before you install, compare the new version with the version in `recall ext list`.
+Archive installation can replace the same version with different contents
+or install an older version.
 
-`recall ext install` and `recall ext upgrade` fetch this catalog from GitHub
-Pages. Catalog entries contain published archive URLs and SHA-256 checksums.
-The registry adds entries only after release assets pass its checks. Existing
-entries are immutable. Historical entries still point to `samzong/Recall`
-release assets, which remain available.
+### Upgrade from the catalog
 
-Recall clients from `0.2.10` through `1.0.0-rc.5` use the legacy URL:
+If you need to keep an archive build, upgrade catalog packages by name.
+A bulk upgrade can replace the archive build. Recall 1.1.0 records the active
+version without recording the installation source.
 
-```text
-https://samzong.github.io/Recall/extensions/catalog.json
-```
+| Command | Effect |
+| --- | --- |
+| `recall ext upgrade probe` | Look for a newer compatible catalog release of the installed `probe` package. |
+| `recall ext upgrade` | Look up all installed names in the catalog, in name order. Stop at the first error. |
+| `recall ext install probe` | Select the latest compatible catalog version even if the installed version is newer. If that version is already installed and executable, Core can reuse it. |
 
-The core repository's `pages.yml` fetches the primary catalog, requires schema 1
-and a nonempty extension map, then deploys a mirror at this URL. It runs every
-six hours, on changes to that workflow, or through manual dispatch. It does not
-commit catalog updates. A failed fetch or invalid catalog stops deployment.
-Existing clients keep their catalog URL. New core builds use the primary URL.
+For example, a bulk upgrade can replace Probe 0.1.1 from an archive with
+Probe 0.1.2 from the catalog. If the next name is absent from the catalog,
+the command exits with an error. Probe stays at 0.1.2.
+Run `recall ext list` to see which versions remain active.
+If you need a specific archive build again, reinstall it from the trusted archive.
 
-Catalog shape:
+### Remove a package
 
-```json
-{
-  "schema": 1,
-  "extensions": {
-    "probe": {
-      "description": "Extension host probe",
-      "versions": {
-        "0.1.2": {
-          "protocol": 2,
-          "min_recall": "0.4.0",
-          "targets": {
-            "aarch64-apple-darwin": {
-              "url": "https://github.com/recall-org/extensions/releases/download/recall-probe-v0.1.2/recall-probe-v0.1.2-aarch64-apple-darwin.tar.gz",
-              "sha256": "<hex>"
-            }
-          }
-        }
-      }
-    }
-  }
-}
-```
+Run `recall ext remove probe` to remove the example. Recall removes the
+installation record first, then the executable mirror and all managed package
+versions for that name. Run `recall ext list` to confirm that the name is gone.
+Removal does not clean up the extension's own output or configuration.
+If you connected a remote provider, follow the
+[remote sync guide](../remote-sync.md) to disconnect it before removal.
 
-### Managed Install Root
+## Managed install root
 
-Recall manages official installs outside the user's PATH.
+Recall stores extensions under the platform data directory that also
+contains `recall/recall.db`. Both installation paths use this layout.
+On Windows, the executables have the `.exe` suffix.
 
 ```text
 <data_dir>/recall/extensions/
@@ -107,74 +103,81 @@ Recall manages official installs outside the user's PATH.
         manifest.json
 ```
 
-`<data_dir>` follows the same `dirs::data_dir()` convention as
-`<data_dir>/recall/recall.db`.
+Core writes the executable and manifest under `packages/`, updates
+`installed.json`, then refreshes the copy under `bin/`. The schema 1 record
+selects the active version. It also supplies the catalog description for
+offline help. Archive installs leave the description empty.
+Run one installation change at a time. If a step fails after the record
+changes, the new version can already be active.
 
-Scheduled remote sync uses this managed directory and does not use PATH.
-See [scheduled remote sync](../remote-sync.md#scheduled-remote-sync) for its
-scheduler environment and failure diagnostics.
+Core looks for the executable under the recorded version first. If the
+file is missing or lacks execute permission on Unix, Core looks under
+`bin/`. If `installed.json` exists but lacks the name, an external command
+cannot use a stray copy in `bin/`. Only external commands can try the mirror
+when the entire record file is absent.
 
-`installed.json` is local host state, not a copy of the manifest or catalog. It
-stores only the installed version and the offline help description:
+Built-in forwarding, Team queries and remote storage require a record.
+[Scheduled remote sync](../remote-sync.md#scheduled-remote-sync) uses the same
+managed directory. Copying an executable onto `PATH` does not install it.
 
-```json
-{
-  "schema": 1,
-  "extensions": {
-    "probe": {
-      "version": "0.1.0",
-      "description": "Official Recall extension host probe"
-    }
-  }
-}
+## Catalog
+
+[recall-org/extensions](https://github.com/recall-org/extensions) maintains
+the [repository list](https://github.com/recall-org/extensions/blob/main/registry.json)
+and publishes the [official catalog](https://recall-org.github.io/extensions/catalog.json).
+Use the live catalog for the available versions and target archives.
+For example, `delete` comes from
+[recall-delete](https://github.com/recall-org/recall-delete) and `recap`
+comes from [recap](https://github.com/recall-org/recap).
+
+Each schema 1 entry has a description and a map of package versions.
+Each version declares `protocol`, `min_recall` and, for new storage providers,
+`transport_version`. Each target supplies an archive URL and a SHA-256 digest.
+
+1. Core selects the highest compatible SemVer version with an archive for
+   this platform. It skips entries that need a newer CLI protocol or Recall
+   version, or declare an unsupported transport version.
+2. For a new download, Core compares the archive with the catalog digest
+   before extraction.
+3. Core runs the executable and compares the manifest name, version, protocol
+   and minimum Recall version with the catalog. If the catalog declares a
+   transport version, the manifest must match it too.
+
+Historical entries can still point to releases in `samzong/Recall`.
+Clients from 0.2.10 through 1.0.0-rc.5 use the
+[legacy mirror](https://samzong.github.io/Recall/extensions/catalog.json).
+The Core repository's [Pages workflow](../../.github/workflows/pages.yml)
+refreshes that mirror every six hours, on workflow changes or on manual dispatch.
+It requires schema 1 and a nonempty extension map before deployment.
+
+## Current binary releases
+
+Each extension owns its version, tests and releases. A release that uses
+existing Core features needs no new Core release. Publishing an archive
+alone does not add the version to the catalog.
+
+1. Run the extension repository's checks. Match the package version and
+   [manifest](../extensions.md#manifest) to the release tag.
+2. Follow the repository's release procedure. Use `recall-probe-v<version>`
+   for Probe in `recall-org/extensions`. Other registered repositories can
+   use `v<version>` or `recall-<name>-v<version>`.
+3. Publish the target archives and checksums with the release.
+   Use the asset names below. The registry requires both macOS targets,
+   x86-64 Linux and x86-64 Windows. Linux on Arm64 is optional.
+4. For a stable release, run [Catalog Sync](https://github.com/recall-org/extensions/actions/workflows/catalog-sync.yml)
+   on `main` in `recall-org/extensions` with the registered name and release tag.
+   The workflow excludes prerelease tags.
+
+```text
+recall-<name>-v<version>-aarch64-apple-darwin.tar.gz
+recall-<name>-v<version>-x86_64-apple-darwin.tar.gz
+recall-<name>-v<version>-x86_64-unknown-linux-gnu.tar.gz
+recall-<name>-v<version>-x86_64-pc-windows-msvc.zip
+recall-<name>-v<version>-aarch64-unknown-linux-gnu.tar.gz
 ```
 
-Compatibility metadata such as `protocol` and `min_recall` stays in the
-manifest and catalog. The installed package keeps `manifest.json` for audit or
-future compatibility checks, but `installed.json` should not duplicate it.
-
-```mermaid
-flowchart TD
-  Command["recall NAME"] --> Core{"core command?"}
-  Core -- yes --> CoreRun["run core command"]
-  Core -- no --> State{"installed.json exists?"}
-  State -- yes --> Recorded{"NAME in installed.json?"}
-  Recorded -- no --> Error["unknown command"]
-  Recorded -- yes --> Package{"recorded packages/NAME/VERSION/recall-NAME executable?"}
-  Package -- yes --> PackageRun["run packages/NAME/VERSION/recall-NAME"]
-  Package -- no --> Mirror["extensions/bin/recall-NAME"]
-  State -- no --> Mirror
-  Mirror --> Executable{"mirror executable?"}
-  Executable -- yes --> MirrorRun["run extensions/bin/recall-NAME"]
-  Executable -- no --> Error
-```
-
-### Install, Upgrade, Remove
-
-Install:
-
-```mermaid
-flowchart LR
-  Start["recall ext install NAME"] --> CatalogFetch["fetch catalog"]
-  CatalogFetch --> Select["select newest compatible version + target"]
-  Select --> Download["download archive"]
-  Download --> Checksum["verify sha256"]
-  Checksum --> Unpack["unpack to temp dir"]
-  Unpack --> Manifest["validate manifest"]
-  Manifest --> Move["stage into packages/NAME/VERSION"]
-  Move --> State["update installed.json"]
-  State --> Link["update bin mirror"]
-```
-
-Upgrade is the same flow starting from `installed.json`, selecting a newer
-compatible version. Remove first removes the entry from `installed.json`, then
-deletes the managed `extensions/bin/recall-NAME` mirror and `packages/NAME` directory.
-
-`recall ext list` shows installed official extensions as name, installed version, and
-description. `recall ext list --available` shows official catalog entries and
-the newest compatible version for the current platform and Recall protocol.
-
-Root help (`recall --help` or `recall help`) shows installed official
-extensions between `Commands` and `Options` using the extension name plus the
-catalog description stored in local `installed.json`. It does not fetch the
-catalog at help-render time.
+The [catalog script](https://github.com/recall-org/extensions/blob/main/scripts/catalog_sync.py)
+computes the archive digests and reads the manifest from the x86-64 Linux build.
+It rejects changes to an existing version entry. After GitHub Pages publishes
+the new catalog, use `recall ext list --available` on a compatible machine
+to confirm the version.

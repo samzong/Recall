@@ -1,373 +1,215 @@
-# Recall Extensions Design
+# Recall extension design
 
-Status: Implemented design for Recall 1.0.0-rc.3 and CLI protocol 2.
+A Recall extension is an executable named `recall-<name>`. Write it in any language
+that can run the Recall CLI and read JSON. An app that calls the CLI directly
+needs no installation as an extension.
 
-## Goal
-
-Keep Recall core small and stable: a local session index plus a stable query
-surface. As product features grow, workflow, report, publish, and UI surfaces
-should evolve as optional, independently shippable official extensions.
-
-## Problem
-
-Recall's core data flow is:
-
-```text
-source adapters -> sync -> SQLite -> search -> CLI/TUI
-```
-
-Feature pressure will keep building around that core: sharing, reflection,
-dashboards, search UIs, token/scale analytics, and agent-facing workflows. Each
-feature can be reasonable on its own, but merging all of them into core grows
-the binary, CLI surface, TUI surface, and test matrix.
-
-Without an explicit boundary, core bloats one reasonable feature at a time.
-
-## Decision
-
-1. Core is the data plane plus a stable query protocol.
-2. Extensions are external executables that consume that protocol.
-3. The extension model is Cargo/Git-style external subcommands.
-4. Managed extension binaries are named `recall-<name>`; `recall <name>`
-   dispatches to installed official extensions.
-5. The stable contract is CLI JSON/JSONL output, not Rust API and not SQLite
-   schema.
-6. Reject Rust dylib plugins, in-process plugin API, and a WASM runtime for now.
-   Revisit WASM only if running untrusted third-party code becomes a real
-   requirement.
+Use the [distribution guide](extensions/distribution.md) to install a catalog
+release or a local archive, update it, or remove it. Recall 1.1.0 supports both
+installation paths. The change feed requires a build with [#543](https://github.com/samzong/Recall/pull/543).
 
 ## Boundary
 
-The criterion is not "read-only". The sharper boundary is:
+Core owns source adapters, sync, import, the local index and its migrations.
+Core resolves session identities and project scope, indexes usage and events,
+and runs searches. Extensions must use the CLI to read or change the index.
+Direct access to `recall.db` and Rust internals falls outside the public contract.
 
-- Capabilities that write the Recall index, data plane, or schema migrations
-  belong in core.
-- Capabilities that do not mutate the Recall index/data plane/schema and only
-  consume the stable query protocol are extension candidates.
-- Extensions may write their own local artifacts, config, or external provider
-  resources after explicit user action, but they should not write the Recall
-  SQLite index directly.
+An extension can generate a report, display a dashboard or publish data with
+the user's consent. It owns its configuration, output and release cycle.
+For example, a report can group usage by model while Core decides which
+usage events count. A bundled skill (`recall skill install`) supplies instructions
+for an agent. It does not install an executable.
 
-Core owns:
+## How Core runs extensions
 
-- source adapters, sync, import, storage, and schema migrations;
-- full-text search;
-- session identity and repo/project resolution;
-- the extension host: official catalog discovery, managed install, dispatch,
-  list, remove, and upgrade;
-- bundled Agent Skill install.
+Built-in commands take precedence. For an external command, Core looks up the
+extension by name in the [managed directory](extensions/distribution.md#managed-install-root).
+Core never searches `PATH` for an extension. Installing a package does not
+register new routes inside built-in commands.
 
-Extensions own:
+| Entry point | What Core runs | Who controls the call |
+| --- | --- | --- |
+| `recall probe --help` | `recall-probe --help` | The caller supplies the arguments after the extension name. |
+| `recall session delete` or `recall session trash` | `recall-delete delete` or `recall-delete trash`, then the remaining arguments | Core maps each built-in command to a subcommand of the installed `delete` extension. |
+| `recall remote connect` and remote sync | A storage provider such as `recall-r2` or `recall-opendal` | Core configures the provider and requests object operations. |
+| A session query with Team installed | `recall-team --recall-team-query` | Core can request Team results alongside local results. |
 
-- workflow, report, and calibration products;
-- provider-specific publishing;
-- web UI dashboards and search surfaces;
-- token/scale analytics views beyond the built-in usage report;
-- agent-facing discussion, proposal, and calibration loops.
+For external commands, Core sets `RECALL_BIN` to its own executable unless the
+caller already set it. For both `session` commands that forward to `recall-delete`,
+Core always sets `RECALL_BIN` to its own executable. Both paths pass through
+the child exit code and return 1 if the child fails without an exit code.
 
-Usage tracking stays in core. Token events are data-plane records written by
-source adapters during sync.
+If `delete` is missing, `recall session trash --help` and
+`recall session delete --help` show installation instructions and exit with 0.
+An execution request fails and directs the user to `recall ext install delete`.
 
-Remote storage providers use the [remote synchronization
-contract](remote-sync.md). Core invokes a managed `recall-<provider>` process
-for object transport; the provider never merges sessions or accesses the
-index.
+Core handles `session forget` and `session unforget` directly.
+Forgetting removes the indexed copy and records which native or remote
+identities to ignore on sync or import. It leaves native files in place.
+Use `recall session forget --list --format json` to inspect these records.
+Use `session unforget` with `--source` and `--source-id`, or with `--sync-id`,
+to allow indexing again. With `--restore-from`, Core tries the native session
+first and can restore an index copy from a single exported record.
 
-Skills and extensions are different:
+### Remote storage
 
-- bundled skills (`recall skill install`) are agent-facing prompt bundles;
-- extensions are executables;
-- one feature can ship both a skill and an extension.
+Use an official provider for [remote synchronization](remote-sync.md).
+Core owns session identity, revisions and merges. The provider configures
+storage through `--recall-remote-configure` and handles `probe`, `list`, `get` and
+`put` through `--recall-remote-transport`.
 
-## Why External Subcommands
+On connect and sync, Core requires an installation record. It reads the
+executable's manifest again and compares the name and version with the record.
+It also checks CLI compatibility and requires `transport_version: 1`.
+A matching record alone cannot prove where the package came from.
+See the [transport contract](remote-transport.md) for framing, deadlines and recovery.
 
-Rust CLI extension options:
+### Team queries and retraction
 
-| Approach | Verdict |
-| --- | --- |
-| External subcommand binaries (`cargo-*`, `git-*`, `gh` extensions) | Chosen. No ABI risk, language-agnostic, and proven in long-lived tools. Cargo also recommends integrating through the CLI instead of linking Cargo as a library. |
-| Long-lived protocol subprocesses (Nushell plugins, Terraform providers) | Worth it only when plugins join the host's inner loop. Recall extensions are command-shaped for now. |
-| WASM sandbox (Zellij, Extism) | Solves untrusted-code execution. Recall's current problem is product boundary and optional feature distribution, not sandboxing. |
-| Rust dylib (`libloading`, `abi_stable`) | Rust has no stable ABI. `unsafe extern "C"` boundaries and per-platform symbol issues are permanent maintenance debt. |
-| Cargo features | Compile-time trimming, not user-installable extensions. Orthogonal to this model. |
+Team uses a dedicated integration in Core. The
+[official catalog](https://recall-org.github.io/extensions/catalog.json)
+does not list Team. Core can call a compatible Team client if the user
+already installed it as a managed package.
 
-References:
-[Cargo external tools](https://doc.rust-lang.org/cargo/reference/external-tools.html),
-[gh extensions](https://cli.github.com/manual/gh_extension),
-[Extism plug-in system](https://extism.org/docs/concepts/plug-in-system/),
-[Rust linkage](https://doc.rust-lang.org/reference/linkage.html),
-[libloading](https://docs.rs/libloading/latest/libloading/).
+`recall session list` can merge Team results into the first page.
+`recall session show --id` can ask Team for a session that Core cannot resolve
+locally. Skipping a source sync does not prevent these calls.
+For a report that reads only the local index, use `recall export`.
+A local index can include imports and copies from personal remote sync.
 
-## Protocol Contract
-
-Extensions consume Recall through the CLI:
-
-```bash
-recall info --format json
-recall session list --project all --format json
-recall session list --project /repo --format json
-recall session list --query "query" --project /repo --format json
-recall search "query" --project /repo --format json
-recall session show --id <id> --format json --include metadata,messages,usage,events
-recall export --project /repo --include metadata,messages,usage,events
-```
-
-Core query surface in CLI protocol 2:
-
-- `recall info --format json` exposes `protocol_version`, database schema
-  version, and export record schema version;
-- `recall session list` supports `--format json|jsonl`;
-- `recall search --format json` is a thin wrapper over the same JSON shape as
-  `recall session list --query ... --format json`;
-- `recall search --messages --format json` returns individual FTS matches in
-  `matches`, with session identity, message sequence, role, and a match-centered
-  excerpt; the default session-search shape is unchanged.
-- `recall session show` supports `--format json|jsonl`;
-- `recall export` emits JSONL, one session record per line, with export record
-  schema version 7, and supports `--include metadata,messages,usage,events`
-  for field projection. Export projections must include `messages` unless
-  `--messages none` is set; `usage` and `events` are optional add-ons.
-  Only `usage-ownership` adds `usage_events[].is_counted`.
-  Defaults and `--include all` omit this field.
-  `recall session list` and `recall export`
-  also accept `--thread-role primary|subagent|unknown` to filter by topology;
-- [`recall export --changes`](export.md) emits conversation changes with stable IDs,
-  copy IDs, revisions and removal records. It uses a separate cursor and record format.
-- Paged `session show` reads (`--around-seq`, `--max-chars`, or `--cursor`)
-  add `truncated`, `next_cursor`, and `first_message_byte_offset`. Message
-  content may be a fragment; consume all cursor pages before treating it as
-  a complete transcript. Do not import a partial page as a complete session.
-  Cursors expire when the session is reindexed.
-- `recall session show --format json` defaults to metadata only. Extensions
-  that need transcript data must pass `--messages` or
-  `--include metadata,messages,usage,events`.
-- `recall session show --format json` and `recall session list --format json`
-  include `is_import` and `native_bound` on each session object. `native_bound`
-  is `true` only when the local index holds a confirmed local native binding on
-  the current host. It does not prove that the native file still exists on disk
-  before the next sync. Team fallback records keep `is_import` set to `true` and
-  set `native_bound` to `false`. `recall export` keeps schema v7 records
-  unchanged and omits `is_import` and `native_bound`.
-- `recall session forget` removes selected sessions from the local index and
-  records local native (`ignored_native_sessions`) and/or remote sync
-  (`ignored_sync_ids`) tombstones so local sync, single-session sync, import,
-  and remote pull do not re-add them. Use `--list --format json` to inspect
-  forgotten entries.
-- `recall session unforget` removes forgotten tombstones by `--source` +
-  `--source-id` and/or `--sync-id`. Pass `--restore-from <jsonl>` to perform a
-  controlled native-first restore that falls back to an index-only restore
-  while preserving the original session id, sync identities, and local-only
-  team retraction state.
-- `recall session delete [args...]` and `recall session trash [args...]` forward
-  directly to the managed `recall-delete` extension (`delete` / `trash`) and
-  unconditionally set `RECALL_BIN` to the active `recall` executable. When the
-  `delete` extension is not installed, `--help` prints install guidance and
-  exits `0`, while execution requests exit non-zero with
-  `recall ext install delete` guidance.
-- every session record carries `session.topology` (`thread_role` plus portable
-  `parents[]`). Schema v7 event records retain `files` and nullable
-  `command_evidence_status`, alongside `tool_call_id`, `is_meta`, and
-  `visibility`. Import accepts schema v2 through v7; absent evidence fields in
-  older records default to empty files or null, which means unknown coverage.
-  These additions do not change `protocol_version`.
-
-`protocol_version` is `2`. Without `--project`, commands resolve scope from
-the current directory. For global results, extensions must pass `--project all` because
-the caller's working directory would otherwise narrow the result set.
-`--project` also accepts a repository identity (`owner/repo` or a remote URL).
-Structured responses carry `filters.effective_scope`. For a full sync, pass
-`recall sync --project all`.
-
-See [Scope and export selection](extension-scope.md) for core-owned scope,
-multi-source filters, usage deduplication, and exports without message bodies.
-
-### Stability Rules
-
-Stable protocol means machine output on stdout:
-
-- stdout contains only the requested JSON/JSONL data;
-- progress, warnings, sync status, and deploy status go to stderr;
-- JSON objects may add fields;
-- published fields must not be silently removed, renamed, or changed in meaning;
-- breaking changes must bump `protocol_version`;
-- each JSONL line must be one complete JSON object;
-- pretty formatting is not the stable contract, field semantics are;
-- non-zero exit code means failure.
-
-Error output remains human-readable stderr until an extension needs structured
-error handling. When that happens, add a machine-readable error envelope instead
-of letting each command invent its own shape:
-
-```json
-{
-  "error": {
-    "code": "session_not_found",
-    "message": "session not found: <id>"
-  }
-}
-```
-
-### Explicitly Unstable
-
-- SQLite schema is unstable. Third parties cannot be prevented from reading the
-  database file, but doing so is unsupported and may break in any release.
-- Rust internals are unstable. Modules stay `pub(crate)`, `publish = false`
-  stays intentional, and Recall does not expose a `recall-core` library crate.
-
-### High-Frequency Consumers
-
-High-frequency consumers such as live search web UIs pay a process-spawn cost
-per query. If that cost becomes a bottleneck, core can add a long-lived serve
-mode that speaks the same JSON protocol.
-
-A long-lived serve mode is outside the current extension contract.
-
-## Extension Model
-
-- Naming: an extension binary is `recall-<name>`.
-- Dispatch: `recall <name> [args...]` executes `recall-<name> [args...]` when
-  `<name>` is not a core subcommand.
-- Host command: `recall extension ...`, with `recall ext ...` as the short
-  alias.
-- Host surface: `recall ext list`, `recall ext install`, `recall ext remove`,
-  and `recall ext upgrade`.
-- Recall manages only official extensions from the official catalog. Local
-  package installation and catalog overrides are not supported.
+`recall session retract` marks the local session as excluded from Team sync
+before Core attempts to notify Team. Read `team_status` in the JSON result.
+A successful local change alone does not establish that Team withdrew a remote copy.
 
 ## Manifest
 
-Managed install validates extension metadata. Each extension must support:
+Implement `--recall-extension-manifest` so that it prints one JSON object to
+stdout and exits successfully. Core runs the executable during installation.
+The manifest command has a five-second deadline and a 2 MiB output limit.
 
-```bash
-recall-<name> --recall-extension-manifest
-```
-
-stdout returns JSON:
+This example shows the required fields for Probe 0.1.2.
 
 ```json
 {
   "name": "probe",
   "version": "0.1.2",
   "protocol": 2,
-  "min_recall": "0.4.0",
-  "commands": ["probe"]
+  "min_recall": "0.4.0"
 }
 ```
 
-Manifest fields are identity and compatibility metadata. Descriptions are
-catalog display metadata, not manifest contract.
-The example uses the current `recall-probe` package. Its package version is
-independent of the core version and CLI protocol.
-The command name is the extension name: `recall probe` dispatches to
-`recall-probe`.
-Remote providers declare `"transport_version": 1`, independently of CLI
-`protocol`. Non-provider extensions can omit it. If a provider lacks this field,
-core rejects remote use and names the upgrade command. For R2 versions before
-0.1.2, run `recall ext upgrade r2`. This preserves the provider configuration.
-Core checks provider manifests on connect and sync. See
-[transport details](remote-transport.md).
-
-Providers must come from the official Recall extension catalog.
-`recall ext install` and `recall ext upgrade` verify catalog SHA-256 values and
-record the version in `installed.json`. Remote use requires a matching record
-and manifest version, provider name, CLI protocol, `min_recall`, and transport
-version. Schema-1 records without descriptions remain valid. Manual binary
-copies are unsupported.
-
-Tests of unpublished providers can seed an isolated HOME with fixture records
-and a local binary. Users install after catalog publication. A core allowlist
-couples providers to core releases and still accepts copies with matching names. Catalog records define availability, not a sandbox or tamper defense.
-Each transport version increase must raise `min_recall` to the first supporting
-core release because catalog selection uses this minimum.
-Some extensions, including `recall-probe` 0.1.2, return a legacy `commands`
-field for older hosts. Core ignores this field. It is not part of the current
-manifest contract.
-
-Do not add `capabilities` or `permissions` fields for native binaries. Recall
-cannot enforce them, so they would be security theater. Permission semantics
-only become meaningful in a sandboxed runtime such as WASM.
-
-## Official Extension Distribution
-
-Official extensions live in separate repositories:
-
-| Extension | Repository |
+| Field | How to choose it |
 | --- | --- |
-| `probe` reference implementation and registry | [recall-org/extensions](https://github.com/recall-org/extensions) |
-| `reflect` | [recall-org/recall-reflect](https://github.com/recall-org/recall-reflect) |
-| `powercontext` | [recall-org/recall-powercontext](https://github.com/recall-org/recall-powercontext) |
-| `r2` | [recall-org/recall-r2](https://github.com/recall-org/recall-r2) |
-| `publish` | [recall-org/recall-publish](https://github.com/recall-org/recall-publish) |
-| `opendal` | [recall-org/recall-opendal](https://github.com/recall-org/recall-opendal) |
-| `calibrate` | [recall-org/recall-calibrate](https://github.com/recall-org/recall-calibrate) |
+| `name` | Match the installation name and the suffix of `recall-<name>`. Use ASCII letters, digits and hyphens. Start with a letter or digit. Avoid built-in names. |
+| `version` | Set the package's own SemVer version without a `v` prefix. |
+| `protocol` | Declare the CLI protocol that the package needs. Core accepts positive versions up to its own version, currently 2. |
+| `min_recall` | Set the earliest Recall version that supports every command, option and field the package requires. Test that version. |
+| `transport_version` | For a remote storage provider, declare transport version 1. Omit this field for ordinary commands. |
 
-Core owns the extension host and stable CLI protocol. Each extension owns its
-package version, tests, and releases. `recall-probe` supplies the minimal
-reference package for manifest output, managed installation, and dispatch.
+Protocol 2 alone does not guarantee that an option exists.
+For example, a package that requires `--since-cursor` and `events-hot` needs
+at least Recall 1.1.0 among stable releases. If a provider requires a new
+transport version, raise `min_recall` to the first release that supports it.
+Core ignores the legacy `commands` field. The catalog supplies the description.
 
-### Versioning
+## Protocol contract
 
-Core uses `v<version>` tags in `samzong/Recall`. Standalone business extensions
-use `v<version>` tags in their own repositories. `recall-probe` uses
-`recall-probe-v<version>` tags in `recall-org/extensions`.
+Run these commands from a shell with Recall on `PATH`. Replace `SESSION_ID`
+with an ID from the list. For an extension that receives `RECALL_BIN`, use
+that executable to call back into Recall.
 
-Extension releases do not require a core release unless they need a new core
-protocol. A package version change alone does not publish a standalone release.
-Follow the release procedure in the extension repository.
+```sh
+recall info --format json
+recall session list --project all --format json
+recall search "query" --project all --format json
+recall session show --id SESSION_ID --format json --include metadata,messages,usage,events
+recall export --project all --include metadata,messages,usage,events
+```
 
-Historical `recall-*-v*` tags and release assets remain in `samzong/Recall`.
-Existing catalog entries retain their original download URLs and checksums.
+`recall info` reports `protocol_version` and the database and export schema
+versions. Parse machine output from stdout. Each JSONL line contains one
+complete JSON object. Treat a nonzero exit as failure. Progress, warnings
+and diagnostics go to stderr.
 
-### Current Binary Releases
+Consumers must tolerate additional fields. Removing or renaming a published
+field or changing its meaning requires a `protocol_version` increase.
+Formatting can change.
 
-See [extension distribution](extensions/distribution.md#current-binary-releases).
+### Scope and session reads
 
-### Catalog
+Without `--project`, session lists, searches and ordinary exports resolve scope
+from the working directory. Pass a path, `owner/repo` or a remote URL to select
+a project. Use `--project all` for global results. To refresh all projects first,
+run `recall sync --project all`.
 
-See [extension distribution](extensions/distribution.md#catalog).
+- `session list` and `session show` support JSON and JSONL. By default, `search --format json`
+  uses the same shape as `session list --query` with JSON output. `search --messages --format json`
+  returns individual matches with session ID, sequence, role and excerpt.
+- `session show --format json` returns metadata by default. Request `--messages`
+  or select fields with `--include`. With `--around-seq`, `--max-chars` or `--cursor`,
+  inspect `truncated`, `next_cursor` and `first_message_byte_offset`. A page can
+  contain part of a message. Follow the cursor until the last page.
+  Reindexing the session invalidates the cursor.
+- Session list and detail JSON include `is_import` and `native_bound`.
+  A native binding records a confirmed local association on this host.
+  It does not guarantee that the file still exists. Team fallback sessions
+  have `is_import: true` and `native_bound: false`. Schema 7 exports omit both fields.
 
-### Managed Install Root
+### Choose an export
 
-See [extension distribution](extensions/distribution.md#managed-install-root).
+Ordinary `recall export` reads the local index and writes schema 7 sessions
+as JSONL. Use `--with-scope` to add a leading scope record.
+See [scope and export selection](extension-scope.md) for source filters,
+thread roles and usage totals.
 
-### Install, Upgrade, Remove
+| Need | Command or options | Result |
+| --- | --- | --- |
+| Transfer sessions | `recall export --project all` | Session records for `recall import`. Import accepts schemas 2 through 7. |
+| Select fields | `--include metadata,messages,usage,events` | Include `messages` unless you set `--messages none`. Only `usage-ownership` adds `usage_events[].is_counted`. |
+| Read updated sessions on 1.1.0 | `--since-cursor 0 --include metadata,messages,events-hot` | A numeric cursor follows the sessions. This mode skips retractions and reports no deletions. `events-hot` omits raw event attributes. |
+| Track copies and removals on a build with `--changes` | `recall export --changes 0 --project all` | A scope record, zero or more `upsert`, `retract` or `delete` records and a separate change cursor. |
 
-See [extension distribution](extensions/distribution.md#install-upgrade-remove).
+For ordinary exports, `--filter-event-files-to-project` restricts file evidence
+to the session project. Use `--redact-secrets` to redact detected credentials
+and `--strip-host-paths` to reduce host path details. Review the output before sharing it.
 
-### Third-Party Extensions
+Recall 1.1.0 lacks `--changes`. Look for it in `recall export --help`.
+Back up your index before trying a newer build. Older binaries cannot open
+an index after the upgrade to schema 36.
+[Follow the change protocol](export.md) to poll a remote URL or all projects.
+Save the returned cursor after processing a complete page. Never exchange
+cursors between modes or pass change records to `recall import`.
+`--changes` excludes `--include` and `--filter-event-files-to-project`.
 
-Third-party extension execution is not part of the current managed install
-surface. Third-party code can still use Recall's stable CLI protocol directly,
-but Recall does not install, list, or dispatch third-party extensions.
+### Services and events under discussion
 
-Do not add an open registry yet. The official catalog supplies managed extension
-binaries. Third-party distribution can be designed later if there is real
-demand.
+`--changes` reads indexed state on demand. It can combine intermediate edits.
+It neither scans source files nor sends a notification after sync.
+A `delete` can mean that a copy left the selected project. It does not prove
+that a user requested remote retraction.
 
-## File History Compatibility Requirements
+[Issue #544](https://github.com/samzong/Recall/issues/544) discusses how Core
+can manage extension services and signal index changes or completed syncs.
+Core currently provides no extension service controls, service manifest fields
+or event subscription API. Applications that need updates must initiate reads.
 
-`file_history.target_project` selects a target file across session projects;
-it cannot be combined with the older session-scope `project` parameter.
-Existing path matching and head/tail or message-cursor reads keep their meanings
-when the new selectors are absent. `get_session` evidence mode requires an
-explicit `event_ref` and reads discussion separately.
+## File history compatibility requirements
 
-Extensions obtain complete event records through CLI export or session detail
-with `--include metadata,messages,events`. Preserve native payloads, file
-associations, visibility, and command scan status through export/import. A
-command candidate or `complete` scan status does not prove an operation ran or
-succeeded. Event rows and Git commits are not independent edit counts.
+`file_history.target_project` selects a target file across session projects.
+It conflicts with the older session scope parameter `project`.
+Without the new selectors, path matching and head, tail and message cursor
+reads keep their meanings. In evidence mode, `get_session` requires an explicit
+`event_ref` and reads discussion separately.
 
-MCP evidence pages are fragments, not export records; do not import a page as a
-complete session. Imported source locators do not authorize native filesystem
-reads. Missing source data and absent fields remain unknown. Schema migrations
-and event backfill belong to core; extensions do not read SQLite or resolve
-imported paths themselves.
+Use full `events` in export or session detail to get file associations,
+visibility, `tool_call_id`, `is_meta` and `command_evidence_status`.
+Session topology records `thread_role` and portable `parents`.
+Preserve native payloads and evidence across export and import.
+Missing evidence in older records means unknown coverage. A command candidate
+or a complete scan cannot prove that a command ran or succeeded.
+Event rows and Git commits can describe the same edit.
 
-## Non-Goals
-
-- Rust dylib plugins;
-- in-process plugin API;
-- WASM runtime;
-- plugin marketplace;
-- a published `recall-core` library crate.
+MCP evidence pages contain fragments. Never import a fragment as a complete
+session. Imported source locators grant no permission to read native files.
+Core owns event backfills.
