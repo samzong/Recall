@@ -21,6 +21,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    #[command(about = "Manage extension services for the current user", subcommand)]
+    Services(crate::extension::services::Action),
     #[command(about = "Configure and synchronize a remote session library")]
     Remote {
         #[command(subcommand)]
@@ -283,6 +285,7 @@ pub(crate) fn run() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
+        Some(Commands::Services(action)) => crate::extension::services::run(action)?,
         Some(Commands::Info { format }) => crate::info::run(format)?,
         Some(Commands::Sync {
             command: Some(schedule::SyncCommands::Schedule { command }),

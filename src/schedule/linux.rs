@@ -1,4 +1,4 @@
-mod units;
+pub(crate) mod units;
 
 #[cfg(target_os = "linux")]
 use super::{Job, ScheduleCommands, checked, log_status};
@@ -50,12 +50,8 @@ impl UnitManager {
     fn new(job: Job) -> Result<Self> {
         let uid = current_uid()?;
         ensure_systemd_version(job)?;
-        let manager_env = query_manager_environment(job, uid)?;
-        let unit_path = query_manager_unit_path(uid);
-        let passwd_home = passwd_home_dir(uid)
-            .or_else(dirs::home_dir)
-            .context("cannot determine home directory")?;
-        let unit_dir = resolve_unit_dir(unit_path.as_deref(), &manager_env, &passwd_home);
+        let unit_dir = user_unit_dir(uid)
+            .with_context(|| format!("cannot schedule recall {}", job.arguments().join(" ")))?;
         let home = dirs::home_dir().context("cannot determine home directory")?;
         let state_dir = dirs::state_dir().unwrap_or_else(|| home.join(".local/state"));
         let logs = state_dir.join("recall/logs");
@@ -235,7 +231,7 @@ fn write_atomic(directory: &Path, target: &Path, content: &str) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn current_uid() -> Result<u32> {
+pub(crate) fn current_uid() -> Result<u32> {
     let output = checked(Command::new("id").arg("-u"))?;
     std::str::from_utf8(&output.stdout)?.trim().parse::<u32>().context("invalid user id")
 }
@@ -260,7 +256,7 @@ fn passwd_home_dir(uid: u32) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn systemctl_user_command(uid: u32) -> Command {
+pub(crate) fn systemctl_user_command(uid: u32) -> Command {
     let mut command = Command::new("systemctl");
     command.arg("--user");
     let runtime_unset = std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|value| value.is_empty());
@@ -298,18 +294,14 @@ fn ensure_systemd_version(job: Job) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn query_manager_environment(job: Job, uid: u32) -> Result<BTreeMap<String, String>> {
-    let manual = format!("recall {}", job.arguments().join(" "));
-    let output = systemctl_user_command(uid).arg("show-environment").output().with_context(
-        || format!("systemd user manager is unavailable; schedule `{manual}` with your system scheduler"),
-    )?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        bail!(
-            "systemd user manager is unavailable ({detail}); enable systemd or schedule `{manual}` with your system scheduler"
-        );
-    }
-    Ok(parse_show_environment(&String::from_utf8_lossy(&output.stdout)))
+pub(crate) fn user_unit_dir(uid: u32) -> Result<PathBuf> {
+    let output = checked(systemctl_user_command(uid).arg("show-environment"))
+        .context("systemd user manager is unavailable")?;
+    let manager_env = parse_show_environment(&String::from_utf8_lossy(&output.stdout));
+    let unit_path = query_manager_unit_path(uid);
+    let passwd_home =
+        passwd_home_dir(uid).or_else(dirs::home_dir).context("cannot determine home directory")?;
+    Ok(resolve_unit_dir(unit_path.as_deref(), &manager_env, &passwd_home))
 }
 
 #[cfg(target_os = "linux")]

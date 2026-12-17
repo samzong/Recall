@@ -150,6 +150,8 @@ fn extension_minimum_distinguishes_candidate_from_final_core() {
         super::semver_key("0.1.0+build.2").unwrap()
     );
     let mut manifest = ExtensionManifest {
+        service_version: None,
+        service_conflict: false,
         name: "probe".into(),
         version: "0.1.0".into(),
         protocol: 1,

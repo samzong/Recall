@@ -214,10 +214,10 @@ fn unsupported(os: &str) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 
 #[cfg(any(target_os = "linux", all(unix, test)))]
-mod linux;
+pub(crate) mod linux;
 
 #[cfg(any(target_os = "windows", test))]
 mod windows;

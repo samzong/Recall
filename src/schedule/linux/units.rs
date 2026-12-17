@@ -210,7 +210,11 @@ fn ensure_systemd_safe(text: &str) -> Result<()> {
     Ok(())
 }
 
-fn escape_systemd_quoted(prefix: Option<&str>, text: &str, escape_dollar: bool) -> Result<String> {
+pub(crate) fn escape_systemd_quoted(
+    prefix: Option<&str>,
+    text: &str,
+    escape_dollar: bool,
+) -> Result<String> {
     if let Some(prefix) = prefix {
         ensure_systemd_safe(prefix)?;
     }

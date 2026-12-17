@@ -26,7 +26,9 @@ for an agent. It does not install an executable.
 Built-in commands take precedence. For an external command, Core looks up the
 extension by name in the [managed directory](extensions/distribution.md#managed-install-root).
 Core never searches `PATH` for an extension. Installing a package does not
-register new routes inside built-in commands.
+register new routes inside built-in commands. If you installed an extension
+named `services`, use `recall -- services` followed by its arguments.
+This also works for local archives. Use a different name for new packages.
 
 | Entry point | What Core runs | Who controls the call |
 | --- | --- | --- |
@@ -106,6 +108,7 @@ This example shows the required fields for Probe 0.1.2.
 | `version` | Set the package's own SemVer version without a `v` prefix. |
 | `protocol` | Declare the CLI protocol that the package needs. Core accepts positive versions up to its own version, currently 2. |
 | `min_recall` | Set the earliest Recall version that supports every command, option and field the package requires. Test that version. |
+| `service_version` | For one [foreground service](#extension-services), declare version 1. Omit this field for ordinary commands. |
 | `transport_version` | For a remote storage provider, declare transport version 1. Omit this field for ordinary commands. |
 
 Protocol 2 alone does not guarantee that an option exists.
@@ -183,17 +186,67 @@ Save the returned cursor after processing a complete page. Never exchange
 cursors between modes or pass change records to `recall import`.
 `--changes` excludes `--include` and `--filter-event-files-to-project`.
 
-### Services and events under discussion
+## Extension services
 
-`--changes` reads indexed state on demand. It can combine intermediate edits.
-It neither scans source files nor sends a notification after sync.
+Installation leaves automatic startup off. For an installed service such as
+Team, run these commands under your own account.
+
+| Command | Result |
+| --- | --- |
+| `recall services list` | List installed services with the selected version, sign-in setting, worker state and PID. |
+| `recall services info team` | Show these details for Team. Use `recall team status` for project sync results. |
+| `recall services start team` | Start Team now and at sign-in. Keep a ready worker if its registration still matches. |
+| `recall services stop team` | Stop Team and remove its sign-in registration. Keep the package and project configuration. |
+| `recall services restart team` | Start a new worker now and at sign-in, even if Team was stopped. |
+
+The operating system runs the versioned executable directly. macOS uses
+a LaunchAgent in the graphical login session. Keep the package and its data
+on a volume that launchd can access. Linux requires a systemd user manager
+(version 243 or later) and cgroup v2. Windows uses Task Scheduler with an
+interactive user token. Avoid `%` and `$(` in Windows paths.
+
+`ready` means the operating system reports the worker PID and the worker
+reported that same PID. A server outage can still prevent sync.
+`starting` means the worker has no matching readiness signal.
+`inactive` means the registration has no live worker. After a crash, launchd
+throttles restarts to one every 30 seconds. Linux allows four starts in
+120 seconds. Windows retries up to three times at one-minute intervals.
+
+If the selected version or Core path changes outside the installer,
+`info` can show `mismatch`. Run `recall services restart NAME` from the
+current Core installation. If startup fails, Core tries to remove the
+registration. If a change stops partway through, run `recall services stop NAME`
+and retry the change. See [package updates](extensions/distribution.md#remove-a-package)
+for the rules that preserve sign-in registration.
+
+### Implement service version 1
+
+Add `"service_version": 1` to the manifest. Core passes
+`RECALL_SERVICE_VERSION=1` and an absolute `RECALL_SERVICE_DIR` during
+installation probes and ordinary command dispatch for service extensions.
+The directory can hold extension settings. Reserve `registration.json`
+and the UUID subdirectories for Core. If an older service must stop
+before installation, return `"service_conflict": true` in the probe.
+Keep existing intervals before you ask users to remove the old service.
+
+1. Accept `--recall-service-run LAUNCH_DIR RECALL_BIN`. Both paths are absolute.
+   Use the second argument for Recall CLI calls.
+2. Stay in the foreground. Acquire an exclusive instance lock for the worker lifetime.
+   Exit if another instance owns it. Read configuration before announcing readiness.
+3. If `LAUNCH_DIR/stop` exists, exit successfully. Otherwise, atomically replace
+   `LAUNCH_DIR/ready` with your decimal PID within 15 seconds.
+   Repeat this step on each system restart of the worker.
+4. Start work after readiness. Keep children in the worker process group.
+   On Windows, use a Job Object with `KILL_ON_JOB_CLOSE` and prohibit breakaway.
+   Handle business retries and save progress in the extension.
+5. Monitor `stop` during work and idle periods. On a stop request, refuse new work,
+   save progress, wait for children and exit successfully. Core allows 20 seconds
+   for shutdown. A timeout blocks replacement and removal.
+
+Core runs only on demand. `--changes` reads indexed state and can combine
+intermediate edits. It neither scans source files nor sends notifications.
 A `delete` can mean that a copy left the selected project. It does not prove
 that a user requested remote retraction.
-
-[Issue #544](https://github.com/samzong/Recall/issues/544) discusses how Core
-can manage extension services and signal index changes or completed syncs.
-Core currently provides no extension service controls, service manifest fields
-or event subscription API. Applications that need updates must initiate reads.
 
 ## File history compatibility requirements
 

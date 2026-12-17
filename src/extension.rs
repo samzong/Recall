@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 mod archive;
 mod catalog;
 mod managed;
+pub(crate) mod services;
 mod source;
 pub(crate) mod transport;
 mod upgrade;
@@ -84,6 +85,10 @@ struct ExtensionManifest {
     min_recall: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     transport_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_version: Option<u32>,
+    #[serde(default, skip_serializing)]
+    service_conflict: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -165,6 +170,7 @@ fn run_remove_with_root(name: &str, root: &Path) -> Result<()> {
         bail!("extension is not installed: {name}");
     }
 
+    services::stop(root, name)?;
     save_installed_state(root, &state)?;
     remove_if_exists(&managed_binary_path(root, name))?;
     remove_dir_if_exists(&root.join("packages").join(name))?;
@@ -193,7 +199,9 @@ fn format_installed_help(state: InstalledState) -> String {
     }
     let mut out = String::from("\nExtensions:\n");
     for (name, extension) in state.extensions {
-        if extension.description.is_empty() {
+        if name == "services" {
+            out.push_str("  -- services  Run the installed services extension\n");
+        } else if extension.description.is_empty() {
             out.push_str(&format!("  {name}\n"));
         } else {
             out.push_str(&format!("  {name:<12} {}\n", extension.description));
@@ -260,6 +268,12 @@ fn run_external_with_root(args: Vec<OsString>, root: &Path) -> Result<ExitStatus
     }
     let mut command = Command::new(&path);
     command.args(args);
+    command.env_remove("RECALL_SERVICE_VERSION").env_remove("RECALL_SERVICE_DIR");
+    if services::declared(&path)? {
+        command
+            .env("RECALL_SERVICE_VERSION", "1")
+            .env("RECALL_SERVICE_DIR", services::directory(root, name));
+    }
     if std::env::var_os("RECALL_BIN").is_none() {
         command.env("RECALL_BIN", std::env::current_exe()?);
     }
@@ -301,7 +315,7 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
     if same_version {
         source::check_content(root, name, &selected.version, &source::digest(&unpacked_binary)?)?;
     }
-    let manifest = read_manifest(&unpacked_binary)?;
+    let manifest = services::install_manifest(root, name, &unpacked_binary)?;
     validate_manifest(
         name,
         &selected.version,
@@ -365,6 +379,17 @@ fn validate_manifest(
 }
 
 fn validate_compatibility(manifest: &ExtensionManifest) -> Result<()> {
+    if let Some(version) = manifest.service_version
+        && version != 1
+    {
+        bail!("Unsupported service protocol {version}. Upgrade Recall.");
+    }
+    if manifest.service_conflict {
+        bail!(
+            "An earlier service for {} is still registered or running. Uninstall it with the previous extension and retry.",
+            manifest.name
+        );
+    }
     if manifest.protocol == 0 {
         bail!("unsupported CLI protocol {}", manifest.protocol);
     }
@@ -409,7 +434,7 @@ fn save_installed_state(root: &Path, state: &InstalledState) -> Result<()> {
 }
 
 fn read_manifest(path: &Path) -> Result<ExtensionManifest> {
-    let output = transport::manifest_output(path)?;
+    let output = transport::manifest_output(path, None)?;
     let manifest: ExtensionManifest =
         serde_json::from_slice(&output).context("invalid extension manifest JSON")?;
     Ok(manifest)

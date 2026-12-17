@@ -100,6 +100,11 @@ pub(super) fn commit_install(
     manifest: ExtensionManifest,
     source: Source,
 ) -> Result<()> {
+    if manifest.name == "services" {
+        eprintln!(
+            "The services command belongs to Recall. Run this extension with recall -- services."
+        );
+    }
     let package = Package { manifest, source, binary_sha256: digest(unpacked_binary)? };
     let name = &package.manifest.name;
     let version = &package.manifest.version;
@@ -112,13 +117,14 @@ pub(super) fn commit_install(
     }
     fs::create_dir_all(root.join("bin"))?;
     fs::create_dir_all(package_dir)?;
-    if !same_version || !is_executable_file(&package_binary) {
-        replace_binary(unpacked_binary, &package_binary)?;
-    }
     let mut manifest_file = tempfile::NamedTempFile::new_in(package_dir)?;
     manifest_file.write_all(&serde_json::to_vec_pretty(&package)?)?;
     manifest_file.as_file().sync_all()?;
     let manifest_path = package_dir.join("manifest.json");
+    let resume = super::services::before_switch(root, &state, &package.manifest, source)?;
+    if !same_version || !is_executable_file(&package_binary) {
+        replace_binary(unpacked_binary, &package_binary)?;
+    }
     let pending = if same_version {
         Some(manifest_file)
     } else {
@@ -134,5 +140,8 @@ pub(super) fn commit_install(
         file.persist(manifest_path)?;
     }
     replace_binary(&package_binary, &managed_binary_path(root, name))?;
+    if resume {
+        super::services::start(root, name, version, true)?;
+    }
     Ok(())
 }

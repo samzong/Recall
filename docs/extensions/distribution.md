@@ -74,10 +74,22 @@ To replace a build that conflicts with the installed version, remove the package
 A failed upgrade does not stop the batch. Recall reports each failure and returns
 a nonzero exit status after the last package. Skips do not count as failures.
 
+For [extension services](../extensions.md#extension-services), both installation paths
+validate the new package before they stop the worker. Recall restores automatic
+startup only if the source stays the same and the new package still supports services.
+If the old source is unknown, Recall also removes the registration.
+To authorize a supported service again, run `recall services start NAME`.
+
+If an update stops after the version switch, `recall ext list` shows the new
+version. Recall does not roll back the package. Retry the installation to repair
+the executable mirror. Run `recall services start NAME` to restore the service.
+Avoid older Core versions that ignore the registration and installation lock.
+
 ### Remove a package
 
-Run `recall ext remove probe` to remove the example. Recall removes the
-installation record first, then the executable mirror and all managed package
+Run `recall ext remove probe` to remove the example. Recall first stops any managed
+service and removes its sign-in registration. It then removes the
+installation record, the executable mirror and all managed package
 versions for that name. Run `recall ext list` to confirm that the name is gone.
 Removal does not clean up the extension's own output or configuration.
 If you connected a remote provider, follow the
