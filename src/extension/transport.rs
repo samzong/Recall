@@ -117,10 +117,15 @@ pub(crate) fn invoke(binary: &Path, operation: &Operation, budget: Duration) -> 
     }
 }
 
-pub(super) fn manifest_output(binary: &Path) -> Result<Vec<u8>> {
+pub(super) fn manifest_output(binary: &Path, service_dir: Option<&Path>) -> Result<Vec<u8>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (stdout, _, success) = runtime.block_on(async {
-        let child = tokio::process::Command::new(binary)
+        let mut command = tokio::process::Command::new(binary);
+        command.env_remove("RECALL_SERVICE_VERSION").env_remove("RECALL_SERVICE_DIR");
+        if let Some(dir) = service_dir {
+            command.env("RECALL_SERVICE_VERSION", "1").env("RECALL_SERVICE_DIR", dir);
+        }
+        let child = command
             .arg("--recall-extension-manifest")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -136,6 +141,8 @@ pub(super) fn manifest_output(binary: &Path) -> Result<Vec<u8>> {
 
 fn spawn_provider(binary: &Path) -> Result<tokio::process::Child> {
     tokio::process::Command::new(binary)
+        .env_remove("RECALL_SERVICE_VERSION")
+        .env_remove("RECALL_SERVICE_DIR")
         .arg("--recall-remote-transport")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

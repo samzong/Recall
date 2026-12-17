@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from contract_schedule_git import check_schedule_git
+from contract_services import check_services
 from contract_legacy import remove_discovery_cache, remove_post_v34_schema, remove_sync_projection, remove_short_projection, remove_cold_payload_projection, remove_team_lineage, seed_legacy_index
 
 
@@ -37,6 +38,7 @@ def check_isolated_boundaries(binary, root, inherited):
         return home, env, data / "recall" / "recall.db", config
 
     check_schedule_git(binary, environment)
+    check_services(binary, environment)
 
     def run(env, home, *arguments, success=True):
         result = subprocess.run([str(binary), *arguments], env=env, cwd=home,

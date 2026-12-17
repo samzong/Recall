@@ -178,7 +178,7 @@ struct Definition {
     standard_error_path: PathBuf,
 }
 
-fn xml_path(path: &Path) -> Result<String> {
+pub(crate) fn xml_path(path: &Path) -> Result<String> {
     let text = path.to_str().context("LaunchAgent paths must be valid UTF-8")?;
     xml_text(text)
 }

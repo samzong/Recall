@@ -7,7 +7,7 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
 use super::{
-    binary_name, commit_install, extension_root, make_executable, read_manifest, semver_key,
+    binary_name, commit_install, extension_root, make_executable, semver_key, services,
     validate_compatibility, validate_extension_name,
 };
 
@@ -48,7 +48,7 @@ pub(crate) fn install_from_archive_with_root(
     unpack_archive(&bytes, &archive.to_string_lossy(), temp.path())?;
     let unpacked_binary = find_unpacked_binary(temp.path(), &binary_name(name))?;
     make_executable(&unpacked_binary)?;
-    let manifest = read_manifest(&unpacked_binary)?;
+    let manifest = services::install_manifest(root, name, &unpacked_binary)?;
     if manifest.name != name {
         bail!("manifest name '{}' does not match extension '{name}'", manifest.name);
     }

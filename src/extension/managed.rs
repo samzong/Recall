@@ -34,6 +34,7 @@ fn run_managed_subcommand_with_root(
         return Ok(None);
     }
     let mut command = Command::new(&path);
+    command.env_remove("RECALL_SERVICE_VERSION").env_remove("RECALL_SERVICE_DIR");
     command.arg(subcommand).args(args);
     command.env("RECALL_BIN", std::env::current_exe()?);
     let status = command.status().with_context(|| format!("failed to run {}", path.display()))?;
