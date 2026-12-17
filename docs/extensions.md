@@ -131,6 +131,8 @@ Core query surface in CLI protocol 2:
   Defaults and `--include all` omit this field.
   `recall session list` and `recall export`
   also accept `--thread-role primary|subagent|unknown` to filter by topology;
+- [`recall export --changes`](export.md) emits conversation changes with stable IDs,
+  copy IDs, revisions and removal records. It uses a separate cursor and record format.
 - Paged `session show` reads (`--around-seq`, `--max-chars`, or `--cursor`)
   add `truncated`, `next_cursor`, and `first_message_byte_offset`. Message
   content may be a fragment; consume all cursor pages before treating it as

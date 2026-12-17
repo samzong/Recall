@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -277,7 +278,7 @@ def main():
         run("sync", "--source", "rx-agent", "--project", "all")
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 35}, info
+        assert info["schemas"] == {"export_record": 7, "database": 36}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed
@@ -329,6 +330,7 @@ def main():
         assert not missing.stdout and missing.stderr, missing
         database, = home.rglob("recall.db")
         with sqlite3.connect(database) as connection:
+            connection.create_function("recall_sha256", 1, lambda value: hashlib.sha256(value.encode()).hexdigest())
             connection.execute("UPDATE sessions SET repo_remote = 'github.com/recall/contract'")
         mcp(binary, env, home, session_id)
         database, = home.rglob("recall.db")

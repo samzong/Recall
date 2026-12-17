@@ -30,8 +30,9 @@ session records. This opt-in mode emits one scope record even for zero sessions:
 
 Session lines keep the session record schema. With `--since-cursor`, export
 adds a final cursor record even when no sessions match. Pass only session
-records to `recall import`. See [Import Recall conversations into your app](export.md)
-for a complete example that reads both the scope and the cursor.
+records to `recall import`. For retractions and deletions, use
+[`recall export --changes`](export.md) with a remote URL or `--project all`.
+This mode has its own scope header, cursor and change records.
 
 `--source codex,claude-code` selects either source in one query. IDs and labels
 are case-insensitive, surrounding whitespace is ignored, and duplicates resolve

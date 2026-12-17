@@ -27,7 +27,7 @@ rmcp = { version = "3.9", default-features = false, features = [
     "schemars",
     "transport-io",
 ] }
-rusqlite = { version = "0.41", features = ["bundled", "backup", "fallible_uint"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup", "fallible_uint", "functions"] }
 tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "time", "process", "sync"] }
 ureq = "3"
 serde = { version = "1", features = ["derive"] }
