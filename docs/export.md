@@ -15,7 +15,7 @@ export PATH="$PWD/target/debug:$PATH"
 recall export --help
 ```
 
-Use a test index first. Opening an older writable index upgrades it to database schema 37.
+Use a test index first. Opening an older writable index upgrades it to database schema 38.
 Older binaries cannot open the upgraded index. Back up your index before you switch versions.
 Plain `export` still writes schema 7 sessions. The older `--since-cursor` skips retractions and sends no deletions.
 Do not reuse its numeric cursor or send change records to `recall import`.

@@ -208,7 +208,7 @@ and `--strip-host-paths` to reduce host path details. Review the output before s
 
 Recall 1.1.0 lacks `--changes`. Look for it in `recall export --help`.
 Back up your index before trying a newer build. Older binaries cannot open
-an index after the upgrade to schema 37.
+an index after the upgrade to schema 38.
 Use [`recall export wait`](export.md#wait-for-committed-changes) for notifications.
 Get a watermark before reading any pages. Wait from that watermark after the last page.
 Save the returned cursor after processing a complete page. Never exchange
