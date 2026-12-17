@@ -38,6 +38,7 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
     match command {
         SessionCommands::List(args) => run_session_list(&args),
         SessionCommands::Show {
+            local_only,
             selector,
             messages,
             include,
@@ -51,6 +52,7 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             role,
             format,
         } => cmd_session_show(
+            local_only,
             &selector,
             messages,
             include.as_deref(),

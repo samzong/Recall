@@ -5,6 +5,9 @@ use crate::types::{FileEvidence, SessionEventRecord, SessionUsageEventRecord};
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ExportTransform {
     pub(crate) events_hot: bool,
+    pub(crate) event_files: bool,
+    pub(crate) skills: bool,
+    pub(crate) message_previews: bool,
     pub(crate) filter_event_files_to_project: bool,
     pub(crate) redact_secrets: bool,
     pub(crate) strip_host_paths: bool,
@@ -134,6 +137,19 @@ impl Shaper {
         self.opt_text(&mut event.target);
         self.opt_text(&mut event.summary);
         self.opt_text(&mut event.attrs_json);
+    }
+
+    pub(super) fn event_file_path(&self, mut path: String, target: Option<&str>) -> Option<String> {
+        if self.transform.filter_event_files_to_project
+            && (!self.path_in_project(&path) || target.is_some_and(|p| !self.path_in_project(p)))
+        {
+            return None;
+        }
+        if self.transform.strip_host_paths {
+            path = self.strip_path(&path);
+        }
+        self.text(&mut path);
+        Some(path)
     }
 
     fn file_in_project(&self, file: &FileEvidence) -> bool {

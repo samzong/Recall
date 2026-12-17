@@ -43,6 +43,7 @@ pub(crate) enum MessageMode {
     #[default]
     All,
     None,
+    Preview,
 }
 
 pub(crate) struct ExportOptions {
@@ -114,13 +115,15 @@ pub(crate) fn run_cli_with_transform(
     reject_secrets: bool,
     mut transform: ExportTransform,
 ) -> Result<()> {
+    transform.message_previews = matches!(messages, MessageMode::Preview);
     let include_owned = include_filter.map(|include| {
         let mut kept = Vec::new();
         for part in include.split(',') {
-            if part.trim().eq_ignore_ascii_case("events-hot") {
-                transform.events_hot = true;
-            } else {
-                kept.push(part);
+            match part.trim().to_ascii_lowercase().as_str() {
+                "events-hot" => transform.events_hot = true,
+                "event-files" => transform.event_files = true,
+                "skills" => transform.skills = true,
+                _ => kept.push(part),
             }
         }
         if kept.iter().any(|part| matches!(part.trim().to_lowercase().as_str(), "events" | "all")) {
@@ -140,7 +143,7 @@ pub(crate) fn run_cli_with_transform(
         thread_role,
         limit: if limit == 0 { None } else { Some(limit) },
         includes: {
-            let mut includes = if matches!(messages, MessageMode::None) {
+            let mut includes = if !matches!(messages, MessageMode::All) {
                 match include_filter {
                     Some(include) => apply_include_filter(
                         ExportIncludes {
@@ -156,7 +159,7 @@ pub(crate) fn run_cli_with_transform(
             } else {
                 parse_export_includes(include_filter)?
             };
-            if matches!(messages, MessageMode::None) {
+            if !matches!(messages, MessageMode::All) {
                 includes.messages = false;
             }
             if transform.events_hot {
@@ -325,6 +328,15 @@ pub(crate) fn write_jsonl_with_transform<W: Write>(
     transform: ExportTransform,
 ) -> Result<()> {
     let snapshot = store.conn.unchecked_transaction()?;
+    if transform.skills {
+        anyhow::ensure!(
+            store.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job = ?1 AND phase = 'done')
+                 AND NOT EXISTS(SELECT 1 FROM skill_dirty_sessions)",
+                [crate::db::schema::SKILL_USAGE_JOB], |row| row.get::<_, bool>(0))?,
+            "The skill index is incomplete. Run recall sync and retry after indexing finishes."
+        );
+    }
     let mut spool = BufWriter::new(tempfile::tempfile()?);
     let cursor_sessions = match transform.since_cursor {
         Some(cursor) => Some(collect_cursor_sessions(store, options, cursor)?),

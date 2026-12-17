@@ -317,6 +317,16 @@ def main():
             assert "native_bound" not in record["session"], record
             assert len(record["messages"]) == 4 and len(record["usage_events"]) == 3, record
             assert {"read", "write"} <= {event.get("name") for event in record["events"]}, record
+        activity = json.loads(run("export", "--project", "all", "--source", "rx-agent",
+                                  "--include", "metadata,event-files,skills", "--messages", "preview").stdout)
+        assert activity["messages"] == [] and activity["events"] == [] and activity["skills"] == []
+        assert [item["path"] for item in activity["event_files"]] == ["src/parser.rs", "output.txt"]
+        first = activity["message_previews"][0]
+        assert first["content"] == record["messages"][0]["content"]
+        assert first["content_chars"] == len(first["content"])
+        annual = json.loads(run("usage", "--json", "--year", "2026", "--no-sync").stdout)
+        assert annual["summary"]["tokens"]["total_tokens"] == 240, annual
+        assert not json.loads(run("usage", "--json", "--year", "2025", "--no-sync").stdout)["by_model"]
         usage_global = json.loads(run("usage", "--json").stdout)
         assert_usage_report(usage_global, expected_scope=None)
         assert usage_global["summary"]["tokens"]["total_tokens"] == 240, usage_global

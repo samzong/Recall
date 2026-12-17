@@ -176,7 +176,7 @@ fn transform_redacts_strips_paths_and_keeps_project_files_only() {
         filter_event_files_to_project: true,
         redact_secrets: true,
         strip_host_paths: true,
-        since_cursor: None,
+        ..Default::default()
     };
     let records = export(&store, transform);
     let text = serde_json::to_string(&records).unwrap();

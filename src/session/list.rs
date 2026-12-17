@@ -101,7 +101,8 @@ fn merge_team_rows(
     args: &SessionListArgs,
     effective_limit: Option<usize>,
 ) -> Vec<SessionListRow> {
-    if args.offset > 0
+    if args.local_only
+        || args.offset > 0
         || args.thread_role == Some(crate::db::search::ThreadRoleFilter::Subagent)
         || (query.is_none() && args.sort == Some(SessionSort::Oldest))
     {

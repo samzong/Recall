@@ -6,6 +6,12 @@ use crate::wrapped::WrappedPeriod;
 pub(crate) struct UsageArgs {
     #[arg(long, help = "Output usage report as JSON", conflicts_with = "card")]
     pub(crate) json: bool,
+    #[arg(long, requires = "json", help = "Read indexed usage without syncing")]
+    pub(crate) no_sync: bool,
+    #[arg(long, requires = "json", conflicts_with_all = ["time", "projects"], value_name = "YYYY",
+          value_parser = clap::value_parser!(i32).range(1000..=9999),
+          help = "Filter usage by local calendar year after deduplication")]
+    pub(crate) year: Option<i32>,
     #[arg(long, help = "Filter by comma-separated source ids or labels", conflicts_with = "card")]
     pub(crate) source: Option<String>,
     #[arg(

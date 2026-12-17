@@ -116,6 +116,40 @@ pub(super) fn write_array_item(
     Ok(())
 }
 
+#[derive(Serialize)]
+struct EventFile {
+    path: String,
+    source: String,
+    timestamp: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct Skill {
+    raw_skill: String,
+    signal: String,
+    max_timestamp: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct MessagePreview {
+    seq: u32,
+    role: String,
+    timestamp: Option<i64>,
+    content: String,
+    content_chars: usize,
+    origin: Option<String>,
+    source_kind: Option<String>,
+}
+
+fn preview_sql(store: &Store) -> Result<String> {
+    let stmt = store.conn.prepare_cached("SELECT * FROM messages LIMIT 0")?;
+    let origin = if stmt.column_index("origin").is_ok() { "origin" } else { "NULL" };
+    let kind = if stmt.column_index("source_kind").is_ok() { "source_kind" } else { "NULL" };
+    Ok(format!(
+        "SELECT seq,role,timestamp,content,{origin},{kind} FROM messages WHERE session_id = ?1 ORDER BY seq"
+    ))
+}
+
 pub(super) fn write_streamed_session(
     store: &Store,
     writer: &mut impl Write,
@@ -181,7 +215,37 @@ pub(super) fn write_streamed_session(
     serde_json::to_writer(&mut *writer, &metadata)?;
     writer.write_all(b",\"messages\":[")?;
     let mut first = true;
-    if includes.messages {
+    if transform.message_previews {
+        writer.write_all(b"],\"message_previews\":[")?;
+        let mut stmt = store.conn.prepare_cached(&preview_sql(store)?)?;
+        let mut rows = stmt.query([&id])?;
+        while let Some(row) = rows.next()? {
+            let mut message = MessagePreview {
+                seq: row.get(0)?,
+                role: row.get(1)?,
+                timestamp: row.get(2)?,
+                content: row.get(3)?,
+                content_chars: 0,
+                origin: row.get(4)?,
+                source_kind: row.get(5)?,
+            };
+            shaper.text(&mut message.content);
+            let text = message.content.split('\0').next().unwrap_or_default();
+            message.content_chars = text.chars().count();
+            let text = if message.role == "assistant" {
+                text.trim_start_matches([' ', '\t', '\r', '\n'])
+            } else {
+                text
+            };
+            message.content =
+                text[..text.char_indices().nth(512).map_or(text.len(), |(i, _)| i)].to_owned();
+            shaper.text(&mut message.role);
+            shaper.opt_text(&mut message.origin);
+            shaper.opt_text(&mut message.source_kind);
+            scan_export_value(&id, &message, reject_secrets)?;
+            write_array_item(writer, &message, &mut first)?;
+        }
+    } else if includes.messages {
         visit_export_messages(store, &id, |message| {
             if reject_secrets {
                 crate::share::secrets::refuse(
@@ -233,6 +297,42 @@ pub(super) fn write_streamed_session(
             scan_export_value(&id, &event, reject_secrets)?;
             write_array_item(writer, &event, &mut first)
         })?;
+    }
+    if transform.event_files {
+        writer.write_all(b"],\"event_files\":[")?;
+        first = true;
+        let mut stmt = store.conn.prepare_cached(
+            "SELECT f.path, e.source, e.timestamp, CASE WHEN ?2 THEN json_extract(f.evidence_json, '$.target.absolute_path') END
+             FROM session_events e JOIN event_files f ON f.event_id = e.id
+             WHERE e.session_id = ?1 ORDER BY e.event_seq, f.position")?;
+        let mut rows =
+            stmt.query(rusqlite::params![id, transform.filter_event_files_to_project])?;
+        while let Some(row) = rows.next()? {
+            let Some(path) =
+                shaper.event_file_path(row.get(0)?, row.get::<_, Option<String>>(3)?.as_deref())
+            else {
+                continue;
+            };
+            let file = EventFile { path, source: row.get(1)?, timestamp: row.get(2)? };
+            scan_export_value(&id, &file, reject_secrets)?;
+            write_array_item(writer, &file, &mut first)?;
+        }
+    }
+    if transform.skills {
+        writer.write_all(b"],\"skills\":[")?;
+        first = true;
+        let mut stmt = store.conn.prepare_cached(
+            "SELECT raw_skill, signal, max_timestamp FROM session_skill_usage
+             WHERE session_id = ?1 ORDER BY raw_skill, signal",
+        )?;
+        let mut rows = stmt.query([&id])?;
+        while let Some(row) = rows.next()? {
+            let mut skill =
+                Skill { raw_skill: row.get(0)?, signal: row.get(1)?, max_timestamp: row.get(2)? };
+            shaper.text(&mut skill.raw_skill);
+            scan_export_value(&id, &skill, reject_secrets)?;
+            write_array_item(writer, &skill, &mut first)?;
+        }
     }
     writer.write_all(b"]}\n")?;
     Ok(())

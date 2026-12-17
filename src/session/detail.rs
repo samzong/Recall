@@ -31,6 +31,7 @@ struct RelatedSessionJson {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cmd_session_show(
+    local_only: bool,
     selector: &SessionSelector,
     messages_flag: bool,
     include: Option<&str>,
@@ -44,6 +45,7 @@ pub(super) fn cmd_session_show(
     let sources = adapters::source_labels();
     let session = match resolve_session_ref(&store, &sources, selector) {
         Ok(session) => session,
+        Err(error) if local_only => return Err(error),
         Err(error) => {
             return show_team_session(
                 selector,
