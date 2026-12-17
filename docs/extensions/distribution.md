@@ -1,7 +1,7 @@
 # Extension distribution
 
 Use `recall ext` (short for `recall extension`) to manage packages.
-Recall 1.1.0 supports the official catalog and local archives.
+Recall 1.2.0 records whether you installed each package from the official catalog or a local archive.
 Both paths install native executables in the same directory.
 See [extension design](../extensions.md) for command dispatch and the manifest contract.
 
@@ -54,27 +54,25 @@ requires a matching name, a valid package version and a
 [compatible manifest](../extensions.md#manifest).
 
 To update offline, repeat the install command with the new archive and digest.
-Before you install, compare the new version with the version in `recall ext list`.
-Archive installation can replace the same version with different contents
-or install an older version.
+Recall keeps archive installations on manual updates.
 
 ### Upgrade from the catalog
 
-If you need to keep an archive build, upgrade catalog packages by name.
-A bulk upgrade can replace the archive build. Recall 1.1.0 records the active
-version without recording the installation source.
+Each successful install selects the source for future updates, even if the version stays the same.
+Recall 1.1.0 did not record the source. Recall 1.2.0 skips those installations until you select a source.
 
 | Command | Effect |
 | --- | --- |
-| `recall ext upgrade probe` | Look for a newer compatible catalog release of the installed `probe` package. |
-| `recall ext upgrade` | Look up all installed names in the catalog, in name order. Stop at the first error. |
-| `recall ext install probe` | Select the latest compatible catalog version even if the installed version is newer. If that version is already installed and executable, Core can reuse it. |
+| `recall ext install probe` | Install the newest compatible catalog version and select catalog updates. |
+| `recall ext install probe --from-archive ARCHIVE --sha256 SHA256` | Install a local archive and select manual updates. |
+| `recall ext upgrade probe` | Upgrade Probe only if its recorded source is the catalog. |
+| `recall ext upgrade` | Upgrade all catalog installations. Skip manual updates and unknown sources. |
 
-For example, a bulk upgrade can replace Probe 0.1.1 from an archive with
-Probe 0.1.2 from the catalog. If the next name is absent from the catalog,
-the command exits with an error. Probe stays at 0.1.2.
-Run `recall ext list` to see which versions remain active.
-If you need a specific archive build again, reinstall it from the trusted archive.
+Recall rejects older versions and different executables with the same version.
+To replace a build that conflicts with the installed version, remove the package first.
+
+A failed upgrade does not stop the batch. Recall reports each failure and returns
+a nonzero exit status after the last package. Skips do not count as failures.
 
 ### Remove a package
 
@@ -107,8 +105,9 @@ Core writes the executable and manifest under `packages/`, updates
 `installed.json`, then refreshes the copy under `bin/`. The schema 1 record
 selects the active version. It also supplies the catalog description for
 offline help. Archive installs leave the description empty.
-Run one installation change at a time. If a step fails after the record
-changes, the new version can already be active.
+The local `manifest.json` records the source and the executable's SHA-256 digest.
+If the record is missing or no longer matches, Recall treats the source as unknown.
+Recall serializes installation changes. Older versions ignore the lock and can overwrite archive installations.
 
 Core looks for the executable under the recorded version first. If the
 file is missing or lacks execute permission on Unix, Core looks under

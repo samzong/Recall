@@ -20,6 +20,8 @@ pub(crate) fn run_install_from_archive(
 ) -> Result<()> {
     validate_extension_name(name)?;
     let root = extension_root()?;
+    let _lock = super::source::lock(&root)?;
+    super::source::check_name(&root, name)?;
     install_from_archive_with_root(&root, name, archive, expected_sha256)
 }
 
@@ -54,7 +56,7 @@ pub(crate) fn install_from_archive_with_root(
     validate_compatibility(&manifest)?;
     println!("Installing {name} {} from {}...", manifest.version, archive.display());
     let version = manifest.version.clone();
-    commit_install(root, name, &version, "", &unpacked_binary, &manifest)?;
+    commit_install(root, "", &unpacked_binary, manifest, super::Source::Archive)?;
     println!("Installed {name} {version}");
     Ok(())
 }

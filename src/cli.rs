@@ -243,7 +243,9 @@ enum ExtensionCommands {
         #[arg(long, help = "List official extensions available to install")]
         available: bool,
     },
-    #[command(about = "Install an official extension")]
+    #[command(
+        about = "Install from the catalog or a local archive and select that source for updates"
+    )]
     Install {
         #[arg(help = "Extension name")]
         name: String,
@@ -266,9 +268,9 @@ enum ExtensionCommands {
         #[arg(help = "Extension name")]
         name: String,
     },
-    #[command(about = "Upgrade installed official extensions")]
+    #[command(about = "Upgrade extensions installed from the catalog")]
     Upgrade {
-        #[arg(help = "Extension name; upgrades all installed extensions when omitted")]
+        #[arg(help = "Omit the name to upgrade all catalog installations")]
         name: Option<String>,
     },
 }

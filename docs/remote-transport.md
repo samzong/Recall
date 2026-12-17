@@ -10,8 +10,8 @@ Providers must be installed from the official Recall extension catalog.
 Core requires an `installed.json` record matching the manifest version. Manual
 binary copies are rejected. Connect and sync also check manifest `name`, `protocol`,
 `min_recall`, and `transport_version: 1`. If an installed provider lacks the
-transport field, core rejects remote use and names the `recall ext upgrade`
-command. For legacy R2 installations, run `recall ext upgrade r2`.
+transport field, Core rejects remote use. To select the catalog version
+for a legacy R2 installation, run `recall ext install r2`.
 Manifest reads have a 2 MiB limit and five-second deadline. Sync checks once
 before scanning and reuses the binary. Saved connections keep their format and
 check provider-name syntax without requiring an installed binary.

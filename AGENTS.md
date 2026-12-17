@@ -42,6 +42,10 @@ Treat a change as breaking when it alters any surface below:
 - Breaking an extension protocol, a remote synchronization object format, or a documented `config.json` key.
 - Dropping automatic lossless SQLite upgrades from an earlier `1.x` schema version.
 
+For extension updates, `install` selects the source and `upgrade` preserves it.
+Recall 1.2.0 treats enforcement of this rule as a compatible fix.
+Leave installations without a recorded source unchanged until the user runs `install` again.
+
 Before opening a breaking pull request, follow these rules:
 
 - Open or reference a GitHub issue created before the pull request to discuss the incompatibility and migration path.

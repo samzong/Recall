@@ -11,7 +11,12 @@ use serde::{Deserialize, Serialize};
 mod archive;
 mod catalog;
 mod managed;
+mod source;
 pub(crate) mod transport;
+mod upgrade;
+
+use source::{Source, commit_install};
+pub(crate) use upgrade::run_upgrade;
 
 #[cfg(test)]
 pub(crate) use archive::install_from_archive_with_root;
@@ -48,7 +53,7 @@ fn remote_binary_with_root(provider: &str, root: &Path) -> Result<PathBuf> {
     validate_compatibility(&manifest)?;
     if manifest.transport_version.is_none() {
         bail!(
-            "extension '{provider}' does not declare a remote transport. Run recall ext upgrade {provider}, then retry"
+            "extension '{provider}' does not declare a remote transport. To install the catalog version, run recall ext install {provider}, then retry"
         );
     }
     Ok(path)
@@ -140,6 +145,8 @@ pub(crate) fn run_list(available: bool) -> Result<()> {
 pub(crate) fn run_install(name: &str) -> Result<()> {
     validate_extension_name(name)?;
     let root = extension_root()?;
+    let _lock = source::lock(&root)?;
+    source::check_name(&root, name)?;
     let catalog = fetch_catalog()?;
     let selected = select_latest(name, &catalog)?;
     install_selected(&root, name, &selected)
@@ -152,6 +159,7 @@ pub(crate) fn run_remove(name: &str) -> Result<()> {
 }
 
 fn run_remove_with_root(name: &str, root: &Path) -> Result<()> {
+    let _lock = source::lock(root)?;
     let mut state = load_installed_state(root)?;
     if state.extensions.remove(name).is_none() {
         bail!("extension is not installed: {name}");
@@ -161,37 +169,6 @@ fn run_remove_with_root(name: &str, root: &Path) -> Result<()> {
     remove_if_exists(&managed_binary_path(root, name))?;
     remove_dir_if_exists(&root.join("packages").join(name))?;
     println!("Removed {name}");
-    Ok(())
-}
-
-pub(crate) fn run_upgrade(name: Option<String>) -> Result<()> {
-    let root = extension_root()?;
-    let state = load_installed_state(&root)?;
-    if state.extensions.is_empty() {
-        println!("No installed extensions.");
-        return Ok(());
-    }
-
-    let names = if let Some(name) = name {
-        validate_extension_name(&name)?;
-        if !state.extensions.contains_key(&name) {
-            bail!("extension is not installed: {name}");
-        }
-        vec![name]
-    } else {
-        state.extensions.keys().cloned().collect()
-    };
-
-    let catalog = fetch_catalog()?;
-    for name in names {
-        let current = state.extensions.get(&name).expect("checked installed state");
-        let selected = select_latest(&name, &catalog)?;
-        if semver_key(&selected.version)? <= semver_key(&current.version)? {
-            println!("{name} {} is already up to date", current.version);
-            continue;
-        }
-        install_selected(&root, &name, &selected)?;
-    }
     Ok(())
 }
 
@@ -293,13 +270,10 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
     let state = load_installed_state(root)?;
     let package_binary = package_binary_path(root, name, &selected.version);
     let bin_path = managed_binary_path(root, name);
-    if state.extensions.get(name).map(|extension| extension.version.as_str())
-        == Some(selected.version.as_str())
-        && is_executable_file(&package_binary)
-    {
+    let same_version = source::same_version(&state, name, &selected.version)?;
+    if same_version && source::recorded(root, name, &selected.version) == Some(Source::Catalog) {
         if !is_executable_file(&bin_path)
-            || !read_manifest(&bin_path)
-                .is_ok_and(|manifest| manifest.name == name && manifest.version == selected.version)
+            || source::digest(&bin_path)? != source::digest(&package_binary)?
         {
             fs::create_dir_all(root.join("bin"))?;
             replace_binary(&package_binary, &bin_path)?;
@@ -324,6 +298,9 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
 
     let binary_name = binary_name(name);
     let unpacked_binary = find_unpacked_binary(temp.path(), &binary_name)?;
+    if same_version {
+        source::check_content(root, name, &selected.version, &source::digest(&unpacked_binary)?)?;
+    }
     let manifest = read_manifest(&unpacked_binary)?;
     validate_manifest(
         name,
@@ -334,43 +311,8 @@ fn install_selected(root: &Path, name: &str, selected: &SelectedExtension) -> Re
         &manifest,
     )?;
 
-    commit_install(
-        root,
-        name,
-        &selected.version,
-        &selected.description,
-        &unpacked_binary,
-        &manifest,
-    )?;
+    commit_install(root, &selected.description, &unpacked_binary, manifest, Source::Catalog)?;
     println!("Installed {name} {}", selected.version);
-    Ok(())
-}
-
-fn commit_install(
-    root: &Path,
-    name: &str,
-    version: &str,
-    description: &str,
-    unpacked_binary: &Path,
-    manifest: &ExtensionManifest,
-) -> Result<()> {
-    fs::create_dir_all(root.join("bin"))?;
-    let package_binary = package_binary_path(root, name, version);
-    let package_dir = package_binary.parent().expect("package binary directory");
-    fs::create_dir_all(package_dir)?;
-    replace_binary(unpacked_binary, &package_binary)?;
-    let mut manifest_file = tempfile::NamedTempFile::new_in(package_dir)?;
-    manifest_file.write_all(&serde_json::to_vec_pretty(manifest)?)?;
-    manifest_file.as_file().sync_all()?;
-    manifest_file.persist(package_dir.join("manifest.json"))?;
-
-    let mut state = load_installed_state(root)?;
-    state.extensions.insert(
-        name.to_string(),
-        InstalledExtension { version: version.to_string(), description: description.to_string() },
-    );
-    save_installed_state(root, &state)?;
-    replace_binary(&package_binary, &managed_binary_path(root, name))?;
     Ok(())
 }
 
