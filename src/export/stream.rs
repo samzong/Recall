@@ -21,7 +21,7 @@ fn scan_export_value(session_id: &str, value: &impl Serialize, reject_secrets: b
     Ok(())
 }
 
-fn visit_export_messages(
+pub(super) fn visit_export_messages(
     store: &Store,
     session_id: &str,
     mut visit: impl FnMut(Message) -> Result<()>,
@@ -103,7 +103,7 @@ fn visit_export_events(
     Ok(())
 }
 
-fn write_array_item(
+pub(super) fn write_array_item(
     writer: &mut impl Write,
     value: &impl Serialize,
     first: &mut bool,

@@ -13,9 +13,11 @@ use crate::types::{
     Message, Session, SessionEventRecord, SessionTopology, SessionUsageEventRecord,
 };
 
+mod changes;
 mod stream;
 mod transform;
 
+pub(crate) use changes::write_changes;
 use stream::write_streamed_session;
 pub(crate) use transform::{ExportTransform, Shaper, parse_since_cursor};
 

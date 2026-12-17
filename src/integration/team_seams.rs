@@ -128,6 +128,8 @@ fn cursor_export_is_incremental_and_skips_retracted_sessions() {
     assert!(kept["session"].get("local_only").is_none());
 }
 
+mod changes;
+
 #[test]
 fn export_exposes_git_lineage_and_observations() {
     let store = Store::open_in_memory().unwrap();

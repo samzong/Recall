@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 mod discovery_cache;
 mod event_payloads;
+mod export_changes;
 mod ignored_sessions;
 mod legacy;
 mod remote_pending;
@@ -13,10 +14,11 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 35;
+pub(crate) const SCHEMA_VERSION: i64 = 36;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
+    export_changes::register_digest(conn)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version < 1 {
         migrate_v1(conn)?;
@@ -120,6 +122,9 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     }
     if version < 35 {
         ignored_sessions::migrate_v35(conn)?;
+    }
+    if version < 36 {
+        export_changes::migrate_v36(conn)?;
     }
     Ok(())
 }
