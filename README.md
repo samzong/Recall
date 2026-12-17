@@ -31,6 +31,8 @@ recall share unpublish <share-id> --yes  # take down one public page
 recall info  # index stats and settings
 ```
 
+[Import Recall conversations into your app](docs/export.md) with a runnable Python example for incremental exports and retries.
+
 Usage reporting rules:
 
 - The `--time` flag uses local midnight for `today` and rolling `7 * 24` hour or `30 * 24` hour windows for `7d` and `30d`.
