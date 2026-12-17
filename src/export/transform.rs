@@ -114,6 +114,13 @@ impl Shaper {
         if !self.transform.strip_host_paths {
             return directory;
         }
+        if self.transform.change_page {
+            return repo_name.or(directory.as_deref()).and_then(|path| {
+                path.rsplit(['/', '\\', ':'])
+                    .find(|part| !part.is_empty() && *part != "." && *part != "..")
+                    .map(str::to_owned)
+            });
+        }
         repo_name.map(str::to_string).or_else(|| {
             directory
                 .as_deref()
