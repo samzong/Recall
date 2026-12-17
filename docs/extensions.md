@@ -24,7 +24,7 @@ for an agent. It does not install an executable.
 An extension can contact a server to answer a query. A query must never
 start a service, scan sources in the background or upload local sessions.
 This rule also applies when the query returns no results or the service
-is offline. Users control automatic sync through [`recall services`](#extension-services).
+is stopped. Users control automatic sync through [`recall services`](#extension-services).
 
 ## How Core runs extensions
 
