@@ -72,7 +72,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     #[cfg(windows)]
     let mut query = if graphics_protocol == crate::tui::source_brand::GraphicsProtocol::QuerySixel {
         use std::io::Write;
-        stdout.write_all(b"\x1b[c")?;
+        stdout.write_all(b"\x1b[16t\x1b[c")?;
         stdout.flush()?;
         Some((std::time::Instant::now(), crate::tui::event::DeviceAttributes::default()))
     } else {
@@ -156,10 +156,10 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
             }
             match probe.parse(&event, |key| app.handle_key(key, &store)) {
                 ProbeEvent::Pending => continue,
-                ProbeEvent::Reply { sixel } => {
+                ProbeEvent::Reply { sixel, cell_size } => {
                     if sixel {
                         let protocol = crate::tui::source_brand::GraphicsProtocol::Sixel;
-                        icon_renderer = IconRenderer::new(protocol);
+                        icon_renderer = IconRenderer::new_with_cell_size(protocol, cell_size);
                         app.icon_mode = IconMode::Graphics(protocol);
                     }
                     query = None;

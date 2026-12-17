@@ -39,7 +39,7 @@ ICONS: list[tuple[str, int, tuple[int, int, int]] | tuple[str, int, tuple[int, i
     ("kiro", 16, (152, 101, 245)),
     ("amp", 17, (180, 130, 240)),
     ("devin", 18, (101, 169, 206)),
-    ("qodercli", 19, (124, 100, 238)),
+    ("qodercli", 19, (34, 197, 94)),
     ("kimchi", 20, (239, 68, 68)),
     ("muse", 21, (136, 178, 229)),
     ("crush", 22, (236, 72, 153)),
@@ -62,6 +62,9 @@ ICONS: list[tuple[str, int, tuple[int, int, int]] | tuple[str, int, tuple[int, i
     ("gjc", 39, (96, 165, 250)),
     ("senpi", 40, (244, 114, 182), "pi"),
     ("rxagent", 41, (45, 212, 191)),
+    ("openclaude", 42, (234, 179, 8), "claude"),
+    ("copilotchat", 43, (94, 129, 172), "copilot"),
+    ("agydesktop", 44, (56, 189, 248), "agy"),
 ]
 
 

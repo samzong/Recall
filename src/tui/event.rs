@@ -42,12 +42,15 @@ pub(crate) fn poll_event(tick_rate: Duration) -> Result<AppEvent> {
 pub(crate) struct DeviceAttributes {
     keys: Vec<KeyEvent>,
     parameters: String,
+    is_private: bool,
+    has_esc: bool,
+    cell_size: Option<(u16, u16)>,
 }
 
 #[cfg(any(windows, test))]
 pub(crate) enum ProbeEvent {
     Pending,
-    Reply { sixel: bool },
+    Reply { sixel: bool, cell_size: Option<(u16, u16)> },
     Input,
 }
 
@@ -63,20 +66,40 @@ impl DeviceAttributes {
             return ProbeEvent::Input;
         };
         match (self.keys.last().map(|k| k.code), key.code) {
-            (Some(KeyCode::Esc | KeyCode::Char('\x1b')), KeyCode::Char('['))
-            | (Some(KeyCode::Char('[')), KeyCode::Char('?')) => {}
-            (Some(KeyCode::Char('?' | '0'..='9' | ';')), KeyCode::Char(c @ ('0'..='9' | ';')))
-                if self.parameters.len() < 96 =>
-            {
+            (Some(KeyCode::Esc | KeyCode::Char('\x1b')), KeyCode::Char('[')) => {}
+            (Some(KeyCode::Char('[')), KeyCode::Char('?')) => {
+                self.is_private = true;
+            }
+            (
+                Some(KeyCode::Char('[' | '?' | '0'..='9' | ';')),
+                KeyCode::Char(c @ ('0'..='9' | ';')),
+            ) if (self.is_private || self.has_esc) && self.parameters.len() < 96 => {
                 self.parameters.push(c)
             }
-            (_, KeyCode::Char('c')) if !self.parameters.is_empty() => {
+            (_, KeyCode::Char('t'))
+                if self.has_esc && !self.is_private && !self.parameters.is_empty() =>
+            {
+                if let Some(size) = parse_cell_size(&self.parameters) {
+                    self.cell_size = Some(size);
+                    self.keys.clear();
+                    self.parameters.clear();
+                    self.has_esc = false;
+                    return ProbeEvent::Pending;
+                }
+                self.flush(&mut replay);
+                return ProbeEvent::Input;
+            }
+            (_, KeyCode::Char('c')) if self.is_private && !self.parameters.is_empty() => {
                 let sixel = self.parameters.split(';').skip(1).any(|p| p == "4");
-                return ProbeEvent::Reply { sixel };
+                return ProbeEvent::Reply { sixel, cell_size: self.cell_size };
             }
             _ => {
                 self.flush(&mut replay);
-                if !matches!(key.code, KeyCode::Esc | KeyCode::Char('\x1b' | '[')) {
+                if matches!(key.code, KeyCode::Esc | KeyCode::Char('\x1b')) {
+                    self.has_esc = true;
+                } else if cfg!(windows) && matches!(key.code, KeyCode::Char('[')) {
+                    self.has_esc = false;
+                } else {
                     return ProbeEvent::Input;
                 }
             }
@@ -87,8 +110,24 @@ impl DeviceAttributes {
 
     fn flush(&mut self, replay: impl FnMut(KeyEvent)) {
         self.parameters.clear();
+        self.is_private = false;
+        self.has_esc = false;
         self.keys.drain(..).for_each(replay);
     }
+}
+
+#[cfg(any(windows, test))]
+fn parse_cell_size(parameters: &str) -> Option<(u16, u16)> {
+    let mut parts = parameters.split(';');
+    if parts.next()? != "6" {
+        return None;
+    }
+    let height = parts.next()?.parse::<u16>().ok()?;
+    let width = parts.next()?.parse::<u16>().ok()?;
+    if parts.next().is_some() || width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
 }
 
 pub(crate) fn cursor_prev(text: &str, cursor: usize) -> usize {
@@ -142,20 +181,42 @@ mod tests {
     #[test]
     fn device_attributes_preserve_user_keys_and_require_sixel_in_the_feature_list() {
         let key = |ch| KeyEvent::from(KeyCode::Char(ch));
-        for (reply, expected) in [("\x1b[?61;4;22c", true), ("[?64;14;24c", false)] {
+        for (reply, expected, expected_cell) in [
+            ("\x1b[6;28;14t\x1b[?61;4;22c", true, Some((14, 28))),
+            ("\x1b[?64;14;24c", false, None),
+        ] {
             let mut probe = DeviceAttributes::default();
             let mut input = Vec::new();
-            let mut sixel = None;
+            let mut result = None;
             for ch in format!("z[x[{reply}").chars() {
                 match probe.parse(&AppEvent::Key(key(ch)), |k| input.push(k)) {
                     ProbeEvent::Input => input.push(key(ch)),
                     ProbeEvent::Pending => {}
-                    ProbeEvent::Reply { sixel: supported } => sixel = Some(supported),
+                    ProbeEvent::Reply { sixel, cell_size } => result = Some((sixel, cell_size)),
                 }
             }
-            assert_eq!(sixel, Some(expected));
+            assert_eq!(result, Some((expected, expected_cell)));
             assert_eq!(input, [key('z'), key('['), key('x'), key('[')]);
         }
+
+        // Literal `[6;28;14test` without ESC must never be swallowed as a CSI 16 t reply.
+        let mut probe = DeviceAttributes::default();
+        let mut input = Vec::new();
+        for ch in "[6;28;14test".chars() {
+            match probe.parse(&AppEvent::Key(key(ch)), |k| input.push(k)) {
+                ProbeEvent::Input => input.push(key(ch)),
+                ProbeEvent::Pending => {}
+                ProbeEvent::Reply { .. } => panic!("literal search text must not trigger reply"),
+            }
+        }
+        let text: String = input
+            .into_iter()
+            .filter_map(|k| match k.code {
+                KeyCode::Char(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, "[6;28;14test");
     }
 
     #[test]

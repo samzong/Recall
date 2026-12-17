@@ -42,7 +42,9 @@ pub(crate) struct IconRenderer {
     last_area: Rect,
     previous_sixel_slots: Vec<(u16, u16, u32, Color)>,
     pending_sixel_clears: Vec<(u16, u16, Color)>,
+    probed_cell_size: Option<(u16, u16)>,
     sixel_size: usize,
+    sixel_cell_height: usize,
 }
 
 impl IconRenderer {
@@ -57,8 +59,20 @@ impl IconRenderer {
             last_area: Rect::default(),
             previous_sixel_slots: Vec::new(),
             pending_sixel_clears: Vec::new(),
+            probed_cell_size: None,
             sixel_size: DEFAULT_SIXEL_SIZE,
+            sixel_cell_height: DEFAULT_SIXEL_SIZE,
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn new_with_cell_size(
+        protocol: GraphicsProtocol,
+        probed_cell_size: Option<(u16, u16)>,
+    ) -> Self {
+        let mut renderer = Self::new(protocol);
+        renderer.probed_cell_size = probed_cell_size;
+        renderer
     }
 
     pub(crate) fn prepare_buffer(&mut self, buf: &mut Buffer, slots: &mut [IconSlot]) {
@@ -66,7 +80,9 @@ impl IconRenderer {
         if area != self.last_area {
             self.last_area = area;
             if self.protocol == Some(GraphicsProtocol::Sixel) {
-                self.sixel_size = sixel_cell_size();
+                let (size, height) = sixel_cell_metrics(self.probed_cell_size);
+                self.sixel_size = size;
+                self.sixel_cell_height = height;
             }
             self.previous_sixel_slots.clear();
             self.pending_sixel_clears.clear();
@@ -190,7 +206,7 @@ impl IconRenderer {
             write_sgr_bg(writer, slot.bg)?;
             writer.write_all(b"  \x1b[0m")?;
             write!(writer, "\x1b[{};{}H", slot.y + 1, slot.x + 1)?;
-            write_sixel_icon(writer, slot.bitmap, self.sixel_size)?;
+            write_sixel_icon(writer, slot.bitmap, self.sixel_size, self.sixel_cell_height)?;
         }
         writer.write_all(b"\x1b8")?;
         writer.flush()?;
@@ -254,6 +270,12 @@ pub(crate) fn detect_graphics_protocol(style: IconStyle) -> GraphicsProtocol {
     if term == "dumb" || term.starts_with("screen") || term.starts_with("tmux") {
         return GraphicsProtocol::None;
     }
+    match style {
+        IconStyle::Kitty => return GraphicsProtocol::Kitty,
+        IconStyle::Sixel => return GraphicsProtocol::Sixel,
+        IconStyle::Off => return GraphicsProtocol::None,
+        IconStyle::Auto => {}
+    }
     let program = var("TERM_PROGRAM").unwrap_or_default();
     let version = var("TERM_PROGRAM_VERSION").unwrap_or_default();
     if term == "xterm-kitty"
@@ -270,15 +292,16 @@ pub(crate) fn detect_graphics_protocol(style: IconStyle) -> GraphicsProtocol {
             GraphicsProtocol::Kitty
         }
         (_, "kitty") if version_at_least(&version, (0, 28)) => GraphicsProtocol::Kitty,
+        (_, "rex" | "tern") => GraphicsProtocol::Kitty,
         (_, "WezTerm") if version.get(..8).is_some_and(|date| date >= "20221119") => {
             GraphicsProtocol::Sixel
         }
         (_, "iTerm.app") if version_at_least(&version, (3, 5)) => GraphicsProtocol::Sixel,
         ("foot" | "foot-extra" | "mlterm", _) => GraphicsProtocol::Sixel,
+        (_, "pebrel") => GraphicsProtocol::None,
         #[cfg(windows)]
-        (_, "" | "Windows_Terminal") if var_os("WT_SESSION").is_some() => {
-            GraphicsProtocol::QuerySixel
-        }
+        _ => GraphicsProtocol::QuerySixel,
+        #[cfg(not(windows))]
         _ => GraphicsProtocol::None,
     }
 }
@@ -332,27 +355,36 @@ fn write_kitty_upload<W: Write>(writer: &mut W, bitmap: &IconBitmap) -> io::Resu
 
 const DEFAULT_SIXEL_SIZE: usize = 16;
 
-fn sixel_cell_size() -> usize {
-    let Ok(window) = crossterm::terminal::window_size() else {
-        return DEFAULT_SIXEL_SIZE;
+fn sixel_cell_metrics(probed: Option<(u16, u16)>) -> (usize, usize) {
+    let from_window = crossterm::terminal::window_size().ok().and_then(|window| {
+        let width = window.width.checked_div(window.columns)?;
+        let height = window.height.checked_div(window.rows)?;
+        (width > 0 && height > 0).then_some((width, height))
+    });
+    let Some((width, height)) = from_window.or(probed) else {
+        return (DEFAULT_SIXEL_SIZE, DEFAULT_SIXEL_SIZE);
     };
-    let width = window.width.checked_div(window.columns).unwrap_or(0);
-    let height = window.height.checked_div(window.rows).unwrap_or(0);
-    match width.saturating_mul(ICON_CELL_WIDTH).min(height) {
-        0 => DEFAULT_SIXEL_SIZE,
-        size => usize::from(size).min(ICON_SIZE),
-    }
+    let cell_height = usize::from(height).min(ICON_SIZE);
+    let size = usize::from(width.saturating_mul(ICON_CELL_WIDTH)).min(cell_height).min(ICON_SIZE);
+    if size == 0 { (DEFAULT_SIXEL_SIZE, DEFAULT_SIXEL_SIZE) } else { (size, cell_height) }
 }
 
-fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap, size: usize) -> io::Result<()> {
+fn write_sixel_icon<W: Write>(
+    writer: &mut W,
+    bitmap: &IconBitmap,
+    size: usize,
+    cell_height: usize,
+) -> io::Result<()> {
     let rgba = bitmap.rgba()?;
     let (r, g, b) = bitmap.rgb;
     let pct = |c: u8| (u16::from(c) * 100 + 127) / 255;
     let dim_pct = |c: u8| (u16::from(c) * 55 + 127) / 255;
+    let canvas_height = cell_height.max(size).min(ICON_SIZE);
+    let y_offset = (canvas_height - size) / 2;
 
     write!(
         writer,
-        "\x1bP0;1q\"1;1;{size};{size}#1;2;{};{};{}#2;2;{};{};{}",
+        "\x1bP0;1q\"1;1;{size};{canvas_height}#1;2;{};{};{}#2;2;{};{};{}",
         pct(r),
         pct(g),
         pct(b),
@@ -361,7 +393,7 @@ fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap, size: usize) 
         dim_pct(b),
     )?;
 
-    let bands = size.div_ceil(6);
+    let bands = canvas_height.div_ceil(6);
     for band in 0..bands {
         let y0 = band * 6;
         let mut full_row = [0u8; ICON_SIZE];
@@ -374,11 +406,15 @@ fn write_sixel_icon<W: Write>(writer: &mut W, bitmap: &IconBitmap, size: usize) 
             let mut mid_bits = 0u8;
             for bit in 0..6 {
                 let y = y0 + bit;
-                if y >= size {
+                if y >= canvas_height {
                     break;
                 }
+                if y < y_offset || y >= y_offset + size {
+                    continue;
+                }
+                let src_y = y - y_offset;
                 let cols = x * ICON_SIZE / size..(x + 1) * ICON_SIZE / size;
-                let rows = y * ICON_SIZE / size..(y + 1) * ICON_SIZE / size;
+                let rows = src_y * ICON_SIZE / size..(src_y + 1) * ICON_SIZE / size;
                 let samples = (cols.len() * rows.len()) as u32;
                 let mut alpha = 0;
                 for row in rows {
@@ -499,7 +535,8 @@ mod tests {
         assert!(kitty_str.ends_with("\x1b\\"));
 
         let mut sixel_buf = Vec::new();
-        write_sixel_icon(&mut sixel_buf, &ICON_CLAUDE, DEFAULT_SIXEL_SIZE).unwrap();
+        write_sixel_icon(&mut sixel_buf, &ICON_CLAUDE, DEFAULT_SIXEL_SIZE, DEFAULT_SIXEL_SIZE)
+            .unwrap();
         let sixel_str = String::from_utf8(sixel_buf).unwrap();
         assert!(sixel_str.starts_with("\x1bP0;1q\"1;1;16;16#1;2;"));
         assert!(sixel_str.ends_with("\x1b\\"));
