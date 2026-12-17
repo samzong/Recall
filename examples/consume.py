@@ -72,26 +72,60 @@ def sync_page(db, connection, remote, env=None):
 
 class Watch:
     def __init__(self):
-        self._wake = threading.Event()
+        self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._child = None
 
     def wake(self):
-        self._wake.set()
+        with self._lock:
+            self._wake.set()
+            if self._child is not None:
+                self._child.terminate()
 
     def stop(self):
         self._stop.set()
         self.wake()
 
+    def _wait(self, remote, mark, interval, env):
+        binary = (os.environ if env is None else env).get("RECALL_BIN", "recall")
+        args = [binary, "export", "wait", "--project", "https://" + remote]
+        if mark:
+            args.extend(["--after", mark, "--timeout-ms", str(min(300000, int(interval * 1000)))])
+        with self._lock:
+            if self._wake.is_set() or self._stop.is_set():
+                return mark
+            self._child = child = subprocess.Popen(args, env=env, stdout=subprocess.PIPE)
+        try:
+            output, _ = child.communicate()
+        finally:
+            with self._lock:
+                self._child = None
+        if self._wake.is_set():
+            return mark
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, args)
+        result = json.loads(output)
+        if (result["wait_version"] != 1 or not result["watermark"]
+                or result["status"] not in (("changed", "timeout", "reset") if mark else ("initial",))
+                or result["changed"] != ([0] if result["status"] == "changed" else [])):
+            raise ValueError("Unexpected wait result")
+        return result["watermark"]
+
     def run(self, path, connection, remote, interval=60, env=None):
-        if interval <= 0:
-            raise ValueError("Use a positive poll interval in seconds")
+        if interval < 0.001:
+            raise ValueError("Use a wait interval of at least one millisecond")
         with closing(destination(path)) as db:
-            while True:
+            mark = None
+            while not self._stop.is_set():
                 self._wake.clear()
-                if self._stop.is_set():
-                    return
-                if not sync_page(db, connection, remote, env):
-                    self._wake.wait(interval)
+                if not mark:
+                    mark = self._wait(remote, None, interval, env)
+                    if not mark:
+                        continue
+                while not self._stop.is_set() and sync_page(db, connection, remote, env):
+                    pass
+                mark = self._wait(remote, mark, interval, env)
 
 
 def demo():

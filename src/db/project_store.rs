@@ -266,7 +266,7 @@ fn resolve_cli_path_selector(trimmed: &str) -> Result<ProjectScope> {
     Ok(ProjectScope::Directory(join_lexical_segments(&cwd, trimmed)))
 }
 
-fn join_lexical_segments(base: &Path, raw: &str) -> String {
+pub(crate) fn join_lexical_segments(base: &Path, raw: &str) -> String {
     let mut prefix = String::new();
     let mut has_root = false;
     let mut parts: Vec<String> = Vec::new();
@@ -404,7 +404,7 @@ fn push_directory_predicate(
 
 /// A trailing separator must not change what a directory boundary means, so
 /// both the SQL predicate and `ProjectScope::matches` compare against this form.
-fn directory_root(dir: &str) -> &str {
+pub(crate) fn directory_root(dir: &str) -> &str {
     dir.strip_suffix(['/', '\\']).unwrap_or(dir)
 }
 

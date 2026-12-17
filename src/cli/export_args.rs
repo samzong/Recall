@@ -1,7 +1,30 @@
 use clap::Args;
 
+#[derive(clap::Subcommand)]
+enum ExportCommand {
+    #[command(about = "Wait for committed session changes and return one JSON result")]
+    Wait {
+        #[arg(
+            long,
+            required = true,
+            help = "Select a remote URL, an absolute directory or all. Repeat for multiple projects"
+        )]
+        project: Vec<String>,
+        #[arg(
+            long,
+            help = "Wait from this watermark. Omit it to get the initial watermark immediately"
+        )]
+        after: Option<String>,
+        #[arg(long, default_value_t = 60000, value_parser = clap::value_parser!(u64).range(0..=300000), help = "Wait up to 300000 milliseconds. Use 0 for an immediate check")]
+        timeout_ms: u64,
+    },
+}
+
 #[derive(Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub(super) struct ExportArgs {
+    #[command(subcommand)]
+    command: Option<ExportCommand>,
     #[arg(long, help = "Filter by comma-separated source ids or labels")]
     source: Option<String>,
     #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
@@ -52,6 +75,7 @@ pub(super) struct ExportArgs {
 impl ExportArgs {
     pub(super) fn run(self) -> anyhow::Result<()> {
         let Self {
+            command,
             source,
             time,
             project,
@@ -67,6 +91,13 @@ impl ExportArgs {
             since_cursor,
             changes,
         } = self;
+        if let Some(ExportCommand::Wait { project, after, timeout_ms }) = command {
+            return crate::export::wait::run(
+                project,
+                after.as_deref(),
+                std::time::Duration::from_millis(timeout_ms),
+            );
+        }
         let store = crate::db::store::Store::open()?;
         if let Some(cursor) = changes {
             crate::export::write_changes(

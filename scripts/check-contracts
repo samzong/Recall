@@ -275,10 +275,24 @@ def main():
             return result
 
         assert run("--version").stdout.strip() == f"recall {version}"
+        selection = ["--project", "/fixture", "--project", "/fixture/rx", "--project", "all"]
+
+        def wait(expected, changed, *args):
+            result = json.loads(run("export", "wait", *selection, "--timeout-ms", "0", *args).stdout)
+            assert set(result) == {"wait_version", "status", "changed", "watermark"}, result
+            assert result["wait_version"] == 1 and result["status"] == expected, result
+            assert result["changed"] == changed and result["watermark"], result
+            return result["watermark"]
+
+        before_sync = wait("initial", [])
+        wait("timeout", [], "--after", before_sync)
         run("sync", "--source", "rx-agent", "--project", "all")
+        after_sync = wait("changed", [0, 2], "--after", before_sync)
+        wait("timeout", [], "--after", after_sync)
+        wait("reset", [], "--after", before_sync, "--project", "https://example.org/acme/app")
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 36}, info
+        assert info["schemas"] == {"export_record": 7, "database": 37}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed

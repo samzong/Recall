@@ -149,6 +149,7 @@ fn export_jsonl_reads_every_record_from_one_snapshot() {
     drop(large_message);
 
     let writer_conn = rusqlite::Connection::open(&db_path).unwrap();
+    schema::init(&writer_conn).unwrap();
     writer_conn.execute_batch("PRAGMA busy_timeout=0; PRAGMA foreign_keys=ON;").unwrap();
     let mut writer = VersionSwitchWriter {
         output: Vec::new(),
