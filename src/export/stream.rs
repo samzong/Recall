@@ -5,11 +5,30 @@ use anyhow::Result;
 use serde::Serialize;
 
 use super::{
-    ExportIncludes, ExportMessage, ExportTransform, ExportUsageEvent, RECORD_SCHEMA_VERSION,
-    RECORD_TYPE, Shaper, export_session,
+    ExportIncludes, ExportMessage, ExportTransform, ExportUsageEvent, Shaper, export_session,
 };
 use crate::db::store::Store;
 use crate::types::{Message, Session, SessionEventRecord};
+
+fn write_fields(writer: &mut impl Write, value: &impl Serialize, change_page: bool) -> Result<()> {
+    fn redact(value: &mut serde_json::Value) {
+        use serde_json::Value;
+        match value {
+            Value::String(s) => *s = crate::share::secrets::redact_text(s),
+            Value::Object(map) => map.values_mut().for_each(redact),
+            Value::Array(items) => items.iter_mut().for_each(redact),
+            _ => {}
+        }
+    }
+    if change_page {
+        let mut value = serde_json::to_value(value)?;
+        redact(&mut value);
+        serde_json::to_writer(writer, &value)?;
+    } else {
+        serde_json::to_writer(writer, value)?;
+    }
+    Ok(())
+}
 
 fn scan_export_value(session_id: &str, value: &impl Serialize, reject_secrets: bool) -> Result<()> {
     if reject_secrets {
@@ -207,12 +226,8 @@ pub(super) fn write_streamed_session(
         }
     }
     scan_export_value(&id, &metadata, reject_secrets)?;
-    write!(
-        writer,
-        "{{\"schema_version\":{},\"record_type\":\"{}\",\"session\":",
-        RECORD_SCHEMA_VERSION, RECORD_TYPE
-    )?;
-    serde_json::to_writer(&mut *writer, &metadata)?;
+    writer.write_all(b",\"session\":")?;
+    write_fields(writer, &metadata, transform.change_page)?;
     writer.write_all(b",\"messages\":[")?;
     let mut first = true;
     if transform.message_previews {
@@ -295,7 +310,11 @@ pub(super) fn write_streamed_session(
             }
             shaper.event(&mut event);
             scan_export_value(&id, &event, reject_secrets)?;
-            write_array_item(writer, &event, &mut first)
+            if !first {
+                writer.write_all(b",")?;
+            }
+            first = false;
+            write_fields(writer, &event, transform.change_page)
         })?;
     }
     if transform.event_files {

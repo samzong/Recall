@@ -66,20 +66,20 @@ impl Store {
         };
 
         let tx = self.conn.unchecked_transaction()?;
-        {
-            replace_session_events(
-                &tx,
-                &session_id,
-                source,
-                source_id,
-                session_events,
-                Some(event_parser_version),
-                source_updated_at,
-            )?;
-        }
+        let changed = replace_session_events(
+            &tx,
+            &session_id,
+            source,
+            source_id,
+            session_events,
+            Some(event_parser_version),
+            source_updated_at,
+        )?;
         super::skill_audit_store::flush_dirty_skill_tx(&tx)?;
         if invalidate_metadata {
             super::session_store::invalidate_metadata_parser_state_tx(&tx, &session_id)?;
+        } else if changed {
+            tx.execute("UPDATE sessions SET metadata_parser_version = metadata_parser_version WHERE id = ?1", [&session_id])?;
         }
         tx.commit()?;
         Ok(true)
@@ -173,7 +173,7 @@ pub(crate) fn replace_session_events(
     session_events: &[RawSessionEvent],
     event_parser_version: Option<u32>,
     source_updated_at: Option<i64>,
-) -> Result<()> {
+) -> Result<bool> {
     let (unchanged, changed) =
         diff_session_events(tx, session_id, source, source_id, session_events)?;
 
@@ -273,7 +273,7 @@ pub(crate) fn replace_session_events(
         )?;
     }
 
-    Ok(())
+    Ok(changed)
 }
 
 fn diff_session_events(

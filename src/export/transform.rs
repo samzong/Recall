@@ -4,6 +4,7 @@ use crate::types::{FileEvidence, SessionEventRecord, SessionUsageEventRecord};
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ExportTransform {
+    pub(crate) change_page: bool,
     pub(crate) events_hot: bool,
     pub(crate) event_files: bool,
     pub(crate) skills: bool,
@@ -39,6 +40,13 @@ impl Shaper {
     }
 
     fn path_in_project(&self, path: &str) -> bool {
+        if self.transform.change_page
+            && (path.split(['/', '\\']).any(|part| part == "..")
+                || (!cfg!(windows)
+                    && (path.starts_with('\\') || path.as_bytes().get(1) == Some(&b':'))))
+        {
+            return false;
+        }
         let path = Path::new(path);
         if path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
             return false;
@@ -155,7 +163,10 @@ impl Shaper {
     fn file_in_project(&self, file: &FileEvidence) -> bool {
         let target_ok =
             file.target.as_ref().is_none_or(|target| self.path_in_project(&target.absolute_path));
-        self.path_in_project(&file.path) && target_ok
+        self.path_in_project(&file.path)
+            && target_ok
+            && (!self.transform.change_page
+                || file.cwd.as_deref().is_none_or(|p| self.path_in_project(p)))
     }
 
     pub(crate) fn usage(&self, usage: &mut SessionUsageEventRecord) {

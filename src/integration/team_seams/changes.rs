@@ -2,7 +2,16 @@ use super::*;
 
 fn changes(store: &Store, project: &str, after: &str, limit: usize) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
-    crate::export::write_changes(store, &mut out, project, Some("codex"), after, limit).unwrap();
+    crate::export::write_changes(
+        store,
+        &mut out,
+        project,
+        Some("codex"),
+        after,
+        limit,
+        crate::export::ChangeFields::Conversation,
+    )
+    .unwrap();
     String::from_utf8(out).unwrap().lines().map(|s| serde_json::from_str(s).unwrap()).collect()
 }
 
@@ -26,7 +35,18 @@ fn changes_preserve_identity_across_indexes_but_reject_foreign_progress() {
         (&a, "all", None),
     ] {
         let mut out = Vec::new();
-        assert!(crate::export::write_changes(store, &mut out, project, source, cursor, 1).is_err());
+        assert!(
+            crate::export::write_changes(
+                store,
+                &mut out,
+                project,
+                source,
+                cursor,
+                1,
+                crate::export::ChangeFields::Conversation
+            )
+            .is_err()
+        );
         assert!(out.is_empty());
     }
     a.replace_session_with_usage_and_events(
