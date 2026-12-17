@@ -69,10 +69,9 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     let mut icon_slots = Vec::new();
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
-    #[cfg(windows)]
     let mut query = if graphics_protocol == crate::tui::source_brand::GraphicsProtocol::QuerySixel {
         use std::io::Write;
-        stdout.write_all(b"\x1b[c")?;
+        stdout.write_all(b"\x1b[16t\x1b[c")?;
         stdout.flush()?;
         Some((std::time::Instant::now(), crate::tui::event::DeviceAttributes::default()))
     } else {
@@ -147,7 +146,6 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         let size = terminal.size()?;
         app.set_terminal_size(size.width, size.height);
         let event = poll_event(tick_rate)?;
-        #[cfg(windows)]
         if let Some((start, probe)) = query.as_mut() {
             use crate::tui::event::ProbeEvent;
             let idle = matches!(event, AppEvent::Tick);
@@ -156,10 +154,10 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
             }
             match probe.parse(&event, |key| app.handle_key(key, &store)) {
                 ProbeEvent::Pending => continue,
-                ProbeEvent::Reply { sixel } => {
+                ProbeEvent::Reply { sixel, cell_size } => {
                     if sixel {
                         let protocol = crate::tui::source_brand::GraphicsProtocol::Sixel;
-                        icon_renderer = IconRenderer::new(protocol);
+                        icon_renderer = IconRenderer::new_with_cell_size(protocol, cell_size);
                         app.icon_mode = IconMode::Graphics(protocol);
                     }
                     query = None;
