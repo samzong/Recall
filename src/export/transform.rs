@@ -39,13 +39,17 @@ impl Shaper {
         self.directory.as_deref().is_some_and(|directory| Path::new(path).starts_with(directory))
     }
 
+    fn host_path(path: &str) -> bool {
+        path.starts_with(['/', '\\', '~'])
+            || path.as_bytes().get(1) == Some(&b':')
+            || path.split(['/', '\\']).any(|part| part == "..")
+    }
+
     fn path_in_project(&self, path: &str) -> bool {
-        if self.transform.change_page
-            && (path.split(['/', '\\']).any(|part| part == "..")
-                || (!cfg!(windows)
-                    && (path.starts_with('\\') || path.as_bytes().get(1) == Some(&b':'))))
-        {
-            return false;
+        if self.transform.change_page && Self::host_path(path) {
+            return Path::new(path).is_absolute()
+                && self.inside_project(path)
+                && !path.split(['/', '\\']).any(|part| part == "..");
         }
         let path = Path::new(path);
         if path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
@@ -58,6 +62,9 @@ impl Shaper {
     }
 
     fn strip_path(&self, path: &str) -> String {
+        if self.transform.change_page && Self::host_path(path) && !self.path_in_project(path) {
+            return path.rsplit(['/', '\\', ':']).next().unwrap_or_default().to_owned();
+        }
         let has_parent = Path::new(path)
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir));
@@ -116,20 +123,27 @@ impl Shaper {
     }
 
     pub(crate) fn event(&self, event: &mut SessionEventRecord) {
+        let change = self.transform.change_page;
+        let file_event = event.kind.starts_with("file_")
+            || (change && event.target.as_deref().is_some_and(Self::host_path));
         if self.transform.filter_event_files_to_project {
-            event.files.retain(|file| self.file_in_project(file));
-            if event.kind.starts_with("file_")
-                && event.target.as_deref().is_some_and(|target| !self.path_in_project(target))
-            {
+            if event.target.as_deref().is_some_and(|target| {
+                (file_event && !self.path_in_project(target))
+                    || (change
+                        && event
+                            .files
+                            .iter()
+                            .any(|file| file.path == target && !self.file_in_project(file)))
+            }) {
                 event.target = None;
             }
+            event.files.retain(|file| self.file_in_project(file));
         }
         if self.transform.strip_host_paths {
             event.source_path = None;
-            let file_event = event.kind.starts_with("file_");
             if file_event
                 && let Some(target) = event.target.as_mut()
-                && Path::new(target.as_str()).is_absolute()
+                && (change || Path::new(target.as_str()).is_absolute())
             {
                 *target = self.strip_path(target);
             }
@@ -139,6 +153,10 @@ impl Shaper {
                 if let Some(target) = file.target.as_mut() {
                     target.absolute_path = self.strip_path(&target.absolute_path);
                     target.repo_root = None;
+                    if change {
+                        target.repo_relative_path =
+                            target.repo_relative_path.take().map(|p| self.strip_path(&p));
+                    }
                 }
             }
         }

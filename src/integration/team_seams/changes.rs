@@ -118,3 +118,78 @@ fn changes_move_a_copy_between_repositories_without_globally_deleting_it() {
     assert_eq!(old[1]["stable_id"], new[1]["stable_id"]);
     assert_eq!(changes(&store, "all", "0", 0).len(), 3);
 }
+
+#[test]
+fn session_pages_follow_event_backfills_and_filter_tool_paths() {
+    use crate::export::ChangeFields;
+    use crate::types::{FileEvidence, FileOperation};
+    let store = Store::open_in_memory().unwrap();
+    persist(&store, "a", "message", &[]);
+    let read = |cursor: &str, filter: bool| -> anyhow::Result<Vec<serde_json::Value>> {
+        let mut out = Vec::new();
+        crate::export::write_changes(
+            &store,
+            &mut out,
+            "github.com/acme/api",
+            None,
+            cursor,
+            0,
+            ChangeFields::Session { filter },
+        )?;
+        Ok(String::from_utf8(out)?
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect())
+    };
+    let initial = read("0", true).unwrap();
+    let cursor = initial[2]["cursor"].as_str().unwrap();
+    assert_eq!(initial[0]["changes_version"], 2);
+    assert_eq!(initial[1]["prior_removal"], false);
+    assert!(read(cursor, false).is_err());
+    let stamp = || {
+        store.conn.query_row("SELECT stamp FROM export_marks WHERE scope=recall_sha256('remote:github.com/acme/api')",[],|r|r.get::<_,String>(0)).unwrap()
+    };
+    let before = stamp();
+    let paths = [
+        "/outside/private/a",
+        "~/private/b",
+        r"C:\private\c",
+        r"..\private\d",
+        r"\private\e",
+        "~user/private/f",
+    ];
+    let events: Vec<_> = paths
+        .iter()
+        .enumerate()
+        .map(|(seq, path)| {
+            let mut e = event("tool_call", path, "details");
+            e.event_seq = seq as u32;
+            e.files.push(FileEvidence::call(path.to_string(), FileOperation::Read, None));
+            e
+        })
+        .collect();
+    let backfill = || {
+        store
+            .persist_session_events_for_existing_session("codex", "raw-a", &events, 1, None)
+            .unwrap()
+    };
+    assert!(backfill());
+    let after = stamp();
+    assert_ne!(before, after);
+    let page = read(cursor, true).unwrap();
+    assert_eq!(page[1]["events"].as_array().unwrap().len(), paths.len());
+    for e in page[1]["events"].as_array().unwrap() {
+        assert!(e["target"].is_null() && e["files"].as_array().unwrap().is_empty());
+    }
+    assert!(!serde_json::to_string(&read("0", false).unwrap()).unwrap().contains("private"));
+    assert!(backfill());
+    assert_eq!(stamp(), after);
+    let cursor = page[2]["cursor"].as_str().unwrap();
+    assert_eq!(read(cursor, true).unwrap()[1]["count"], 0);
+    store.mark_session_retracted("a").unwrap();
+    assert_eq!(read(cursor, true).unwrap()[1].as_object().unwrap().len(), 4);
+    store.purge_excluded_session_id("a").unwrap();
+    let deleted = read(cursor, true).unwrap();
+    assert_eq!(deleted[1]["record_type"], "delete");
+    assert_eq!(deleted[1].as_object().unwrap().len(), 4);
+}
