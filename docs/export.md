@@ -95,16 +95,17 @@ Recall does not send notifications. If your app runs `recall sync`, call `watch.
 Run the command on a separate thread in the same process. The call to `wake()` returns without waiting for the worker.
 The worker also polls for changes from other processes.
 
-Use this pattern in the thread that already runs sync. A failed sync can leave committed changes.
+In the thread that runs sync, pass the same remote to `sync_project` and `watch.run`.
+A failed sync can leave committed changes.
 
 ```python
 import os
 import subprocess
 
-def sync_project(checkout):
+def sync_project(remote):
     binary = os.environ.get("RECALL_BIN", "recall")
     try:
-        subprocess.run([binary, "sync", "--project", os.path.abspath(checkout)], check=True)
+        subprocess.run([binary, "sync", "--project", "https://" + remote], check=True)
     finally:
         watch.wake()
 ```

@@ -113,11 +113,13 @@ def demo():
         print(label, len(events), total)
         return events
 
+    binary = os.environ.get("RECALL_BIN", "recall")
     with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-        left, right = [{"PATH": os.environ["PATH"], "HOME": h, "XDG_DATA_HOME": h}
+        left, right = [{"PATH": os.environ["PATH"], "RECALL_BIN": binary,
+                        "HOME": h, "XDG_DATA_HOME": h}
                        for h in (a, b)]
         for env in (left, right):
-            subprocess.run(["recall", "import", "-"], input=json.dumps(sample).encode(),
+            subprocess.run([binary, "import", "-"], input=json.dumps(sample).encode(),
                            env=env, capture_output=True, check=True)
         first = step("first", "left", left)[0]
         with db:
@@ -126,7 +128,7 @@ def demo():
         second = step("replica", "right", right)[0]
         for action, event, connection, env in (("retract", first, "left", left),
                                                 ("forget", second, "right", right)):
-            subprocess.run(["recall", "session", action, "--id", event["copy_id"]],
+            subprocess.run([binary, "session", action, "--id", event["copy_id"]],
                            env=env, capture_output=True, check=True)
             step(action, connection, env)
         step("idle", "right", right)
