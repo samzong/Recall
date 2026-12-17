@@ -122,6 +122,9 @@ fn recall_lock_path(name: &str) -> anyhow::Result<std::path::PathBuf> {
 }
 
 pub(crate) fn open_url_in_default_browser(url: &str) -> anyhow::Result<()> {
+    if cfg!(test) {
+        return Ok(());
+    }
     let (program, args): (&str, Vec<&str>) = if cfg!(target_os = "macos") {
         ("open", vec![url])
     } else if cfg!(target_os = "windows") {

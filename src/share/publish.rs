@@ -151,6 +151,9 @@ fn write_temp_preview_html(html: &str) -> Result<tempfile::NamedTempFile> {
 }
 
 pub(crate) fn open_preview_file(path: &Path) -> Result<()> {
+    if cfg!(test) {
+        return Ok(());
+    }
     let path_arg = path.as_os_str();
     let status = if cfg!(target_os = "macos") {
         Command::new("open")
