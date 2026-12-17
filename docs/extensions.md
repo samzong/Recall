@@ -73,6 +73,7 @@ does not list Team. Core can call a compatible Team client if the user
 already installed it as a managed package.
 
 `recall session list` can merge Team results into the first page.
+`recall search` can also query Team for sessions or, with `--messages`, for message matches.
 `recall session show --id` can ask Team for a session that Core cannot resolve
 locally. Skipping a source sync does not prevent these calls.
 For a report that reads only the local index, use `recall export`.
