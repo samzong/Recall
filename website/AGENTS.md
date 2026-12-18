@@ -22,7 +22,7 @@ Edit `assets/guide.en.md` and `assets/guide.zh.md` together.
 Use one level-one heading per page and level-two headings for steps.
 Keep the pages in the order of `book` in `assets/recall.js`.
 When you add a page, add its route and both labels in the same change.
-Keep the guide out of global navigation until the owner requests a documentation section.
+Keep Features and Guide in the header and the mobile menu. Render Markdown without a source viewer.
 
 Keep the blog archive and article layouts in `assets/journal.js` and `assets/journal.css`.
 An empty `posts` list hides the blog and disables its routes.

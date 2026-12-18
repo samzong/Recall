@@ -202,7 +202,6 @@ export function ring(host,initialPlay) {
      mix=shape?1:0
    }
    paint()
-   host.classList.add('ready')
    if(playing&&!document.hidden)frame=requestAnimationFrame(step)
  }
  const observe=new ResizeObserver(start)
@@ -226,8 +225,9 @@ export function ring(host,initialPlay) {
  }
  surface.onpointerleave=()=>{targetX=targetY=0}
  surface.onpointerup=surface.onpointercancel=()=>{drag=null}
- surface.addEventListener('webglcontextlost',()=>{visible=false;cancelAnimationFrame(frame);host.classList.remove('ready')})
+ surface.addEventListener('webglcontextlost',()=>{visible=false;cancelAnimationFrame(frame);host.classList.add('still')})
  return state=>{
+   if(host.classList.contains('still'))return
    if('logo' in state){
      shapeTime=performance.now()
      queued=state.logo?samples(state.logo):null

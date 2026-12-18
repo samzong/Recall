@@ -28,7 +28,7 @@ function revealCurrent(){
  if(area.top<box.top+6||bottom>box.bottom-6)list.scrollTop+=area.top-box.top-list.clientHeight*.25
 }
 
-export function renderGuide({book,view,pages,t,esc,link,icon,button,inline,markdown,signal}){
+export function renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,signal}){
  const index=book.indexOf(view)
  const titles=()=>[t('快速开始','Quick start')]
  const chaptersByTopic=()=>[[t('开始使用','Get started'),book.map((_,i)=>i)]]
@@ -127,7 +127,6 @@ export function renderGuide({book,view,pages,t,esc,link,icon,button,inline,markd
  function guide(i){
   const {title,lead,parts}=pages[i]
   const content=parts.map((part,k)=>`<section id="part-${k+1}">${sectionBody(i,k)}</section>`).join('')
-  const raw=button('source',icon('file',17)+'<span>Markdown</span>',t('查看 Markdown','View Markdown'),'raw')
   const topics=chaptersByTopic()
   const groupIndex=topics.findIndex(([,items])=>items.includes(i))
   guideState.closed.delete(groupIndex)
@@ -136,9 +135,9 @@ export function renderGuide({book,view,pages,t,esc,link,icon,button,inline,markd
   const before=order[pos-1],after=order[pos+1]
   const next=after===undefined?link('home-1/features',t('生成搜索命令','Build a search command')+icon('arrow')):link(book[after],titles()[after]+icon('arrow'))
   const prev=pos?link(book[before],icon('back')+titles()[before]):''
-  const heading=`<div class="doc-heading"><div class="doc-meta"><span>${topics[groupIndex][0]}</span>${raw}</div><h1>${esc(title)}</h1><p>${inline(lead)}</p></div>`
+  const heading=`<div class="doc-heading"><div class="doc-meta">${topics[groupIndex][0]}</div><h1>${esc(title)}</h1><p>${inline(lead)}</p></div>`
   const body=`${content}<div class="pagination">${prev}${next}</div>`
-  const diagram=parts.length?`<figure class="blueprint"><div class="plate-top"><span>${icon('terminal',19)} ${titles()[i]}</span><span class="plate-progress"></span></div>${cutaway(view,parts)}<figcaption class="plate-caption"></figcaption></figure>`:''
+  const diagram=parts.length?`<figure class="blueprint"><div class="plate-top"><span>${icon('terminal',19)} ${titles()[i]}</span><span class="plate-progress"></span></div>${cutaway(view,parts,t)}<figcaption class="plate-caption"></figcaption></figure>`:''
   $('#reader').innerHTML=`<div class="atlas">${guideRail(i)}<article>${heading}${diagram}<div class="prose">${body}</div></article></div>`
   document.title=title+' · Recall'
  }

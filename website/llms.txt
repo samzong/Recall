@@ -1,6 +1,6 @@
 # Recall
 
-> Recall searches AI coding sessions that tools save on your computer. It builds a local SQLite index. Search from the terminal or connect an agent through MCP.
+> Recall searches AI coding sessions that tools save on your computer. It builds a local SQLite index. Search from the terminal or connect an agent through MCP. MCP queries do not refresh the local index. A separately installed Recall Team client can send queries to Team.
 
 ## Get started
 
@@ -10,6 +10,7 @@
 
 ## Resources
 
+- [Connect an agent](https://github.com/samzong/Recall/blob/main/README.md#connect-an-agent) · [接入 Agent](https://github.com/samzong/Recall/blob/main/README.zh-CN.md#接入-agent)
 - [Source code](https://github.com/samzong/Recall)
 - [Stable release](https://github.com/samzong/Recall/releases/latest)
 - [Source icon credits](assets/marks/THIRD_PARTY_NOTICES.md)

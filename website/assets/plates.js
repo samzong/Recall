@@ -58,7 +58,7 @@ function people(){
  return `<path d="M-53-55H55L0 54Z" stroke="#8dffff" stroke-width="4" stroke-dasharray="6 4"/>${series(3,i=>`<g transform="translate(${[-50,50,0][i]},${i===2?50:-48})">
  <circle r="40" fill="#081780" stroke="#c5ffff" stroke-width="2"/><circle cy="-12" r="12" fill="#b0ffff"/><path d="M-22 21a22 22 0 0 1 44 0Z" fill="#86faff"/></g>`)}`
 }
-export function cutaway(page,parts){
+export function cutaway(page,parts,t){
  const surfaces={
    docs:[traces,matrix,excerpt],
    resume:[excerpt,consolePane,()=>routeMap(['codex','claude','recall'])],
@@ -74,7 +74,7 @@ export function cutaway(page,parts){
  if(!parts.length)return ''
  const artwork=surfaces[page]||[traces,matrix,excerpt]
  const sheet='M-186 0 0-86 186 0 0 86Z'
- return `<svg class="cutaway" viewBox="0 0 540 452" fill="none" role="group">
+ return `<svg class="cutaway" viewBox="0 0 540 452" fill="none" role="group" aria-label="${t('安装与搜索步骤','Installation and search steps')}">
  <defs>
    <linearGradient id="glass" x2=".8" y2="1"><stop stop-color="#8feaff"/><stop offset=".48" stop-color="#2b60ff"/><stop offset="1" stop-color="#02118a"/></linearGradient>
    <linearGradient id="edge"><stop stop-color="#48c6ff"/><stop offset=".498" stop-color="#84eaff"/><stop offset=".502" stop-color="#1768f5"/><stop offset="1" stop-color="#123bce"/></linearGradient>

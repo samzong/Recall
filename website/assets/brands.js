@@ -34,7 +34,15 @@ export function installSources({host,motion,signal}){
    const open=sources.querySelector('[data-catalog]')
    const buttons=[...sources.querySelectorAll('[data-tool]')]
    const events={signal}
-   let active=null,pinned=null
+   const letters=[...copy.querySelectorAll('h1 span')].reverse()
+   let active=null,pinned=null,wave=[]
+   function illuminate(){
+     if(copy.inert||document.documentElement.classList.contains('paused'))return
+     for(const animation of wave)animation.cancel()
+     wave=letters.map((letter,i)=>letter.animate([
+       {},{color:'var(--cyan)',offset:.24},{color:'var(--azure)',offset:.5},{}
+     ],{duration:780,delay:i*64,easing:'ease-in-out'}))
+   }
    function show(button=null){
      for(const el of buttons){
        el.setAttribute('aria-pressed',String(el===pinned))
@@ -44,7 +52,11 @@ export function installSources({host,motion,signal}){
      active=button
      if(!button){motion?.({logo:null});return}
      const image=button.querySelector('img')
-     const present=()=>{if(active===button&&image.naturalWidth)motion?.({logo:image})}
+     const present=()=>{
+       if(active!==button||!image.naturalWidth)return
+       motion?.({logo:image})
+       illuminate()
+     }
      if(image.complete)present()
      else image.addEventListener('load',present,{once:true,signal})
    }

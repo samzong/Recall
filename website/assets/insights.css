@@ -8,9 +8,9 @@
 .ri-choice button:focus-visible{outline-offset:3px;border-radius:4px}
 .ri-usage .ri-choice button img{width:50%;height:auto;aspect-ratio:1}
 .ri-trace .ri-choice{--art:clamp(58px,14cqi,108px);margin-block:1em 2em}
-.ri-trace button span{width:var(--art);filter:saturate(.28) brightness(.82)}
+.ri-trace button span{width:var(--art);filter:saturate(.15);opacity:.75}
 .ri-trace button svg{width:100%;height:auto;display:block}
-.ri-trace button:is([aria-pressed=true],:hover,:focus-visible) span{filter:drop-shadow(0 7px 13px #3969ef36)}
+.ri-trace button:is([aria-pressed=true],:hover,:focus-visible) span{filter:none;opacity:1}
 .ri-trace .ri-choice:before,.ri-trace .ri-choice:after{content:'';position:absolute;z-index:-1;top:calc(var(--art)*.46);inset-inline:16.666%;height:1px;background:color-mix(in srgb,var(--blue) 46%,var(--bg));mask:linear-gradient(90deg,transparent calc(var(--art)*.55),#000 0 calc(100% - var(--art)*.55),transparent 0) 0 0/50% 100%}
 .ri-trace .ri-choice:after{background:linear-gradient(90deg,transparent 30%,var(--blue) 48%,transparent 55%);background-size:50% 100%;height:2px}
 .ri-trace figcaption,.ri-usage figcaption{display:grid}
@@ -18,8 +18,14 @@
 .ri-panel[inert]{visibility:hidden;pointer-events:none}
 .ri-panel p{line-height:1.72;text-wrap:pretty;color:var(--text)}
 .ri-panel p code{font-size:.92em;color:var(--ink);overflow-wrap:anywhere}
-.ri-trace figcaption{background:linear-gradient(120deg,var(--wash),color-mix(in srgb,var(--wash) 20%,transparent));border-left:2px solid var(--blue);padding:1.36em 1.7em}
-.ri-panel>strong{display:flex;align-items:center;gap:10px;color:var(--blue);font:500 1.08em var(--mono);margin-bottom:.7em}
+.ri-trace figcaption{border-block:1px solid var(--line);padding:1.3em 0 .6em}
+.ri-trace summary{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--blue);cursor:pointer;font-weight:500}
+.ri-trace summary::-webkit-details-marker{display:none}
+.ri-trace summary:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 4px 0}
+.ri-trace details[open] summary:after{transform:rotate(225deg);margin-top:4px}
+.ri-trace details{margin-top:.4em}
+.ri-trace details code,.ri-trace details>span{display:block;font:500 .92em/1.75 var(--mono);overflow-wrap:anywhere}
+.ri-trace details>span{color:var(--text);margin-bottom:.75em}
 .ri-wires{width:100%;height:clamp(46px,12cqi,82px);margin-top:.9em;stroke:var(--line)}
 .ri-wires path{vector-effect:non-scaling-stroke}
 .ri-usage:has([data-pick="0"][aria-pressed=true]) .ri-wires path,
@@ -42,7 +48,6 @@
 @keyframes ri-flow{to{background-position:300% 0}}
 @keyframes ri-stream{to{stroke-dashoffset:-100}}
 @container(max-width:485px){
-  .ri-trace figcaption{padding:1.15em}
   .ri-usage .ri-choice button{font-size:clamp(12px,3.5cqi,14px)}
   .ri-usage .command{gap:4px;padding:7px 6px 7px 12px}
   .ri-usage .command pre{font-size:13px}

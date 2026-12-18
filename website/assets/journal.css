@@ -44,8 +44,8 @@
 .gallery .story .summary p{font-size:clamp(15px,1.1vw,17px);margin-top:12px}
 .gallery .story>svg,.gallery .story .read-story{display:none}
 .article-links,.read-on{justify-content:space-between;border-bottom:var(--rule);padding:23px 0 15px}
-.article-links a,.article-links button,.read-on a,.references a{min-height:44px;color:var(--muted);font-size:15px}
-.article-links :is(button,a):hover,.references a:hover,.read-on a:hover,.story-head .topic:hover{color:var(--blue);text-decoration:underline;text-underline-offset:.26em}
+.article-links a,.read-on a,.references a{min-height:44px;color:var(--muted);font-size:15px}
+.article-links a:hover,.references a:hover,.read-on a:hover,.story-head .topic:hover{color:var(--blue);text-decoration:underline;text-underline-offset:.26em}
 .story-head{grid-template-columns:minmax(0,1fr) 48%}
 .article-body{width:min(100%,35em);margin:clamp(35px,4vw,74px) auto 0;color:var(--ink);font-size:clamp(18px,1.38vw,21px);line-height:1.96}
 .article-body:lang(en){font:500 clamp(22px,1.78vw,26px)/1.57 var(--serif)}
@@ -120,7 +120,7 @@
  .gallery .story .summary p{display:none}
  .gallery .story h2{font-size:18px;margin:3px 0 0}
  .gallery .story h2:lang(en){font-size:22px}
- .references a,.article-links a,.article-links button{font-size:14px}
+ .references a,.article-links a{font-size:14px}
  .read-on+div{padding-top:22px;gap:24px}
 }
 @media(max-width:375px){

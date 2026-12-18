@@ -17,7 +17,6 @@ let en=(query.get('lang')||storage.get('lang'))==='en'
 let dark=(query.get('theme')||storage.get('theme'))==='dark'
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let playing=!reduced.matches
-let articleFile=''
 let view=''
 let activeURL=''
 let navWatcher
@@ -35,8 +34,7 @@ const glyphs={
   docs:'M12 5Q7 2 2 4v15q5-2 10 1 5-3 10-1V4q-5-2-10 1v15',
   install:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   connect:'M9 14a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2m4 5a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2',
-  down:'m6 9 6 6 6-6',terminal:'m4 6 6 6-6 6m9 0h7',
-  file:'M5 2h9l5 5v15H5zM14 2v5h5M9 12h6m-6 4h6'
+  down:'m6 9 6 6 6-6',terminal:'m4 6 6 6-6 6m9 0h7'
 }
 const icon=(id,s=18)=>`<svg width="${s}" height="${s}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphs[id]}"/></svg>`
 const button=(action,inner,label='',className='')=>`<button class="${className}" data-act="${action}" ${label?'aria-label="'+label+'" title="'+label+'"':''}>${inner}</button>`
@@ -46,7 +44,7 @@ const book=['install']
 const chapter=()=>book.indexOf(view)
 const isHome=()=>view==='home-1'
 const link=(to,inner,cls='')=>`<a href="#${to}" class="${cls}" ${view===to?'aria-current="page"':''}>${inner}</a>`
-const productLinks=()=>hasPosts?link('blogs',t('博客','Blogs')):''
+const productLinks=()=>link('home-1/features',t('功能','Features'))+link('install',t('使用指南','Guide'))+(hasPosts?link('blogs',t('博客','Blogs')):'')
 function footer(home){
  return `<div class="foot-top" id="footer">
    ${home}
@@ -54,24 +52,24 @@ function footer(home){
  </div>`
 }
 function navbar(){
-  const links=productLinks()
-  const rail=chapter()>=0?`<button data-act="doc-tree" class="rail-trigger" aria-label="${t('本页目录','On this page')}" aria-expanded="${!!$('.doc-rail.expanded')}" aria-controls="doc-tree">${icon('docs',17)}<span>${t('目录','Contents')}</span>${icon('down',13)}</button>`:''
+  const rail=chapter()>=0&&$('.doc-rail')&&!$('#reader').inert?`<button data-act="doc-tree" class="rail-trigger" aria-label="${t('本页目录','On this page')}" aria-expanded="${!!$('.doc-rail.expanded')}" aria-controls="doc-tree">${icon('docs',17)}<span>${t('目录','Contents')}</span>${icon('down',13)}</button>`:''
   const home=link('home-1','<img src="./assets/recall.svg" width="37" height="37" alt="">Recall','logo')
-  const language=button('lang',icon('globe')+t('EN','ZH'),t('Switch to English','Switch to Chinese (ZH)'),'language')
+  const language=button('lang',icon('globe')+t('EN','ZH'),t('切换到英文','Switch to Chinese (ZH)'),'language')
   const palette=button('theme',icon(dark?'sun':'moon',20),dark?t('切换到浅色','Switch to light mode'):t('切换到深色','Switch to dark mode'),'theme')
   const github=`<a href="${repo}" target="_blank" rel="noreferrer" aria-label="GitHub" title="GitHub">${mark('github',23)}</a>`
-  const navigation=links?'<nav>'+links+'</nav>':''
-  const menu=links?button('menu',icon('menu',22),t('打开导航','Open menu'),'hamburger'):''
+  const navigation='<nav>'+productLinks()+'</nav>'
+  const menu=button('menu',icon('menu',22),t('打开导航','Open menu'),'hamburger')
   $('header').innerHTML=`<div class="wrap bar">${home}${rail}${navigation}<div class="settings">${language}${palette}${github}${menu}</div></div>`
   $('.foot').innerHTML=footer(home)
 }
 function hero(){
+  const letters=Array.from('Recall',(letter,i)=>`<span style="--i:${i}">${letter}</span>`).join('')
   const start=t('获取 Recall','Get Recall')
-  const read=t('搜索命令','Build a search')
+  const read=t('生成搜索命令','Build a search command')
   const line=t('当时为什么这么改？','Why did we change this?')
-  const body=t('在终端搜一个词，找回你在 Claude&nbsp;Code、Codex 等工具里聊过的那几句。','Search past conversations with Claude&nbsp;Code, Codex, and other coding agents right on your machine.')
+  const body=t('在本机终端搜一个词，找回你在 Claude&nbsp;Code、Codex 等工具里聊过的那几句。','Search your local Claude&nbsp;Code, Codex, and other coding conversations from your terminal.')
   $('#intro').innerHTML=`<div class="lead">
-   <div class="hero-copy"><h1>Recall</h1><h2>${line}</h2><p>${body}</p>
+   <div class="hero-copy"><h1 aria-label="Recall">${letters}</h1><h2>${line}</h2><p>${body}</p>
     <div class="actions">${link('install',icon('install',18)+start,'primary')}${link('home-1/features',read+icon('arrow',17),'secondary')}</div>
    </div>${sources(t)}</div>`
   installSources({host:$('#intro'),motion,signal:navWatcher.signal})
@@ -83,7 +81,7 @@ async function read(file){
  if(!res.ok)throw Error(file)
  return files[file]=await res.text()
 }
-const inline=s=>esc(s).replace(/\[([^\]]+)\]\((https:\/\/github\.com\/samzong\/Recall[\w./#-]*)\)|`([^`]+)`|(Ctrl\+[FPR]|Enter|Esc|↑|↓)/g,(_,label,url,code,key)=>{
+const inline=s=>esc(s).replace(/\[([^\]]+)\]\((https:\/\/github\.com\/samzong\/Recall[\w./#\u4e00-\u9fff-]*)\)|`([^`]+)`|(Ctrl\+[FPR]|Enter|Esc|↑|↓)/g,(_,label,url,code,key)=>{
  if(url)return external(url,label)
  if(code==='c')return '<kbd>c</kbd>'
  if(code)return '<code>'+code+'</code>'
@@ -118,6 +116,7 @@ let inFrame=true
 function setMotion(){
  motion?.({play:playing,visible:isHome()&&inFrame,dark})
  root.classList.toggle('paused',!playing)
+ $('#stage').classList.toggle('in-frame',inFrame)
 }
 function refreshUI(){
  root.lang=en?'en':'zh-CN'
@@ -135,7 +134,6 @@ async function route(translate=false){
  const token=++request
  const last=view
  view=routeName
- articleFile=''
  const scroll=window.scrollY
  const topEdge=$('header').getBoundingClientRect().bottom
  const section=translate&&[...document.querySelectorAll('article section,.fx-row,#team-preview,.foot-top')].find(el=>el.getBoundingClientRect().bottom>topEdge+6)?.id
@@ -169,19 +167,22 @@ async function route(translate=false){
        const text=await read('guide.'+suffix+'.md')
        if(token!==request)return
        const pages=text.trim().split(/^# /m).filter(Boolean).map(split)
-       activateGuide=renderGuide({book,view,pages,t,esc,link,icon,button,inline,markdown,signal:navWatcher.signal})
+       activateGuide=renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,signal:navWatcher.signal})
      }else{
        const page=await journal({part,layout,language:suffix,t,read,split,esc,inline,markdown,link,icon})
        if(token!==request)return
        $('#reader').innerHTML=page.html
-       articleFile=page.file
        document.title=page.title+' · Recall'
      }
      $('#reader').inert=false
+     if(activateGuide)navbar()
    }catch(e){
      if(token!==request)return
      $('#reader').inert=false
-     $('#reader').innerHTML='<div class="failed">'+t('无法读取本地 Markdown 文件。','The local Markdown file is unavailable.')+button('retry',t('重试','Retry'))+'</div>'
+     const guide=chapter()>=0
+     const message=guide?t('快速开始指南加载失败。','Could not load the quick start guide.'):t('博客加载失败。','Could not load the blog.')
+     const fallback=guide?external(repo+t('/blob/main/README.zh-CN.md',''),t('在 GitHub 查看说明','Read the guide on GitHub')):''
+     $('#reader').innerHTML='<div class="failed" role="alert"><p>'+message+'</p>'+button('retry',t('重试','Retry'))+fallback+'</div>'
    }
  }
  if(token!==request)return
@@ -193,20 +194,9 @@ async function route(translate=false){
  else window.scrollTo(0,0)
  activateGuide?.()
 }
-function source(){
- const guide=chapter()>=0
- const path=guide?'guide.'+(en?'en':'zh')+'.md':articleFile
- const text=guide?'# '+files[path].trim().split(/^# /m).filter(Boolean)[chapter()].trim():files[path]
- dialog.className='source'
- dialog.ariaLabel=t('Markdown 原文','Markdown source')
- dialog.innerHTML='<div class="dialog-bar"><b>'+path+'</b><a href="./assets/'+path+'" download>'+t('下载原文件','Download file')+'</a>'+button('close',icon('close'),t('关闭','Close'))+'</div><pre>'+esc(text)+'</pre>'
- dialog.showModal()
- dialog.scrollTop=0
-}
 function showMenu(){
  const label=t('导航','Navigation')
  const close=button('close',icon('close'),t('关闭','Close'))
- dialog.className='menu'
  dialog.ariaLabel=label
  dialog.innerHTML=`<div class="dialog-bar"><b>${label}</b>${close}</div><nav>${productLinks()+external(repo,mark('github',20)+'GitHub')}</nav>`
  dialog.showModal()
@@ -276,12 +266,11 @@ document.addEventListener('click',event=>{
    route(true).then(()=>$('.language').focus({preventScroll:true}))
  }
  if(name==='copy')copy(btn)
- if(name==='source')source()
  if(name==='close')dialog.close()
  if(name==='retry')route()
  if(name==='menu')showMenu()
  if(name==='doc-tree'){
-   const open=!$('.doc-rail').classList.contains('expanded')
+   const open=btn.getAttribute('aria-expanded')!=='true'
    toggleTree(open,!open)
  }
 })
@@ -332,5 +321,7 @@ new IntersectionObserver(([entry])=>{
  inFrame=entry.isIntersecting
  setMotion()
 }).observe($('#orbit'))
-try{motion=ring($('#orbit'),playing)}catch(e){console.warn('Particle rendering unavailable',e)}
+const orbit=$('#orbit')
+try{motion=ring(orbit,playing)}catch(e){console.warn('Particle rendering unavailable',e)}
+if(!motion)orbit.classList.add('still')
 route()

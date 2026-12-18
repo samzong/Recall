@@ -33,8 +33,18 @@ header{height:var(--h);position:sticky;top:0;z-index:5;background:var(--bg);bord
 #intro>*{pointer-events:auto}
 .lead{width:44%;position:relative;z-index:1}
 .lead h1{font:500 clamp(114px,13.55vw,248px)/.9 var(--serif);letter-spacing:-.055em;margin-left:-.035em}
+.lead h1{--indigo:#4943b0;--azure:#2257be;--cyan:#08718e}
+[data-theme=dark] .lead h1{--indigo:#a398ff;--azure:#73a8ff;--cyan:#86e2ff}
+.lead h1 span{animation:orbit-light 7.18s ease-in-out calc((var(--i) - 6)*.53s) infinite paused}
+:root:not(.paused) .in-frame .hero-copy:not([inert]) h1 span{animation-play-state:running}
+@keyframes orbit-light{
+  0%,58%,100%{color:var(--ink)}
+  15%{color:var(--indigo)}
+  26%{color:var(--azure)}
+  37%{color:var(--cyan)}
+}
 .lead h2{font-size:clamp(25px,2.2vw,42px);letter-spacing:-.035em;font-weight:500;line-height:1.22;text-wrap:balance;margin-top:clamp(9px,1vw,18px)}
-.lead p{margin-top:clamp(14px,1.05vw,22px);font-size:clamp(16px,1.23vw,22px);color:var(--text);line-height:1.78;max-width:21em;text-wrap:pretty}
+.lead p{margin-top:clamp(14px,1.05vw,22px);font-size:clamp(16px,1.23vw,22px);color:var(--text);line-height:1.78;max-width:23em;text-wrap:balance}
 :lang(en) .lead p{max-width:25.5em;line-height:1.55;letter-spacing:-.012em}
 :lang(en) .lead h2{font-size:clamp(28px,2.64vw,51px);letter-spacing:-.05em}
 .actions{gap:clamp(25px,2vw,40px);margin-top:clamp(27px,2.15vw,45px)}
@@ -50,10 +60,11 @@ header{height:var(--h);position:sticky;top:0;z-index:5;background:var(--bg);bord
 .secondary:hover{color:var(--ink)}
 .secondary svg{color:var(--muted)}
 #orbit{width:min(57%,83svh,960px);aspect-ratio:1.12;position:absolute;top:calc(50% - min(1.4vw,30px));left:73%;transform:translate(-50%,-50%);max-width:60%;isolation:isolate}
-#orbit canvas,#orbit>img{width:100%;height:100%;position:absolute;inset:0;object-fit:contain}
+#orbit canvas,#orbit img{width:100%;height:100%;position:absolute;inset:0;object-fit:contain}
 #orbit canvas{cursor:grab;touch-action:pan-y}
 #orbit canvas:active{cursor:grabbing}
-#orbit.ready>img{display:none}
+#orbit.still{background:url(echo.png) center/contain no-repeat}
+#orbit.still canvas{display:none}
 .paused #orbit canvas{cursor:auto}
 .foot{color:var(--muted);font-size:13px;justify-content:space-between;min-height:80px;gap:16px;position:relative}
 .foot a{min-height:44px}
@@ -84,7 +95,9 @@ article blockquote{margin:24px 0;font-size:1em;line-height:1.8;color:var(--ink);
 .pagination{border-top:1px solid var(--line);margin-top:55px;padding-top:24px;font-size:16px}
 .pagination a:last-child{margin-left:auto;text-align:right}
 .pagination a,.resources a{min-height:44px}
-.failed{margin:10vh auto;display:grid;gap:20px;text-align:center}
+.failed{margin:12vh auto;display:grid;justify-items:center;gap:18px;text-align:center}
+.failed button{background:var(--ink);color:var(--bg);padding:0 30px;min-height:44px;border-radius:9px}
+.failed a{color:var(--blue);font-size:15px;min-height:44px}
 dialog{padding:0;border:none;background:var(--surface);color:var(--ink);width:min(620px,92vw);max-height:80svh;overscroll-behavior:contain;border-radius:15px;box-shadow:0 20px 100px -20px #03071a77}
 dialog::backdrop{background:#060d2699}
 .dialog-bar{gap:12px;border-bottom:1px solid var(--line);padding:12px 16px 12px 22px;position:sticky;top:0;background:var(--surface)}
@@ -113,14 +126,16 @@ dialog nav a:hover{background:var(--tint);color:var(--blue)}
   .settings{gap:6px}
   .settings a{padding-left:16px}
 }
+@media(min-width:721px) and (max-aspect-ratio:1/1){
+  #stage{min-height:min(76vw,calc(100svh - var(--h)))}
+}
 @media(max-width:820px){
-  .settings a{display:none}
   .settings{gap:4px}
   .bar{font-size:14px;gap:4vw}
   .bar nav{gap:20px}
   .logo{font-size:23px}
   .logo img{width:32px;height:32px}
-  .actions{gap:17px}
+  .actions{gap:14px}
   #reader.wrap{max-width:680px;width:calc(100% - 44px)}
   .lead h1{font-size:12.7vw}
   .lead h2{font-size:24px}
@@ -130,6 +145,7 @@ dialog nav a:hover{background:var(--tint);color:var(--blue)}
 @media(max-width:720px){
   :root{--h:64px;--g:21px}
   .hamburger{display:flex}
+  .settings a{display:none}
   .bar nav{display:none}
   .settings{gap:1px;margin-right:-10px}
   .settings button{font-size:13px}
@@ -160,19 +176,22 @@ dialog nav a:hover{background:var(--tint);color:var(--blue)}
   .pagination a{flex-shrink:1}
   #notice:not(:empty){text-align:center;width:max-content;max-width:92%}
 }
+@media(min-width:721px) and (max-width:910px), (max-width:400px){
+  .actions .secondary{font-size:14px;gap:6px}
+  .actions .primary{font-size:14px;gap:7px;padding-inline:13px}
+  .actions{gap:14px}
+}
 @media(max-width:370px){
   :root{--g:16px}
   .actions{gap:14px}
-  .actions .primary{gap:9px;padding-inline:15px}
+  .actions .primary{padding-inline:10px}
+  .actions .secondary{font-size:13px}
   .logo{font-size:21px}
   .logo img{height:28px;width:28px}
 }
-.source{width:min(760px,93vw)}
-.source b{font-size:15px}
-.source .dialog-bar a{font-size:14px;color:var(--blue);margin-left:auto;min-height:44px}
-.source .dialog-bar button{margin:0}
-.source pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:24px;font-size:14px;line-height:1.85}
-@media(max-width:680px){.source .dialog-bar{gap:5px;padding:8px 6px 8px 14px}.source b,.source .dialog-bar a{font-size:13px}.source pre{padding:16px;font-size:13px}}
+@media(max-width:350px),(min-width:721px) and (max-width:760px){
+  .actions .secondary svg{display:none}
+}
 
 .brand-mark{display:inline-block;object-fit:contain;flex:none;vertical-align:middle}
 [data-theme=dark] .brand-mark:is([src$="/github.svg"],[src$="/cursor.svg"],[src$="/opencode.svg"],[src$="/modelcontextprotocol.svg"],[src$="/kimi.svg"],[src$="/grok.svg"]){filter:brightness(0) invert(1)}

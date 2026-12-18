@@ -30,7 +30,7 @@ async function journal({part,layout,language,t,read,split,esc,inline,markdown,li
    const related=await Promise.all([following.find(q=>q.topic===current.topic),following.find(q=>q.topic!==current.topic)].filter(Boolean).map(load))
    const chapters=p.parts.map((s,i)=>`<section id="part-${i+1}"><h2>${esc(s.label)}</h2>${markdown(s.body)}</section>`).join('')
    const html=`<article class="edition">
-    <div class="article-links">${link(archive,icon('back',16)+name)}<button type="button" data-act="source">${icon('file',16)}Markdown</button></div>
+    <div class="article-links">${link(archive,icon('back',16)+name)}</div>
     <div class="story-head"><div>
      ${link('blogs/'+p.topic,topic(p),'topic')}
      <h1>${headline(p)}</h1><p>${inline(p.lead)}</p></div>${cover(p.cover||p.id)}
@@ -42,7 +42,7 @@ async function journal({part,layout,language,t,read,split,esc,inline,markdown,li
    </article>
    ${related.length?`<section class="continue"><div class="read-on"><h2>${t('接着读','Keep reading')}</h2>${link('blogs',t('所有文章','All posts')+icon('arrow',17))}</div>
    <div>${related.map(q=>link(path(q),cover(q.cover||q.id)+`<div>${teaser(q)}</div>`,'related')).join('')}</div></section>`:''}`
-   return {html,title:p.title,file:fileFor(p.id,language)}
+   return {html,title:p.title}
  }
  const selections=[['',t('全部','All')],...Object.entries(topics).filter(([id])=>posts.some(p=>p.topic===id)).map(([id,pair])=>[id,t(...pair)])]
  const gallery=part==='grid'||layout==='grid'
