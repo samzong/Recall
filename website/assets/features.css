@@ -124,6 +124,7 @@
 #features .snippet a{justify-content:flex-start;font-size:15px;color:var(--text);width:fit-content}
 #features .snippet a:hover{color:var(--blue)}
 .snippet a svg{color:var(--blue)}
+.snippet .preview-note{margin:0 0 7px;color:var(--text);font-size:14px;line-height:1.5}
 .snippet .choices{margin:0 0 7px -2px}
 .snippet .choices button{min-height:33px}
 #features .command{margin:0;border-radius:3px;background:var(--surface);padding:1px 4px 1px 15px}

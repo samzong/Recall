@@ -64,7 +64,9 @@ function quickCommands(t,icon,command){
     choices('usage',sources.map(([key,name])=>(key?mark(key,16):'')+name),t('选择工具','Select tool'))+
     sources.map(([id],i)=>`<div data-state="usage" data-value="${i}" ${i?'hidden':''}>${command('recall usage --projects --time 7d'+(id?' --source '+(id==='claude'?'claude-code':id):''))}</div>`).join(''))}
   ${row(t('检查远程存储配置','Inspect the remote configuration'),'remote-sync/2',command('recall remote status'))}
-  ${row(t('在本机生成分享预览','Save a local HTML preview'),'session-share',command('recall session share --id ID --dry-run --output preview.html'))}
+  ${row(t('在本机生成分享预览','Save a local HTML preview'),'session-share',
+    '<p class="preview-note">'+t('请在私人目录中使用新文件名。已有的 <code>preview.html</code> 会被覆盖。','Use a new filename in a private folder. Recall overwrites <code>preview.html</code> if it already exists.')+'</p>'+
+    command('recall session share --id ID --dry-run --output preview.html'))}
   ${row(t('预览交给 Codex 的内容','Preview the handoff to Codex'),'session-handoff',command('recall session handoff --id ID --to codex --print-prompt'))}
   ${row(t('预览 MCP 注册命令','Preview MCP registration'),'file-history',hosts.map(([id],i)=>`<div data-state="agent" data-value="${i}" ${i?'hidden':''}>${command(register(id)+' --dry-run')}</div>`).join(''))}
  </section>`
