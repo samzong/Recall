@@ -40,7 +40,26 @@ const icon=(id,s=18)=>`<svg width="${s}" height="${s}" aria-hidden="true" viewBo
 const button=(action,inner,label='',className='')=>`<button class="${className}" data-act="${action}" ${label?'aria-label="'+label+'" title="'+label+'"':''}>${inner}</button>`
 const repo='https://github.com/samzong/Recall'
 const external=(url,title)=>`<a href="${url}" target="_blank" rel="noreferrer">${title}${icon('external',14)}</a>`
-const book=['install']
+const commands=new Map([
+ ['recall','install'],
+ ['recall search','search'],
+ ['recall session list','session-list'],
+ ['recall session resume','session-resume'],
+ ['recall session handoff','session-handoff'],
+ ['recall usage','usage'],
+ ['file_history','file-history'],
+ ['recall remote sync','remote-sync'],
+ ['recall session share','session-share'],
+ ['recall session retract','session-retract'],
+ ['recall ext','extensions'],
+ ['recall recap','recap'],
+ ['recall probe','probe'],
+ ['recall services','services'],
+ ['recall export','export'],
+ ['recall export wait','export-wait'],
+ ['recall export --changes','export-changes']
+])
+const book=[...commands.values()]
 const chapter=()=>book.indexOf(view)
 const isHome=()=>view==='home-1'
 const link=(to,inner,cls='')=>`<a href="#${to}" class="${cls}" ${view===to?'aria-current="page"':''}>${inner}</a>`
@@ -81,10 +100,14 @@ async function read(file){
  if(!res.ok)throw Error(file)
  return files[file]=await res.text()
 }
-const inline=s=>esc(s).replace(/\[([^\]]+)\]\((https:\/\/github\.com\/samzong\/Recall[\w./#\u4e00-\u9fff-]*)\)|`([^`]+)`|(Ctrl\+[FPR]|Enter|Esc|↑|↓)/g,(_,label,url,code,key)=>{
+const inline=s=>esc(s).replace(/\[([^\]]+)\]\((https:\/\/github\.com\/[a-zA-Z0-9-]+(?:\/[\w./#\u4e00-\u9fff-]*)?)\)|`([^`]+)`|(Ctrl\+[FPR]|Enter|Esc|↑|↓)/g,(_,label,url,code,key)=>{
  if(url)return external(url,label)
  if(code==='c')return '<kbd>c</kbd>'
- if(code)return '<code>'+code+'</code>'
+ if(code){
+   const page=commands.get(code)
+   const html='<code>'+code+'</code>'
+   return page&&page!==view?link(page,html,'command-link'):html
+ }
  return '<kbd>'+key+'</kbd>'
 })
 function command(raw){
@@ -124,7 +147,7 @@ function refreshUI(){
  navbar()
  setMotion()
 }
-async function route(translate=false){
+async function route(translate=false,restore){
  const [next,segment,layout]=current()
  const available=book.includes(next)||next==='home-1'||hasPosts&&next==='blogs'
  const routeName=available?next:next==='docs'?'install':'home-1'
@@ -164,10 +187,10 @@ async function route(translate=false){
      $('#intro').innerHTML=''
      const suffix=en?'en':'zh'
      if(chapter()>=0){
-       const text=await read('guide.'+suffix+'.md')
+       const guides=await Promise.all(['guide','guide-extensions'].map(name=>read(name+'.'+suffix+'.md')))
        if(token!==request)return
-       const pages=text.trim().split(/^# /m).filter(Boolean).map(split)
-       activateGuide=renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,signal:navWatcher.signal})
+       const pages=guides.flatMap(text=>text.trim().split(/^# /m).filter(Boolean).map(split))
+       activateGuide=renderGuide({book,commands,view,pages,t,esc,link,icon,inline,markdown,signal:navWatcher.signal})
      }else{
        const page=await journal({part,layout,language:suffix,t,read,split,esc,inline,markdown,link,icon})
        if(token!==request)return
@@ -188,7 +211,13 @@ async function route(translate=false){
  if(token!==request)return
  const anchor=view==='home-1'?destination(part):/^[1-9]\d*$/.test(part)?$('#part-'+part):null
  const same=section&&document.getElementById(section)
- if(translate&&scroll>0&&same&&sectionTop<innerHeight*.5)window.scrollBy(0,same.getBoundingClientRect().top-sectionTop)
+ const origin=restore?.command&&[...document.querySelectorAll('article .command-link')].find(a=>a.hash===restore.command)
+ if(origin){
+   await new Promise(requestAnimationFrame)
+   if(token!==request)return
+   origin.scrollIntoView({block:'center',behavior:'instant'})
+   origin.focus({preventScroll:true})
+ }else if(translate&&scroll>0&&same&&sectionTop<innerHeight*.5)window.scrollBy(0,same.getBoundingClientRect().top-sectionTop)
  else if(translate)window.scrollTo(0,scroll)
  else if(anchor)anchor.scrollIntoView({block:'start',behavior:view==='home-1'&&last===view&&playing?'smooth':'instant'})
  else window.scrollTo(0,0)
@@ -239,6 +268,7 @@ function setTheme(){
 }
 document.addEventListener('click',event=>{
  const anchor=event.target.closest('a')
+ if(anchor?.classList.contains('command-link')&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey)history.replaceState({command:anchor.hash},'')
  if(anchor&&dialog.open)dialog.close()
  if(event.target===dialog){
    const r=dialog.getBoundingClientRect()
@@ -301,7 +331,7 @@ function jumpToPart(){
  el.scrollIntoView({block:'start',behavior:playing?'smooth':'instant'})
  return true
 }
-function navigate(){
+function navigate(event){
  if(activeURL===location.href)return
  const currentQuery=new URLSearchParams(location.search)
  if(currentQuery.toString()===query.toString()&&jumpToPart()){
@@ -313,7 +343,7 @@ function navigate(){
    en=(query.get('lang')||storage.get('lang'))==='en'
    dark=(query.get('theme')||storage.get('theme'))==='dark'
  }
- route()
+ route(false,event.state)
 }
 window.addEventListener('popstate',navigate)
 window.addEventListener('hashchange',navigate)

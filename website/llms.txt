@@ -8,6 +8,16 @@
 - [Install and search](index.html#install)
 - [Build a search command](index.html#home-1/features)
 
+## Command guides
+
+- [Extensions and integrations](assets/guide-extensions.en.md) · [插件与应用接入](assets/guide-extensions.zh.md)
+
+- [Search](index.html#search) · [Find the session ID](index.html#session-list) · [Resume](index.html#session-resume)
+- [Public sharing](index.html#session-share) · [Retract from Team](index.html#session-retract)
+- [Handoff](index.html#session-handoff) · [Remote sync](index.html#remote-sync) · [File history](index.html#file-history) · [Usage](index.html#usage)
+- [Extensions](index.html#extensions) · [Recap](index.html#recap) · [Probe](index.html#probe) · [Services](index.html#services)
+- [Export](index.html#export) · [Wait](index.html#export-wait) · [Changes](index.html#export-changes)
+
 ## Resources
 
 - [Connect an agent](https://github.com/samzong/Recall/blob/main/README.md#connect-an-agent) · [接入 Agent](https://github.com/samzong/Recall/blob/main/README.zh-CN.md#接入-agent)
@@ -15,3 +25,9 @@
 - [Stable release](https://github.com/samzong/Recall/releases/latest)
 - [Source icon credits](assets/marks/THIRD_PARTY_NOTICES.md)
 - [GitHub, Homebrew, Model Context Protocol and SQLite logos from Simple Icons](https://github.com/simple-icons/simple-icons)
+
+## Blog
+
+- [为什么我做了 Recall？](assets/posts/why-recall.zh.md) · [Why I built Recall](assets/posts/why-recall.en.md)
+- [当你的同事也在用 AI 写代码](assets/posts/recall-team.zh.md) · [When your teammate codes with AI too](assets/posts/recall-team.en.md)
+- [我决定把 Recall 做得更小一点](assets/posts/recall-extensions.zh.md) · [I decided to make Recall a little smaller](assets/posts/recall-extensions.en.md)

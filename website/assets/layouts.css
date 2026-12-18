@@ -192,3 +192,10 @@ article tr:first-child td:first-child{color:var(--blue);font-weight:600}
  article td+td{padding-top:4px}
  article thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 }
+
+.atlas article:not(:has(.blueprint)){display:block;width:100%;max-width:760px;margin-inline:auto}
+.atlas .command+p{margin-top:1em}
+article p a.command-link code{white-space:normal;text-decoration:underline;text-underline-offset:.2em;text-decoration-thickness:1px}
+article a.command-link:is(:focus-visible,:hover) code{background:var(--wash);text-decoration-thickness:2px}
+.doc-meta a{float:right;text-decoration:underline;text-underline-offset:.2em}
+.atlas .prose p code{white-space:normal}
