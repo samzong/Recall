@@ -11,6 +11,24 @@ pub(crate) struct TeamMeta {
     pub(crate) mutation_seq: i64,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct Retraction {
+    pub(crate) operation_id: String,
+    pub(crate) session_key: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct RetractionPage {
+    index_id: String,
+    reset: bool,
+    records: Vec<Retraction>,
+    has_more: bool,
+}
+
+fn index_id(conn: &rusqlite::Connection) -> Result<String> {
+    Ok(conn.query_row("SELECT generation FROM export_index", [], |row| row.get(0))?)
+}
+
 impl Store {
     pub(crate) fn set_git_head(
         &self,
@@ -70,17 +88,57 @@ impl Store {
         Ok(crate::git_observations::extract_from_rows(rows))
     }
 
-    pub(crate) fn mark_session_retracted(&self, session_id: &str) -> Result<bool> {
-        self.conn.execute(
+    pub(crate) fn mark_session_retracted(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<(String, Retraction)>> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "UPDATE sessions SET team_retracted = 1 WHERE id = ?1 AND team_retracted = 0",
             [session_id],
         )?;
-        let exists: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
-            [session_id],
-            |row| row.get(0),
-        )?;
-        Ok(exists)
+        let session_key = super::remote_store::digest(session_id.as_bytes());
+        let operation_id = tx
+            .query_row(
+                "INSERT INTO team_retractions(operation_id, session_key)
+             SELECT ?1, ?2 FROM sessions WHERE id = ?3
+             ON CONFLICT(session_key) DO UPDATE SET session_key = excluded.session_key
+             RETURNING operation_id",
+                params![uuid::Uuid::new_v4().to_string(), session_key, session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let index_id = index_id(&tx)?;
+        tx.commit()?;
+        Ok(operation_id.map(|operation_id| (index_id, Retraction { operation_id, session_key })))
+    }
+
+    pub(crate) fn retractions(&self, after: Option<&str>, limit: u32) -> Result<RetractionPage> {
+        let tx = self.conn.unchecked_transaction()?;
+        let position: Option<i64> = tx
+            .query_row(
+                "SELECT position FROM team_retractions WHERE operation_id = ?1",
+                [after],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut records = tx
+            .prepare(
+                "SELECT operation_id, session_key FROM team_retractions
+                 WHERE position > ?1 ORDER BY position LIMIT ?2",
+            )?
+            .query_map(params![position.unwrap_or(0), limit + 1], |row| {
+                Ok(Retraction { operation_id: row.get(0)?, session_key: row.get(1)? })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let has_more = records.len() > limit as usize;
+        records.truncate(limit as usize);
+        Ok(RetractionPage {
+            index_id: index_id(&tx)?,
+            reset: after.is_some() && position.is_none(),
+            records,
+            has_more,
+        })
     }
 }
 
@@ -109,8 +167,8 @@ mod tests {
         let after_partial = partial.mutation_seq;
         store.set_git_head("a", Some("feat/y"), None).unwrap();
         assert_eq!(store.team_meta("a").unwrap().mutation_seq, after_partial);
-        assert!(store.mark_session_retracted("a").unwrap());
+        assert!(store.mark_session_retracted("a").unwrap().is_some());
         assert!(store.team_meta("a").unwrap().team_retracted);
-        assert!(!store.mark_session_retracted("missing").unwrap());
+        assert!(store.mark_session_retracted("missing").unwrap().is_none());
     }
 }

@@ -7,14 +7,13 @@ pub(super) fn cmd_session_retract(
     let store = Store::open()?;
     let sources = adapters::source_labels();
     let session = resolve_session_ref(&store, &sources, selector)?;
-    store.mark_session_retracted(&session.id)?;
-    let team_status = crate::team_federation::retract_session(&session.id);
+    let (index_id, record) = store
+        .mark_session_retracted(&session.id)?
+        .ok_or_else(|| anyhow::anyhow!("session not found: {}", session.id))?;
+    let (team_status, outcome) = crate::team_federation::retract_session(index_id, record.clone());
     match format {
         SessionActionFormat::Text => {
-            println!("Retracted session {} (local-only; excluded from team sync).", session.id);
-            if team_status != "notified" && team_status != "not_installed" {
-                eprintln!("Team service status: {team_status}");
-            }
+            println!("Session {}. Excluded from Team uploads. {}", session.id, outcome.message());
         }
         SessionActionFormat::Json => println!(
             "{}",
@@ -23,6 +22,8 @@ pub(super) fn cmd_session_retract(
                 "session": session_ref_json(&session),
                 "local_only": true,
                 "team_status": team_status,
+                "operation_id": record.operation_id,
+                "team_outcome": outcome,
             }))?
         ),
     }

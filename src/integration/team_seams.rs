@@ -115,7 +115,7 @@ fn cursor_export_is_incremental_and_skips_retracted_sessions() {
     let next = cursor_of(&changed);
     assert!(next > cursor);
 
-    assert!(store.mark_session_retracted("b").unwrap());
+    assert!(store.mark_session_retracted("b").unwrap().is_some());
     persist(&store, "b", "second, edited", &[]);
     let after = export(&store, ExportTransform { since_cursor: Some(next), ..Default::default() });
     assert_eq!(after.len(), 1);

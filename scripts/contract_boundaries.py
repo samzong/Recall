@@ -155,7 +155,7 @@ def check_isolated_boundaries(binary, root, inherited):
             f"PRAGMA user_version = 24;"
         )
     info = json.loads(run(env, home, "info", "--format", "json").stdout)
-    assert info["schemas"]["database"] == 37, info
+    assert info["schemas"]["database"] == 38, info
     with sqlite3.connect(database) as connection:
         with contextlib.closing(sqlite3.connect(":memory:")) as integrity_copy:
             connection.backup(integrity_copy)
@@ -168,7 +168,7 @@ def check_isolated_boundaries(binary, root, inherited):
         assert leftovers == 0, leftovers
         count, = connection.execute("SELECT COUNT(*) FROM sessions WHERE source_id = 'import-contract'").fetchone()
         assert count == 1, "v25 migration lost session"
-    print("PASS: info upgraded schema 24 with vec0 shadow tables to 37. Session preserved")
+    print("PASS: info upgraded schema 24 with vec0 shadow tables to 38. Session preserved")
 
     home, env, _, _ = environment("git-hook")
     repositories = [home / name for name in ("session-repo", "hook-repo")]

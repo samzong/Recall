@@ -15,7 +15,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 37;
+pub(crate) const SCHEMA_VERSION: i64 = 38;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
@@ -130,6 +130,26 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     if version < 37 {
         export_wait::migrate_v37(conn)?;
     }
+    if version < 38 {
+        migrate_v38(conn)?;
+    }
+    Ok(())
+}
+
+fn migrate_v38(conn: &Connection) -> anyhow::Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if read_schema_version(&tx)? >= 38 {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS team_retractions (
+             position INTEGER PRIMARY KEY,
+             operation_id TEXT NOT NULL UNIQUE,
+             session_key TEXT NOT NULL UNIQUE
+         );
+         PRAGMA user_version = 38;",
+    )?;
+    tx.commit()?;
     Ok(())
 }
 

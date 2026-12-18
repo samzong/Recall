@@ -279,7 +279,7 @@ def main():
         check_initial_sync(run)
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 37}, info
+        assert info["schemas"] == {"export_record": 7, "database": 38}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed
@@ -344,7 +344,21 @@ def main():
             connection.create_function("recall_sha256", 1, lambda value: hashlib.sha256(value.encode()).hexdigest())
             connection.execute("UPDATE sessions SET repo_remote = 'github.com/recall/contract'")
         mcp(binary, env, home, session_id)
+        retract = ("session", "retract", "--id", session_id, "--format", "json")
+        receipt = json.loads(run(*retract).stdout)
+        assert receipt["local_only"] and receipt["team_outcome"] == "unconfirmed", receipt
+        operation_id = receipt["operation_id"]
+        assert json.loads(run(*retract).stdout)["operation_id"] == operation_id
+        replay = ("session", "retractions", "--limit", "1", "--after")
+        assert not json.loads(run(*replay, operation_id).stdout)["records"]
         check_export_wait(run, binary, env, home, session_id, database)
+        page = json.loads(run(*replay, "unknown").stdout)
+        assert page["protocol_version"] == 2 and page["retraction_version"] == 1, page
+        assert page["reset"] and not page["has_more"], page
+        assert page["records"] == [{
+            "operation_id": operation_id,
+            "session_key": hashlib.sha256(session_id.encode()).hexdigest(),
+        }], page
         with sqlite3.connect(database) as connection:
             connection.execute(f"PRAGMA user_version = {info['schemas']['database'] + 1}")
         before = database.read_bytes()
