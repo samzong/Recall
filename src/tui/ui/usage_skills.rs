@@ -6,49 +6,41 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::skill_audit::{SkillTier, SkillUsageEntry, format_last_used, format_signals};
 use crate::tui::app::App;
+use crate::tui::icon_graphics::IconSlot;
 use crate::tui::theme::THEME;
 
-use super::usage::render_usage_status;
+use super::usage::{render_usage_status, usage_controls};
 use super::{format_count, truncate_label};
 
-pub(super) fn render_skill_audit_dashboard(f: &mut Frame, app: &App) {
+pub(super) fn render_skill_audit_dashboard(
+    f: &mut Frame,
+    app: &App,
+    icon_slots: &mut Vec<IconSlot>,
+) {
     let area = f.area();
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(6), Constraint::Min(8), Constraint::Length(1)])
         .split(area);
 
-    render_skill_audit_header(f, app, outer[0]);
+    render_skill_audit_header(f, app, outer[0], icon_slots);
     render_skill_audit_list(f, app, outer[1]);
     render_usage_status(f, app, outer[2]);
 }
 
-pub(super) fn render_skill_audit_header(f: &mut Frame, app: &App, area: Rect) {
+pub(super) fn render_skill_audit_header(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    icon_slots: &mut Vec<IconSlot>,
+) {
     let block = Block::default()
         .title(" Recall Skill Audit ")
         .borders(Borders::ALL)
         .border_style(Style::default().fg(THEME.skill));
 
-    let chip = Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD);
     let muted = Style::default().fg(THEME.text_muted);
-
-    let mut control = vec![
-        Span::styled(" range ", muted),
-        Span::styled(format!("[{}]", app.usage.time_label()), chip),
-        Span::styled(" source ", muted),
-        Span::styled(format!("[{}]", app.source_filter_label()), chip),
-        Span::styled(" tab ", muted),
-        Span::styled(format!("[{}]", app.usage.tab_label()), chip),
-    ];
-    if let Some(scope_label) = app.usage.scope_chip_label() {
-        control.push(Span::styled(" scope ", muted));
-        control.push(Span::styled(format!("[{}]", truncate_label(&scope_label, 20)), chip));
-    }
-    if app.sync_in_flight {
-        control.push(Span::styled("  syncing...", muted));
-    }
-
-    let mut lines = vec![Line::from(control)];
+    let mut lines = vec![usage_controls(app, block.inner(area), icon_slots)];
 
     if app.usage.is_skill_loading() {
         lines.push(Line::from(Span::styled(

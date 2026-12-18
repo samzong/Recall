@@ -3,6 +3,7 @@ mod pickers;
 mod popups;
 mod search;
 mod selection;
+mod source;
 mod usage;
 mod usage_chart;
 mod usage_projects;
@@ -21,33 +22,6 @@ use crate::tui::app::App;
 use crate::tui::icon_graphics::IconSlot;
 use crate::tui::share_state::{AppMode, ForgetOrigin, ResumeOrigin};
 use crate::tui::theme::THEME;
-
-fn source_row<'a>(
-    app: &App,
-    width: u16,
-    marker: &str,
-    id: &'a str,
-    label: &str,
-) -> (Line<'a>, Option<&'static crate::tui::agent_icon_data::IconBitmap>) {
-    let available = width.saturating_sub(2) as usize;
-    if let Some(bitmap) = app.icon_mode.bitmap(id)
-        && 8 + id.width() <= available
-    {
-        let prefix = Span::styled(
-            format!(" {marker}    "),
-            Style::default().fg(THEME.text).bg(THEME.popup_bg),
-        );
-        return (Line::from(vec![prefix, Span::raw(id)]), Some(bitmap));
-    }
-    let text = if 8 + label.width() + id.width() <= available {
-        format!(" {marker} {label} ({id})")
-    } else if 5 + id.width() <= available {
-        format!(" {marker} {id}")
-    } else {
-        format!(" {marker} {label}")
-    };
-    (Line::from(text), None)
-}
 
 pub(super) fn highlight_spans(
     text: &str,
@@ -216,7 +190,7 @@ pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<I
             search::render_search(f, app, icon_slots);
             selection::render_selected_sessions_popup(f, app, icon_slots);
         }
-        AppMode::Usage => usage::render_usage_dashboard(f, app),
+        AppMode::Usage => usage::render_usage_dashboard(f, app, icon_slots),
         AppMode::Viewing => viewing::render_viewing(f, app),
         AppMode::SharePicker => {
             viewing::render_viewing(f, app);
