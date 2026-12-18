@@ -37,7 +37,7 @@ brew install samzong/tap/recall
 本地搜索可以离线使用，无需插件或 API 密钥。使用 [Team、接入的 Agent、远程同步或公开分享](#会话数据会去哪里)时，数据可能会发到这台电脑以外。
 
 1. 输入还记得的关键词。文件名或报错里有辨识度的词通常很好用。
-2. 在 Git 仓库里启动时，默认只显示当前项目的本地结果。依次按 `Ctrl+F`、`c`、`Esc` 清空所有筛选条件。看到 `P:[All projects]` 就可以跨项目搜索了。
+2. 在 Git 仓库里启动时，本地搜索默认限定在当前项目。依次按 `Ctrl+F`、`c`、`Esc` 清空所有筛选条件。看到 `P:[All projects]` 就可以跨项目搜索了。
 3. 按 `↑` 或 `↓` 预览对话，按 `Enter` 阅读原文。
 
 如果显示 `No results`，等首次同步完成，再清空筛选条件，试试最近聊过的词。
@@ -53,7 +53,7 @@ brew install samzong/tap/recall
 
 ## 在命令行搜索
 
-在 Git 仓库里，`recall sync` 和 `recall search` 默认只处理当前项目的本地会话。
+在 Git 仓库里，`recall sync` 和 `recall search` 默认将本地会话的同步和搜索范围限定在当前项目。
 要跨项目搜索，两个命令都加上 `--project all`。把 `retries` 换成你记得的词。
 
 ```sh
@@ -139,7 +139,7 @@ Recall 只统计工具记录的 Token 数，不估算缺失的用量或美元费
 
 - `--time today` 从本地时间零点算起。`7d` 和 `30d` 分别覆盖最近 168 小时和 720 小时。
 - `--card --period` 和 `--json` 按本地日历周期汇总。
-- `recall usage --projects` 和 Projects 标签页覆盖已索引的所有项目。加 `--project <dir>` 可限定为关联该目录的本地会话。
+- `recall usage --projects` 和 Projects 标签页覆盖已索引的所有项目。要单独查看与某个目录关联的本地会话，运行 `recall usage --project <dir>`。
 - Qoder CLI 需要有非零的 Token 记录。如果输入总量包含缓存用量，Recall 会将新输入、缓存读取和缓存写入分开统计。
 - Mistral Vibe 只记录会话总量，没有按模型或提供商拆分的数据。
 - Grok 在 `updates.jsonl` 中记录用量。遇到中断的轮次，Recall 会结合 `unified.jsonl` 核对，必要时再读取 `_meta.totalTokens`。三处都没有记录时，跳过该轮用量。
@@ -153,7 +153,7 @@ Recall 只统计工具记录的 Token 数，不估算缺失的用量或美元费
 ## 会话数据会去哪里
 
 Recall 把索引中的会话保存在本地 SQLite 数据库里。请妥善保管数据库、导出文件和预览文件。
-如果希望会话只留在本机，请使用本地搜索，不启用 Team、Agent 连接、远程同步或公开分享。
+如果希望会话只留在本机，请使用本地搜索，不启用 Team、Agent 连接、远程同步或公开分享。搜索前可以运行 `recall ext list`，检查是否安装了 `team`。
 
 - 接入的 Agent 可能把取回的消息发送给模型提供商。
 - 安装 [Team](docs/extensions.md#team-queries-and-retraction) 后，终端界面可能把搜索词和仓库标识发给 Team。命令行和 MCP 查询也可能联系 Team。
@@ -195,7 +195,7 @@ sqlite3 "file:before-recall-1.2.db?mode=rw" "PRAGMA integrity_check; PRAGMA user
 
 要退回 1.1.0，先再次停止 Recall 和相关任务。移动任何文件前，先确认能找到备份。
 将 `recall.db` 和存在的 `recall.db-wal`、`recall.db-shm` 一起移到另一个私有目录中，留作恢复之用。
-在原目录恢复备份，再做同样的检查。
+在原目录恢复备份。恢复 1.1.0 的备份时，只有检查结果同时显示 `ok` 和 `35`，才能继续。
 
 ```sh
 sqlite3 recall.db ".restore 'before-recall-1.2.db'"

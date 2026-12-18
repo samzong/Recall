@@ -139,7 +139,7 @@ Recall reports recorded token counts. It does not estimate missing counts or dol
 
 - `--time today` starts at local midnight. `7d` and `30d` cover the last 168 and 720 hours.
 - `--card --period` and `--json` rollups use local calendar boundaries.
-- `recall usage --projects` and the Projects tab cover all indexed projects. Use `--project <dir>` to limit usage to local sessions associated with that directory.
+- `recall usage --projects` and the Projects tab cover all indexed projects. To see only local sessions associated with one directory, run `recall usage --project <dir>`.
 - Qoder CLI requires nonzero token counts. Recall separates fresh input, cache reads, and cache writes when input totals include cached tokens.
 - Mistral Vibe records session totals without a breakdown by model or provider.
 - Grok reports usage in `updates.jsonl`. Recall reconciles interrupted turns with `unified.jsonl` and falls back to `_meta.totalTokens` when necessary. If all three records are missing, Recall omits usage for that turn.
@@ -153,7 +153,7 @@ Recall reports recorded token counts. It does not estimate missing counts or dol
 ## Where your conversations go
 
 Recall stores indexed conversations in a local SQLite database. Keep the database, exports, and previews private.
-For local use only, leave Team, agent connections, remote sync, and publishing off.
+For local use only, leave Team, agent connections, remote sync, and publishing off. Before searching, run `recall ext list` to check whether `team` is installed.
 
 - Connected agents can send retrieved messages to their model providers.
 - With [Team](docs/extensions.md#team-queries-and-retraction) installed, the terminal interface can send search terms and a repository identifier to Team. CLI and MCP queries can also contact Team.
@@ -196,7 +196,7 @@ The backup contains session data. If you move it, use its new path in the restor
 
 To return to 1.1.0, stop Recall and its jobs again. Locate the backup before moving any files.
 Move `recall.db` and any `recall.db-wal` and `recall.db-shm` files together to a separate private directory.
-Keep them for recovery. From the original directory, restore the backup and make sure that it passes the same checks.
+Keep them for recovery. Restore the backup from the original directory. For a 1.1.0 backup, continue only if the checks print both `ok` and `35`.
 
 ```sh
 sqlite3 recall.db ".restore 'before-recall-1.2.db'"
