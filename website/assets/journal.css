@@ -127,3 +127,33 @@
  .archive-head nav{font-size:12px}
  .archive-head nav:lang(en){font-size:11.5px}
 }
+.edition .article-body p a[target]{display:inline;color:var(--blue);text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:.2em}
+.edition .article-body p a[target]:hover{text-decoration-color:currentColor}
+.edition .article-body p a[target] svg{display:inline;margin-inline:2px;width:.74em;height:.74em}
+.edition .article-body table{margin-block:1.4em;font-variant-numeric:tabular-nums}
+.edition tr:first-child td:first-child{color:inherit;font-weight:inherit}
+.team-map{display:grid;grid-template-columns:1fr 1fr;column-gap:4%;padding:1.2em;margin:2em 0;border-block:1px solid var(--line);background:var(--tint);font:500 15px/1.45 var(--sans);text-align:center}
+.team-map :is(figcaption,.gateway,.branch,.database){grid-column:1/-1}
+.team-map figcaption{text-align:left;font-weight:600;color:var(--text);margin-bottom:1em}
+.team-map :is(.endpoint,.replica,.database,.gateway){padding:.7em .35em;background:var(--surface);border-radius:7px;border:1px solid var(--line)}
+.team-map .channel{display:grid;grid-template-rows:1fr auto}
+.team-map :is(.endpoint,.database){display:grid;align-content:center;gap:3px}
+.team-map span{font-size:.92em;color:var(--text)}
+.team-map .channel{color:var(--blue)}
+.team-map .channel+.channel{color:var(--violet)}
+.team-map .flow{display:flex;align-items:center;justify-content:center;gap:.45em;font-size:.93em;height:3.4em}
+.team-map .flow b{font:500 1.6em var(--sans)}
+.team-map .gateway{background:var(--button);color:white}
+.team-map .branch{width:52%;margin:.95em auto 0;border:solid var(--muted);border-width:1px 1px 0;height:.95em;position:relative}
+.team-map .branch:before{content:"";position:absolute;left:50%;bottom:100%;height:calc(.95em + 1px);border-left:1px solid var(--muted)}
+.team-map .reverse{transform:rotate(180deg);margin:0 auto .95em}
+.team-map .database{background:var(--wash);border:none}
+@media(max-width:550px){
+ .team-map{font-size:13px;padding:12px 8px}
+ .team-map .flow{height:4em;gap:3px}
+ .edition table{display:table;font:500 14px/1.5 var(--sans)}
+ .edition thead{position:static;clip-path:none;width:auto;height:auto}
+ .edition tbody{display:table-row-group}
+ .edition tr{display:table-row}
+ .edition :is(th,td),.edition table td:first-child,.edition td+td{display:table-cell;width:auto;padding:10px 6px;border-bottom:1px solid var(--line)}
+}

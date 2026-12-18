@@ -28,10 +28,16 @@ function revealCurrent(){
  if(area.top<box.top+6||bottom>box.bottom-6)list.scrollTop+=area.top-box.top-list.clientHeight*.25
 }
 
-export function renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,signal}){
+export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,markdown,signal}){
  const index=book.indexOf(view)
- const titles=()=>[t('快速开始','Quick start')]
- const chaptersByTopic=()=>[[t('开始使用','Get started'),book.map((_,i)=>i)]]
+ const titles=()=>pages.map((p,i)=>i?p.title:t('快速开始','Quick start'))
+ const chaptersByTopic=()=>[
+  [t('开始使用','Get started'),[0,1,2,3,4]],
+  [t('用量与文件记录','Usage and files'),[5,6]],
+  [t('同步、分享与撤回','Sync and sharing'),[7,8,9]],
+  [t('插件与服务','Extensions and services'),[10,11,12,13]],
+  [t('接入应用','Connect an app'),[14,15,16]]
+ ]
  function guideRail(i){
   if(book.length===1){
     const anchors=pages[i].parts.map(({label},k)=>link(view+'/'+(k+1),esc(label),'section-link')).join('')
@@ -44,16 +50,18 @@ export function renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,sig
   </aside>`
  }
  function tree(i,term=''){
+  const exact=commands.get(term)
   const contains=text=>text.toLowerCase().includes(term)
   const labels=titles()
   const groups=chaptersByTopic().map(([name,items],g)=>{
     const list=items.map(j=>{
       const page=pages[j]
       const id=book[j]
+      if(exact&&exact!==id)return ''
       const current=i===j
-      const matches=!term||[name,labels[j],page.title,page.lead].some(contains)
+      const matches=exact||!term||[name,labels[j],page.title,page.lead].some(contains)
       const children=page.parts.map(({label,body},k)=>{
-        if(term?!contains(label+' '+body):!current)return ''
+        if(exact||(term?!contains(label+' '+body):!current))return ''
         return link(id+'/'+(k+1),esc(label),'section-link')
       }).join('')
       if(!matches&&!children)return ''
@@ -135,9 +143,10 @@ export function renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,sig
   const before=order[pos-1],after=order[pos+1]
   const next=after===undefined?link('home-1/features',t('生成搜索命令','Build a search command')+icon('arrow')):link(book[after],titles()[after]+icon('arrow'))
   const prev=pos?link(book[before],icon('back')+titles()[before]):''
-  const heading=`<div class="doc-heading"><div class="doc-meta">${topics[groupIndex][0]}</div><h1>${esc(title)}</h1><p>${inline(lead)}</p></div>`
+  const install=i?link('install',t('安装 Recall','Install Recall')):''
+  const heading=`<div class="doc-heading"><div class="doc-meta">${topics[groupIndex][0]}${install}</div><h1>${esc(title)}</h1><p>${inline(lead)}</p></div>`
   const body=`${content}<div class="pagination">${prev}${next}</div>`
-  const diagram=parts.length?`<figure class="blueprint"><div class="plate-top"><span>${icon('terminal',19)} ${titles()[i]}</span><span class="plate-progress"></span></div>${cutaway(view,parts,t)}<figcaption class="plate-caption"></figcaption></figure>`:''
+  const diagram=view==='install'?`<figure class="blueprint"><div class="plate-top"><span>${icon('terminal',19)} ${titles()[i]}</span><span class="plate-progress"></span></div>${cutaway(view,parts,t)}<figcaption class="plate-caption"></figcaption></figure>`:''
   $('#reader').innerHTML=`<div class="atlas">${guideRail(i)}<article>${heading}${diagram}<div class="prose">${body}</div></article></div>`
   document.title=title+' · Recall'
  }
@@ -160,11 +169,11 @@ export function renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,sig
   if(!parts.length)return
   const plate=$('.blueprint')
   const caption=$('.plate-caption')
-  const layers=[...plate.querySelectorAll('.sheet')].reverse()
+  const layers=plate?[...plate.querySelectorAll('.sheet')].reverse():[]
   const steps=pages[index].parts
   let active=-1,displayed=-1
   function show(index){
-    if(index===displayed)return
+    if(!plate||index===displayed)return
     displayed=index
     const first=Math.floor(index/3)*3
     plate.dataset.level=String(index-first)
@@ -205,7 +214,7 @@ export function renderGuide({book,view,pages,t,esc,link,icon,inline,markdown,sig
     const [id,part]=link.getAttribute('href').slice(1).split('/')
     if(id===view&&parts[part-1])show(Number(part)-1)
   }
-  for(const el of [list,plate]){
+  for(const el of [list,plate].filter(Boolean)){
     el.addEventListener('mouseover',preview,options)
     el.addEventListener('focusin',preview,options)
     el.addEventListener('mouseleave',update,options)

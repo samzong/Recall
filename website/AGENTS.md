@@ -18,7 +18,8 @@ Start at `index.html`. The browser loads HTML, CSS, JavaScript modules, and Mark
 Keep this site independent of the Recall binary. Preserve the animated home page, the guide sidebar, and the interactive diagram.
 Keep the English and Chinese versions equivalent. Use `ZH` and `EN` on the language switch.
 
-Edit `assets/guide.en.md` and `assets/guide.zh.md` together.
+Edit the English and Chinese files together. The guide loads `assets/guide.{en,zh}.md`
+first, followed by `assets/guide-extensions.{en,zh}.md` for extensions and app integration.
 Use one level-one heading per page and level-two headings for steps.
 Keep the pages in the order of `book` in `assets/recall.js`.
 When you add a page, add its route and both labels in the same change.
