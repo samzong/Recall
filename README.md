@@ -59,8 +59,8 @@ Even `recall info` can start the upgrade. Recall does not create a backup for th
 3. With the SQLite CLI, use an unused backup filename. Copying only `recall.db` can miss committed writes in `recall.db-wal`.
 
 ```sh
-sqlite3 -readonly recall.db ".backup 'before-recall-1.2.db'"
-sqlite3 -readonly before-recall-1.2.db "PRAGMA integrity_check; PRAGMA user_version;"
+sqlite3 "file:recall.db?mode=rw" ".backup 'before-recall-1.2.db'"
+sqlite3 "file:before-recall-1.2.db?mode=rw" "PRAGMA integrity_check; PRAGMA user_version;"
 ```
 
 For a Recall 1.1.0 index, continue only if the commands succeed and print `ok` and `35`.
@@ -72,7 +72,7 @@ Keep them for recovery. From the original directory, restore the backup and make
 
 ```sh
 sqlite3 recall.db ".restore 'before-recall-1.2.db'"
-sqlite3 -readonly recall.db "PRAGMA integrity_check; PRAGMA user_version;"
+sqlite3 "file:recall.db?mode=rw" "PRAGMA integrity_check; PRAGMA user_version;"
 ```
 
 Install the previous binary before you run Recall again. Run `recall --version` and `recall info` before you resume jobs.
