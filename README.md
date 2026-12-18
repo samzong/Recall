@@ -52,7 +52,7 @@ You need the original tool and a [supported local session](#supported-coding-too
 ## Search from the CLI
 
 Use `recall sync` to refresh the local index and `recall search` for full-text search.
-Inside a Git repository, both commands default to the current project.
+Inside a Git repository, both commands work on local sessions from that project by default.
 To search across projects, use `--project all` on both commands. Replace `retries` with your own keyword.
 
 ```sh
@@ -67,7 +67,7 @@ To read the surrounding messages, replace `ID` with the session ID and `N` with 
 recall session show --id ID --around-seq N
 ```
 
-Confirm the source, project directory, and reason in the original conversation. If too many results match, add `--source codex` or `--time 7d` to the search.
+Confirm the source, project directory, and reason in the original conversation. Narrow local results with `--source codex` or `--time 7d`. [Team messages](#where-your-conversations-go) can fall outside these filters.
 For scripts, add `--format json` to the search. Use `recall session list --project all --format json` to list conversations.
 
 ## Connect an agent
@@ -91,7 +91,7 @@ The MCP installer supports `claude`, `codex`, `cursor-agent`, `agy`, and `grok`.
 To give your agent [instructions for using Recall](skills/recall/SKILL.md), run `recall skill install`. This optional step is separate from MCP registration.
 
 MCP reads the existing index without refreshing it. Run `recall sync --project all` to include recent conversations.
-By default, MCP searches all indexed projects. The `project` filter narrows a query without restricting the agent’s access to other projects.
+By default, MCP searches all indexed projects. The `project` filter narrows local results without restricting the agent’s access. It does not filter [Team messages](#where-your-conversations-go).
 For example, pass `{"query": "retries", "project": "acme/widget"}` to `search_messages`. Replace `acme/widget` with your repository or an absolute directory path.
 
 - Use `search_messages` to find a quote, then `get_session` with `session_id` and `around_seq` to read its context.
@@ -101,7 +101,8 @@ For example, pass `{"query": "retries", "project": "acme/widget"}` to `search_me
 ## Supported coding tools
 
 Recall can index, search, and export conversations from these 44 sources. Subsequent syncs update the index incrementally.
-Resume starts the original tool. Usage reports depend on the token counts each tool records.
+Resume starts the original tool. Recall cannot resume Qoder CLI subagent sessions or Antigravity sessions stored only in `~/.gemini/antigravity-acp/`.
+Usage reports depend on the token counts each tool records.
 
 | Available in Recall | Tools |
 | --- | --- |
@@ -147,10 +148,12 @@ Recall reports recorded token counts. It does not estimate missing counts or dol
 ## Where your conversations go
 
 Recall stores indexed conversations in a local SQLite database. Keep the database, exports, and previews private.
-If you install [Team](docs/extensions.md#team-queries-and-retraction), CLI and MCP queries can also contact Team. An agent can send the messages it reads to its model provider.
+Connected agents can send retrieved messages to their model providers.
 To keep conversations on this computer, use local search without Team, connected agents, remote sync, or publishing.
 
-- **Move between computers.** [Remote sync](docs/remote-sync.md#user-contract) transfers sessions in the scope you select to and from your configured storage.
+If you install [Team](docs/extensions.md#team-queries-and-retraction), CLI and MCP queries can also contact Team. For `recall search --messages` and MCP `search_messages`, Team results can fall outside the local project and source filters or the CLI time range.
+
+- **Move between computers.** Your project selection for [remote sync](docs/remote-sync.md#commands) limits uploads only. Downloads can include other projects in the connected library.
 - **Export a private copy.** In a private directory, use `recall export --project all > recall-export.jsonl` with a new filename. Use `recall import recall-export.jsonl --dry-run` to preview an import.
 - **Hide a conversation.** `recall session forget --id ID` removes the indexed copy and keeps the original files. Use `recall session forget --list` to see exclusions and `recall session unforget --help` for ways to allow indexing again.
 - **Share a conversation.** `recall session share` publishes a public page. For a local preview, choose a new file and use `recall session share --id ID --dry-run --output preview.html`. Review the file before you publish. Use `recall share list` to find published pages and `recall share unpublish <share-id>` to take one down.
