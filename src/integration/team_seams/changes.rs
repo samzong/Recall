@@ -143,9 +143,22 @@ fn session_pages_follow_event_backfills_and_filter_tool_paths() {
     };
     let initial = read("0", true).unwrap();
     let cursor = initial[2]["cursor"].as_str().unwrap();
-    assert_eq!(initial[0]["changes_version"], 2);
+    assert_eq!(initial[0]["include"], "metadata,messages,events-hot");
+    assert_eq!(initial[0]["filter_event_files_to_project"], true);
     assert_eq!(initial[1]["prior_removal"], false);
     assert!(read(cursor, false).is_err());
+    assert!(
+        crate::export::write_changes(
+            &store,
+            Vec::new(),
+            "github.com/acme/api",
+            None,
+            read("0", false).unwrap()[2]["cursor"].as_str().unwrap(),
+            0,
+            ChangeFields::Conversation,
+        )
+        .is_err()
+    );
     let stamp = || {
         store.conn.query_row("SELECT stamp FROM export_marks WHERE scope=recall_sha256('remote:github.com/acme/api')",[],|r|r.get::<_,String>(0)).unwrap()
     };

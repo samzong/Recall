@@ -5,18 +5,10 @@ Wait for changes and store progress in your app. You need no Recall extension or
 
 ## Get the CLI
 
-Run `recall export --help`. Look for `--changes <CURSOR>`. The 1.1.0 release lacks this option.
-For a [release](https://github.com/samzong/Recall/releases) with this option, extract the archive and put `recall` on your PATH.
-To build from this checkout on macOS or Linux with Rust and Cargo, run these commands at the repository root.
+Use [Recall 1.2](https://github.com/samzong/Recall/releases) or later on your PATH.
+Before the first run, [back up your index](../README.md#back-up-and-restore-the-index).
+Run `recall export --help` to find `--changes <CURSOR>`.
 
-```sh
-cargo build --bin recall
-export PATH="$PWD/target/debug:$PATH"
-recall export --help
-```
-
-Use a test index first. Opening an older writable index upgrades it to database schema 38.
-Older binaries cannot open the upgraded index. Back up your index before you switch versions.
 Plain `export` still writes schema 7 sessions. The older `--since-cursor` skips retractions and sends no deletions.
 Do not reuse its numeric cursor or send change records to `recall import`.
 
@@ -148,12 +140,12 @@ If an export fails, `run()` raises an exception. Resolve the error before restar
 
 ## Implement the change protocol
 
-Each page reads one consistent snapshot. Start at `0`. Pass the full returned cursor to the next call.
+Each page reads one consistent snapshot. Recall 1.2 uses CLI protocol 2. Start at `0`. Pass the full returned cursor to the next call.
 The stream reports the latest indexed state and can combine intermediate edits. It is not an audit log.
 
 | Record | Fields and action |
 | --- | --- |
-| `scope` | Require CLI protocol 2 and `changes_version` 1. Validate `remote`, `sources`, `stream_id` and starting revision `after`. Null means all for that filter. |
+| `scope` | Validate `protocol_version`, `index_id`, `remote`, `sources`, `include`, `filter_event_files_to_project`, `stream_id` and starting revision `after`. A null remote or source list selects all. |
 | `upsert` | Replace the complete copy. Fields include `source`, `title`, `thread_role` and ordered `messages` with `seq`, `role`, `content` and nullable `timestamp`. |
 | `retract` | The local copy is no longer shareable. Remove its contribution, including derived summaries and embeddings. |
 | `delete` | The copy left this selection or the index. Remove only that contribution. Never delete the source file. |
@@ -162,6 +154,13 @@ The stream reports the latest indexed state and can combine intermediate edits. 
 Every change has `stable_id`, `copy_id` and `revision`. Both removal types contain only those fields and `record_type`.
 Revisions are decimal strings. Compare them as integers within one stream. Gaps are normal.
 Reject missing boundaries, unknown records, mismatched scope and non-increasing revisions before you commit anything.
+
+For example, an empty page at the start of a stream has two lines. The example shortens the IDs.
+
+```jsonl
+{"record_type":"scope","protocol_version":2,"index_id":"a1…","remote":"github.com/acme/widget","sources":null,"include":null,"filter_event_files_to_project":false,"stream_id":"b2…","after":"0"}
+{"record_type":"cursor","count":0,"cursor":"b2….0"}
+```
 
 ### Include session metadata and events
 
@@ -172,17 +171,17 @@ recall export --project github.com/acme/widget --changes 0 --limit 25 \
   --include metadata,messages,events-hot --filter-event-files-to-project
 ```
 
-This form selects change protocol 2. The default stays at version 1.
-Validate the additional scope fields `index_id`, `include` and `filter_event_files_to_project`.
+By default, `include` is null and `filter_event_files_to_project` is false.
+With the field list above, `include` is `metadata,messages,events-hot`. Only this selection accepts the optional file filter.
 A change to the index, selection, fields or file filter requires a separate cursor.
-Each upsert carries `schema_version`, `session`, `messages`, an empty `usage_events` array and `events`.
+For this selection, each upsert carries `schema_version`, `session`, `messages`, an empty `usage_events` array and `events`.
 Recall applies secret redaction and host path stripping. The optional file filter limits file evidence to the session project.
 Review free text before sharing. Redaction cannot detect all sensitive data.
 
 The `prior_removal` flag reports whether the index records a removal for this copy.
 A move can set this flag even if the consumer never read the previous project.
 A false value cannot prove permission to share history after an index rebuild.
-Removal records and page boundaries follow the same rules as version 1.
+Both field selections use the same removal records and page boundaries.
 
 ### Match conversations and protect other copies
 

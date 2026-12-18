@@ -276,6 +276,9 @@ def main():
             return result
 
         assert run("--version").stdout.strip() == f"recall {version}"
+        if os.name == "posix":
+            subprocess.run([sys.executable, ROOT / "examples" / "consume.py"], cwd=home,
+                           env=dict(env, RECALL_BIN=str(binary)), check=True, timeout=60)
         check_initial_sync(run)
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info

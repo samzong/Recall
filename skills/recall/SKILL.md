@@ -209,7 +209,9 @@ recall search "<query>" --messages --project /absolute/project/path --format jso
 recall export --project /absolute/project/path --limit 0
 ```
 
-Exports preserve raw content by default. Add `--reject-secrets` to `recall export` or `recall session export` to refuse credential hits before output. Parse JSONL and confirm historical claims against current code. Token usage is not monetary cost without prices.
+For redacted updates, run `recall export --project <remote-url> --changes 0 --limit 50`. Commit each complete page with its cursor. Reuse that cursor with the same options.
+
+Ordinary exports preserve raw content by default. Add `--reject-secrets` to `recall export` or `recall session export` to refuse credential hits before output. Parse JSONL and confirm historical claims against current code. Token usage is not monetary cost without prices.
 
 Synthesize relevant facts, recurring risks, rejected approaches, user constraints, and next checks. Distinguish history from current-code assumptions. Cite source, title or session id, message sequence when available, and approximate time; quote only short supporting excerpts.
 

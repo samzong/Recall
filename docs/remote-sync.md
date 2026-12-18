@@ -286,11 +286,13 @@ advance the scan cursor. Linux and Windows use full directory scans.
 
 ### Local database upgrade
 
+[Recall 1.2 backup and restore](../README.md#back-up-and-restore-the-index)
+
 Schema 17 preserves existing query UUIDs and their indexed data while moving
-native uniqueness into scanner bindings. Before upgrading an existing writable
-database, core creates a consistent SQLite backup beside it and reports its
-path on stderr. Read-only consumers require an upgraded index. For the default
-index, running `recall info` with the new binary performs the upgrade.
+native uniqueness into scanner bindings. For upgrades from schemas 1 through 16 only,
+Core creates a consistent SQLite backup beside the database and reports its
+path on stderr. Read-only consumers require an upgraded index. Run the new
+`recall info` to upgrade the default index.
 
 Rolling back to a binary older than schema 17 requires that binary and the
 pre-upgrade backup together. Do not point the old binary at the upgraded index.

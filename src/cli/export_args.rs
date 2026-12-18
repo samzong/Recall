@@ -67,7 +67,7 @@ pub(super) struct ExportArgs {
         value_name = "CURSOR",
         requires = "project",
         conflicts_with_all = ["since_cursor", "time", "thread_role", "messages", "with_scope", "reject_secrets"],
-        help = "Read redacted conversation changes for a remote URL or all. Start with 0, then use the returned cursor"
+        help = "Read redacted changes for a remote URL or all. Start with 0, then use the returned cursor. Add --include metadata,messages,events-hot for session details"
     )]
     changes: Option<String>,
 }

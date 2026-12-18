@@ -84,7 +84,7 @@ STAGE 05
 
 ### Extend
 
-Standalone extension binaries read through a stable JSON interface.
+Extensions can wait for changes and read updates through the CLI.
 
 `recall ext`
 
@@ -356,7 +356,7 @@ SCHEDULED
 
 ### Scheduled background sync
 
-LaunchAgent ✕ No secret copy
+macOS · Linux · Windows ✕ No secret copy
 
 Auto-updates in background without copying credentials.
 
@@ -587,7 +587,7 @@ Re-extract usage or events only
 
 Scheduled Sync
 
-Background macOS LaunchAgent
+macOS, Linux and Windows
 
 Terminal UI
 
@@ -633,9 +633,9 @@ Secret Scanner
 
 Offline block & path scrub
 
-JSONL Backup
+JSONL Transfer
 
-Dry-run import & full export
+Full export or incremental reads
 
 Stable Contracts
 

@@ -5,8 +5,8 @@ that can run the Recall CLI and read JSON. An app that calls the CLI directly
 needs no installation as an extension.
 
 Use the [distribution guide](extensions/distribution.md) to install a catalog
-release or a local archive, update it, or remove it. Recall 1.1.0 supports both
-installation paths. The change feed requires a build with [#543](https://github.com/samzong/Recall/pull/543).
+release or a local archive, update it, or remove it. For incremental reads,
+see [Import Recall conversations into your app](export.md).
 
 ## Boundary
 
@@ -199,21 +199,31 @@ thread roles and usage totals.
 | --- | --- | --- |
 | Transfer sessions | `recall export --project all` | Session records for `recall import`. Import accepts schemas 2 through 7. |
 | Select fields | `--include metadata,messages,usage,events` | Include `messages` unless you set `--messages none`. Only `usage-ownership` adds `usage_events[].is_counted`. |
-| Read updated sessions on 1.1.0 | `--since-cursor 0 --include metadata,messages,events-hot` | A numeric cursor follows the sessions. This mode skips retractions and reports no deletions. `events-hot` omits raw event attributes. |
-| Track copies and removals on a build with `--changes` | `recall export --changes 0 --project all` | A scope record, zero or more `upsert`, `retract` or `delete` records and a separate change cursor. |
+| Read updated sessions without removals | `--since-cursor 0 --include metadata,messages,events-hot` | A numeric cursor follows the sessions. This mode skips retractions and reports no deletions. `events-hot` omits raw event attributes. |
+| Track copies and removals | `recall export --changes 0 --project all` | A scope record, zero or more `upsert`, `retract` or `delete` records and a separate change cursor. |
 
 For ordinary exports, `--filter-event-files-to-project` restricts file evidence
 to the session project. Use `--redact-secrets` to redact detected credentials
 and `--strip-host-paths` to reduce host path details. Review the output before sharing it.
 
-Recall 1.1.0 lacks `--changes`. Look for it in `recall export --help`.
-Back up your index before trying a newer build. Older binaries cannot open
-an index after the upgrade to schema 38.
-Use [`recall export wait`](export.md#wait-for-committed-changes) for notifications.
-Get a watermark before reading any pages. Wait from that watermark after the last page.
-Save the returned cursor after processing a complete page. Never exchange
-cursors between modes or pass change records to `recall import`.
-`--changes` excludes `--include` and `--filter-event-files-to-project`.
+### Follow changes in Recall 1.2
+
+Use [`recall export wait`](export.md#wait-for-committed-changes) to get a watermark before the first read.
+Start with `--changes 0` and a remote URL or `all`. For session metadata and events, run:
+
+```sh
+recall export --project github.com/acme/widget --changes 0 --limit 25 \
+  --include metadata,messages,events-hot --filter-event-files-to-project
+```
+
+Omit the file filter to include file evidence outside the session project.
+Omit both options to read conversations without event details.
+Change pages always redact detected credentials and strip host paths.
+
+Make sure that the command succeeds and the [page is complete](export.md#implement-the-change-protocol).
+Commit the results and the final cursor together. Pass that cursor to the same command until the page is empty.
+Then wait from the watermark. Never pass a watermark or a numeric `--since-cursor` value as a change cursor.
+Do not pass change records to `recall import`.
 
 ## Extension services
 
