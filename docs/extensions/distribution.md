@@ -157,9 +157,9 @@ Each version declares `protocol`, `min_recall` and, for new storage providers,
 Historical entries can still point to releases in `samzong/Recall`.
 Clients from 0.2.10 through 1.0.0-rc.5 use the
 [legacy mirror](https://samzong.github.io/Recall/extensions/catalog.json).
-The Core repository's [Pages workflow](../../.github/workflows/pages.yml)
-refreshes that mirror every six hours, on workflow changes or on manual dispatch.
-It requires schema 1 and a nonempty extension map before deployment.
+The [Pages workflow](../../.github/workflows/pages.yml) publishes the website and the mirror together.
+It refreshes the mirror every six hours, on manual dispatch, and when website files or the workflow change on `main`.
+It requires schema 1 and a nonempty extension map before it deploys either one.
 
 ## Current binary releases
 

@@ -1,0 +1,16 @@
+# Recall
+
+> Recall searches AI coding sessions that tools save on your computer. It builds a local SQLite index. Search from the terminal or connect an agent through MCP.
+
+## Get started
+
+- [Find your first conversation](assets/guide.en.md) · [找回一段对话](assets/guide.zh.md)
+- [Install and search](index.html#install)
+- [Build a search command](index.html#home-1/features)
+
+## Resources
+
+- [Source code](https://github.com/samzong/Recall)
+- [Stable release](https://github.com/samzong/Recall/releases/latest)
+- [Source icon credits](assets/marks/THIRD_PARTY_NOTICES.md)
+- [GitHub, Homebrew, Model Context Protocol and SQLite logos from Simple Icons](https://github.com/simple-icons/simple-icons)
