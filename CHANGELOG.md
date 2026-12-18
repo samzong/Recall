@@ -1,6 +1,40 @@
 # Changelog
 
 
+## [1.2.0](https://github.com/samzong/Recall/compare/v1.1.0...v1.2.0) (2026-12-18)
+
+
+[Back up your index](https://github.com/samzong/Recall/blob/v1.2.0/README.md#back-up-and-restore-the-index) before you run Recall 1.2. Recall 1.1.0 cannot open the upgraded index.
+To return to 1.1.0, restore the backup. Changes after the backup stay in the newer index.
+
+### Features
+
+* **tui:** broaden terminal icon detection, CSI 16t Sixel sizing, and shared brand tints ([#541](https://github.com/samzong/Recall/pull/541))
+* **export:** stream conversation updates and removals ([#543](https://github.com/samzong/Recall/pull/543))
+* **export:** add a runnable post-sync consumer example ([#546](https://github.com/samzong/Recall/pull/546))
+* **cli:** expose local session activity and annual usage ([#547](https://github.com/samzong/Recall/pull/547))
+* **services:** manage user services for installed extensions ([#550](https://github.com/samzong/Recall/pull/550))
+* **export:** wait for committed changes across projects ([#552](https://github.com/samzong/Recall/pull/552))
+* **session:** preserve explicit Team retractions for offline replay ([#554](https://github.com/samzong/Recall/pull/554))
+* **export:** include session metadata and events in change pages ([#555](https://github.com/samzong/Recall/pull/555))
+* **website:** publish the Recall site on GitHub Pages ([#560](https://github.com/samzong/Recall/pull/560))
+
+
+### Fixes
+
+* **ext:** preserve update sources and select them on install ([#548](https://github.com/samzong/Recall/pull/548))
+* **tui:** keep tests from opening the default browser ([#551](https://github.com/samzong/Recall/pull/551))
+
+
+### Documentation
+
+* **export:** show how to import Recall conversations into an app ([#542](https://github.com/samzong/Recall/pull/542))
+* **extensions:** explain package updates and command dispatch ([#545](https://github.com/samzong/Recall/pull/545))
+* **extensions:** keep background sync separate from queries ([#553](https://github.com/samzong/Recall/pull/553))
+* **readme:** show how to find a past coding decision ([#558](https://github.com/samzong/Recall/pull/558))
+* **readme:** show how to find past decisions in English and Chinese ([#559](https://github.com/samzong/Recall/pull/559))
+
+
 ## [1.2.0-rc.1](https://github.com/samzong/Recall/compare/v1.1.0...v1.2.0-rc.1) (2026-12-18)
 
 
