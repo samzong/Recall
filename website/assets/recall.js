@@ -14,7 +14,7 @@ const storage={
   set(name,value){try{localStorage.setItem('echo-'+name,value)}catch{}}
 }
 let en=(query.get('lang')||storage.get('lang'))==='en'
-let dark=(query.get('theme')||storage.get('theme'))==='dark'
+let dark=(query.get('theme')||storage.get('theme')||'dark')==='dark'
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let playing=!reduced.matches
 let view=''
@@ -33,6 +33,9 @@ const glyphs={
   done:'M4 12l5 5L20 6',close:'M5 5l14 14M5 19 19 5',menu:'M3 8h18M3 16h18',
   docs:'M12 5Q7 2 2 4v15q5-2 10 1 5-3 10-1V4q-5-2-10 1v15',
   install:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  usage:'M3 3v18h18M8 15v-4m5 4V5m5 10V8',
+  sync:'M3 10 7 6h13m-4-4 4 4-4 4M21 14l-4 4H4m4-4-4 4 4 4',
+  package:'m3 7 9-5 9 5v10l-9 5-9-5Zm0 0 9 5 9-5m-9 5v10M7.5 4.5l9 5',
   connect:'M9 14a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2m4 5a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2',
   down:'m6 9 6 6 6-6',terminal:'m4 6 6 6-6 6m9 0h7'
 }
@@ -65,7 +68,7 @@ const commandLinks=()=>[...document.querySelectorAll('article .command-link')]
 const chapter=()=>book.indexOf(view)
 const isHome=()=>view==='home-1'
 const link=(to,inner,cls='')=>`<a href="#${to}" class="${cls}" ${view===to?'aria-current="page"':''}>${inner}</a>`
-const productLinks=()=>link('home-1/features',t('功能','Features'))+link('install',t('使用指南','Guide'))+(hasPosts?link('blogs',t('博客','Blogs')):'')
+const productLinks=(prefix='')=>link('home-1/features',prefix+t('功能','Features'))+link('install',prefix+t('使用指南','Guide'))+(hasPosts?link('blogs',prefix+t('博客','Blogs')):'')
 function footer(home){
  return `<div class="foot-top" id="footer">
    ${home}
@@ -78,22 +81,36 @@ function navbar(){
   const language=button('lang',icon('globe')+t('EN','ZH'),t('切换到英文','Switch to Chinese (ZH)'),'language')
   const palette=button('theme',icon(dark?'sun':'moon',20),dark?t('切换到浅色','Switch to light mode'):t('切换到深色','Switch to dark mode'),'theme')
   const github=`<a href="${repo}" target="_blank" rel="noreferrer" aria-label="GitHub" title="GitHub">${mark('github',23)}</a>`
-  const navigation='<nav>'+productLinks()+'</nav>'
+  const navigation='<nav>'+productLinks('<span aria-hidden="true">/</span>')+'</nav>'
   const menu=button('menu',icon('menu',22),t('打开导航','Open menu'),'hamburger')
   $('header').innerHTML=`<div class="wrap bar">${home}${rail}${navigation}<div class="settings">${language}${palette}${github}${menu}</div></div>`
+  if(chapter()>0)$('header nav a[href="#install"]').setAttribute('aria-current','location')
   $('.foot').innerHTML=footer(home)
 }
-function hero(){
-  const letters=Array.from('Recall',(letter,i)=>`<span style="--i:${i}">${letter}</span>`).join('')
-  const start=t('获取 Recall','Get Recall')
-  const read=t('生成搜索命令','Build a search command')
-  const line=t('当时为什么这么改？','Why did we change this?')
-  const body=t('在本机终端搜一个词，找回你在 Claude&nbsp;Code、Codex 等工具里聊过的那几句。','Search your local Claude&nbsp;Code, Codex, and other coding conversations from your terminal.')
+function wordmark(){
+ const shapes=[
+  ['11111110','11111111','11000011','11000011','11111110','11111000','11011100','11001110','11000111'],
+  ['0000000','0000000','0111110','1100011','1111111','1111111','1100000','1110011','0111110'],
+  ['0000000','0000000','0111110','1110111','1100000','1100000','1100000','1110111','0111110'],
+  ['0000000','0000000','0111110','0000111','0111111','1110011','1100011','1100111','0111011'],
+  ['1110','1110','0110','0110','0110','0110','0110','0111','0011'],
+  ['1110','1110','0110','0110','0110','0110','0110','0111','0011']
+ ]
+ return shapes.map((rows,i)=>{
+  const path=rows.map((row,y)=>[...row.matchAll(/1+/g)].map(m=>`M${m.index} ${y}h${m[0].length}v1H${m.index}Z`).join('')).join('')
+  return `<span style="--i:${i};width:${rows[0].length}em"><svg viewBox="0 0 ${rows[0].length} 9" aria-hidden="true" fill="currentColor"><path d="${path}"/></svg></span>`
+ }).join('')
+}
+function hero(select){
+  const letters=wordmark()
+  const line=t('在终端搜索 AI 编程对话','Search your AI coding sessions')
+  const body=t('用文件名或报错，在本机找回 Claude&nbsp;Code、Codex 等工具里聊过的原话。离线也能搜。','Use a filename or error message to find past chats in Claude&nbsp;Code, Codex and other tools. Search offline from your terminal.')
   $('#intro').innerHTML=`<div class="lead">
-   <div class="hero-copy"><h1 aria-label="Recall">${letters}</h1><h2>${line}</h2><p>${body}</p>
-    <div class="actions">${link('install',icon('install',18)+start,'primary')}${link('home-1/features',read+icon('arrow',17),'secondary')}</div>
+   <div class="hero-copy"><h1 aria-label="Recall">${letters}<i aria-hidden="true"></i></h1><h2>${line}</h2><p>${body}</p>
+    <div class="actions">${command('brew install samzong/tap/recall')}${link('install',t('安装指南','Install guide')+icon('arrow',16),'secondary')}</div>
+    <div class="launch">${t('安装后运行 <code>recall</code><span>，输入关键词开始搜索。</span>','Run <code>recall</code><span> after installation and type a search term.</span>')}</div>
    </div>${sources(t)}</div>`
-  installSources({host:$('#intro'),motion,signal:navWatcher.signal})
+  installSources({host:$('#intro'),motion,signal:navWatcher.signal,select})
 }
 const files={}
 async function read(file){
@@ -113,8 +130,8 @@ const inline=s=>esc(s).replace(/\[([^\]]+)\]\((https:\/\/github\.com\/[a-zA-Z0-9
  return '<kbd>'+key+'</kbd>'
 })
 function command(raw){
- const pretty=esc(raw).replace(/(--[\w-]+)/g,'<b>$1</b>').replace(/^(recall|brew) /gm,'<strong>$1</strong> ')
- return `<div class="command"><pre><code>${pretty}</code></pre>${button('copy',icon('copy',17),t('复制命令','Copy command'))}</div>`
+ const pretty=esc(raw).replace(/(--[\w-]+)/g,'<b>$1</b>').replace(/^(recall|brew)(?= |$)/gm,'<strong>$1</strong>')
+ return `<div class="command"><pre><span class="prompt" aria-hidden="true">$</span><code>${pretty}</code></pre>${button('copy',icon('copy',17),t('复制命令','Copy command'))}</div>`
 }
 function markdown(text){
  return text.trim().split(/\n\s*\n/).map(block=>{
@@ -161,13 +178,13 @@ async function route(translate=false,restore){
  view=routeName
  const scroll=window.scrollY
  const topEdge=$('header').getBoundingClientRect().bottom
- const section=translate&&[...document.querySelectorAll('article section,.fx-row,#team-preview,.foot-top')].find(el=>el.getBoundingClientRect().bottom>topEdge+6)?.id
+ const section=translate&&[...document.querySelectorAll('article section,.fx-row,.foot-top')].find(el=>el.getBoundingClientRect().bottom>topEdge+6)?.id
  const sectionTop=section&&document.getElementById(section).getBoundingClientRect().top
  if(dialog.open)dialog.close()
  if($('.doc-rail.expanded'))toggleTree(false)
  navWatcher?.abort()
  navWatcher=new AbortController()
- let activateGuide
+ let activateGuide,activateJournal
  if(chapter()>=0)root.dataset.layout='D1'
  else delete root.dataset.layout
  $('#reader').inert=!isHome()
@@ -175,14 +192,16 @@ async function route(translate=false,restore){
  $('#reader').hidden=isHome()
  $('.foot').hidden=false
  const featurePanel=$('#features')
- const previousSearch=translate?featurePanel.querySelector('.builder'):null
  featurePanel.hidden=view!=='home-1'
  featurePanel.innerHTML=featurePanel.hidden?'':features(t,icon,command)
  document.title=t('Recall · 在本机搜索 AI 编程会话','Recall · Local search for AI coding sessions')
  refreshUI()
  if(isHome()){
-   hero()
-   bindFeatures(featurePanel,navWatcher.signal,t,command,previousSearch)
+   const select=bindFeatures(featurePanel,navWatcher.signal,t,key=>{
+     history.replaceState(null,'','#home-1/'+key)
+     activeURL=location.href
+   })
+   hero(select)
    $('#reader').innerHTML=''
  }else{
    try{
@@ -198,6 +217,7 @@ async function route(translate=false,restore){
        if(token!==request)return
        $('#reader').innerHTML=page.html
        document.title=page.title+' · Recall'
+       activateJournal=page.bind
      }
      $('#reader').inert=false
      if(activateGuide)navbar()
@@ -211,7 +231,8 @@ async function route(translate=false,restore){
    }
  }
  if(token!==request)return
- const anchor=view==='home-1'?destination(part):/^[1-9]\d*$/.test(part)?$('#part-'+part):null
+ const sectionId=view==='blogs'?layout:part
+ const anchor=view==='home-1'?destination(part):/^[1-9]\d*$/.test(sectionId)?$('#part-'+sectionId):null
  const same=section&&document.getElementById(section)
  const origin=restore?.command&&commandLinks()[restore.index]
  if(origin&&origin.hash===restore.command){
@@ -224,6 +245,7 @@ async function route(translate=false,restore){
  else if(anchor)anchor.scrollIntoView({block:'start',behavior:view==='home-1'&&last===view&&playing?'smooth':'instant'})
  else window.scrollTo(0,0)
  activateGuide?.()
+ activateJournal?.(navWatcher.signal)
 }
 function showMenu(){
  const label=t('导航','Navigation')
@@ -325,9 +347,10 @@ document.addEventListener('keydown',e=>{
 })
 reduced.addEventListener('change',()=>{playing=!reduced.matches;setMotion()})
 function jumpToPart(){
- const [name,part]=current()
- if(name!==view)return false
- const el=name==='home-1'?(part?destination(part):$('#stage')):/^[1-9]\d*$/.test(part)?$('#part-'+part):null
+ const [name,id,section]=current()
+ if(name!==view||name==='blogs'&&id!==$('.edition')?.dataset.post)return false
+ const part=name==='blogs'?section:id
+ const el=name==='home-1'?destination(part):/^[1-9]\d*$/.test(part)?$('#part-'+part):null
  if(!el)return false
  if(dialog.open)dialog.close()
  el.scrollIntoView({block:'start',behavior:playing?'smooth':'instant'})
@@ -343,7 +366,7 @@ function navigate(event){
  if(currentQuery.toString()!==query.toString()){
    query=currentQuery
    en=(query.get('lang')||storage.get('lang'))==='en'
-   dark=(query.get('theme')||storage.get('theme'))==='dark'
+   dark=(query.get('theme')||storage.get('theme')||'dark')==='dark'
  }
  route(false,event.state)
 }
