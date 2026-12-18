@@ -66,7 +66,7 @@ pub(super) struct ExportArgs {
         long,
         value_name = "CURSOR",
         requires = "project",
-        conflicts_with_all = ["since_cursor", "time", "thread_role", "include", "messages", "with_scope", "reject_secrets", "filter_event_files_to_project"],
+        conflicts_with_all = ["since_cursor", "time", "thread_role", "messages", "with_scope", "reject_secrets"],
         help = "Read redacted conversation changes for a remote URL or all. Start with 0, then use the returned cursor"
     )]
     changes: Option<String>,
@@ -107,6 +107,10 @@ impl ExportArgs {
                 source.as_deref(),
                 &cursor,
                 limit,
+                crate::export::ChangeFields::parse(
+                    include.as_deref(),
+                    filter_event_files_to_project,
+                )?,
             )?;
         } else {
             crate::export::run_cli_with_transform(

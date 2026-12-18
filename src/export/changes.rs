@@ -10,7 +10,23 @@ use crate::db::remote_store::digest;
 use crate::db::store::Store;
 use crate::project_scope::{SelectorForm, classify_selector};
 
-const CHANGES_VERSION: u32 = 1;
+const FIELDS: &str = "metadata,messages,events-hot";
+
+#[derive(Clone, Copy)]
+pub(crate) enum ChangeFields {
+    Conversation,
+    Session { filter: bool },
+}
+
+impl ChangeFields {
+    pub(crate) fn parse(include: Option<&str>, filter: bool) -> Result<Self> {
+        match include {
+            None if !filter => Ok(Self::Conversation),
+            Some(fields) if fields == FIELDS => Ok(Self::Session { filter }),
+            _ => bail!("For session changes, use --include {FIELDS}."),
+        }
+    }
+}
 
 fn position(cursor: &str, stream: &str, high: i64) -> Result<i64> {
     if cursor == "0" {
@@ -44,6 +60,7 @@ pub(crate) fn write_changes(
     source: Option<&str>,
     cursor: &str,
     limit: usize,
+    fields: ChangeFields,
 ) -> Result<()> {
     let remote = match classify_selector(project) {
         SelectorForm::Global => None,
@@ -61,7 +78,22 @@ pub(crate) fn write_changes(
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let stream = digest(&serde_json::to_vec(&(CHANGES_VERSION, generation, &remote, &sources))?);
+    let mut scope = json!({
+        "record_type":"scope", "protocol_version":crate::PROTOCOL_VERSION,
+        "changes_version":1, "remote":remote, "sources":sources,
+    });
+    let stream = match fields {
+        ChangeFields::Conversation => {
+            digest(&serde_json::to_vec(&(1, generation, &remote, &sources))?)
+        }
+        ChangeFields::Session { filter } => {
+            scope["changes_version"] = json!(2);
+            scope["index_id"] = json!(generation);
+            scope["include"] = json!(FIELDS);
+            scope["filter_event_files_to_project"] = json!(filter);
+            digest(&serde_json::to_vec(&(2, generation, &remote, &sources, FIELDS, filter))?)
+        }
+    };
     let after = position(cursor, &stream, high)?;
     let mut spool = BufWriter::new(tempfile::tempfile()?);
     let mut last = after;
@@ -91,7 +123,7 @@ pub(crate) fn write_changes(
         while let Some(row) = rows.next()? {
             let revision: i64 = row.get(0)?;
             ensure!(revision > last && revision <= high, "Invalid change order in the index.");
-            write_change(store, &mut spool, row, revision)?;
+            write_change(store, &mut spool, row, revision, fields)?;
             last = revision;
             count += 1;
         }
@@ -100,15 +132,9 @@ pub(crate) fn write_changes(
     snapshot.commit()?;
     let mut file = spool.into_inner()?;
     file.rewind()?;
-    writeln!(
-        writer,
-        "{}",
-        json!({
-            "record_type":"scope", "protocol_version":crate::PROTOCOL_VERSION,
-            "changes_version":CHANGES_VERSION, "stream_id":stream,
-            "remote":remote, "sources":sources, "after":after.to_string(),
-        })
-    )?;
+    scope["stream_id"] = json!(stream);
+    scope["after"] = json!(after.to_string());
+    writeln!(writer, "{scope}")?;
     std::io::copy(&mut file, &mut writer)?;
     writeln!(
         writer,
@@ -125,6 +151,7 @@ fn write_change(
     writer: &mut impl Write,
     row: &rusqlite::Row<'_>,
     revision: i64,
+    fields: ChangeFields,
 ) -> Result<()> {
     let id: String = row.get(1)?;
     let action: String = row.get(3)?;
@@ -138,6 +165,42 @@ fn write_change(
     if action != "upsert" {
         writeln!(writer, "}}")?;
         return Ok(());
+    }
+    if let ChangeFields::Session { filter } = fields {
+        let session = store
+            .get_session_by_id(&id)?
+            .ok_or_else(|| anyhow::anyhow!("Missing session in the change page."))?;
+        let prior_removal: bool = store.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM export_removals WHERE copy_id=?1)",
+            [&id],
+            |r| r.get(0),
+        )?;
+        write!(
+            writer,
+            ",\"prior_removal\":{prior_removal},\"schema_version\":{}",
+            super::RECORD_SCHEMA_VERSION
+        )?;
+        return super::write_streamed_session(
+            store,
+            writer,
+            session,
+            super::ExportIncludes {
+                messages: true,
+                events: true,
+                usage: false,
+                usage_ownership: false,
+            },
+            &Default::default(),
+            false,
+            ExportTransform {
+                strip_host_paths: true,
+                redact_secrets: true,
+                change_page: true,
+                events_hot: true,
+                filter_event_files_to_project: filter,
+                ..Default::default()
+            },
+        );
     }
     let directory: Option<String> = row.get(5)?;
     let shaper = Shaper::new(

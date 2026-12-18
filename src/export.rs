@@ -18,7 +18,7 @@ mod stream;
 mod transform;
 pub(crate) mod wait;
 
-pub(crate) use changes::write_changes;
+pub(crate) use changes::{ChangeFields, write_changes};
 use stream::write_streamed_session;
 pub(crate) use transform::{ExportTransform, Shaper, parse_since_cursor};
 
@@ -356,6 +356,11 @@ pub(crate) fn write_jsonl_with_transform<W: Write>(
     };
     visit_sessions(store, options, prefetched, |session| {
         let keys = counted.remove(&session.id).unwrap_or_default();
+        write!(
+            spool,
+            "{{\"schema_version\":{},\"record_type\":\"{}\"",
+            RECORD_SCHEMA_VERSION, RECORD_TYPE
+        )?;
         write_streamed_session(
             store,
             &mut spool,

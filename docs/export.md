@@ -125,7 +125,7 @@ Combine matching positions before you export that checkout once.
 The timeout defaults to 60000 milliseconds. Use 0 for an immediate result or up to 300000 for a longer wait.
 Allow extra time for process startup and index access. To cancel, terminate the child and wait for it to exit.
 A wait never scans sources or starts a service. It reports committed session writes, moves, retractions and deletions.
-A failed sync can leave committed changes. An event backfill alone can leave the session unchanged.
+A failed sync can leave committed changes. A change to indexed events advances the session revision even when the messages stay the same.
 
 ## Watch a repository after sync
 
@@ -162,6 +162,27 @@ The stream reports the latest indexed state and can combine intermediate edits. 
 Every change has `stable_id`, `copy_id` and `revision`. Both removal types contain only those fields and `record_type`.
 Revisions are decimal strings. Compare them as integers within one stream. Gaps are normal.
 Reject missing boundaries, unknown records, mismatched scope and non-increasing revisions before you commit anything.
+
+### Include session metadata and events
+
+For a schema 7 session with ordered messages and events, use this exact field list.
+
+```sh
+recall export --project github.com/acme/widget --changes 0 --limit 25 \
+  --include metadata,messages,events-hot --filter-event-files-to-project
+```
+
+This form selects change protocol 2. The default stays at version 1.
+Validate the additional scope fields `index_id`, `include` and `filter_event_files_to_project`.
+A change to the index, selection, fields or file filter requires a separate cursor.
+Each upsert carries `schema_version`, `session`, `messages`, an empty `usage_events` array and `events`.
+Recall applies secret redaction and host path stripping. The optional file filter limits file evidence to the session project.
+Review free text before sharing. Redaction cannot detect all sensitive data.
+
+The `prior_removal` flag reports whether the index records a removal for this copy.
+A move can set this flag even if the consumer never read the previous project.
+A false value cannot prove permission to share history after an index rebuild.
+Removal records and page boundaries follow the same rules as version 1.
 
 ### Match conversations and protect other copies
 
