@@ -1,5 +1,6 @@
 import {cutaway} from './plates.js'
 import {mark} from './brands.js'
+import {cover} from './covers.js'
 const $=selector=>document.querySelector(selector)
 export const smallDocs=matchMedia('(max-width: 860px)')
 const guideState={closed:new Set(),top:0,returnY:0}
@@ -19,17 +20,29 @@ export function toggleTree(open,restore=false){
 }
 function revealCurrent(){
  const list=$('#guide-sections')
- const selected=list?.querySelector('[aria-current=location]')||list?.querySelector('[aria-current=page]')
+ const page=list?.querySelector('[aria-current=page]')
+ const group=page?.nextElementSibling
+ const levels=group?.classList.contains('levels')?group:null
+ const fits=levels&&levels.offsetHeight+page.offsetHeight<list.clientHeight*.8
+ const selected=fits?page:list?.querySelector('[aria-current=location]')||page
  if(!selected||!list.clientHeight||!selected.getClientRects().length)return
  const box=list.getBoundingClientRect()
  const area=selected.getBoundingClientRect()
- const group=selected.nextElementSibling
- const bottom=group?.classList.contains('levels')?Math.min(group.getBoundingClientRect().bottom,area.bottom+list.clientHeight*.44):area.bottom
- if(area.top<box.top+6||bottom>box.bottom-6)list.scrollTop+=area.top-box.top-list.clientHeight*.25
+ const bottom=fits?levels.getBoundingClientRect().bottom:area.bottom
+ const visible=area.top>=box.top&&bottom<=box.bottom
+ if(visible&&!list.scrollTop)return
+ const space=box.height-(bottom-area.top)
+ const offset=visible?0:area.top-box.top-Math.min(box.height*.22,space/2)
+ const start=Math.min(offset,list.scrollHeight-list.clientHeight-list.scrollTop)
+ const rows=[...list.querySelectorAll('summary,details[open] a')].map(row=>row.getBoundingClientRect().top-box.top)
+ const aligned=rows.findLast(y=>y<=start+1&&y>=bottom-box.bottom-1)
+ list.scrollTop+=aligned??offset
 }
 
 export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,markdown,signal}){
  const index=book.indexOf(view)
+ const symbols=['terminal','usage','sync','package','connect']
+ const artwork=['terminal','usage','tokens','changes','handoff']
  const titles=()=>pages.map((p,i)=>i?p.title:t('快速开始','Quick start'))
  const chaptersByTopic=()=>[
   [t('开始使用','Get started'),[0,1,2,3,4]],
@@ -41,10 +54,11 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
  function guideRail(i){
   if(book.length===1){
     const anchors=pages[i].parts.map(({label},k)=>link(view+'/'+(k+1),esc(label),'section-link')).join('')
-    return `<aside class="doc-rail" id="doc-tree"><nav id="guide-sections" class="contents" aria-label="${t('本页目录','On this page')}">${link(view,icon('docs',18)+titles()[i],'page-link')}<div class="levels">${anchors}</div></nav></aside>`
+    return `<aside class="doc-rail" id="doc-tree"><nav id="guide-sections" class="contents" aria-label="${t('本页目录','On this page')}">${link(view,icon('terminal',18)+titles()[i],'page-link')}<div class="levels">${anchors}</div></nav></aside>`
   }
   const search=t('搜索文档','Search docs')
   return `<aside class="doc-rail" id="doc-tree">
+    <div class="legend">${t('使用指南','Guide')} <output aria-live="polite">${book.length}</output></div>
     <label class="guide-search">${icon('search',17)}<input type="search" aria-label="${search}" placeholder="${search}" autocomplete="off" spellcheck="false" aria-controls="guide-sections"><kbd>/</kbd></label>
     <nav id="guide-sections" aria-label="${t('文档目录','Guide chapters')}">${tree(i)}</nav>
   </aside>`
@@ -62,15 +76,15 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
       const matches=exact||!term||[name,labels[j],page.title,page.lead].some(contains)
       const children=page.parts.map(({label,body},k)=>{
         if(exact||(term?!contains(label+' '+body):!current))return ''
-        return link(id+'/'+(k+1),esc(label),'section-link')
+        return link(id+'/'+(k+1),`<span aria-hidden="true">${String(k+1).padStart(2,'0')}</span>${esc(label)}`,'section-link')
       }).join('')
       if(!matches&&!children)return ''
-      const row=link(id,icon('docs',17)+'<span>'+esc(labels[j])+'</span>','page-link')
+      const row=link(id,'<span class="pointer" aria-hidden="true">❯</span>'+esc(labels[j]),'page-link')
       return row+(children?`<div class="levels">${children}</div>`:'')
     }).join('')
     if(!list)return ''
     const open=term||!guideState.closed.has(g)
-    return `<details data-topic="${g}" ${open?'open':''}><summary>${esc(name)}${icon('down',14)}</summary>${list}</details>`
+    return `<details data-topic="${g}" ${open?'open':''}><summary>${icon(symbols[g],16)}${esc(name)}${icon('down',14)}</summary>${list}</details>`
   }).join('')
   return groups||`<p class="no-sections" role="status">${t('没有找到匹配的内容。','No matching sections.')}</p>`
  }
@@ -99,6 +113,8 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
     remember()
     filter=field.value.trim().toLowerCase()
     list.innerHTML=tree(i,filter)
+    const matches=list.querySelectorAll('.page-link').length
+    $('.doc-rail output').textContent=filter?matches+'/'+book.length:book.length
     list.scrollTop=filter?0:guideState.top
     highlightSection()
     if(!filter)revealCurrent()
@@ -141,12 +157,15 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
   const order=topics.flatMap(([,items])=>items)
   const pos=order.indexOf(i)
   const before=order[pos-1],after=order[pos+1]
-  const next=after===undefined?link('home-1/features',t('生成搜索命令','Build a search command')+icon('arrow')):link(book[after],titles()[after]+icon('arrow'))
+  const next=after===undefined?link('home-1/commands',t('命令速查','Command reference')+icon('arrow')):link(book[after],titles()[after]+icon('arrow'))
   const prev=pos?link(book[before],icon('back')+titles()[before]):''
-  const install=i?link('install',t('安装 Recall','Install Recall')):''
-  const heading=`<div class="doc-heading"><div class="doc-meta">${topics[groupIndex][0]}${install}</div><h1>${esc(title)}</h1><p>${inline(lead)}</p></div>`
+  const install=i?link('install',icon('install',15)+t('安装 Recall','Install Recall')):''
+  const heading=`<div class="doc-heading">
+   <div class="doc-meta"><span>${icon(symbols[groupIndex],17)}${topics[groupIndex][0]}</span>${install}</div>
+   <h1>${esc(title)}</h1><p>${inline(lead)}</p>${cover(artwork[groupIndex])}
+  </div>`
   const body=`${content}<div class="pagination">${prev}${next}</div>`
-  const diagram=view==='install'?`<figure class="blueprint"><div class="plate-top"><span>${icon('terminal',19)} ${titles()[i]}</span><span class="plate-progress"></span></div>${cutaway(view,parts,t)}<figcaption class="plate-caption"></figcaption></figure>`:''
+  const diagram=view==='install'?`<figure class="blueprint"><div class="legend">${t('操作速查','Quick reference')}</div><span class="plate-progress"></span>${cutaway(view,parts,t,esc)}</figure>`:''
   $('#reader').innerHTML=`<div class="atlas">${guideRail(i)}<article>${heading}${diagram}<div class="prose">${body}</div></article></div>`
   document.title=title+' · Recall'
  }
@@ -168,25 +187,14 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
   const parts=[...document.querySelectorAll('.atlas article section')]
   if(!parts.length)return
   const plate=$('.blueprint')
-  const caption=$('.plate-caption')
-  const layers=plate?[...plate.querySelectorAll('.sheet')].reverse():[]
+  const layers=plate?.querySelectorAll('.sheet')
   const steps=pages[index].parts
   let active=-1,displayed=-1
   function show(index){
     if(!plate||index===displayed)return
     displayed=index
-    const first=Math.floor(index/3)*3
-    plate.dataset.level=String(index-first)
     plate.querySelector('.plate-progress').textContent=String(index+1).padStart(2,'0')+' / '+String(steps.length).padStart(2,'0')
-    for(const [offset,layer] of layers.entries()){
-      const n=first+offset
-      layer.parentNode.style.display=steps[n]?'':'none'
-      if(!steps[n])continue
-      layer.setAttribute('href','#'+view+'/'+(n+1))
-      layer.setAttribute('aria-label',steps[n].label)
-      layer.querySelector('text').textContent=String(n+1).padStart(2,'0')
-    }
-    caption.innerHTML=`<b>${String(index+1).padStart(2,'0')}</b>${esc(steps[index].label)}`
+    layers.forEach((link,i)=>link.classList.toggle('active',i===index))
   }
   function update(){
     if($('.doc-rail.expanded'))return
@@ -221,7 +229,10 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
     el.addEventListener('focusout',update,options)
   }
   document.addEventListener('scroll',update,options)
-  window.addEventListener('resize',update,options)
+  window.addEventListener('resize',()=>{
+    update()
+    if(!$('.guide-search input')?.value)revealCurrent()
+  },options)
   window.addEventListener('hashchange',update,options)
   update()
  }

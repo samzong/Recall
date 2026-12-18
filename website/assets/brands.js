@@ -1,4 +1,4 @@
-const names={
+export const names={
  claude:'Claude Code',codex:'Codex',opencode:'OpenCode',gemini:'Gemini CLI',cursor:'Cursor',copilot:'Copilot CLI',
  amp:'Amp',agy:'Antigravity CLI',agydesktop:'Antigravity desktop',cherrystudio:'Cherry Studio',cline:'Cline',
  codebuddy:'CodeBuddy',codewhale:'CodeWhale',copilotchat:'Copilot Chat',crush:'Crush',deepseek:'DeepSeek Harness',devin:'Devin',
@@ -26,7 +26,8 @@ export function sources(t){
      <div id="brand-field" inert><div class="brand-sheet"><div class="brand-set">${rows.join('')}</div></div></div>
    </div>`
  }
-export function installSources({host,motion,signal}){
+let pinnedId
+export function installSources({host,motion,signal,select}){
    const sources=host.querySelector('.sources')
    const orbit=document.getElementById('orbit')
    const copy=host.querySelector('.hero-copy')
@@ -35,7 +36,7 @@ export function installSources({host,motion,signal}){
    const buttons=[...sources.querySelectorAll('[data-tool]')]
    const events={signal}
    const letters=[...copy.querySelectorAll('h1 span')].reverse()
-   let active=null,pinned=null,wave=[]
+   let active,pinned=buttons.find(button=>button.dataset.tool===pinnedId)||null,wave=[]
    function illuminate(){
      if(copy.inert||document.documentElement.classList.contains('paused'))return
      for(const animation of wave)animation.cancel()
@@ -48,8 +49,11 @@ export function installSources({host,motion,signal}){
        el.setAttribute('aria-pressed',String(el===pinned))
        el.classList.toggle('preview',el===button)
      }
+     pinnedId=pinned?.dataset.tool
+     open.classList.toggle('selected',!!pinned&&field.contains(pinned))
      if(active===button)return
      active=button
+     select(button?.dataset.tool)
      if(!button){motion?.({logo:null});return}
      const image=button.querySelector('img')
      const present=()=>{
@@ -66,7 +70,7 @@ export function installSources({host,motion,signal}){
      open.setAttribute('aria-expanded',value)
      copy.inert=value
      field.inert=!value
-     if(!value)clear()
+     if(!value)show(pinned)
    }
    open.addEventListener('click',()=>expand(field.inert),events)
    orbit.addEventListener('pointerdown',clear,events)
@@ -76,7 +80,7 @@ export function installSources({host,motion,signal}){
    document.addEventListener('pointerdown',dismiss,events)
    document.addEventListener('focusin',dismiss,events)
    document.addEventListener('keydown',event=>{
-     if(event.key!=='Escape'||document.querySelector('dialog[open]'))return
+     if(event.key!=='Escape'||event.defaultPrevented||event.target.closest?.('.tape')||document.querySelector('dialog[open]'))return
      if(!field.inert){
        expand(false)
        open.focus({preventScroll:true})
@@ -100,10 +104,20 @@ export function installSources({host,motion,signal}){
    },events)
    for(const button of buttons){
      button.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch')show(button)},events)
-     button.addEventListener('pointerleave',event=>{if(event.pointerType!=='touch')show(pinned)},events)
+     button.addEventListener('pointerleave',event=>{
+       if(event.pointerType!=='touch'&&!event.relatedTarget?.closest?.('[data-tool]'))show(pinned)
+     },events)
      button.addEventListener('focus',()=>{if(button.matches(':focus-visible'))show(button)},events)
-     button.addEventListener('blur',()=>show(pinned),events)
-     button.addEventListener('click',()=>{pinned=pinned===button?null:button;show(pinned)},events)
+     button.addEventListener('blur',event=>{if(!event.relatedTarget?.closest?.('[data-tool]'))show(pinned)},events)
+     button.addEventListener('click',()=>{
+       pinned=pinned===button?null:button
+       show(pinned)
+       if(!field.inert)expand(false)
+     },events)
    }
-   signal.addEventListener('abort',clear,{once:true})
+   show(pinned)
+   signal.addEventListener('abort',()=>{
+     for(const animation of wave)animation.cancel()
+     motion?.({logo:null})
+   },{once:true})
  }

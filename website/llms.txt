@@ -6,7 +6,19 @@
 
 - [Find your first conversation](assets/guide.en.md) · [找回一段对话](assets/guide.zh.md)
 - [Install and search](index.html#install)
-- [Build a search command](index.html#home-1/features)
+- [Watch the terminal demo and switch agents](index.html#home-1/features)
+- [View the example in the actual terminal interface](assets/recall-retries.webp)
+- [Search the local index offline](index.html#home-1/local)
+- [Sync selected projects between computers](index.html#home-1/remote-sync)
+- [Preview a conversation before you publish it](index.html#home-1/share)
+- [Continue in the same tool or switch tools](index.html#home-1/handoff)
+- [Search conversations that teammates share](index.html#home-1/team)
+- [Connect via MCP](index.html#home-1/mcp)
+- [Trace file operations](index.html#home-1/history)
+- [Explore usage by token count, project or skill](index.html#home-1/usage)
+- [Copy commands for common tasks](index.html#home-1/commands)
+
+The home page shows recordings of Recall 1.2.0 with isolated sample sessions. In Usage, select Tokens, Projects or Skills to view the corresponding report. Select an agent icon to see a search filtered to that source. Each search demo shows a query, the matching sessions and the original messages. Visitors can pause and use the arrow keys, Enter and Esc inside the demo. Playback starts on request if the system prefers reduced motion. In Git repositories, use --project all with both sync and search to include other projects.
 
 ## Command guides
 

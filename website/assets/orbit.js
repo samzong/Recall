@@ -41,14 +41,14 @@ void main(){
  p=mix(p,point,gather)+sin(gather*3.1415926)*vec2(.21*cos(u*3.+v),.19*sin(u-v));
  gl_Position=vec4(p.x*.91,-p.y,0.,1.);
  float f=.48+.27*sin(u+v+ph)+.19*sin(2.*u)+.27*cos(u);
- vec3 cold=mix(vec3(.28,.20,.65),vec3(.12,.28,.68),smoothstep(.08,.56,f));
- cold=mix(cold,vec3(.15,.52,.74),smoothstep(.55,1.,f));
- vec3 hot=mix(vec3(.36,.32,.74),vec3(.35,.72,.95),smoothstep(.1,.9,f));
+ vec3 cold=mix(vec3(.16,.29,.72),vec3(.02,.40,.59),smoothstep(.08,.56,f));
+ cold=mix(cold,vec3(.02,.57,.51),smoothstep(.55,1.,f));
+ vec3 hot=mix(vec3(.23,.35,.74),vec3(.25,.93,.82),smoothstep(.1,.9,f));
  float alpha=(.29+.15*cos(v*3.+.65*s)+.17*light+.12*rd);
  alpha*=1.-smoothstep(.91,1.,max(abs(p.x*.91),abs(p.y)));
  vec3 tint=mix(cold,hot,theme)+light*.14;
  float run=smoothstep(-.66,.7,point.x*.6+point.y*.55+.28*sin(time*1.2));
- vec3 ink=mix(vec3(.36,.24,.79),vec3(.14,.58,.91),run);
+ vec3 ink=mix(vec3(.26,.32,.84),vec3(.11,.88,.80),run);
  tint=mix(tint,mix(ink,tint,.23),gather);
  alpha*=mix(1.,mix(.88,.48,theme),gather);
  color=vec4(tint,alpha*mix(1.22,1.04,theme));
@@ -59,7 +59,7 @@ precision mediump float;
 in vec4 color;
 out vec4 pixel;
 void main(){
- float fade=1.-smoothstep(.25,.5,length(gl_PointCoord-.5));
+ float fade=1.-smoothstep(.38,.5,max(abs(gl_PointCoord.x-.5),abs(gl_PointCoord.y-.5)));
  pixel=vec4(color.rgb,color.a*fade);
 }`
 function samples(image){
@@ -196,7 +196,7 @@ export function ring(host,initialPlay) {
      surface.width=side
      surface.height=Math.round(host.clientHeight*ratio)
    }
-   count=width<470?72000:149000
+   count=Math.min(149000,Math.max(72000,Math.round(72000*(width/300)**2)))
    if(!playing){
      if(queued!==shape)loadShape()
      mix=shape?1:0

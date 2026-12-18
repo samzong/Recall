@@ -4,7 +4,7 @@
 
 Write for someone who has used a coding assistant and has never used Recall.
 The first useful result is a conversation they recognize on their own computer.
-Keep the path from **Get Recall** to that result short.
+Keep the path from **Install guide** to that result short.
 
 - Keep installation, the first search, and help for an empty result together at `#install`.
 - Check commands and shortcuts against the released CLI and the matching source before you recommend them.
@@ -43,6 +43,8 @@ blueprint preview .
 ```
 
 Open the preview on desktop and mobile.
-Follow **Get Recall** from `#home-1`. Test the section links, command copy buttons, and the return to the search builder.
+Follow **Install guide** from `#home-1`. Check that the last guide page links back to **Command reference**.
+Open `#home-1/command` and `#home-1/commands`. Both should reach the same copyable commands.
+Switch agents and check the search recording. Visit all nine feature tabs and press `m` in Usage to cycle through the reports.
 Check both languages, light and dark themes, and keyboard navigation.
 Check that old links open a usable page without requests for deleted files.
