@@ -12,6 +12,8 @@ Jump between Claude Code, Codex, and whatever comes next; Recall pulls those sca
 brew install samzong/tap/recall
 ```
 
+Before you try Recall 1.2, [back up your index](#back-up-and-restore-the-index). Recall 1.1.0 cannot open the upgraded index.
+
 ## Usage
 
 ```bash
@@ -45,6 +47,38 @@ With Skill use **Recall** is the best way.
 ```bash
 recall skill install # auto detect agents and install skills
 ```
+
+## Back up and restore the index
+
+The first writable open in Recall 1.2 upgrades the index from schema 35 to 38.
+Even `recall info` can start the upgrade. Recall does not create a backup for this upgrade.
+
+1. Before you switch versions, pause all jobs that run Recall. Close the TUI, MCP servers and extension workers.
+2. Open a terminal in the directory that contains `recall.db`. Use a private directory for the backup.
+   The defaults are `~/Library/Application Support/recall` on macOS, `$XDG_DATA_HOME/recall` (usually `~/.local/share/recall`) on Linux and `%APPDATA%\recall` on Windows.
+3. With the SQLite CLI, use an unused backup filename. Copying only `recall.db` can miss committed writes in `recall.db-wal`.
+
+```sh
+sqlite3 "file:recall.db?mode=rw" ".backup 'before-recall-1.2.db'"
+sqlite3 "file:before-recall-1.2.db?mode=rw" "PRAGMA integrity_check; PRAGMA user_version;"
+```
+
+For a Recall 1.1.0 index, continue only if the commands succeed and print `ok` and `35`.
+Keep the backup private. It contains session data.
+
+To return to 1.1.0, stop Recall and its jobs again.
+Move `recall.db` and any `recall.db-wal` and `recall.db-shm` files together to a separate private directory.
+Keep them for recovery. From the original directory, restore the backup and make sure that it passes the same checks.
+
+```sh
+sqlite3 recall.db ".restore 'before-recall-1.2.db'"
+sqlite3 "file:recall.db?mode=rw" "PRAGMA integrity_check; PRAGMA user_version;"
+```
+
+Install the previous binary before you run Recall again. Run `recall --version` and `recall info` before you resume jobs.
+The restored index lacks all later changes. Sync can recover sessions from available source files.
+It cannot recover later index-only changes such as forgotten session markers.
+Review exclusions before you sync. Reconcile [change consumers](docs/export.md#recover-and-change-indexes) from `0` when you use them again.
 
 ## Support
 

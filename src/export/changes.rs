@@ -78,22 +78,11 @@ pub(crate) fn write_changes(
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let mut scope = json!({
-        "record_type":"scope", "protocol_version":crate::PROTOCOL_VERSION,
-        "changes_version":1, "remote":remote, "sources":sources,
-    });
-    let stream = match fields {
-        ChangeFields::Conversation => {
-            digest(&serde_json::to_vec(&(1, generation, &remote, &sources))?)
-        }
-        ChangeFields::Session { filter } => {
-            scope["changes_version"] = json!(2);
-            scope["index_id"] = json!(generation);
-            scope["include"] = json!(FIELDS);
-            scope["filter_event_files_to_project"] = json!(filter);
-            digest(&serde_json::to_vec(&(2, generation, &remote, &sources, FIELDS, filter))?)
-        }
+    let (include, filter) = match fields {
+        ChangeFields::Conversation => (None, false),
+        ChangeFields::Session { filter } => (Some(FIELDS), filter),
     };
+    let stream = digest(&serde_json::to_vec(&(&generation, &remote, &sources, include, filter))?);
     let after = position(cursor, &stream, high)?;
     let mut spool = BufWriter::new(tempfile::tempfile()?);
     let mut last = after;
@@ -132,8 +121,12 @@ pub(crate) fn write_changes(
     snapshot.commit()?;
     let mut file = spool.into_inner()?;
     file.rewind()?;
-    scope["stream_id"] = json!(stream);
-    scope["after"] = json!(after.to_string());
+    let scope = json!({
+        "record_type": "scope", "protocol_version": crate::PROTOCOL_VERSION,
+        "index_id": generation, "remote": remote, "sources": sources,
+        "include": include, "filter_event_files_to_project": filter,
+        "stream_id": stream, "after": after.to_string(),
+    });
     writeln!(writer, "{scope}")?;
     std::io::copy(&mut file, &mut writer)?;
     writeln!(

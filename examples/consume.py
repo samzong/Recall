@@ -31,7 +31,9 @@ def read_page(remote, cursor, env=None):
         env=env, capture_output=True, check=True)
     head, *events, tail = map(json.loads, result.stdout.splitlines())
     stream = head["stream_id"]
-    if (head["record_type"] != "scope" or head["changes_version"] != 1
+    if (head["record_type"] != "scope" or head["include"] is not None
+            or not re.fullmatch("[0-9a-f]{32}", head["index_id"])
+            or head["filter_event_files_to_project"] is not False
             or head["protocol_version"] != 2 or head["remote"] != remote
             or head["sources"] is not None or not re.fullmatch("[0-9a-f]{64}", stream)):
         raise ValueError("Unexpected change stream")
