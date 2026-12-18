@@ -46,7 +46,7 @@ Open a terminal in your project folder. Run this command to update the local ind
 recall sync
 ```
 
-Inside a Git repository, sync and search default to that project. Elsewhere, they cover all projects. With the Team client installed, searches can send terms and repository IDs to Team. Team messages can fall outside local filters. For local results only, use `recall session list`.
+Inside a Git repository, sync and search default to that project. Elsewhere, they cover all projects. With the Team client installed, searches can send terms and repository IDs to Team. Team messages can fall outside local filters. For local results only, use `recall session list --local-only`.
 
 ## Find the matching line
 

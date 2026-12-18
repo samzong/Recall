@@ -44,6 +44,7 @@ const commands=new Map([
  ['recall','install'],
  ['recall search','search'],
  ['recall session list','session-list'],
+ ['recall session list --local-only','session-list'],
  ['recall session resume','session-resume'],
  ['recall session handoff','session-handoff'],
  ['recall usage','usage'],
@@ -59,7 +60,8 @@ const commands=new Map([
  ['recall export wait','export-wait'],
  ['recall export --changes','export-changes']
 ])
-const book=[...commands.values()]
+const book=[...new Set(commands.values())]
+const commandLinks=()=>[...document.querySelectorAll('article .command-link')]
 const chapter=()=>book.indexOf(view)
 const isHome=()=>view==='home-1'
 const link=(to,inner,cls='')=>`<a href="#${to}" class="${cls}" ${view===to?'aria-current="page"':''}>${inner}</a>`
@@ -211,8 +213,8 @@ async function route(translate=false,restore){
  if(token!==request)return
  const anchor=view==='home-1'?destination(part):/^[1-9]\d*$/.test(part)?$('#part-'+part):null
  const same=section&&document.getElementById(section)
- const origin=restore?.command&&[...document.querySelectorAll('article .command-link')].find(a=>a.hash===restore.command)
- if(origin){
+ const origin=restore?.command&&commandLinks()[restore.index]
+ if(origin&&origin.hash===restore.command){
    await new Promise(requestAnimationFrame)
    if(token!==request)return
    origin.scrollIntoView({block:'center',behavior:'instant'})
@@ -268,7 +270,7 @@ function setTheme(){
 }
 document.addEventListener('click',event=>{
  const anchor=event.target.closest('a')
- if(anchor?.classList.contains('command-link')&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey)history.replaceState({command:anchor.hash},'')
+ if(anchor?.classList.contains('command-link')&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey)history.replaceState({command:anchor.hash,index:commandLinks().indexOf(anchor)},'')
  if(anchor&&dialog.open)dialog.close()
  if(event.target===dialog){
    const r=dialog.getBoundingClientRect()
