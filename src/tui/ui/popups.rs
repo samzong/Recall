@@ -81,13 +81,11 @@ pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<Ico
         let enabled = app.config.is_source_enabled(source_id);
         let prefix = if enabled { "[x]" } else { "[ ]" };
         let style = if app.settings_selected == index + 1 { selected_style } else { normal_style };
-        let (line, bitmap) = super::source_row(app, width, prefix, source_id, label);
-        if let Some(bitmap) = bitmap
-            && let Some(offset) = (index + 2).checked_sub(scroll as usize)
-            && offset < visible_lines
-        {
-            icon_slots.push(IconSlot::new(popup.x + 6, popup.y + 1 + offset as u16, bitmap));
-        }
+        let row = (index + 2)
+            .checked_sub(scroll as usize)
+            .and_then(|offset| block.inner(popup).rows().nth(offset))
+            .unwrap_or_default();
+        let line = super::source::source_row(app, icon_slots, row, prefix, source_id, label);
         lines.push(line.style(style));
     }
 

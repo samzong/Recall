@@ -6,7 +6,7 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
-use crate::tui::icon_graphics::{ICON_CELL_WIDTH, IconSlot, clip_icon_slots};
+use crate::tui::icon_graphics::{IconSlot, clip_icon_slots};
 use crate::tui::layout::search_layout;
 use crate::tui::search_state::{FilterFocus, PanelFocus};
 use crate::tui::source_brand::{IconMode, source_brand_color};
@@ -15,6 +15,7 @@ use crate::tui::theme::THEME;
 use crate::types::Role;
 
 use super::popups::render_status_bar;
+use super::source::{SourceLabel, push_source_filter};
 use super::{render_vertical_scrollbar, row_visible, truncate_label, truncate_to_width};
 
 pub(super) fn render_search(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
@@ -65,39 +66,10 @@ pub(super) fn render_filters(f: &mut Frame, app: &App, area: Rect, icon_slots: &
     let time_label = app.time_filter_label();
     let sort_label = app.sort_label();
 
-    let explicit_sources = app.active_explicit_sources();
     let chip = Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD);
-    let mut spans = vec![Span::styled(" S:", Style::default().fg(THEME.text_muted))];
-    if app.icon_mode == IconMode::Off || explicit_sources.is_empty() {
-        spans.push(Span::styled(format!("[{}]", app.source_filter_label()), chip));
-    } else {
-        spans.push(Span::styled("[", chip));
-        let mut x = area.x.saturating_add(4);
-        for (idx, id) in explicit_sources.iter().take(2).enumerate() {
-            if idx > 0 {
-                let separator = if app.icon_mode == IconMode::Fallback { ", " } else { " " };
-                spans.push(Span::styled(separator, chip));
-                x = x.saturating_add(separator.len() as u16);
-            }
-            if let Some(bitmap) = app.icon_mode.bitmap(id)
-                && x.saturating_add(ICON_CELL_WIDTH) <= area.right()
-                && area.height > 0
-            {
-                icon_slots.push(IconSlot::new(x, area.y, bitmap));
-                spans.push(Span::raw("  "));
-                x = x.saturating_add(ICON_CELL_WIDTH);
-            } else {
-                let label = app.source_label_for(id);
-                spans.push(Span::styled(label, chip.fg(source_brand_color(id))));
-                x = x.saturating_add(label.width() as u16);
-            }
-        }
-        if explicit_sources.len() > 2 {
-            spans.push(Span::styled(format!(", +{}", explicit_sources.len() - 2), chip));
-        }
-        spans.push(Span::styled("]", chip));
-    }
-    spans.extend([
+    let mut line = Line::from(Span::styled(" S:", Style::default().fg(THEME.text_muted)));
+    push_source_filter(&mut line, app, icon_slots, area, chip, false);
+    line.spans.extend([
         Span::styled("  P:", Style::default().fg(THEME.text_muted)),
         Span::styled(
             format!("[{project_label}]"),
@@ -116,7 +88,7 @@ pub(super) fn render_filters(f: &mut Frame, app: &App, area: Rect, icon_slots: &
         Span::styled("  Ctrl+F", Style::default().fg(THEME.text_muted)),
     ]);
 
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    f.render_widget(Paragraph::new(line), area);
 }
 
 pub(super) fn render_filter_picker(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
@@ -242,7 +214,6 @@ pub(super) fn render_result_list(
             let s = &result.session;
             let age = crate::utils::format_age(s.started_at);
             let source_label = app.source_label_for(&s.source);
-            let icon_bitmap = app.icon_mode.bitmap(&s.source);
             let passive_selected = !focused && i == app.selected_index;
             let selected_text_style =
                 Style::default().fg(THEME.border_focus).add_modifier(Modifier::BOLD);
@@ -285,21 +256,20 @@ pub(super) fn render_result_list(
                 if let Some(span) = check_span {
                     spans.push(span);
                 }
-                let source_w = if let Some(bitmap) = icon_bitmap
-                    && budget >= ICON_CELL_WIDTH as usize
-                {
-                    let icon_x = list_inner.x + check_w as u16;
-                    icon_slots.push(IconSlot::new(icon_x, list_inner.y + offset as u16, bitmap));
-                    if i == app.selected_index {
-                        let gap = if budget > ICON_CELL_WIDTH as usize + 1 { 1 } else { 2 };
-                        highlight_x = icon_x + ICON_CELL_WIDTH + gap;
-                    }
-                    spans.push(Span::raw("  "));
-                    ICON_CELL_WIDTH as usize
-                } else {
-                    spans.push(Span::styled(truncate_to_width(source_label, budget), source_style));
-                    UnicodeWidthStr::width(source_label)
-                };
+                let row = Rect::new(
+                    list_inner.x + check_w as u16,
+                    list_inner.y + offset as u16,
+                    budget as u16,
+                    1,
+                );
+                let source =
+                    SourceLabel::leading(app, icon_slots, row, 0, &s.source, "", source_label);
+                let source_w = source.text.width();
+                if source.has_icon && i == app.selected_index {
+                    let gap = if budget > source_w + 1 { 1 } else { 2 };
+                    highlight_x = row.x + source_w as u16 + gap;
+                }
+                spans.push(Span::styled(truncate_to_width(&source.text, budget), source_style));
 
                 if source_w + 1 < budget {
                     let host_label = truncate_to_width(&crate::host::label(&s.locations), 18);

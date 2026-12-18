@@ -156,55 +156,13 @@ pub(super) fn render_filter_picker(
     } else {
         (area.width.min(76), " Filters > Source ", "press / to filter", " No sources")
     };
-    let rows: Vec<Option<(Line<'_>, Option<&'static crate::tui::agent_icon_data::IconBitmap>)>> =
-        if project {
-            app.project_picker_rows()
-                .iter()
-                .map(|row| match *row {
-                    ProjectPickerRow::All => {
-                        let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
-                        Some((Line::from(format!(" {marker} All projects")), None))
-                    }
-                    ProjectPickerRow::Project(index) => {
-                        app.project_directories.get(index).map(|project| {
-                            let marker = if app.filters.project.as_deref()
-                                == Some(project.directory.as_str())
-                            {
-                                "(*)"
-                            } else {
-                                "( )"
-                            };
-                            let path = truncate_start(
-                                &project.directory,
-                                width.saturating_sub(30) as usize,
-                            );
-                            (Line::from(format!(" {marker} {path}  {}", project.sessions)), None)
-                        })
-                    }
-                })
-                .collect()
-        } else {
-            app.source_picker_rows()
-                .iter()
-                .map(|row| match *row {
-                    SourcePickerRow::All => {
-                        let marker = if app.filters.sources.is_empty() { "(*)" } else { "( )" };
-                        Some((Line::from(format!(" {marker} All enabled sources")), None))
-                    }
-                    SourcePickerRow::Source(index) => {
-                        app.all_sources.get(index).map(|(source_id, label)| {
-                            let marker = if app.source_is_selected_in_picker(source_id) {
-                                "[x]"
-                            } else {
-                                "[ ]"
-                            };
-                            super::source_row(app, width, marker, source_id, label)
-                        })
-                    }
-                })
-                .collect()
-        };
-    let desired_height = rows.len().saturating_add(7).min(u16::MAX as usize) as u16;
+    let (projects, sources) = if project {
+        (app.project_picker_rows(), Vec::new())
+    } else {
+        (Vec::new(), app.source_picker_rows())
+    };
+    let row_count = projects.len() + sources.len();
+    let desired_height = row_count.saturating_add(7).min(u16::MAX as usize) as u16;
     let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
@@ -238,27 +196,45 @@ pub(super) fn render_filter_picker(
         ]),
         Line::from(""),
     ];
-    if rows.is_empty() {
+    if row_count == 0 {
         lines.push(Line::from(Span::styled(empty, muted_style)));
-    } else {
-        for (offset, row) in rows.into_iter().skip(start).take(visible_rows).enumerate() {
-            if let Some((line, bitmap)) = row {
-                let style =
-                    if start + offset == picker.selected { selected_style } else { normal_style };
-                if let Some(bitmap) = bitmap {
-                    let icon_x = popup.x.saturating_add(6);
-                    let icon_y = popup.y.saturating_add(3 + offset as u16);
-                    if icon_x.saturating_add(crate::tui::icon_graphics::ICON_CELL_WIDTH)
-                        < popup.right()
-                        && icon_y < popup.bottom().saturating_sub(1)
-                    {
-                        icon_slots
-                            .push(crate::tui::icon_graphics::IconSlot::new(icon_x, icon_y, bitmap));
-                    }
+    }
+    for index in start..row_count.min(start + visible_rows) {
+        let style = if index == picker.selected { selected_style } else { normal_style };
+        let line = if project {
+            match projects[index] {
+                ProjectPickerRow::All => {
+                    let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
+                    Line::from(format!(" {marker} All projects"))
                 }
-                lines.push(line.style(style));
+                ProjectPickerRow::Project(i) => {
+                    let project = &app.project_directories[i];
+                    let marker =
+                        if app.filters.project.as_deref() == Some(project.directory.as_str()) {
+                            "(*)"
+                        } else {
+                            "( )"
+                        };
+                    let path =
+                        truncate_start(&project.directory, width.saturating_sub(30) as usize);
+                    Line::from(format!(" {marker} {path}  {}", project.sessions))
+                }
             }
-        }
+        } else {
+            match sources[index] {
+                SourcePickerRow::All => {
+                    let marker = if app.filters.sources.is_empty() { "(*)" } else { "( )" };
+                    Line::from(format!(" {marker} All enabled sources"))
+                }
+                SourcePickerRow::Source(i) => {
+                    let (id, label) = &app.all_sources[i];
+                    let marker = if app.source_is_selected_in_picker(id) { "[x]" } else { "[ ]" };
+                    let row = block.inner(popup).rows().nth(lines.len()).unwrap_or_default();
+                    super::source::source_row(app, icon_slots, row, marker, id, label)
+                }
+            }
+        };
+        lines.push(line.style(style));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(vec![

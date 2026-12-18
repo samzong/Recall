@@ -5,50 +5,40 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::tui::app::App;
+use crate::tui::icon_graphics::IconSlot;
 use crate::tui::theme::THEME;
 use crate::tui::usage_state::ChartMetric;
 use crate::usage::{ProjectUsageEntry, ProjectUsageReport};
 
-use super::usage::render_usage_status;
+use super::usage::{render_usage_status, usage_controls};
 use super::usage_chart::sparkline_string;
 use super::{format_compact, format_count, render_vertical_scrollbar, truncate_label};
 
-pub(super) fn render_projects_dashboard(f: &mut Frame, app: &App) {
+pub(super) fn render_projects_dashboard(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(6), Constraint::Min(8), Constraint::Length(1)])
         .split(area);
 
-    render_projects_header(f, app, outer[0]);
+    render_projects_header(f, app, outer[0], icon_slots);
     render_projects_table(f, app, outer[1]);
     render_usage_status(f, app, outer[2]);
 }
 
-pub(super) fn render_projects_header(f: &mut Frame, app: &App, area: Rect) {
+pub(super) fn render_projects_header(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    icon_slots: &mut Vec<IconSlot>,
+) {
     let block = Block::default()
         .title(" Recall Project Usage ")
         .borders(Borders::ALL)
         .border_style(Style::default().fg(THEME.border_focus));
 
-    let chip = Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD);
     let muted = Style::default().fg(THEME.text_muted);
-
-    let mut control = vec![
-        Span::styled(" range ", muted),
-        Span::styled(format!("[{}]", app.usage.time_label()), chip),
-        Span::styled(" source ", muted),
-        Span::styled(format!("[{}]", app.source_filter_label()), chip),
-        Span::styled(" metric ", muted),
-        Span::styled(format!("[{}]", app.usage.metric_label()), chip),
-        Span::styled(" tab ", muted),
-        Span::styled(format!("[{}]", app.usage.tab_label()), chip),
-    ];
-    if app.sync_in_flight {
-        control.push(Span::styled("  syncing...", muted));
-    }
-
-    let mut lines = vec![Line::from(control)];
+    let mut lines = vec![usage_controls(app, block.inner(area), icon_slots)];
 
     if app.usage.is_dashboard_loading() {
         lines.push(Line::from(Span::styled(

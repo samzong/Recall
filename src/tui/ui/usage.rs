@@ -3,23 +3,26 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
+use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
+use crate::tui::icon_graphics::IconSlot;
 use crate::tui::theme::THEME;
 use crate::tui::usage_state::UsageTab;
 use crate::usage::{TokenTotals, UsageReport};
 
-use super::{format_compact, format_count, truncate_label};
+use super::source::{SourceLabel, push_source_filter};
+use super::{format_compact, format_count, truncate_label, truncate_to_width};
 
-pub(super) fn render_usage_dashboard(f: &mut Frame, app: &App) {
+pub(super) fn render_usage_dashboard(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     match app.usage.tab {
-        UsageTab::Tokens => render_tokens_dashboard(f, app),
-        UsageTab::Projects => super::usage_projects::render_projects_dashboard(f, app),
-        UsageTab::Skills => super::usage_skills::render_skill_audit_dashboard(f, app),
+        UsageTab::Tokens => render_tokens_dashboard(f, app, icon_slots),
+        UsageTab::Projects => super::usage_projects::render_projects_dashboard(f, app, icon_slots),
+        UsageTab::Skills => super::usage_skills::render_skill_audit_dashboard(f, app, icon_slots),
     }
 }
 
-pub(super) fn render_tokens_dashboard(f: &mut Frame, app: &App) {
+pub(super) fn render_tokens_dashboard(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let outer = Layout::default()
         .direction(Direction::Vertical)
@@ -31,7 +34,7 @@ pub(super) fn render_tokens_dashboard(f: &mut Frame, app: &App) {
         ])
         .split(area);
 
-    render_usage_header(f, app, outer[0]);
+    render_usage_header(f, app, outer[0], icon_slots);
     super::usage_chart::render_activity_map(f, app, outer[1]);
 
     let main = Layout::default()
@@ -39,11 +42,47 @@ pub(super) fn render_tokens_dashboard(f: &mut Frame, app: &App) {
         .constraints([Constraint::Percentage(64), Constraint::Percentage(36)])
         .split(outer[2]);
     super::usage_chart::render_over_time_chart(f, app, main[0]);
-    render_usage_breakdown(f, app, main[1]);
+    render_usage_breakdown(f, app, main[1], icon_slots);
     render_usage_status(f, app, outer[3]);
 }
 
-pub(super) fn render_usage_header(f: &mut Frame, app: &App, area: Rect) {
+pub(super) fn usage_controls(app: &App, inner: Rect, slots: &mut Vec<IconSlot>) -> Line<'static> {
+    let chip = Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD);
+    let muted = Style::default().fg(THEME.text_muted);
+    let mut line = Line::from(vec![
+        Span::styled(" range ", muted),
+        Span::styled(format!("[{}]", app.usage.time_label()), chip),
+        Span::styled(" source ", muted),
+    ]);
+    let mut tail = Line::default();
+    if app.usage.tab != UsageTab::Skills {
+        tail.push_span(Span::styled(" metric ", muted));
+        tail.push_span(Span::styled(format!("[{}]", app.usage.metric_label()), chip));
+    }
+    tail.push_span(Span::styled(" tab ", muted));
+    tail.push_span(Span::styled(format!("[{}]", app.usage.tab_label()), chip));
+    if app.usage.tab != UsageTab::Projects
+        && let Some(scope) = app.usage.scope_chip_label()
+    {
+        tail.push_span(Span::styled(" scope ", muted));
+        tail.push_span(Span::styled(format!("[{}]", truncate_label(&scope, 20)), chip));
+    }
+    if app.sync_in_flight {
+        tail.push_span(Span::styled("  syncing...", muted));
+    }
+    let mut filter_area = inner;
+    filter_area.width = inner.width.saturating_sub(tail.width() as u16);
+    push_source_filter(&mut line, app, slots, filter_area, chip, true);
+    line.spans.extend(tail.spans);
+    line
+}
+
+pub(super) fn render_usage_header(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    icon_slots: &mut Vec<IconSlot>,
+) {
     let title = match &app.usage.drilldown {
         Some((_, label)) => format!(" Recall Usage · {} ", truncate_label(label, 32)),
         None => " Recall Usage Dashboard ".to_string(),
@@ -53,28 +92,8 @@ pub(super) fn render_usage_header(f: &mut Frame, app: &App, area: Rect) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(THEME.border_focus));
 
-    let chip = Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD);
     let muted = Style::default().fg(THEME.text_muted);
-
-    let mut control = vec![
-        Span::styled(" range ", muted),
-        Span::styled(format!("[{}]", app.usage.time_label()), chip),
-        Span::styled(" source ", muted),
-        Span::styled(format!("[{}]", app.source_filter_label()), chip),
-        Span::styled(" metric ", muted),
-        Span::styled(format!("[{}]", app.usage.metric_label()), chip),
-        Span::styled(" tab ", muted),
-        Span::styled(format!("[{}]", app.usage.tab_label()), chip),
-    ];
-    if let Some(scope_label) = app.usage.scope_chip_label() {
-        control.push(Span::styled(" scope ", muted));
-        control.push(Span::styled(format!("[{}]", truncate_label(&scope_label, 20)), chip));
-    }
-    if app.sync_in_flight {
-        control.push(Span::styled("  syncing...", muted));
-    }
-
-    let mut lines = vec![Line::from(control)];
+    let mut lines = vec![usage_controls(app, block.inner(area), icon_slots)];
 
     if app.usage.is_dashboard_loading() {
         lines.push(Line::from(Span::styled(
@@ -108,14 +127,28 @@ pub(super) fn render_usage_header(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(" active-days ", muted),
             Span::styled(format_count(active_days), Style::default().fg(THEME.text)),
         ]));
+        let prefix = Span::styled(" top-source ", muted);
+        let model_prefix = Span::styled(" top-model ", muted);
+        let model = Span::styled(truncate_label(top_model, 32), Style::default().fg(THEME.text));
+        let mut row = block.inner(area).rows().nth(lines.len()).unwrap_or_default();
+        row.width = row.width.saturating_sub((model_prefix.width() + model.width()) as u16);
+        let source = SourceLabel::leading(
+            app,
+            icon_slots,
+            row,
+            prefix.width(),
+            top_source,
+            top_source,
+            &truncate_label(top_source, 18),
+        );
         lines.push(Line::from(vec![
-            Span::styled(" top-source ", muted),
+            prefix,
             Span::styled(
-                truncate_label(top_source, 18),
+                source.text,
                 Style::default().fg(THEME.highlight).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" top-model ", muted),
-            Span::styled(truncate_label(top_model, 32), Style::default().fg(THEME.text)),
+            model_prefix,
+            model,
         ]));
     } else if let Some(error) = app.usage.error.as_ref() {
         lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(THEME.error))));
@@ -128,7 +161,12 @@ pub(super) fn render_usage_header(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-pub(super) fn render_usage_breakdown(f: &mut Frame, app: &App, area: Rect) {
+pub(super) fn render_usage_breakdown(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    icon_slots: &mut Vec<IconSlot>,
+) {
     let block = Block::default()
         .title(" Breakdown ")
         .borders(Borders::ALL)
@@ -170,22 +208,20 @@ pub(super) fn render_usage_breakdown(f: &mut Frame, app: &App, area: Rect) {
         .split(inner);
 
     f.render_widget(
-        Paragraph::new(build_usage_source_lines(app, report, inner_width)),
+        Paragraph::new(build_usage_source_lines(app, report, sections[0], icon_slots)),
         sections[0],
     );
     f.render_widget(Paragraph::new(build_usage_token_mix_lines(report, inner_width)), sections[1]);
 
-    let model_lines = build_usage_model_lines(app, report, inner_width);
-    let visible_height = sections[2].height as usize;
-    let max_scroll = model_lines.len().saturating_sub(visible_height);
-    let scroll = app.usage.breakdown_scroll.min(max_scroll as u16) as usize;
-    f.render_widget(Paragraph::new(model_lines).scroll((scroll as u16, 0)), sections[2]);
+    let model_lines = build_usage_model_lines(app, report, sections[2], icon_slots);
+    f.render_widget(Paragraph::new(model_lines), sections[2]);
 }
 
 fn build_usage_source_lines(
     app: &App,
     report: &UsageReport,
-    inner_width: usize,
+    area: Rect,
+    icon_slots: &mut Vec<IconSlot>,
 ) -> Vec<Line<'static>> {
     let source_max =
         report.by_source.iter().map(|source| source.tokens.total_tokens).max().unwrap_or(0);
@@ -194,12 +230,23 @@ fn build_usage_source_lines(
         Style::default().fg(THEME.text_muted).add_modifier(Modifier::BOLD),
     ))];
 
-    for source in &report.by_source {
+    for (source, row) in report.by_source.iter().zip(area.rows().skip(1)) {
+        let label = app.source_label_for(&source.source);
+        let label_area = Rect { width: usage_label_width(area.width as usize) as u16 + 1, ..row };
+        let source_label = SourceLabel::leading(
+            app,
+            icon_slots,
+            label_area.intersection(row),
+            1,
+            &source.source,
+            label,
+            label,
+        );
         lines.push(usage_bar_line(
-            app.source_label_for(&source.source),
+            &source_label.text,
             source.tokens.total_tokens,
             source_max,
-            inner_width,
+            area.width as usize,
             THEME.highlight,
         ));
     }
@@ -223,22 +270,37 @@ fn build_usage_token_mix_lines(report: &UsageReport, inner_width: usize) -> Vec<
 fn build_usage_model_lines(
     app: &App,
     report: &UsageReport,
-    inner_width: usize,
+    area: Rect,
+    icon_slots: &mut Vec<IconSlot>,
 ) -> Vec<Line<'static>> {
     let model_max =
         report.by_model.iter().map(|model| model.tokens.total_tokens).max().unwrap_or(0);
-    let mut lines = vec![Line::from(Span::styled(
-        format!(" Models ({})", report.by_model.len()),
-        Style::default().fg(THEME.text_muted).add_modifier(Modifier::BOLD),
-    ))];
-
-    for model in &report.by_model {
-        let label = format!("{}:{}", app.source_label_for(&model.source), model.model);
+    let count = report.by_model.len();
+    let max_scroll = (count + 1).saturating_sub(area.height as usize);
+    let scroll = (app.usage.breakdown_scroll as usize).min(max_scroll);
+    let mut lines = Vec::new();
+    if scroll == 0 {
+        lines.push(Line::from(Span::styled(
+            format!(" Models ({count})"),
+            Style::default().fg(THEME.text_muted).add_modifier(Modifier::BOLD),
+        )));
+    }
+    let models = report.by_model.iter().skip(scroll.saturating_sub(1));
+    let width = area.width as usize;
+    for (model, row) in models.zip(area.rows().skip(lines.len())) {
+        let label_area = Rect { width: usage_label_width(width) as u16, ..row };
+        let label = SourceLabel::trailing(
+            app,
+            icon_slots,
+            label_area.intersection(row),
+            &model.source,
+            &model.model,
+        );
         lines.push(usage_bar_line(
             &label,
             model.tokens.total_tokens,
             model_max,
-            inner_width,
+            width,
             THEME.success,
         ));
     }
@@ -314,6 +376,10 @@ pub(super) fn render_usage_status(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+fn usage_label_width(width: usize) -> usize {
+    width.saturating_sub(10).clamp(11, 24)
+}
+
 fn usage_bar_line(
     label: &str,
     value: i64,
@@ -321,9 +387,11 @@ fn usage_bar_line(
     width: usize,
     color: Color,
 ) -> Line<'static> {
-    let label_width = width.clamp(18, 24);
+    let label_width = usage_label_width(width);
+    let label = truncate_to_width(label, label_width);
+    let padding = label_width.saturating_sub(label.width());
     let value_text = format_compact(value);
-    let bar_width = width.saturating_sub(label_width + value_text.len() + 4).max(4);
+    let bar_width = width.saturating_sub(label_width + value_text.len() + 4).max(1);
     let filled = if max_value > 0 {
         ((value as f64 / max_value as f64) * bar_width as f64).round() as usize
     } else {
@@ -333,10 +401,7 @@ fn usage_bar_line(
     let bar = format!("{}{}", "█".repeat(filled), "░".repeat(bar_width - filled));
 
     Line::from(vec![
-        Span::styled(
-            format!(" {:<label_width$}", truncate_label(label, label_width)),
-            Style::default().fg(THEME.text),
-        ),
+        Span::styled(format!(" {label}{:padding$}", ""), Style::default().fg(THEME.text)),
         Span::styled(bar, Style::default().fg(color)),
         Span::styled(format!(" {value_text}"), Style::default().fg(THEME.text_muted)),
     ])
