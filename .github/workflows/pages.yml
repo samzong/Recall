@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - .github/workflows/pages.yml
+      - website/index.html
+      - website/llms.txt
+      - website/assets/**
   workflow_dispatch:
   schedule:
     - cron: "0 */6 * * *"
@@ -25,6 +28,14 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: website
+      - name: Assemble the Recall website
+        run: |
+          mkdir -p _site
+          cp -R website/index.html website/llms.txt website/assets _site/
       - name: Fetch extension catalog
         run: |
           mkdir -p _site/extensions
