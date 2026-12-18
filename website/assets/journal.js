@@ -7,6 +7,11 @@ const topics={
 }
 const posts=[
   {
+    "id": "recall-intelligence",
+    "topic": "design",
+    "cover": "forget"
+  },
+  {
     "id": "why-recall",
     "topic": "design",
     "cover": "handoff"

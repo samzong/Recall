@@ -28,6 +28,7 @@
 
 ## Blog
 
+- [Recall NEXT，什么是 Recall Intelligence？](assets/posts/recall-intelligence.zh.md) · [Recall NEXT: What is Recall Intelligence?](assets/posts/recall-intelligence.en.md)
 - [为什么我做了 Recall？](assets/posts/why-recall.zh.md) · [Why I built Recall](assets/posts/why-recall.en.md)
 - [当你的同事也在用 AI 写代码](assets/posts/recall-team.zh.md) · [When your teammate codes with AI too](assets/posts/recall-team.en.md)
 - [我决定把 Recall 做得更小一点](assets/posts/recall-extensions.zh.md) · [I decided to make Recall a little smaller](assets/posts/recall-extensions.en.md)
