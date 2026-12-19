@@ -28,16 +28,15 @@ impl App {
             return;
         }
         let query = self.query.trim();
-        let debounce_ms = if !query.is_empty()
-            && query
-                .split_whitespace()
-                .all(|term| term.chars().filter(|c| c.is_alphanumeric()).nth(3).is_some())
+        let elapsed = self.last_keystroke.elapsed();
+        if elapsed < Duration::from_millis(SEARCH_DEBOUNCE_MS)
+            && (elapsed < Duration::from_millis(50)
+                || query.is_empty()
+                || query
+                    .split_whitespace()
+                    .any(|term| term.chars().filter(|c| c.is_alphanumeric()).nth(3).is_none())
+                || crate::team_federation::is_installed())
         {
-            50
-        } else {
-            SEARCH_DEBOUNCE_MS
-        };
-        if self.last_keystroke.elapsed() < Duration::from_millis(debounce_ms) {
             return;
         }
         self.search_pending = false;
