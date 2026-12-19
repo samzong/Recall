@@ -67,7 +67,7 @@ impl SourceAdapter for CursorAdapter {
     }
 
     fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        scan_cursor_sessions(None, true)
+        scan_cursor_sessions(true)
     }
 
     fn scan_for_sync(
@@ -322,10 +322,7 @@ fn load_transcript(
     Ok(Some(raw))
 }
 
-fn scan_cursor_sessions(
-    since_ts: Option<i64>,
-    include_events: bool,
-) -> anyhow::Result<Vec<RawSession>> {
+fn scan_cursor_sessions(include_events: bool) -> anyhow::Result<Vec<RawSession>> {
     let transcript_paths = collect_agent_transcript_paths();
     let mut transcript_meta = transcript_metadata();
     let mut sessions = Vec::new();
@@ -337,11 +334,6 @@ fn scan_cursor_sessions(
             for composer_id in discover_composer_ids(conn)? {
                 let meta = load_composer_meta(conn, &composer_id, &lookup);
                 transcript_meta.insert(composer_id.clone(), meta.clone());
-                if since_ts.is_some_and(|cutoff| {
-                    meta.last_updated_at.or(meta.created_at).is_some_and(|ts| ts < cutoff)
-                }) {
-                    continue;
-                }
                 if let Some(raw) =
                     build_raw_session(conn, &composer_id, &meta, &transcript_paths, include_events)?
                 {
@@ -359,9 +351,6 @@ fn scan_cursor_sessions(
     for transcript in transcript_paths.values().filter(|entry| !covered.contains(&entry.session_id))
     {
         let Some(mtime_ms) = stat_mtime_ms(&transcript.path) else { continue };
-        if since_ts.is_some_and(|cutoff| mtime_ms < cutoff) {
-            continue;
-        }
         if let Some(raw) = load_transcript(
             &transcript.path,
             &transcript.session_id,

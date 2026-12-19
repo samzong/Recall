@@ -46,7 +46,7 @@ impl SearchEngine<'_> {
                 (remote, Some(root))
             }
             SelectorForm::Repository(identity) => (Some(identity.remote), None),
-            form => {
+            form @ (SelectorForm::Slug(_) | SelectorForm::IndexedName) => {
                 let mut stmt = self.conn.prepare("SELECT DISTINCT json_extract(evidence_json, '$.target.repo_remote') FROM event_files WHERE json_extract(evidence_json, '$.target.repo_remote') IS NOT NULL")?;
                 let mut matches = Vec::new();
                 for remote in stmt.query_map([], |row| row.get::<_, String>(0))? {
@@ -54,10 +54,10 @@ impl SearchEngine<'_> {
                     let Some(identity) = normalize_remote_url(&remote) else {
                         continue;
                     };
-                    let matches_selector = match &form {
-                        SelectorForm::Slug(slug) => identity.slug == *slug,
-                        SelectorForm::IndexedName => identity.name == project,
-                        _ => false,
+                    let matches_selector = if let SelectorForm::Slug(slug) = &form {
+                        identity.slug == *slug
+                    } else {
+                        identity.name == project
                     };
                     if matches_selector {
                         matches.push(remote);
@@ -99,7 +99,7 @@ impl SearchEngine<'_> {
                         row.get::<_, Option<String>>(0)
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                if paths.len() != 1 || paths[0].is_none() {
+                let Ok([Some(relative)]) = <[_; 1]>::try_from(paths) else {
                     return Ok(FileHistoryTarget {
                         requested_path: path.to_string(),
                         repo_remote: remote,
@@ -107,13 +107,9 @@ impl SearchEngine<'_> {
                         path: None,
                         absolute_path: Some(path.to_string()),
                     });
-                }
+                };
                 absolute_path = Some(path.to_string());
-                paths
-                    .into_iter()
-                    .next()
-                    .flatten()
-                    .ok_or_else(|| anyhow::anyhow!("target path identity is unresolved"))?
+                relative
             } else {
                 anyhow::bail!("target path is outside target_project or cannot be resolved");
             }

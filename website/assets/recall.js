@@ -221,7 +221,7 @@ async function route(translate=false,restore){
      }
      $('#reader').inert=false
      if(activateGuide)navbar()
-   }catch(e){
+   }catch{
      if(token!==request)return
      $('#reader').inert=false
      const guide=chapter()>=0
