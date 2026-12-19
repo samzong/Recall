@@ -88,7 +88,11 @@ pub(super) fn render_subagents_picker(f: &mut Frame, app: &App) {
     f.render_widget(widget, rect);
 }
 
-pub(super) fn render_handoff_target_picker(f: &mut Frame, app: &App) {
+pub(super) fn render_handoff_target_picker(
+    f: &mut Frame,
+    app: &App,
+    icon_slots: &mut Vec<crate::tui::icon_graphics::IconSlot>,
+) {
     let area = f.area();
     let width = area.width.clamp(36, 56).min(area.width);
     let count = app.handoff_targets.len();
@@ -99,6 +103,7 @@ pub(super) fn render_handoff_target_picker(f: &mut Frame, app: &App) {
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let rect = Rect::new(x, y, width, height);
+    crate::tui::icon_graphics::clip_icon_slots(icon_slots, rect);
 
     let block = Block::default()
         .title(" Handoff target ")
@@ -111,6 +116,7 @@ pub(super) fn render_handoff_target_picker(f: &mut Frame, app: &App) {
     let start = if count == 0 || selected < visible_rows { 0 } else { selected + 1 - visible_rows };
     let end = (start + visible_rows).min(count);
 
+    let inner = block.inner(rect);
     let mut lines = vec![Line::from("")];
     for (offset, target) in app.handoff_targets[start..end].iter().enumerate() {
         let index = start + offset;
@@ -124,11 +130,10 @@ pub(super) fn render_handoff_target_picker(f: &mut Frame, app: &App) {
         } else {
             Style::default().fg(THEME.text)
         };
-        lines.push(Line::from(vec![
-            Span::styled(format!(" {marker} "), style),
-            Span::styled(target.label.as_str(), style),
-            Span::styled(format!(" ({})", target.id), style),
-        ]));
+        let row = inner.rows().nth(lines.len()).unwrap_or_default();
+        let line =
+            super::source::source_row(app, icon_slots, row, marker, &target.id, &target.label);
+        lines.push(line.style(style));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
@@ -374,7 +379,7 @@ mod bounds_tests {
             Some(SharePickerState { items: Vec::new(), selected: 0, local_preview: None });
         let renderers: [fn(&mut Frame, &App); 4] = [
             render_subagents_picker,
-            render_handoff_target_picker,
+            |frame, app| render_handoff_target_picker(frame, app, &mut Vec::new()),
             |frame, app| render_filter_picker(frame, app, &mut Vec::new()),
             render_share_picker,
         ];

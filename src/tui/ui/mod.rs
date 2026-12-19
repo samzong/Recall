@@ -209,7 +209,7 @@ pub(crate) fn render_with_icons(f: &mut Frame, app: &App, icon_slots: &mut Vec<I
         }
         AppMode::HandoffTarget => {
             viewing::render_viewing(f, app);
-            pickers::render_handoff_target_picker(f, app);
+            pickers::render_handoff_target_picker(f, app, icon_slots);
         }
         AppMode::Subagents => {
             viewing::render_viewing(f, app);
