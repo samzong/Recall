@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use crate::db::search::{SearchEngine, SearchFilters};
@@ -21,6 +22,7 @@ pub(crate) struct SearchResponse {
 }
 
 pub(crate) struct SearchWorker {
+    interrupt: Arc<OnceLock<rusqlite::InterruptHandle>>,
     request_tx: Sender<SearchRequest>,
     response_rx: Receiver<SearchResponse>,
 }
@@ -30,12 +32,17 @@ impl SearchWorker {
         let (request_tx, request_rx) = mpsc::channel();
         let (response_tx, response_rx) = mpsc::channel();
 
-        thread::spawn(move || run_worker(request_rx, response_tx));
+        let interrupt = Arc::new(OnceLock::new());
+        let worker_interrupt = Arc::clone(&interrupt);
+        thread::spawn(move || run_worker(request_rx, response_tx, worker_interrupt));
 
-        Self { request_tx, response_rx }
+        Self { interrupt, request_tx, response_rx }
     }
 
     pub(crate) fn search(&self, request: SearchRequest) -> bool {
+        if let Some(handle) = self.interrupt.get() {
+            handle.interrupt();
+        }
         self.request_tx.send(request).is_ok()
     }
 
@@ -44,7 +51,11 @@ impl SearchWorker {
     }
 }
 
-fn run_worker(request_rx: Receiver<SearchRequest>, response_tx: Sender<SearchResponse>) {
+fn run_worker(
+    request_rx: Receiver<SearchRequest>,
+    response_tx: Sender<SearchResponse>,
+    interrupt: Arc<OnceLock<rusqlite::InterruptHandle>>,
+) {
     let store = match Store::default_db_path().and_then(|path| Store::open_at(&path)) {
         Ok(store) => store,
         Err(err) => {
@@ -55,6 +66,7 @@ fn run_worker(request_rx: Receiver<SearchRequest>, response_tx: Sender<SearchRes
         }
     };
 
+    interrupt.get_or_init(|| store.conn.get_interrupt_handle());
     let engine = SearchEngine::new(&store.conn);
     let mut pending: Option<SearchRequest> = None;
 

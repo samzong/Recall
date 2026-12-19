@@ -242,14 +242,20 @@ impl SyncJob {
             && self.event_backfill.is_none()
             && matches!(self.options.scope, ProjectScope::Global);
         let mut repo_backfill = Vec::new();
-        for path in paths.values_mut() {
-            if backfill_identity
-                && path.directory.is_some()
-                && (path.repo_remote.is_none()
-                    || path.repo_slug.is_none()
-                    || path.repo_name.is_none())
-                && let Some(repo) = self.repo_cache.resolve(path.directory.as_deref())?
-            {
+        let missing: Vec<_> = paths
+            .values_mut()
+            .filter(|path| {
+                backfill_identity
+                    && path.directory.is_some()
+                    && (path.repo_remote.is_none()
+                        || path.repo_slug.is_none()
+                        || path.repo_name.is_none())
+            })
+            .collect();
+        self.repo_cache
+            .preload_directories(missing.iter().filter_map(|path| path.directory.as_deref()))?;
+        for path in missing {
+            if let Some(repo) = self.repo_cache.resolve(path.directory.as_deref())? {
                 path.repo_remote = Some(repo.remote.clone());
                 path.repo_slug = Some(repo.slug.clone());
                 path.repo_name = Some(repo.name.clone());

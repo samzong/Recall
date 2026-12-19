@@ -345,35 +345,26 @@ impl Store {
         if sessions.is_empty() {
             return Ok(());
         }
-        let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
-        let child_ph: Vec<String> = (1..=ids.len()).map(|i| format!("?{i}")).collect();
-        let parent_ph: Vec<String> =
-            ((ids.len() + 1)..=(2 * ids.len())).map(|i| format!("?{i}")).collect();
+        let placeholders = std::iter::repeat_n("?", sessions.len()).collect::<Vec<_>>().join(",");
         let hide_sql = format!(
-            "SELECT s.id
-             FROM sessions s
+            "WITH candidates AS MATERIALIZED (
+                 SELECT id, source, source_id, thread_role FROM sessions WHERE id IN ({placeholders})
+             )
+             SELECT s.id
+             FROM candidates s
              JOIN session_parent_links l ON l.session_id = s.id AND l.relation = 'spawn'
-             JOIN sessions p ON p.source = l.parent_source AND p.source_id = l.parent_source_id
+             JOIN candidates p ON p.source = l.parent_source AND p.source_id = l.parent_source_id
              WHERE s.thread_role = 'subagent'
                AND ((l.parent_sync_id IS NOT NULL AND EXISTS(
                    SELECT 1 FROM sync_aliases a WHERE a.sync_id = l.parent_sync_id AND a.session_id = p.id))
                  OR (l.parent_sync_id IS NULL
                    AND s.id IN (SELECT session_id FROM native_bindings)
-                   AND p.id IN (SELECT session_id FROM native_bindings)))
-               AND s.id IN ({})
-               AND p.id IN ({})",
-            child_ph.join(", "),
-            parent_ph.join(", ")
+                   AND p.id IN (SELECT session_id FROM native_bindings)))",
         );
-        let params: Vec<&dyn rusqlite::types::ToSql> = ids
-            .iter()
-            .map(|id| id as &dyn rusqlite::types::ToSql)
-            .chain(ids.iter().map(|id| id as &dyn rusqlite::types::ToSql))
-            .collect();
+        let params = rusqlite::params_from_iter(sessions.iter().map(|session| &session.id));
         let mut stmt = self.conn.prepare(&hide_sql)?;
-        let hidden: HashSet<String> = stmt
-            .query_map(params.as_slice(), |row| row.get::<_, String>(0))?
-            .collect::<Result<_, _>>()?;
+        let hidden: HashSet<String> =
+            stmt.query_map(params, |row| row.get::<_, String>(0))?.collect::<Result<_, _>>()?;
         sessions.retain(|session| !hidden.contains(&session.id));
         Ok(())
     }

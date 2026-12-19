@@ -127,6 +127,42 @@ impl RepoIdentityCache {
         Ok(identity)
     }
 
+    pub(crate) fn preload_directories<'a>(
+        &mut self,
+        directories: impl Iterator<Item = &'a str>,
+    ) -> Result<()> {
+        let unique: std::collections::HashSet<_> = directories
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty() && !self.by_directory.contains_key(*dir))
+            .collect();
+        if unique.len() < 2 {
+            return Ok(());
+        }
+        let directories: Vec<_> = unique.into_iter().collect();
+        std::thread::scope(|scope| -> Result<()> {
+            let mut workers = Vec::new();
+            for chunk in directories.chunks(directories.len().div_ceil(4)) {
+                workers.push(std::thread::Builder::new().spawn_scoped(scope, move || {
+                    chunk
+                        .iter()
+                        .map(|&dir| Ok((dir, git_toplevel(dir)?)))
+                        .collect::<Result<Vec<_>>>()
+                })?);
+            }
+            for worker in workers {
+                for (directory, root) in worker.join().expect("Git probe worker panicked")? {
+                    let identity = root
+                        .as_deref()
+                        .map(|root| self.resolve_toplevel(root))
+                        .transpose()?
+                        .flatten();
+                    self.by_directory.insert(directory.to_string(), identity);
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn resolve_toplevel(&mut self, toplevel: &str) -> Result<Option<RepoIdentity>> {
         if let Some(identity) = self.by_toplevel.get(toplevel) {
             return Ok(identity.clone());

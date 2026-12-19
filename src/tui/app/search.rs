@@ -27,11 +27,20 @@ impl App {
         if !self.search_pending {
             return;
         }
-        if self.last_keystroke.elapsed() < Duration::from_millis(SEARCH_DEBOUNCE_MS) {
+        let query = self.query.trim();
+        let elapsed = self.last_keystroke.elapsed();
+        if elapsed < Duration::from_millis(SEARCH_DEBOUNCE_MS)
+            && (elapsed < Duration::from_millis(50)
+                || query.is_empty()
+                || query
+                    .split_whitespace()
+                    .any(|term| term.chars().filter(|c| c.is_alphanumeric()).nth(3).is_none())
+                || crate::team_federation::is_installed())
+        {
             return;
         }
         self.search_pending = false;
-        let query = self.query.trim().to_string();
+        let query = query.to_string();
 
         let request_id = self.next_search_request_id();
         let request = SearchRequest { id: request_id, query, filters: self.search_filters() };
