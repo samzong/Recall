@@ -439,3 +439,95 @@ fn graphics_mode_renders_icon_slots_and_omits_session_list_abbreviations() {
         assert!(fb_rendered.contains("CDX"));
     }
 }
+
+#[test]
+fn handoff_target_picker_renders_agent_icons_and_text_fallback() {
+    use crate::tui::source_brand::{GraphicsProtocol, IconMode};
+
+    let mut app = test_app();
+    app.mode = AppMode::HandoffTarget;
+    app.handoff_targets = vec![
+        crate::handoff::HandoffTarget { id: "codex".to_string(), label: "Codex".to_string() },
+        crate::handoff::HandoffTarget {
+            id: "claude-code".to_string(),
+            label: "Claude Code".to_string(),
+        },
+    ];
+    app.icon_mode = IconMode::Graphics(GraphicsProtocol::Kitty);
+
+    let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+    let mut slots = Vec::new();
+    terminal.draw(|f| render_with_icons(f, &app, &mut slots)).unwrap();
+
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0].x, slots[1].x);
+    assert_eq!(slots[0].y + 1, slots[1].y);
+    let rendered = (0..20)
+        .map(|y| buffer_row(terminal.backend().buffer(), y, 80))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("codex"));
+    assert!(rendered.contains("claude-code"));
+    assert!(!rendered.contains("Codex (codex)"));
+
+    for mode in [IconMode::Fallback, IconMode::Off] {
+        app.icon_mode = mode;
+        let mut fb_term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        let mut fb_slots = Vec::new();
+        fb_term.draw(|f| render_with_icons(f, &app, &mut fb_slots)).unwrap();
+        assert!(fb_slots.is_empty());
+        let fb_rendered = (0..20)
+            .map(|y| buffer_row(fb_term.backend().buffer(), y, 80))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(fb_rendered.contains("Codex (codex)"));
+        assert!(fb_rendered.contains("Claude Code (claude-code)"));
+    }
+}
+
+#[test]
+fn selected_sessions_popup_renders_agent_icons_and_text_fallback() {
+    use crate::tui::source_brand::{GraphicsProtocol, IconMode};
+
+    let mut app = test_app();
+    let first = numbered_session_result(1);
+    let mut second = numbered_session_result(2);
+    second.session.source = "claude-code".to_string();
+    app.selection.toggle(first.session.clone());
+    app.selection.toggle(second.session.clone());
+    app.results = vec![first, second];
+    app.mode = AppMode::SelectedSessions;
+    app.icon_mode = IconMode::Graphics(GraphicsProtocol::Kitty);
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    let mut slots = Vec::new();
+    terminal.draw(|f| render_with_icons(f, &app, &mut slots)).unwrap();
+
+    let popup_x = (90u16 - 82) / 2;
+    let popup_y = (23u16 - 9) / 2;
+    let popup_slots: Vec<_> =
+        slots.iter().filter(|slot| slot.x > popup_x && slot.y > popup_y).collect();
+    assert_eq!(popup_slots.len(), 2);
+    assert_eq!(popup_slots[0].x, popup_slots[1].x);
+    assert_eq!(popup_slots[0].y + 1, popup_slots[1].y);
+    let rendered = (0..24)
+        .map(|y| buffer_row(terminal.backend().buffer(), y, 90))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("Session 1"));
+    assert!(rendered.contains("Session 2"));
+    assert!(!rendered.contains("[CDX]"));
+
+    for mode in [IconMode::Fallback, IconMode::Off] {
+        app.icon_mode = mode;
+        let mut fb_term = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        let mut fb_slots = Vec::new();
+        fb_term.draw(|f| render_with_icons(f, &app, &mut fb_slots)).unwrap();
+        assert!(fb_slots.is_empty());
+        let fb_rendered = (0..24)
+            .map(|y| buffer_row(fb_term.backend().buffer(), y, 90))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(fb_rendered.contains("1. [CDX] Session 1"));
+    }
+}

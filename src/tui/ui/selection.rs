@@ -104,14 +104,44 @@ pub(super) fn render_selected_sessions_popup(
         };
         let source_label = app.source_label_for(&session.source);
         let title_text = crate::utils::display_session_title(&session.title);
-        let prefix = format!(" {}. [{source_label}] ", index + 1);
-        let prefix_w = UnicodeWidthStr::width(prefix.as_str());
-        let row_text = if inner_width <= prefix_w {
-            truncate_to_width(&prefix, inner_width)
+        let index_prefix = format!(" {}. ", index + 1);
+        let fallback_badge = format!("[{source_label}]");
+        let row = inner.rows().nth(lines.len()).unwrap_or_default();
+        let source = super::source::SourceLabel::leading(
+            app,
+            icon_slots,
+            row,
+            index_prefix.width(),
+            &session.source,
+            "",
+            &fallback_badge,
+        );
+        if source.has_icon {
+            let icon_prefix = format!("{index_prefix}{}", source.text);
+            let icon_prefix_w = icon_prefix.width();
+            let prefix_style = Style::default().fg(THEME.text).bg(THEME.popup_bg);
+            if inner_width <= icon_prefix_w + 1 {
+                lines.push(Line::from(Span::styled(
+                    truncate_to_width(&icon_prefix, inner_width),
+                    prefix_style,
+                )));
+            } else {
+                let title = truncate_to_width(&title_text, inner_width - icon_prefix_w - 1);
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{icon_prefix} "), prefix_style),
+                    Span::styled(title, row_style),
+                ]));
+            }
         } else {
-            format!("{prefix}{}", truncate_to_width(&title_text, inner_width - prefix_w))
-        };
-        lines.push(Line::from(Span::styled(row_text, row_style)));
+            let prefix = format!("{index_prefix}{fallback_badge} ");
+            let prefix_w = UnicodeWidthStr::width(prefix.as_str());
+            let row_text = if inner_width <= prefix_w {
+                truncate_to_width(&prefix, inner_width)
+            } else {
+                format!("{prefix}{}", truncate_to_width(&title_text, inner_width - prefix_w))
+            };
+            lines.push(Line::from(Span::styled(row_text, row_style)));
+        }
     }
 
     while lines.len() < list_rows {
