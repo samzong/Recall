@@ -27,11 +27,21 @@ impl App {
         if !self.search_pending {
             return;
         }
-        if self.last_keystroke.elapsed() < Duration::from_millis(SEARCH_DEBOUNCE_MS) {
+        let query = self.query.trim();
+        let debounce_ms = if !query.is_empty()
+            && query
+                .split_whitespace()
+                .all(|term| term.chars().filter(|c| c.is_alphanumeric()).nth(3).is_some())
+        {
+            50
+        } else {
+            SEARCH_DEBOUNCE_MS
+        };
+        if self.last_keystroke.elapsed() < Duration::from_millis(debounce_ms) {
             return;
         }
         self.search_pending = false;
-        let query = self.query.trim().to_string();
+        let query = query.to_string();
 
         let request_id = self.next_search_request_id();
         let request = SearchRequest { id: request_id, query, filters: self.search_filters() };

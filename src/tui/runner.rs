@@ -112,7 +112,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     {
         app.usage.fail_refresh("Usage worker unavailable");
     }
-    let tick_rate = Duration::from_millis(50);
+    let mut was_waiting_for_content = false;
 
     loop {
         app.poll_share_publish();
@@ -147,7 +147,11 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
 
         let size = terminal.size()?;
         app.set_terminal_size(size.width, size.height);
-        let event = poll_event(tick_rate)?;
+        let waiting_for_content =
+            app.viewing.loading || (!app.search_pending && app.search_feedback.is_some());
+        let tick_ms = if waiting_for_content && !was_waiting_for_content { 12 } else { 50 };
+        was_waiting_for_content = waiting_for_content;
+        let event = poll_event(Duration::from_millis(tick_ms))?;
         #[cfg(windows)]
         if let Some((start, probe)) = query.as_mut() {
             use crate::tui::event::ProbeEvent;
