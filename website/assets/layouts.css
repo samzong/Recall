@@ -178,7 +178,6 @@
 }
 @media(max-width:365px){
  .actions{gap:15px}
- .actions .primary{padding-inline:15px;gap:8px}
 }
 
 .command b{white-space:nowrap}

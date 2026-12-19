@@ -150,7 +150,7 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
  }
  function guide(i){
   const {title,lead,parts}=pages[i]
-  const content=parts.map((part,k)=>`<section id="part-${k+1}">${sectionBody(i,k)}</section>`).join('')
+  const content=parts.map((part,k)=>`<section id="part-${k+1}">${sectionBody(part,k)}</section>`).join('')
   const topics=chaptersByTopic()
   const groupIndex=topics.findIndex(([,items])=>items.includes(i))
   guideState.closed.delete(groupIndex)
@@ -169,8 +169,7 @@ export function renderGuide({book,commands,view,pages,t,esc,link,icon,inline,mar
   $('#reader').innerHTML=`<div class="atlas">${guideRail(i)}<article>${heading}${diagram}<div class="prose">${body}</div></article></div>`
   document.title=title+' · Recall'
  }
- function sectionBody(i,k){
-  const part=pages[i].parts[k]
+ function sectionBody(part,k){
   let content=markdown(part.body)
   if(view==='install'&&k===0)content=content.replace('Homebrew','<span class="in-text">'+mark('homebrew',19)+'Homebrew</span>').replace('GitHub','<span class="in-text">'+mark('github',19)+'GitHub</span>')
   return '<h2>'+esc(part.label)+'</h2>'+content

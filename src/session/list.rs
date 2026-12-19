@@ -158,7 +158,7 @@ fn print_session_list_table(rows: &[SessionListRow], sources: &[(String, String)
     for row in rows {
         let session = &row.session;
         let label = source_label_for(&session.source, sources);
-        let source_id = truncate_middle(&session.source_id, 20);
+        let source_id = truncate_middle(&session.source_id);
         println!(
             "{:<36}  {:<4}  {:<20}  {:>8}  {}",
             session.id, label, source_id, session.message_count, session.title
@@ -269,14 +269,12 @@ fn session_sort_label(sort: SessionSort) -> &'static str {
     }
 }
 
-fn truncate_middle(value: &str, max_chars: usize) -> String {
-    if value.chars().count() <= max_chars {
+fn truncate_middle(value: &str) -> String {
+    const MAX_CHARS: usize = 20;
+    if value.chars().count() <= MAX_CHARS {
         return value.to_string();
     }
-    if max_chars <= 3 {
-        return ".".repeat(max_chars);
-    }
-    let keep = max_chars.saturating_sub(3);
+    let keep = MAX_CHARS - 3;
     let head = keep / 2;
     let tail = keep - head;
     let prefix: String = value.chars().take(head).collect();
