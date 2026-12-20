@@ -365,7 +365,6 @@ fn parse_session(
                     {
                         extract_events(
                             &entry,
-                            message,
                             line_index,
                             timestamp,
                             (&source_path, messages.len().checked_sub(1).map(|seq| seq as u32)),

@@ -136,7 +136,6 @@ pub(crate) fn parse_session(
         if include_events {
             pi_session::extract_events(
                 &record,
-                message,
                 line,
                 timestamp,
                 (&path, raw.messages.len().checked_sub(1).map(|seq| seq as u32)),
