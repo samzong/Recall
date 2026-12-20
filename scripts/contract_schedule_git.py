@@ -126,6 +126,8 @@ def check_macos_schedule_locked(binary, environment, run):
             f"Inspect it, then remove it with /bin/launchctl bootout {target} before retrying."
         )
     if real_plist.exists() or real_plist.is_symlink() or initial.returncode == 0:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise AssertionError(f"Existing launchd job or plist in CI: {target}, {real_plist}")
         print(f"SKIP: native schedule lifecycle; existing user job or plist: {target}; {real_plist}")
         return
     with tempfile.TemporaryDirectory(prefix="recall-launchd-", dir=None) as temp_dir:
@@ -180,16 +182,12 @@ def check_macos_schedule_locked(binary, environment, run):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("usage: contract_schedule_git.py <recall-binary>")
-    from contract_v1_surface import config_root, isolated_env
+    from contract_v1_surface import contract_environment
 
     binary_path = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="recall-schedule-cli-") as root_dir:
         def environment(name):
             home = Path(name) if isinstance(name, Path) else Path(root_dir) / name
-            home.mkdir(parents=True, exist_ok=True)
-            env = isolated_env(home, dict(os.environ))
-            cfg = config_root(home, env)
-            data = Path(env["XDG_DATA_HOME"]) if sys.platform not in ("darwin", "win32") else cfg
-            return home, env, data / "recall" / "recall.db", cfg
+            return contract_environment(home, os.environ)
 
         check_schedule_git(binary_path, environment)

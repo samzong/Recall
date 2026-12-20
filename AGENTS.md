@@ -56,7 +56,7 @@ Before opening a breaking pull request, follow these rules:
 
 ## Build and verify
 
-- Before you push, run `make check`. Ubuntu CI runs the same command.
+- Before you push, run `make check`. CI splits these checks across jobs.
   Install the tools in the [CI guide](docs/ci.md).
   Keep `Cargo.lock` unchanged during checks. Reject RustSec exceptions.
   If you change a dependency, review the license and version rules in `deny.toml`.
@@ -71,13 +71,14 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 
 | Property | Local | CI |
 | --- | --- | --- |
-| Lockfile consistency, dependency vulnerabilities, Rust formatting, Clippy on all targets with default and all features, rustdoc warnings, and workspace tests | `make check` | `ci.yml`: `check` (Ubuntu) |
-| RustSec advisories, yanked crates, sources, licenses, duplicate versions, wildcards and unused dependencies | `make audit` | `ci.yml` runs `make check` on Ubuntu |
-| Spelling outside historical fixtures and the frozen CLI contract, workflow syntax and static security rules | `typos` and `make workflows` | `ci.yml` runs `make check` on Ubuntu |
-| Clippy on all targets with all features on Windows | `make lint` on Windows with GNU Make | `ci.yml`: `windows-schedule` (Windows) |
-| Minimum Rust version with default and all features | Use the Rust version in `Cargo.toml` | `ci.yml`: `msrv` (Ubuntu) |
-| Historical adapter fixtures, database migrations, usage ownership and parser-to-export round trips | `make check` on macOS | `ci.yml` runs the Rust tests in `check` on Ubuntu and `windows-schedule` on Windows. Both jobs log test binary hashes. |
-| CLI, MCP, schema, boundary, and `1.0` surface contracts | `make check` (`scripts/check-contracts target/debug/recall` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu runs native Linux systemd user schedule checks) and `windows-schedule` (Windows runs native Task Scheduler checks). Native macOS schedule checks run locally only. |
+| Lockfile consistency, Rust formatting and rustdoc warnings | `make check` | `ci.yml` runs `governance` on Ubuntu |
+| RustSec advisories, yanked crates, sources, licenses, duplicate versions, wildcards and unused dependencies | `make audit` | `governance` |
+| Spelling outside historical fixtures and the frozen CLI contract, workflow syntax and static security rules | `typos` and `make workflows` | `governance` |
+| Clippy on all targets with default and all features, full workspace tests and builds | `make lint`, `make test`, `cargo build --locked --workspace` | `linux`, `macos`, `windows` |
+| Minimum Rust version with default and all features | Use the Rust version in `Cargo.toml` | `msrv` on Ubuntu |
+| Historical adapter fixtures, database migrations, usage ownership and parser-to-export round trips | `make test` | All three platforms log the SHA256 hash of the library test binary. |
+| CLI, MCP, schema, boundary and 1.0 surface contracts | `python3 scripts/check-contracts target/debug/recall` on Linux and macOS | `linux` runs systemd user checks. `macos` runs FSEvents and launchd checks. `windows` runs Task Scheduler and the shared contracts on a clean hosted runner. |
+| All five CI jobs must succeed | Inspect the five job results | `merge-gate` rejects missing, skipped, canceled or failed jobs. Require `pull-request` separately. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
 | Cross-target release binaries (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
@@ -103,7 +104,7 @@ Human review owns intent, scope, product semantics, and compatibility decisions.
 - Documentation matches all affected callers.
 - Acceptance evidence binds each claim to exact artifact paths and PIDs (#313).
 
-Required status checks: none enforced as of 2026-11-30. Repository ruleset `main` (15013655) blocks default-branch deletion only.
+Required status checks: none enforced as of 2026-12-20. Repository ruleset `main` (15013655) blocks default-branch deletion only.
 Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 
 ## Boundaries

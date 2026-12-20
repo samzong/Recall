@@ -7,13 +7,17 @@ import subprocess
 import sys
 
 from contract_schedule_git import check_schedule_git
+from contract_v1_surface import contract_environment
+from contract_windows import known_folder, prepare_profile
+from contract_fsevents import check_fsevents
 from contract_services import check_services
 from contract_legacy import remove_discovery_cache, remove_post_v34_schema, remove_sync_projection, remove_short_projection, remove_cold_payload_projection, remove_team_lineage, seed_legacy_index
 
 
 def check_boundaries(binary, root, inherited):
     root.mkdir(parents=True, exist_ok=True)
-    check_isolated_boundaries(binary, root, inherited)
+    with contextlib.ExitStack() as profile:
+        check_isolated_boundaries(binary, root, inherited, profile)
     if os.name == "posix":
         result = subprocess.run(["ps", "-axo", "pid=,stat=,args="],
                                 capture_output=True, text=True, check=True, timeout=10)
@@ -25,19 +29,13 @@ def check_boundaries(binary, root, inherited):
         assert not leaked, ("unexpected background worker process", leaked)
 
 
-def check_isolated_boundaries(binary, root, inherited):
+def check_isolated_boundaries(binary, root, inherited, profile):
     def environment(name):
-        home = root / name
-        home.mkdir(parents=True)
-        env = dict(inherited, HOME=str(home), RX_HOME=str(home / "rx"))
-        for kind in ("DATA", "CONFIG", "CACHE", "STATE"):
-            env[f"XDG_{kind}_HOME"] = str(home / kind.lower())
-        support = home / "Library" / "Application Support"
-        data = support if sys.platform == "darwin" else home / "data"
-        config = support if sys.platform == "darwin" else home / "config"
-        return home, env, data / "recall" / "recall.db", config
+        prepare_profile(profile, name)
+        return contract_environment(root / name, inherited)
 
-    check_schedule_git(binary, environment)
+    if sys.platform != "win32":
+        check_schedule_git(binary, environment)
     check_services(binary, environment)
 
     def run(env, home, *arguments, success=True):
@@ -45,6 +43,8 @@ def check_isolated_boundaries(binary, root, inherited):
                                 capture_output=True, text=True, timeout=30)
         assert (result.returncode == 0) == success, (home.name, arguments, result.returncode, result.stdout, result.stderr)
         return result
+
+    check_fsevents(environment, run)
 
     record = {"schema_version": 7, "record_type": "session", "session": {
         "source": "rx-agent", "source_id": "import-contract", "title": "Import boundary",
@@ -67,8 +67,8 @@ def check_isolated_boundaries(binary, root, inherited):
                 remove_post_v34_schema(connection)
                 connection.execute("PRAGMA user_version = 34")
         elif state == "legacy-shell":
-            database.parent.mkdir(parents=True)
-            with sqlite3.connect(database) as connection:
+            database.parent.mkdir(parents=True, exist_ok=True)
+            with contextlib.closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute("PRAGMA user_version = 23")
         elif state == "existing":
             seed = home / "seed.jsonl"
@@ -91,7 +91,7 @@ def check_isolated_boundaries(binary, root, inherited):
                 configuration.write_text('{"semantic_enabled":false}\n')
             database.parent.mkdir(parents=True, exist_ok=True)
             if state == "future":
-                with sqlite3.connect(database) as connection:
+                with contextlib.closing(sqlite3.connect(database)) as connection, connection:
                     connection.execute("PRAGMA user_version = 999")
             else:
                 database.write_bytes(b"corrupt recall contract index\x00\xff")
@@ -110,7 +110,7 @@ def check_isolated_boundaries(binary, root, inherited):
     current_version = seed_legacy(home, env, database)
     info = json.loads(run(env, home, "info", "--format", "json").stdout)
     assert info["schemas"]["database"] == current_version, info
-    with sqlite3.connect(database) as connection:
+    with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         version, = connection.execute("PRAGMA user_version").fetchone()
         assert version == current_version, ("info did not upgrade index", version)
         columns = {row[1] for row in connection.execute("PRAGMA table_info(usage_events)")}
@@ -156,7 +156,7 @@ def check_isolated_boundaries(binary, root, inherited):
         )
     info = json.loads(run(env, home, "info", "--format", "json").stdout)
     assert info["schemas"]["database"] == 38, info
-    with sqlite3.connect(database) as connection:
+    with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         with contextlib.closing(sqlite3.connect(":memory:")) as integrity_copy:
             connection.backup(integrity_copy)
             remove_short_projection(integrity_copy)
@@ -184,8 +184,9 @@ def check_isolated_boundaries(binary, root, inherited):
         {"type": "message", "message": {"role": "user", "content": "Git hook identity contract"}},
     )) + "\n")
     hook = repositories[1] / ".git" / "hooks" / "pre-commit"
-    hook.write_text('#!/bin/sh\nexec "$RECALL_CONTRACT_BINARY" sync --source rx-agent --project all\n')
-    hook.chmod(0o755)
+    hook.write_text('#!/bin/sh\nexec "$RECALL_CONTRACT_BINARY" sync --source rx-agent --project all\n', newline="\n")
+    if os.name == "posix":
+        hook.chmod(0o755)
     env.update(RECALL_CONTRACT_BINARY=str(binary), GIT_DIR=str(repositories[1] / ".git"),
                GIT_WORK_TREE=str(repositories[1]), GIT_INDEX_FILE=str(home / "hook-index"),
                GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="url.https://hijacked.invalid/.insteadOf",
@@ -205,7 +206,8 @@ def check_isolated_boundaries(binary, root, inherited):
         cases = [("valid", 11, 11), ("fractional", 1.5, 0), ("negative", -1, 0),
                  ("out-of-range", 2**63, 0), ("huge", 1e100, 0), ("maximum", maximum, maximum)]
         if source == "codebuddy":
-            transcripts = home / ".codebuddy" / "projects" / "contract"
+            user = known_folder(40, "USERPROFILE") if sys.platform == "win32" else home
+            transcripts = user / ".codebuddy" / "projects" / "contract"
             transcripts.mkdir(parents=True)
             for name, value, _ in cases:
                 (transcripts / f"{name}.jsonl").write_text(json.dumps({
@@ -218,7 +220,7 @@ def check_isolated_boundaries(binary, root, inherited):
         elif source == "cursor":
             native = config / "Cursor" / "User" / "globalStorage" / "state.vscdb"
             native.parent.mkdir(parents=True)
-            with sqlite3.connect(native) as connection:
+            with contextlib.closing(sqlite3.connect(native)) as connection, connection:
                 connection.executescript("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT);")
                 for name, value, _ in cases:
                     data = {"contextTokensUsed": value, "modelConfig": {"modelName": "contract"}}

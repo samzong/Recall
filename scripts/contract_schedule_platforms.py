@@ -3,10 +3,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+from contextlib import closing
 import sqlite3
 import subprocess
 import tempfile
 import time
+
+from contract_windows import known_folder, require_hosted_runner, windows_recall_dirs
 
 
 def _resolve_linux_unit_dir(systemctl, real_home):
@@ -139,7 +142,7 @@ def check_linux_schedule_locked(binary, environment, run):
                 assert time.monotonic() < deadline, result
                 time.sleep(0.1)
             assert database.exists(), database
-            with sqlite3.connect(database) as connection:
+            with closing(sqlite3.connect(database)) as connection:
                 count, = connection.execute(
                     "SELECT COUNT(*) FROM sessions WHERE source_id = ?",
                     (source_id,),
@@ -163,22 +166,18 @@ def check_windows_schedule(binary, run):
         print("SKIP: Windows native schedule lifecycle runs in CI only to protect live KnownFolder recall.db")
         return
 
-    appdata_recall = Path(os.environ["APPDATA"]) / "recall"
-    localappdata_recall = Path(os.environ["LOCALAPPDATA"]) / "recall"
-    assert not appdata_recall.exists(), appdata_recall
-    assert not localappdata_recall.exists(), localappdata_recall
-
-    user_rx = Path(os.environ["USERPROFILE"]) / ".rx"
+    require_hosted_runner()
+    appdata_recall, localappdata_recall = windows_recall_dirs()
+    user_rx = known_folder(40, "USERPROFILE") / ".rx"
     source_id = "019a0000-0000-7000-8000-000000000010"
-    seeded_rx = False
-    if not user_rx.exists():
-        sessions = user_rx / "sessions"
-        sessions.mkdir(parents=True)
-        (sessions / f"{source_id}.jsonl").write_text("\n".join(json.dumps(value) for value in (
-            {"v": 1, "type": "session", "id": source_id, "cwd": str(user_rx), "createdAt": "2026-10-25T10:00:00Z"},
-            {"type": "message", "message": {"role": "user", "content": "Windows Task Scheduler contract"}},
-        )) + "\n", encoding="utf-8")
-        seeded_rx = True
+    if os.path.lexists(user_rx):
+        raise AssertionError(f"Existing rx data in CI: {user_rx}")
+    sessions = user_rx / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / f"{source_id}.jsonl").write_text("\n".join(json.dumps(value) for value in (
+        {"v": 1, "type": "session", "id": source_id, "cwd": str(user_rx), "createdAt": "2026-10-25T10:00:00Z"},
+        {"type": "message", "message": {"role": "user", "content": "Windows Task Scheduler contract"}},
+    )) + "\n", encoding="utf-8")
 
     with tempfile.TemporaryDirectory(prefix="recall-winsched-") as temp_dir:
         bin_dir = Path(temp_dir).resolve() / "Recall Bin Café"
@@ -196,7 +195,7 @@ def check_windows_schedule(binary, run):
             bad = run_win(env, cwd, "sync", "schedule", "install", "--interval", "800h", success=False)
             assert "31 days" in bad.stderr, bad
         except Exception:
-            if seeded_rx and user_rx.exists():
+            if user_rx.exists():
                 shutil.rmtree(user_rx, ignore_errors=True)
             raise
 
@@ -213,14 +212,13 @@ def check_windows_schedule(binary, run):
                 time.sleep(0.25)
             database = appdata_recall / "recall.db"
             assert database.is_file(), appdata_recall
-            if seeded_rx:
-                with sqlite3.connect(database) as connection:
-                    count, = connection.execute(
-                        "SELECT COUNT(*) FROM sessions WHERE source_id = ?",
-                        (source_id,),
-                    ).fetchone()
-                    assert count == 1, count
-            print(f"PASS: native Windows schedule first sync; binary={local_binary}; indexed={seeded_rx}\n{result.stdout.strip()}")
+            with closing(sqlite3.connect(database)) as connection:
+                count, = connection.execute(
+                    "SELECT COUNT(*) FROM sessions WHERE source_id = ?",
+                    (source_id,),
+                ).fetchone()
+                assert count == 1, count
+            print(f"PASS: native Windows schedule first sync; binary={local_binary}; indexed={count}\n{result.stdout.strip()}")
 
             run_win(env, cwd, "sync", "schedule", "install", "--interval", "30m")
             result = run_win(env, cwd, "sync", "schedule", "status")
@@ -234,6 +232,6 @@ def check_windows_schedule(binary, run):
                 shutil.rmtree(appdata_recall, ignore_errors=True)
             if localappdata_recall.exists():
                 shutil.rmtree(localappdata_recall, ignore_errors=True)
-            if seeded_rx and user_rx.exists():
+            if user_rx.exists():
                 shutil.rmtree(user_rx, ignore_errors=True)
         print("PASS: native Windows schedule reloaded at 1800s; uninstalled task; logs retained")

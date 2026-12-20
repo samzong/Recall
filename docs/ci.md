@@ -16,9 +16,26 @@ Homebrew installs the current versions. For the exact CI versions, see `.github/
 
 ## Run the checks
 
-Before you push, run `make check` as Ubuntu CI does. It checks the lockfile, dependencies, formatting, docs, tests, builds, and contracts.
-It runs Clippy on all targets with default and all features. Windows CI runs Clippy with all features.
+Before you push, run `make check`. It checks the lockfile, dependencies, formatting, docs, tests, builds, and contracts.
+It runs Clippy on all targets with default and all features.
 Make uses `--locked` where supported, `CARGO_BUILD_WARNINGS=deny`, and `RUSTDOCFLAGS=-Dwarnings`.
+
+CI runs the same checks on pushes to main, pull requests and calls from other workflows.
+The `governance` job runs formatting, dependency, spelling, workflow and documentation checks.
+The `msrv` job reads the minimum Rust version from `Cargo.toml`.
+The `linux`, `macos` and `windows` jobs each run both Clippy commands, all workspace tests, a workspace build and the shared contracts.
+Each job logs the SHA256 hash of its library test binary.
+
+Linux needs a systemd user manager. macOS tests FSEvents and launchd.
+On Linux and macOS, the schedule test leaves an existing personal schedule in place.
+It skips the lifecycle test locally and fails on GitHub Actions.
+Windows runs Task Scheduler separately before the shared contracts.
+Use a clean GitHub-hosted Windows runner because Recall uses Windows known folders even if you change `HOME`.
+The fake Git timeout and extension service tests require POSIX.
+
+The `merge-gate` job requires all five CI jobs to succeed.
+The separate `pull-request` job runs the contribution rules from the trusted base commit.
+Require both checks together. Before you change the ruleset, read the [release procedure](../DEVELOPMENT.md#cut-a-release).
 
 Run `make audit` to review the locked dependencies. Cargo and cargo-shear both look for unused dependencies.
 Keep the advisory exception list empty. Only `option-ext` 0.2.0 can use MPL-2.0 through `dirs-sys`. For each duplicate version, try a targeted Cargo update first.

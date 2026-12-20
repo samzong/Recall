@@ -5,7 +5,7 @@ rules:
       - contribution-gate.yml:6:3
   self-repository:
     ignore:
-      - ci.yml:32:15
+      - ci.yml:30:15
       - dependency-report.yml:20:15
       - release.yml:84:15
       - release.yml:96:11
