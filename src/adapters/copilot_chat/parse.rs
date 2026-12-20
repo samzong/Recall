@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::path::Path;
 
 use serde_json::Value;
 
@@ -161,7 +160,7 @@ pub(super) fn messages_from_doc(
                         let raw_cwd = terminal.and_then(|data| data.get("cwd"));
                         let cwd = raw_cwd
                             .and_then(copilot_file_uri)
-                            .filter(|cwd| Path::new(cwd).is_absolute());
+                            .filter(|cwd| crate::utils::recorded_absolute(cwd));
                         let (files, mut status) = command
                             .map(|command| shell_file_evidence(command, cwd.as_deref()))
                             .unwrap_or((Vec::new(), CommandEvidenceStatus::Unsupported));

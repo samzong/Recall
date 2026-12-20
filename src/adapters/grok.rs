@@ -21,7 +21,7 @@ use crate::types::{
 
 const USAGE_PARSER_VERSION: u32 = 5;
 const METADATA_PARSER_VERSION: u32 = 4;
-const EVENT_PARSER_VERSION: u32 = 3;
+event_version!(3);
 
 pub(crate) struct GrokAdapter;
 

@@ -29,7 +29,7 @@ pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
-const EVENT_PARSER_VERSION: u32 = 6;
+event_version!(6);
 const METADATA_PARSER_VERSION: u32 = 3;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {

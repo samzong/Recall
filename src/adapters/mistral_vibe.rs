@@ -23,7 +23,7 @@ mod tests;
 pub(crate) struct MistralVibeAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 2;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 
 type Fingerprint = Vec<(PathBuf, file_scan::FileMetadataSnapshot)>;
 

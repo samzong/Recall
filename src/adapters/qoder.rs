@@ -20,7 +20,7 @@ use crate::types::{
 };
 
 const USAGE_PARSER_VERSION: u32 = 3;
-const EVENT_PARSER_VERSION: u32 = 2;
+event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 3;
 
 pub(crate) struct QoderAdapter;

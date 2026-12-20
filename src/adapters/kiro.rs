@@ -17,7 +17,7 @@ use crate::adapters::{
 use crate::db::store::SessionPath;
 use crate::types::{CommandEvidenceStatus, FileEvidence, FileOperation, RawSessionEvent, Role};
 
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 const METADATA_PARSER_VERSION: u32 = 1;
 
 pub(crate) struct KiroAdapter;

@@ -21,7 +21,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, 
 pub(crate) struct MuseCodeAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 2;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 const SESSION_LOG: &str = "session.jsonl";
 const SUBAGENT_DIR: &str = "subagent";
 
@@ -606,7 +606,7 @@ fn tool_call_event(
         && let Some(command) = arg("command")
     {
         let cwd = match args.as_ref().and_then(|args| args.get("workdir")) {
-            Some(workdir) => workdir.as_str().filter(|path| Path::new(path).is_absolute()),
+            Some(workdir) => workdir.as_str().filter(|path| crate::utils::recorded_absolute(path)),
             None => cwd,
         };
         let (files, status) = events::shell_file_evidence(command, cwd);

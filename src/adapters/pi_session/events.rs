@@ -99,7 +99,7 @@ fn assistant_call(
         }
         ("bash", _) => {
             if let Some(command) = arg("command") {
-                let absolute = |path: &&str| Path::new(path).is_absolute();
+                let absolute = |path: &&str| crate::utils::recorded_absolute(path);
                 let dir = match format {
                     Format::Gjc => arg("cwd").filter(absolute).or(cwd),
                     Format::Omp => arg("cwd").filter(absolute),

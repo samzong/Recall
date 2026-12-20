@@ -5,6 +5,10 @@ use std::process::{Command, Stdio};
 
 use fs2::FileExt;
 
+pub(crate) fn recorded_absolute(path: &str) -> bool {
+    path.starts_with('/') || Path::new(path).is_absolute()
+}
+
 pub(crate) fn binary_on_path(name: &str) -> bool {
     let Some(paths) = std::env::var_os("PATH") else {
         return false;

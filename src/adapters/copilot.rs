@@ -25,7 +25,7 @@ use crate::types::{
 pub(crate) struct CopilotAdapter;
 
 const METADATA_PARSER_VERSION: u32 = 1;
-const EVENT_PARSER_VERSION: u32 = 3;
+event_version!(3);
 const USAGE_PARSER_VERSION: u32 = 3;
 
 impl SourceAdapter for CopilotAdapter {

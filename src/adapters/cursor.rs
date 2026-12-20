@@ -27,7 +27,7 @@ pub(crate) struct CursorAdapter;
 
 const METADATA_PARSER_VERSION: u32 = 4;
 const USAGE_PARSER_VERSION: u32 = 4;
-const EVENT_PARSER_VERSION: u32 = 6;
+event_version!(6);
 
 #[derive(Debug, Clone, Default)]
 struct ComposerMeta {
@@ -697,7 +697,7 @@ fn cursor_tool_call(
         let native_cwd = args.and_then(|args| args.get(cwd_key));
         let cwd = native_cwd
             .and_then(Value::as_str)
-            .filter(|path| Path::new(path).is_absolute() && !path.contains(['$', '`']));
+            .filter(|path| crate::utils::recorded_absolute(path) && !path.contains(['$', '`']));
         let (files, mut status) =
             match args.and_then(|args| args.get("command")).and_then(Value::as_str) {
                 Some(command) => events::shell_file_evidence(command, cwd),

@@ -6,6 +6,19 @@ mod command;
 
 pub(crate) use command::{command_file_evidence, shell_file_evidence};
 
+pub(super) fn command_directory(base: Option<&str>, path: &str) -> Option<String> {
+    if crate::utils::recorded_absolute(path) {
+        return Some(path.to_owned());
+    }
+    let base = base.filter(|base| crate::utils::recorded_absolute(base))?;
+    if cfg!(windows) && !std::path::Path::new(base).is_absolute() {
+        let separator = if base.ends_with('/') { "" } else { "/" };
+        let joined = format!("{base}{separator}{path}");
+        return (!std::path::Path::new(&joined).is_absolute()).then_some(joined);
+    }
+    std::path::Path::new(base).join(path).to_str().map(str::to_owned)
+}
+
 const EVENT_SUMMARY_MAX_BYTES: usize = 4096;
 
 pub(crate) struct EventContext {
@@ -300,6 +313,13 @@ mod tests {
         );
         assert!(files.is_empty());
         assert_eq!(status, CommandEvidenceStatus::Unsupported);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn joining_recorded_directories_cannot_create_a_network_share() {
+        assert_eq!(super::command_directory(Some("//example.invalid"), "share"), None);
+        assert_eq!(super::command_directory(Some("/repo"), "src").as_deref(), Some("/repo/src"));
     }
 
     #[test]

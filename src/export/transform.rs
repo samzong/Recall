@@ -51,14 +51,8 @@ impl Shaper {
                 && self.inside_project(path)
                 && !path.split(['/', '\\']).any(|part| part == "..");
         }
-        let path = Path::new(path);
-        if path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
-            return false;
-        }
-        if path.is_absolute() {
-            return self.inside_project(&path.to_string_lossy());
-        }
-        true
+        !Path::new(path).components().any(|part| matches!(part, std::path::Component::ParentDir))
+            && (!crate::utils::recorded_absolute(path) || self.inside_project(path))
     }
 
     fn strip_path(&self, path: &str) -> String {
@@ -75,7 +69,7 @@ impl Shaper {
             let relative = relative.to_string_lossy();
             return if relative.is_empty() { ".".to_string() } else { relative.into_owned() };
         }
-        if Path::new(path).is_absolute() || has_parent {
+        if crate::utils::recorded_absolute(path) || has_parent {
             return Path::new(path)
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -136,7 +130,7 @@ impl Shaper {
         if self.transform.filter_event_files_to_project {
             if event.target.as_deref().is_some_and(|target| {
                 (file_event && !self.path_in_project(target))
-                    || (change
+                    || ((change || file_event)
                         && event
                             .files
                             .iter()
@@ -150,7 +144,7 @@ impl Shaper {
             event.source_path = None;
             if file_event
                 && let Some(target) = event.target.as_mut()
-                && (change || Path::new(target.as_str()).is_absolute())
+                && (change || crate::utils::recorded_absolute(target))
             {
                 *target = self.strip_path(target);
             }
@@ -167,14 +161,31 @@ impl Shaper {
                 }
             }
         }
+        if self.transform.redact_secrets && !change {
+            for file in &mut event.files {
+                self.text(&mut file.path);
+                self.opt_text(&mut file.cwd);
+                if let Some(target) = file.target.as_mut() {
+                    self.text(&mut target.absolute_path);
+                    self.opt_text(&mut target.repo_root);
+                    self.opt_text(&mut target.repo_relative_path);
+                    self.opt_text(&mut target.repo_remote);
+                }
+            }
+        }
         self.opt_text(&mut event.target);
         self.opt_text(&mut event.summary);
         self.opt_text(&mut event.attrs_json);
     }
 
-    pub(super) fn event_file_path(&self, mut path: String, target: Option<&str>) -> Option<String> {
+    pub(super) fn event_file_path(
+        &self,
+        mut path: String,
+        target: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Option<String> {
         if self.transform.filter_event_files_to_project
-            && (!self.path_in_project(&path) || target.is_some_and(|p| !self.path_in_project(p)))
+            && !self.paths_in_project(&path, target, cwd)
         {
             return None;
         }
@@ -186,12 +197,15 @@ impl Shaper {
     }
 
     fn file_in_project(&self, file: &FileEvidence) -> bool {
-        let target_ok =
-            file.target.as_ref().is_none_or(|target| self.path_in_project(&target.absolute_path));
-        self.path_in_project(&file.path)
-            && target_ok
-            && (!self.transform.change_page
-                || file.cwd.as_deref().is_none_or(|p| self.path_in_project(p)))
+        self.paths_in_project(
+            &file.path,
+            file.target.as_ref().map(|t| t.absolute_path.as_str()),
+            file.cwd.as_deref(),
+        )
+    }
+
+    fn paths_in_project(&self, path: &str, target: Option<&str>, cwd: Option<&str>) -> bool {
+        [Some(path), target, cwd].into_iter().flatten().all(|p| self.path_in_project(p))
     }
 
     pub(crate) fn usage(&self, usage: &mut SessionUsageEventRecord) {

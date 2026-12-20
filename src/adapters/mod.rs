@@ -1,3 +1,9 @@
+macro_rules! event_version {
+    ($version:literal $(, $visibility:vis)?) => {
+        $($visibility)? const EVENT_PARSER_VERSION: u32 = $version + cfg!(windows) as u32;
+    };
+}
+
 pub(crate) mod amp;
 pub(crate) mod antigravity;
 pub(crate) mod cherry_studio;

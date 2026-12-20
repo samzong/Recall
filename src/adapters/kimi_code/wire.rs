@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use serde_json::Value;
 
 use super::{EVENT_PARSER_VERSION, StateMeta, USAGE_PARSER_VERSION};
@@ -189,7 +187,7 @@ fn extract_tool_event(
                         Some(value) => value.as_str(),
                         None => cwd,
                     }
-                    .filter(|cwd| Path::new(cwd).is_absolute());
+                    .filter(|cwd| crate::utils::recorded_absolute(cwd));
                     let (files, status) =
                         crate::adapters::events::shell_file_evidence(command, shell_cwd);
                     call.files = files;

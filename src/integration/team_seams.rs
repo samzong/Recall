@@ -162,17 +162,28 @@ fn export_exposes_git_lineage_and_observations() {
 fn transform_redacts_strips_paths_and_keeps_project_files_only() {
     let store = Store::open_in_memory().unwrap();
     let secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH";
+    let mut command = event("command", "restore", "restored");
+    command.files = crate::adapters::events::shell_file_evidence(
+        &format!(
+            "git -C /outside restore -- private.rs && git -C /work/acme/api restore -- {secret}"
+        ),
+        None,
+    )
+    .0;
+    assert_eq!(command.files.len(), 2);
     persist(
         &store,
         "a",
         &format!("key {secret} in /work/acme/api/src/lib.rs"),
         &[
+            command,
             event("file_read", "/etc/passwd", "read /etc/passwd"),
             event("file_write", "/work/acme/api/src/lib.rs", "wrote /work/acme/api/src/lib.rs"),
         ],
     );
     let transform = ExportTransform {
         events_hot: true,
+        event_files: true,
         filter_event_files_to_project: true,
         redact_secrets: true,
         strip_host_paths: true,
@@ -180,6 +191,9 @@ fn transform_redacts_strips_paths_and_keeps_project_files_only() {
     };
     let records = export(&store, transform);
     let text = serde_json::to_string(&records).unwrap();
+    assert!(!text.contains("private.rs"));
+    assert_eq!(records[0]["event_files"].as_array().unwrap().len(), 1);
+    assert_eq!(records[0]["events"][0]["files"][0]["path"], records[0]["event_files"][0]["path"]);
     assert!(!text.contains(secret), "{text}");
     assert!(!text.contains("/work/acme/api"), "{text}");
     assert!(!text.contains("/Users/dev"), "{text}");

@@ -21,7 +21,7 @@ use crate::types::{
 };
 
 const USAGE_PARSER_VERSION: u32 = 3;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 
 pub(crate) struct QwenAdapter;
 
@@ -401,7 +401,7 @@ fn extract_qwen_events(
                 if let Some(command) = event.target.as_deref() {
                     let cwd = match args.and_then(|args| args.get("directory")) {
                         Some(directory) => {
-                            directory.as_str().filter(|path| Path::new(path).is_absolute())
+                            directory.as_str().filter(|path| crate::utils::recorded_absolute(path))
                         }
                         None => cwd,
                     };

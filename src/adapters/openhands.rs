@@ -23,7 +23,7 @@ use crate::types::{
 };
 
 const SOURCE: &str = "openhands";
-const EVENT_PARSER_VERSION: u32 = 2;
+event_version!(2);
 
 #[derive(Deserialize)]
 struct EventIndexEntry {

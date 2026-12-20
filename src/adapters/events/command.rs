@@ -1,4 +1,4 @@
-use std::path::Path;
+use crate::utils::recorded_absolute;
 
 use serde_json::Value;
 
@@ -53,7 +53,7 @@ impl Scan {
         for file in &mut files {
             file.kind = FileEvidenceKind::Command;
             file.cwd = cwd.map(str::to_string);
-            if cwd.is_none() && !Path::new(&file.path).is_absolute() {
+            if cwd.is_none() && !recorded_absolute(&file.path) {
                 self.unsupported();
             }
         }
@@ -123,7 +123,7 @@ impl Scan {
             Some(value) => value.as_str(),
             None => default_cwd,
         };
-        let cwd = cwd.filter(|path| Path::new(path).is_absolute());
+        let cwd = cwd.filter(|path| recorded_absolute(path));
         if args.get("workdir").is_some() && cwd.is_none() {
             self.unsupported();
         }
@@ -247,7 +247,7 @@ impl Scan {
                             .filter(|path| {
                                 words.len() == 2
                                     && separator == Some("&&")
-                                    && Path::new(path).is_absolute()
+                                    && recorded_absolute(path)
                             })
                             .cloned();
                         if cwd.is_none() {
@@ -285,7 +285,7 @@ impl Scan {
     fn git(&mut self, mut words: &[String], cwd: Option<&str>) {
         let mut cwd = cwd;
         if words.first().map(String::as_str) == Some("-C") {
-            cwd = words.get(1).map(String::as_str).filter(|path| Path::new(path).is_absolute());
+            cwd = words.get(1).map(String::as_str).filter(|path| recorded_absolute(path));
             if cwd.is_none() || words.len() < 3 {
                 self.unsupported();
                 return;

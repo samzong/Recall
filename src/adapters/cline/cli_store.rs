@@ -379,7 +379,7 @@ pub(super) fn append_tool_events(
                         let cwd = input
                             .and_then(|input| input.get("cwd"))
                             .and_then(Value::as_str)
-                            .filter(|path| Path::new(path).is_absolute());
+                            .filter(|path| crate::utils::recorded_absolute(path));
                         let (files, status) = events::shell_file_evidence(command, cwd);
                         event.kind = "command".to_string();
                         event.target = Some(command.to_string());

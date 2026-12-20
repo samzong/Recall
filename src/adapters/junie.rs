@@ -21,7 +21,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, 
 pub(crate) struct JunieAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 3;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 
 type Fingerprint = Vec<(PathBuf, Option<FileMetadataSnapshot>)>;
 

@@ -20,7 +20,7 @@ use crate::types::{
 
 const SOURCE: &str = "goose";
 const USAGE_PARSER_VERSION: u32 = 1;
-const EVENT_PARSER_VERSION: u32 = 2;
+event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 2;
 const MS_THRESHOLD: i64 = 10_000_000_000;
 

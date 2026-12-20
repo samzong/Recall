@@ -24,7 +24,7 @@ pub(crate) struct GeminiAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 5;
 const METADATA_PARSER_VERSION: u32 = 1;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 
 impl SourceAdapter for GeminiAdapter {
     fn id(&self) -> &str {
@@ -536,7 +536,7 @@ fn extract_gemini_events(
                 let cwd = args
                     .and_then(|args| args.get("dir_path"))
                     .and_then(Value::as_str)
-                    .filter(|path| Path::new(path).is_absolute());
+                    .filter(|path| crate::utils::recorded_absolute(path));
                 let (files, status) = crate::adapters::events::shell_file_evidence(command, cwd);
                 event.files = files;
                 event.command_evidence_status = Some(status);

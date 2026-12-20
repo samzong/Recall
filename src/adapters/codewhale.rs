@@ -15,6 +15,7 @@ mod parse;
 mod tests;
 
 const PARSER_VERSION: u32 = 1;
+event_version!(1);
 pub(crate) struct CodeWhaleAdapter;
 
 impl SourceAdapter for CodeWhaleAdapter {
@@ -116,7 +117,7 @@ fn scan_roots(
         since_ts,
         FileScanOptions {
             usage_parser_version: Some(PARSER_VERSION),
-            event_parser_version: include_events.then_some(PARSER_VERSION),
+            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
             metadata_parser_version: include_events.then_some(PARSER_VERSION),
             stream_sessions: true,
         },
