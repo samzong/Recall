@@ -171,6 +171,7 @@ pub(super) fn replace_parent_links_tx(
 mod tests {
     use super::*;
     use crate::db::search::{ThreadRoleFilter, TimeRange};
+    use crate::db::session_store::SessionWrite;
     use crate::db::session_store::persist_session_with_usage_and_events_tx;
     use crate::db::store::SessionListSort;
     use crate::project_scope::ProjectScope;
@@ -269,17 +270,10 @@ mod tests {
         host.observe(&store.conn, "codex", "collision").unwrap();
         native.title = "refreshed".into();
         store
-            .replace_session_with_usage_and_events_with_topology(
-                "codex",
-                "collision",
-                &native,
-                &msg(&native.id),
-                &[],
-                None,
-                &[],
-                None,
-                &SessionTopologyWrite::none(),
-            )
+            .replace_native_session(&SessionWrite {
+                messages: msg(&native.id),
+                ..SessionWrite::for_test(&native)
+            })
             .unwrap();
         assert_eq!(
             store.get_session_by_id(&native.id).unwrap().unwrap().locations[0].host.name,

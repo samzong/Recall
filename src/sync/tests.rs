@@ -293,38 +293,35 @@ fn global_job(adapters: &[Box<dyn SourceAdapter>]) -> SyncJob {
 
 #[test]
 fn usage_only_never_refreshes_existing_session() {
-    assert_eq!(
-        decide_existing_session_action(true, false, false, true, true, true, true),
-        ExistingSessionAction::BackfillOnly(BackfillPlan {
-            usage: true,
-            events: false,
-            metadata: false
-        })
-    );
-    assert_eq!(
-        decide_existing_session_action(true, false, false, true, false, true, true),
-        ExistingSessionAction::Skip
-    );
+    let mut options = SyncRunOptions::new(ProjectScope::Global);
+    options.usage_only = true;
+    for usage in [true, false] {
+        let plan = BackfillPlan { usage, events: true, metadata: true };
+        let expected = if usage {
+            ExistingSessionAction::BackfillOnly(BackfillPlan {
+                usage,
+                events: false,
+                metadata: false,
+            })
+        } else {
+            ExistingSessionAction::Skip
+        };
+        assert_eq!(decide_existing_session_action(&options, true, plan), expected);
+    }
 }
 
 #[test]
 fn usage_only_can_backfill_events_without_refresh() {
-    assert_eq!(
-        decide_existing_session_action(true, true, false, true, false, true, false),
-        ExistingSessionAction::BackfillOnly(BackfillPlan {
-            usage: false,
-            events: true,
-            metadata: false
-        })
-    );
-    assert_eq!(
-        decide_existing_session_action(true, true, false, true, true, true, false),
-        ExistingSessionAction::BackfillOnly(BackfillPlan {
-            usage: true,
-            events: true,
-            metadata: false
-        })
-    );
+    let mut options = SyncRunOptions::new(ProjectScope::Global);
+    options.usage_only = true;
+    options.backfill_events = true;
+    for usage in [false, true] {
+        let plan = BackfillPlan { usage, events: true, metadata: false };
+        assert_eq!(
+            decide_existing_session_action(&options, true, plan),
+            ExistingSessionAction::BackfillOnly(plan)
+        );
+    }
     for (old_texts, expected_anchor) in [
         (vec!["question", "tool payload", "answer"], None),
         (vec!["question", "different answer"], None),
@@ -474,16 +471,14 @@ fn event_backfill_rolls_back_when_metadata_invalidation_fails() {
         let mut raw = RawSession::search_only("atomic", None, 0, Some(1), None, Vec::new())
             .with_events(vec![crate::types::test_support::session_event("file_write")], 2);
         let plan = BackfillPlan { usage: false, events: true, metadata: false };
-        assert!(
-            job.apply_backfill("test", "atomic", &mut raw, plan, false, &mut existing).is_err()
-        );
+        assert!(job.apply_backfill("test", &mut raw, plan, &mut existing).is_err());
         assert!(job.store.event_state_meta_map("test").unwrap().is_empty());
         assert!(job.store.list_session_events_for_session("atomic").unwrap().is_empty());
         assert!(existing.event_meta.is_empty());
         assert!(existing.metadata_meta.contains_key("atomic"));
         assert!(job.store.metadata_state_meta_map("test").unwrap().contains_key("atomic"));
         job.store.conn.execute_batch("DROP TRIGGER fail_meta_invalidation").unwrap();
-        job.apply_backfill("test", "atomic", &mut raw, plan, false, &mut existing).unwrap();
+        job.apply_backfill("test", &mut raw, plan, &mut existing).unwrap();
         assert_eq!(job.store.event_state_meta_map("test").unwrap()["atomic"].parser_version, 2);
         assert_eq!(job.store.list_session_events_for_session("atomic").unwrap().len(), 1);
         assert_eq!(existing.event_meta["atomic"].parser_version, 2);
@@ -655,18 +650,14 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
 
 #[test]
 fn full_sync_backfills_metadata_only_when_topology_parser_advances() {
+    let mut options = SyncRunOptions::new(ProjectScope::Global);
+    let plan = BackfillPlan { usage: false, events: false, metadata: true };
     assert_eq!(
-        decide_existing_session_action(false, false, false, false, false, false, true),
-        ExistingSessionAction::BackfillOnly(BackfillPlan {
-            usage: false,
-            events: false,
-            metadata: true
-        })
+        decide_existing_session_action(&options, false, plan),
+        ExistingSessionAction::BackfillOnly(plan)
     );
-    assert_eq!(
-        decide_existing_session_action(true, false, false, false, false, false, true),
-        ExistingSessionAction::Skip
-    );
+    options.usage_only = true;
+    assert_eq!(decide_existing_session_action(&options, false, plan), ExistingSessionAction::Skip);
 }
 
 struct TwoProjectAdapter;
