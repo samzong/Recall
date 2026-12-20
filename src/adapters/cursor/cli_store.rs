@@ -20,30 +20,6 @@ pub(super) fn resume_command(source_id: &str) -> Option<ResumeCommand> {
     Some(ResumeCommand::new("agent", &["--resume", source_id]))
 }
 
-pub(super) fn scan_uncovered(
-    covered: &HashSet<String>,
-    usage_parser_version: u32,
-    include_events: bool,
-) -> anyhow::Result<Vec<RawSession>> {
-    let Some(chats_dir) = resolve_chats_dir()? else {
-        return Ok(vec![]);
-    };
-    let mut sessions = Vec::new();
-    for entry in collect_store_entries(&chats_dir, covered) {
-        let Some(mtime_ms) = scan_timestamp_ms(&entry.stat_target) else {
-            continue;
-        };
-        match parse_store_entry(&entry, mtime_ms, usage_parser_version, include_events) {
-            Ok(Some(raw)) => sessions.push(raw),
-            Ok(None) => {}
-            Err(err) => {
-                debug!("failed to parse Cursor CLI store {}: {err}", entry.stat_target.display());
-            }
-        }
-    }
-    Ok(sessions)
-}
-
 pub(super) fn scan_for_sync(
     context: &AdapterSyncContext,
     since_ts: Option<i64>,
@@ -74,6 +50,7 @@ pub(super) fn scan_for_sync(
     )
 }
 
+#[cfg(test)]
 fn scan_timestamp_ms(store_db: &Path) -> Option<i64> {
     scan_snapshot(store_db).map(|snapshot| snapshot.effective_mtime_ms())
 }

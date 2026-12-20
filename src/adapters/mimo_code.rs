@@ -5,7 +5,7 @@ use tracing::debug;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::opencode;
-use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
+use crate::adapters::{RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput};
 
 pub(crate) struct MimoCodeAdapter;
 
@@ -33,25 +33,20 @@ impl SourceAdapter for MimoCodeAdapter {
         })
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(conn) = open_mimo_db()? else {
-            return Ok(vec![]);
-        };
-        scan_conn(&conn, true)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(conn) = open_mimo_db()? else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
+        if force {
+            return Ok(SyncScanOutput::from_sessions(scan_conn(&conn, true)?));
+        }
         let mut result = opencode::scan_for_sync_conn(&conn, context, since_ts, include_events)?;
         result.sessions = drop_imported(&conn, result.sessions);
-        Ok(Some(result))
+        Ok(result.into())
     }
 }
 

@@ -10,7 +10,9 @@ use crate::adapters::paths;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
-use crate::adapters::{RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput};
+use crate::adapters::{
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+};
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation, RawSessionEvent,
     RawUsageEvent, Role, ThreadRole,
@@ -123,28 +125,19 @@ impl SourceAdapter for OpenCodeAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(conn) = open_opencode_db()? else {
-            return Ok(vec![]);
-        };
-        scan_with_options(&conn, true, ScanOptions::OPENCODE_NATIVE)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(scan_for_sync_output_with_options(
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        scan_for_sync_output_with_options(
             open_opencode_db()?,
             context,
             since_ts,
             include_events,
             force,
             ScanOptions::OPENCODE_NATIVE,
-        )?))
+        )
     }
 }
 

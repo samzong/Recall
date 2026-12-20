@@ -1,4 +1,7 @@
-use crate::adapters::{RawMessage, RawSession, ResumeCommand, SourceAdapter};
+use crate::adapters::{
+    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SyncScanOutput,
+};
 use crate::config::{AppConfig, SyncWindow};
 use crate::db::session_store::ForgetTarget;
 use crate::db::store::{SessionTopologyWrite, Store};
@@ -20,25 +23,26 @@ impl SourceAdapter for FakeAdapter {
         "Codex"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        Ok(self
-            .ids
-            .iter()
-            .map(|id| {
-                RawSession::search_only(
-                    (*id).to_string(),
-                    Some("/tmp/demo".into()),
-                    self.started_at,
-                    Some(self.started_at + 1000),
-                    None,
-                    vec![RawMessage {
-                        role: Role::User,
-                        content: format!("hello {id}"),
-                        timestamp: Some(self.started_at),
-                    }],
-                )
-            })
-            .collect())
+    fn scan(&self, _: &AdapterSyncContext, _: ScanSettings) -> anyhow::Result<SyncScanOutput> {
+        Ok(SyncScanOutput::from_sessions(
+            self.ids
+                .iter()
+                .map(|id| {
+                    RawSession::search_only(
+                        (*id).to_string(),
+                        Some("/tmp/demo".into()),
+                        self.started_at,
+                        Some(self.started_at + 1000),
+                        None,
+                        vec![RawMessage {
+                            role: Role::User,
+                            content: format!("hello {id}"),
+                            timestamp: Some(self.started_at),
+                        }],
+                    )
+                })
+                .collect(),
+        ))
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {

@@ -11,8 +11,8 @@ use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions, FileScanS
 use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
 use crate::adapters::paths;
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult,
-    first_timestamp,
+    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SyncScanOutput, first_timestamp,
 };
 use crate::types::{
     CommandEvidenceStatus, EvidenceVisibility, FileEvidence, FileOperation, ParentLink,
@@ -47,25 +47,23 @@ impl SourceAdapter for QoderAdapter {
         Some(crate::adapters::prompt_start("qodercli", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let mut sessions = Vec::new();
-        for entry in collect_entries(&config_dirs()) {
-            let Some(before) = snapshot(&entry) else { continue };
-            let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true)?;
-            if snapshot(&entry).as_ref() == Some(&before) {
-                sessions.extend(raw);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(file_scan::run_file_scan_with_options_and_snapshot(
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            let mut sessions = Vec::new();
+            for entry in collect_entries(&config_dirs()) {
+                let Some(before) = snapshot(&entry) else { continue };
+                let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true)?;
+                if snapshot(&entry).as_ref() == Some(&before) {
+                    sessions.extend(raw);
+                }
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
             since_ts,
             FileScanOptions {
@@ -77,7 +75,8 @@ impl SourceAdapter for QoderAdapter {
             collect_entries(&config_dirs()),
             snapshot,
             |entry, mtime| parse_entry(entry, mtime, include_events),
-        )?))
+        )?
+        .into())
     }
 }
 

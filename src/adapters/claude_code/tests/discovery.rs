@@ -75,26 +75,20 @@ fn duplicate_session_ids_prefer_the_first_claude_root() {
     write_user_jsonl(&fallback.join("projects").join("-tmp-probe"), "shared-session", "fallback");
     let roots = [preferred.clone(), fallback.clone()];
 
-    let sessions = scan_claude_dirs(&roots).unwrap();
-    assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].messages[0].content, "preferred");
-
-    let store = setup_store();
-    let session_roots: Vec<SessionRoot> =
-        roots.iter().cloned().map(SessionRoot::ConfigDir).collect();
-    let result = scan_roots_for_sync_output(
-        &session_roots,
-        &[],
-        &AdapterSyncContext::from_store_for_test(&store, "claude-code").unwrap(),
-        None,
-        true,
-        false,
-        "claude-code",
-    )
-    .unwrap()
-    .scan;
-    assert_eq!(result.sessions.len(), 1);
-    assert_eq!(result.sessions[0].messages[0].content, "preferred");
+    let session_roots: Vec<_> = roots.into_iter().map(SessionRoot::ConfigDir).collect();
+    let context = AdapterSyncContext::empty_for_test("claude-code");
+    for force in [false, true] {
+        let output = scan_roots_for_sync_output(
+            &session_roots,
+            &[],
+            &context,
+            ScanSettings { since_ts: None, include_events: true, force },
+            "claude-code",
+        )
+        .unwrap();
+        assert_eq!(output.scan.sessions.len(), 1);
+        assert_eq!(output.scan.sessions[0].messages[0].content, "preferred");
+    }
 
     let _ = fs::remove_dir_all(preferred);
     let _ = fs::remove_dir_all(fallback);

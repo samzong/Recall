@@ -13,7 +13,7 @@ use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::json_i64;
 use crate::adapters::paths;
 use crate::adapters::{
-    RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats,
+    RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, SyncScanResult,
 };
 
 #[cfg(test)]
@@ -52,32 +52,23 @@ impl SourceAdapter for KimiCodeAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        scan_kimi_dirs(&resolve_kimi_dirs()?)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        let scan = if force {
-            let sessions = scan_kimi_dirs_with_context(&resolve_kimi_dirs()?, Some(context))?;
-            let parsed = sessions.len() as u32;
-            SyncScanResult {
-                sessions,
-                stats: SyncScanStats { candidates: parsed, parsed, ..Default::default() },
-                ..Default::default()
-            }
-        } else {
-            scan_kimi_dirs_for_sync(&resolve_kimi_dirs()?, context, since_ts, include_events)?
-        };
-        Ok(Some(SyncScanOutput { scan, reconcile: None }))
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        let dirs = resolve_kimi_dirs()?;
+        if force {
+            return Ok(SyncScanOutput::from_sessions(scan_kimi_dirs_with_context(
+                &dirs,
+                Some(context),
+            )?));
+        }
+        Ok(scan_kimi_dirs_for_sync(&dirs, context, since_ts, include_events)?.into())
     }
 }
 
+#[cfg(test)]
 fn scan_kimi_dirs(sessions_dirs: &[PathBuf]) -> anyhow::Result<Vec<RawSession>> {
     scan_kimi_dirs_with_context(sessions_dirs, None)
 }

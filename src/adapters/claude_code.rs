@@ -17,8 +17,8 @@ use crate::adapters::invocation_probe::{
 use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
 use crate::adapters::paths;
 use crate::adapters::{
-    InventoryIssue, RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
-    SyncScanResult, first_timestamp,
+    InventoryIssue, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SyncScanOutput, SyncScanResult, first_timestamp,
 };
 use crate::types::{
     EvidenceVisibility, FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation,
@@ -51,27 +51,13 @@ impl SourceAdapter for ClaudeCodeAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        scan_claude_dirs(&resolve_claude_dirs()?)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        settings: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let (roots, missing) = resolve_claude_roots_for_sync()?;
-        Ok(Some(scan_roots_for_sync_output(
-            &roots,
-            &missing,
-            context,
-            since_ts,
-            include_events,
-            force,
-            "claude-code",
-        )?))
+        scan_roots_for_sync_output(&roots, &missing, context, settings, "claude-code")
     }
 }
 
@@ -133,8 +119,10 @@ pub(crate) use probe::probe_invocation_nonce;
 use probe::probe_invocation_nonce_in;
 #[cfg(test)]
 pub(crate) use scan::parse_conformance_fixture;
+#[cfg(test)]
+pub(super) use scan::scan_roots;
 use scan::*;
-pub(super) use scan::{SessionRoot, scan_roots, scan_roots_for_sync_output};
+pub(super) use scan::{SessionRoot, scan_roots_for_sync_output};
 use usage::*;
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use tracing::debug;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::opencode;
-use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanOutput};
+use crate::adapters::{ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput};
 
 pub(crate) struct KiloCodeAdapter;
 
@@ -30,28 +30,19 @@ impl SourceAdapter for KiloCodeAdapter {
         })
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(conn) = open_kilo_db()? else {
-            return Ok(vec![]);
-        };
-        opencode::scan(&conn, true)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(opencode::scan_for_sync_output_with_options(
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        opencode::scan_for_sync_output_with_options(
             open_kilo_db()?,
             context,
             since_ts,
             include_events,
             force,
             opencode::ScanOptions::default(),
-        )?))
+        )
     }
 }
 

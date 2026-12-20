@@ -16,8 +16,8 @@ use crate::adapters::events;
 use crate::adapters::json_util::{json_i64, usage_json_count, usage_json_i64};
 use crate::adapters::paths::resolve_home_dir;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
-    SyncScanStats, first_timestamp, last_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
 };
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -66,77 +66,13 @@ impl SourceAdapter for CursorAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        scan_cursor_sessions(true)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        let transcript_paths = collect_agent_transcript_paths();
-        let mut transcript_meta = transcript_metadata();
-        let global_scan = scan_global_db(|conn| {
-            scan_for_sync_conn(
-                conn,
-                context,
-                since_ts,
-                include_events,
-                &transcript_paths,
-                &mut transcript_meta,
-            )
-        });
-        let global_unavailable = global_scan.is_err();
-        let mut result = global_scan.unwrap_or_default().unwrap_or_default();
-        let mut covered = result
-            .sessions
-            .iter()
-            .map(|session| session.source_id.clone())
-            .chain(result.observations.iter().map(|item| item.source_id.clone()))
-            .collect::<HashSet<_>>();
-        if global_unavailable {
-            covered.extend(context.session_meta().keys().cloned());
-            result.stats.candidates += context.session_meta().len() as u32;
-        }
-        let store_result = cli_store::scan_for_sync(
-            context,
-            since_ts,
-            &covered,
-            USAGE_PARSER_VERSION,
-            include_events,
-        )?;
-        covered.extend(store_result.sessions.iter().map(|session| session.source_id.clone()));
-        covered.extend(store_result.observations.iter().map(|item| item.source_id.clone()));
-        covered.extend(context.session_paths().filter_map(|item| {
-            let path = Path::new(item.source_file_path.as_deref()?);
-            (path.file_name()?.to_str()? == "store.db" && path.is_file())
-                .then(|| item.source_id.clone())
-        }));
-        result.absorb(store_result);
-        result.absorb(scan_transcripts_for_sync(
-            context,
-            since_ts,
-            include_events,
-            &transcript_paths,
-            &covered,
-            &transcript_meta,
-        )?);
-        Ok(Some(result))
-    }
-
-    fn scan_for_sync_output(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         if !force {
-            return Ok(self
-                .scan_for_sync(context, since_ts, include_events)?
-                .map(|scan| SyncScanOutput { scan, reconcile: None }));
+            return scan_for_sync(context, since_ts, include_events);
         }
         let parts = context.clone_parts();
         let mut forced = AdapterSyncContext::new(
@@ -152,10 +88,63 @@ impl SourceAdapter for CursorAdapter {
         if let Some(target) = context.target_source_id() {
             forced = forced.restricted_to(target);
         }
-        Ok(self
-            .scan_for_sync(&forced, None, include_events)?
-            .map(|scan| SyncScanOutput { scan, reconcile: None }))
+        scan_for_sync(&forced, None, include_events)
     }
+}
+
+fn scan_for_sync(
+    context: &AdapterSyncContext,
+    since_ts: Option<i64>,
+    include_events: bool,
+) -> anyhow::Result<SyncScanOutput> {
+    let transcript_paths = collect_agent_transcript_paths();
+    let mut transcript_meta = transcript_metadata();
+    let global_scan = scan_global_db(|conn| {
+        scan_for_sync_conn(
+            conn,
+            context,
+            since_ts,
+            include_events,
+            &transcript_paths,
+            &mut transcript_meta,
+        )
+    });
+    let global_unavailable = global_scan.is_err();
+    let mut result = global_scan.unwrap_or_default().unwrap_or_default();
+    let mut covered = result
+        .sessions
+        .iter()
+        .map(|session| session.source_id.clone())
+        .chain(result.observations.iter().map(|item| item.source_id.clone()))
+        .collect::<HashSet<_>>();
+    if global_unavailable {
+        covered.extend(context.session_meta().keys().cloned());
+        result.stats.candidates += context.session_meta().len() as u32;
+    }
+    let store_result = cli_store::scan_for_sync(
+        context,
+        since_ts,
+        &covered,
+        USAGE_PARSER_VERSION,
+        include_events,
+    )?;
+    covered.extend(store_result.sessions.iter().map(|session| session.source_id.clone()));
+    covered.extend(store_result.observations.iter().map(|item| item.source_id.clone()));
+    covered.extend(context.session_paths().filter_map(|item| {
+        let path = Path::new(item.source_file_path.as_deref()?);
+        (path.file_name()?.to_str()? == "store.db" && path.is_file())
+            .then(|| item.source_id.clone())
+    }));
+    result.absorb(store_result);
+    result.absorb(scan_transcripts_for_sync(
+        context,
+        since_ts,
+        include_events,
+        &transcript_paths,
+        &covered,
+        &transcript_meta,
+    )?);
+    Ok(result.into())
 }
 
 fn scan_for_sync_conn(
@@ -320,49 +309,6 @@ fn load_transcript(
     raw.started_at = stat_birth_ms(path).unwrap_or(mtime_ms);
     raw.updated_at = Some(mtime_ms);
     Ok(Some(raw))
-}
-
-fn scan_cursor_sessions(include_events: bool) -> anyhow::Result<Vec<RawSession>> {
-    let transcript_paths = collect_agent_transcript_paths();
-    let mut transcript_meta = transcript_metadata();
-    let mut sessions = Vec::new();
-    let mut covered = HashSet::new();
-    sessions.extend(
-        scan_global_db(|conn| {
-            let mut sessions = Vec::new();
-            let lookup = ComposerLookup::load(conn);
-            for composer_id in discover_composer_ids(conn)? {
-                let meta = load_composer_meta(conn, &composer_id, &lookup);
-                transcript_meta.insert(composer_id.clone(), meta.clone());
-                if let Some(raw) =
-                    build_raw_session(conn, &composer_id, &meta, &transcript_paths, include_events)?
-                {
-                    sessions.push(raw);
-                }
-            }
-            Ok(sessions)
-        })
-        .unwrap_or_default()
-        .unwrap_or_default(),
-    );
-    covered.extend(sessions.iter().map(|session| session.source_id.clone()));
-    sessions.extend(cli_store::scan_uncovered(&covered, USAGE_PARSER_VERSION, include_events)?);
-    covered.extend(sessions.iter().map(|session| session.source_id.clone()));
-    for transcript in transcript_paths.values().filter(|entry| !covered.contains(&entry.session_id))
-    {
-        let Some(mtime_ms) = stat_mtime_ms(&transcript.path) else { continue };
-        if let Some(raw) = load_transcript(
-            &transcript.path,
-            &transcript.session_id,
-            transcript.directory.clone(),
-            transcript_meta.get(&transcript.session_id),
-            mtime_ms,
-            include_events,
-        )? {
-            sessions.push(raw);
-        }
-    }
-    Ok(sessions)
 }
 
 fn build_raw_session(

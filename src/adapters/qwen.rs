@@ -13,7 +13,8 @@ use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
 use crate::adapters::paths::{self, resolve_home_dir};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    first_timestamp,
 };
 use crate::types::{
     EvidenceVisibility, FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -45,23 +46,18 @@ impl SourceAdapter for QwenAdapter {
         Some(crate::adapters::prompt_start("qwen", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(runtime_dir) = resolve_qwen_runtime_dir()? else {
-            return Ok(vec![]);
-        };
-        scan_qwen_sessions(&runtime_dir)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(runtime_dir) = resolve_qwen_runtime_dir()? else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(file_scan::run_file_scan_with_options_and_snapshot(
+        if force {
+            return Ok(SyncScanOutput::from_sessions(scan_qwen_sessions(&runtime_dir)?));
+        }
+        Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
             since_ts,
             FileScanOptions {
@@ -76,7 +72,8 @@ impl SourceAdapter for QwenAdapter {
                 Some(file_scan::FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot))
             },
             |entry, mtime_ms| parse_qwen_session_file(entry, mtime_ms, include_events),
-        )?))
+        )?
+        .into())
     }
 }
 

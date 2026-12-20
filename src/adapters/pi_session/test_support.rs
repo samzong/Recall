@@ -99,8 +99,15 @@ fn scan_for_sync_impl(
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
-    Ok(scan_for_sync_output(session_dirs, &[], context, since_ts, include_events, false, format)?
-        .scan)
+    Ok(scan_for_sync_output(
+        session_dirs,
+        &[],
+        Vec::new(),
+        context,
+        ScanSettings { since_ts, include_events, force: false },
+        format,
+    )?
+    .scan)
 }
 
 fn make_existing_session(

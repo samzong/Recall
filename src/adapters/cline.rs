@@ -23,7 +23,8 @@ use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util;
 use crate::adapters::paths;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, first_timestamp,
 };
 use crate::types::{FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, Role};
 
@@ -51,16 +52,17 @@ impl SourceAdapter for ClineAdapter {
         cli_store::resume_command(source_id)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        append_cli_store_sessions(scan_task_dirs(&resolve_tasks_dirs(), TaskDialect::Cline)?)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            return Ok(SyncScanOutput::from_sessions(append_cli_store_sessions(scan_task_dirs(
+                &resolve_tasks_dirs(),
+                TaskDialect::Cline,
+            )?)?));
+        }
         let mut result = scan_task_dirs_for_sync(
             &resolve_tasks_dirs(),
             context,
@@ -73,7 +75,7 @@ impl SourceAdapter for ClineAdapter {
             &mut result,
             cli_store::scan_for_sync(context, since_ts, &covered, include_events)?,
         );
-        Ok(Some(result))
+        Ok(result.into())
     }
 }
 

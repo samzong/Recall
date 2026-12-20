@@ -13,8 +13,8 @@ use crate::adapters::events::{
 use crate::adapters::sync_state::{parser_state_is_current, session_state_is_current};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, SourceAdapter, SourceObservation,
-    SyncScanResult,
+    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SourceObservation, SyncScanOutput, SyncScanResult,
 };
 use crate::types::{
     FileEvidence, FileOperation, ParentLink, ParentRelation, RawUsageEvent, Role, ThreadRole,
@@ -39,17 +39,17 @@ impl SourceAdapter for ZedAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> Result<Vec<RawSession>> {
-        Ok(scan_database(&database_path()?, None, None, true)?.sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> Result<Option<SyncScanResult>> {
-        Ok(Some(scan_database(&database_path()?, Some(context), since_ts, include_events)?))
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            return Ok(SyncScanOutput::from_sessions(
+                scan_database(&database_path()?, None, None, true)?.sessions,
+            ));
+        }
+        Ok(scan_database(&database_path()?, Some(context), since_ts, include_events)?.into())
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {

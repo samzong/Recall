@@ -5,7 +5,7 @@ use tracing::debug;
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::codex::{self, RolloutDialect};
 use crate::adapters::paths::{self, resolve_home_dir};
-use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
+use crate::adapters::{ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput};
 
 pub(crate) struct TraeCliAdapter;
 
@@ -30,29 +30,28 @@ impl SourceAdapter for TraeCliAdapter {
         Some(crate::adapters::prompt_start("traecli", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(root) = resolve_cli_home()? else {
-            return Ok(vec![]);
-        };
-        codex::scan_rollouts(&root, RolloutDialect::Trae)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(root) = resolve_cli_home()? else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(codex::scan_rollouts_for_sync(
+        if force {
+            return Ok(SyncScanOutput::from_sessions(codex::scan_rollouts(
+                &root,
+                RolloutDialect::Trae,
+            )?));
+        }
+        Ok(codex::scan_rollouts_for_sync(
             &root,
             RolloutDialect::Trae,
             context,
             since_ts,
             include_events,
-        )?))
+        )?
+        .into())
     }
 }
 

@@ -17,8 +17,8 @@ use crate::adapters::invocation_probe::{
 use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
 use crate::adapters::paths::{self, resolve_home_dir};
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
-    last_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, first_timestamp, last_timestamp,
 };
 use crate::types::{
     ExcludedCodexUsage, FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation,
@@ -78,22 +78,15 @@ impl SourceAdapter for CodexAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(codex_dir) = resolve_codex_dir()? else {
-            return Ok(vec![]);
-        };
-        scan_rollouts(&codex_dir, RolloutDialect::Codex)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<super::SyncScanOutput>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        let Some(root) = resolve_codex_dir()? else {
+            return Ok(SyncScanOutput::default());
+        };
         if let Some(plan) = context.scan_plan() {
-            let Some(root) = resolve_codex_dir()? else { return Ok(None) };
             let scan = scan_rollouts_for_sync(
                 &root,
                 RolloutDialect::Codex,
@@ -105,27 +98,12 @@ impl SourceAdapter for CodexAdapter {
             if let super::ReconcilePlan::CompleteLiveSet(live) = &mut reconcile {
                 live.extend(context.imported_source_ids().iter().cloned());
             }
-            return Ok(Some(super::SyncScanOutput { scan, reconcile: Some(reconcile) }));
+            return Ok(SyncScanOutput { scan, reconcile: Some(reconcile) });
         }
         if force {
-            return Ok(None);
+            return Ok(SyncScanOutput::from_sessions(scan_rollouts(&root, RolloutDialect::Codex)?));
         }
-        Ok(self
-            .scan_for_sync(context, since_ts, include_events)?
-            .map(|scan| super::SyncScanOutput { scan, reconcile: None }))
-    }
-
-    fn scan_for_sync(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        let Some(codex_dir) = resolve_codex_dir()? else {
-            return Ok(Some(SyncScanResult::default()));
-        };
-        let result = scan_for_sync_impl(&codex_dir, context, since_ts, include_events)?;
-        Ok(Some(result))
+        Ok(scan_for_sync_impl(&root, context, since_ts, include_events)?.into())
     }
 }
 

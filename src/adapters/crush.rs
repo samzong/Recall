@@ -9,7 +9,8 @@ use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
 use crate::adapters::opencode;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, SyncScanStats,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, SyncScanStats,
 };
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation, RawSessionEvent,
@@ -71,17 +72,17 @@ impl SourceAdapter for CrushAdapter {
         Some(ResumeCommand::new("crush", &["--session", source_id]))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        Ok(scan_projects(&load_projects()?, None, None, true)?.sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(scan_projects(&load_projects()?, Some(context), since_ts, include_events)?))
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            return Ok(SyncScanOutput::from_sessions(
+                scan_projects(&load_projects()?, None, None, true)?.sessions,
+            ));
+        }
+        Ok(scan_projects(&load_projects()?, Some(context), since_ts, include_events)?.into())
     }
 }
 
@@ -142,11 +143,6 @@ fn scan_projects(
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
-    let existing = context.map(AdapterSyncContext::session_meta);
-    let usage_state = context.map(AdapterSyncContext::usage_state);
-    let event_state = context.map(AdapterSyncContext::event_state);
-    let metadata_state = context.map(AdapterSyncContext::metadata_state);
-
     let mut sessions = Vec::new();
     let mut stats = SyncScanStats::default();
 
@@ -177,24 +173,25 @@ fn scan_projects(
                 stats.filtered_sessions += 1;
                 continue;
             }
-            if existing.is_some_and(|existing| {
-                existing.get(&row.id).is_some_and(|old| {
-                    old.updated_at == Some(updated_at)
-                        && crate::adapters::sync_state::session_state_is_current(
-                            USAGE_PARSER_VERSION,
-                            EVENT_PARSER_VERSION,
-                            usage_state.and_then(|state| state.get(&row.id).copied()),
-                            event_state.and_then(|state| state.get(&row.id).copied()),
-                            Some(updated_at),
-                            include_events,
-                        )
-                        && crate::adapters::sync_state::parser_state_is_current(
-                            METADATA_PARSER_VERSION,
-                            metadata_state.and_then(|state| state.get(&row.id).copied()),
-                            Some(updated_at),
-                        )
-                })
-            }) {
+            if let Some(ctx) = context
+                && ctx
+                    .session_meta()
+                    .get(&row.id)
+                    .is_some_and(|old| old.updated_at == Some(updated_at))
+                && crate::adapters::sync_state::session_state_is_current(
+                    USAGE_PARSER_VERSION,
+                    EVENT_PARSER_VERSION,
+                    ctx.usage_state().get(&row.id).copied(),
+                    ctx.event_state().get(&row.id).copied(),
+                    Some(updated_at),
+                    include_events,
+                )
+                && crate::adapters::sync_state::parser_state_is_current(
+                    METADATA_PARSER_VERSION,
+                    ctx.metadata_state().get(&row.id).copied(),
+                    Some(updated_at),
+                )
+            {
                 stats.skipped_sessions += 1;
                 continue;
             }

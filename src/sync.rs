@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 use tracing::info;
 
-use crate::adapters;
+use crate::adapters::{self, ScanSettings};
 use crate::config::AppConfig;
 use crate::db::store::{IndexedSessionMeta, ParserStateMeta, SessionPath, Store};
 use crate::project_scope::ProjectScope;
@@ -375,7 +375,7 @@ impl SyncJob {
                     }
                 }
             };
-            scan_adapter(adapter, &context.with_session_sink(&mut sink), settings)
+            adapter.scan(&context.with_session_sink(&mut sink), settings)
         };
         if let Some(error) = sink_error {
             return Err(error);
@@ -460,7 +460,7 @@ impl SyncJob {
         label: &str,
         context: &adapters::AdapterSyncContext,
     ) -> Result<Option<adapters::SyncScanOutput>> {
-        let scan = scan_adapter(adapter, context, self.scan_settings(label));
+        let scan = adapter.scan(context, self.scan_settings(label));
         self.finish_scan(label, scan, 0)
     }
 
@@ -510,39 +510,6 @@ impl SyncJob {
         }
         Ok(Some(scan_result))
     }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct ScanSettings {
-    since_ts: Option<i64>,
-    include_events: bool,
-    force: bool,
-}
-
-pub(super) fn scan_adapter(
-    adapter: &dyn adapters::SourceAdapter,
-    context: &adapters::AdapterSyncContext,
-    settings: ScanSettings,
-) -> Result<adapters::SyncScanOutput> {
-    let optimized = adapter.scan_for_sync_output(
-        context,
-        settings.since_ts,
-        settings.include_events,
-        settings.force,
-    )?;
-    if let Some(scan) = optimized {
-        return Ok(scan);
-    }
-    let sessions = adapter.scan()?;
-    let parsed = sessions.len() as u32;
-    Ok(adapters::SyncScanOutput {
-        scan: adapters::SyncScanResult {
-            sessions,
-            stats: adapters::SyncScanStats { candidates: parsed, parsed, ..Default::default() },
-            observations: Vec::new(),
-        },
-        reconcile: None,
-    })
 }
 
 #[cfg(test)]

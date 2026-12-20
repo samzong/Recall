@@ -14,11 +14,6 @@ impl SessionRoot {
         }
     }
 
-    fn entries(&self, indexes: &mut SessionIndexes) -> Vec<FileScanEntry> {
-        let mut issues = Vec::new();
-        self.entries_with_issues(indexes, &mut issues)
-    }
-
     fn entries_with_issues(
         &self,
         indexes: &mut SessionIndexes,
@@ -37,42 +32,20 @@ impl SessionRoot {
     }
 }
 
-pub(super) fn scan_claude_dirs(claude_dirs: &[PathBuf]) -> anyhow::Result<Vec<RawSession>> {
-    scan_roots(
-        &claude_dirs.iter().cloned().map(SessionRoot::ConfigDir).collect::<Vec<_>>(),
-        "claude-code",
-    )
-}
-
+#[cfg(test)]
 pub(in crate::adapters) fn scan_roots(
     roots: &[SessionRoot],
     source: &str,
 ) -> anyhow::Result<Vec<RawSession>> {
-    let mut sessions = Vec::new();
-    let mut claimed = HashSet::new();
-    for root in roots {
-        let mut indexes = root.indexes();
-        let mut entries = root.entries(&mut indexes);
-        claim_session_entries(&mut entries, &mut claimed);
-        for entry in entries {
-            let Some(mtime_ms) = claude_entry_mtime_ms(&entry.stat_target) else {
-                continue;
-            };
-            if let Some(raw) = parse_session_for_source(entry, mtime_ms, &indexes, true, source)? {
-                sessions.push(raw);
-            }
-        }
-    }
-    Ok(sessions)
+    let context = AdapterSyncContext::empty_for_test(source);
+    Ok(scan_roots_for_sync_output(roots, &[], &context, ScanSettings::FULL, source)?.scan.sessions)
 }
 
 pub(in crate::adapters) fn scan_roots_for_sync_output(
     roots: &[SessionRoot],
     missing_roots: &[PathBuf],
     context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-    force: bool,
+    ScanSettings { since_ts, include_events, force }: ScanSettings,
     source: &str,
 ) -> anyhow::Result<SyncScanOutput> {
     if roots.is_empty() {
@@ -185,14 +158,14 @@ pub(super) fn scan_for_sync_impl(
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
-    scan_root_for_sync(
-        &SessionRoot::ConfigDir(claude_dir.to_path_buf()),
+    Ok(scan_roots_for_sync_output(
+        &[SessionRoot::ConfigDir(claude_dir.to_path_buf())],
+        &[],
         context,
-        since_ts,
-        include_events,
-        &mut HashSet::new(),
+        ScanSettings { since_ts, include_events, force: false },
         "claude-code",
-    )
+    )?
+    .scan)
 }
 
 pub(super) fn claude_entry_mtime_ms(path: &Path) -> Option<i64> {
@@ -203,21 +176,6 @@ pub(super) fn claude_entry_mtime_ms(path: &Path) -> Option<i64> {
         return Some(jsonl_ms.max(meta_ms));
     }
     Some(jsonl_ms)
-}
-
-#[cfg(test)]
-fn scan_root_for_sync(
-    root: &SessionRoot,
-    context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-    claimed: &mut HashSet<String>,
-    source: &str,
-) -> anyhow::Result<SyncScanResult> {
-    let mut indexes = root.indexes();
-    let mut entries = root.entries(&mut indexes);
-    claim_session_entries(&mut entries, claimed);
-    run_claude_file_scan(entries, &indexes, context, since_ts, include_events, source)
 }
 
 fn run_claude_file_scan(

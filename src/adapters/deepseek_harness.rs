@@ -14,7 +14,7 @@ use walkdir::WalkDir;
 use crate::{
     adapters::AdapterSyncContext,
     adapters::{
-        RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult,
+        RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
         events::{EventContext, shell_file_evidence, tool_call_event, tool_result_event},
         file_scan::{self, FileScanEntry},
         usage::usage_count,
@@ -42,41 +42,30 @@ impl SourceAdapter for DeepSeekHarnessAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> Result<Vec<RawSession>> {
-        let Some(sessions_dir) = resolve_dsh_sessions_dir()? else {
-            return Ok(Vec::new());
-        };
-
-        let mut sessions = Vec::new();
-        for entry in collect_dsh_entries(&sessions_dir) {
-            let Some(snapshot) = dsh_snapshot(&entry) else {
-                continue;
-            };
-            if let Some(session) =
-                parse_dsh_session_for_entry(entry.clone(), snapshot.effective_mtime_ms(), true)?
-                && dsh_snapshot(&entry).as_ref() == Some(&snapshot)
-            {
-                sessions.push(session);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(sessions_dir) = resolve_dsh_sessions_dir()? else {
-            return Ok(Some(SyncScanResult {
-                sessions: Vec::new(),
-                stats: Default::default(),
-                observations: Vec::new(),
-            }));
+            return Ok(SyncScanOutput::default());
         };
-
-        Ok(Some(file_scan::run_file_scan_with_options_and_snapshot(
+        if force {
+            let mut sessions = Vec::new();
+            for entry in collect_dsh_entries(&sessions_dir) {
+                let Some(snapshot) = dsh_snapshot(&entry) else {
+                    continue;
+                };
+                if let Some(session) =
+                    parse_dsh_session_for_entry(entry.clone(), snapshot.effective_mtime_ms(), true)?
+                    && dsh_snapshot(&entry).as_ref() == Some(&snapshot)
+                {
+                    sessions.push(session);
+                }
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
             since_ts,
             file_scan::FileScanOptions {
@@ -88,7 +77,8 @@ impl SourceAdapter for DeepSeekHarnessAdapter {
             collect_dsh_entries(&sessions_dir),
             dsh_snapshot,
             |entry, mtime| parse_dsh_session_for_entry(entry, mtime, include_events),
-        )?))
+        )?
+        .into())
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {

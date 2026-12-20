@@ -1,7 +1,7 @@
-use crate::adapters::claude_code::{self, SessionRoot, scan_roots, scan_roots_for_sync_output};
+use crate::adapters::claude_code::{self, SessionRoot, scan_roots_for_sync_output};
 use crate::adapters::paths;
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
+    AdapterSyncContext, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
 };
 use std::path::PathBuf;
 
@@ -26,26 +26,12 @@ impl SourceAdapter for CherryStudioAdapter {
         Some(claude_code::USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        scan_roots(&resolve_roots(), SOURCE)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(scan_roots_for_sync_output(
-            &resolve_roots(),
-            &[],
-            context,
-            since_ts,
-            include_events,
-            force,
-            SOURCE,
-        )?))
+        settings: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        scan_roots_for_sync_output(&resolve_roots(), &[], context, settings, SOURCE)
     }
 }
 
@@ -66,6 +52,7 @@ fn roots_for_data_dir(data_dir: Option<PathBuf>) -> Vec<SessionRoot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::claude_code::scan_roots;
     use std::fs;
 
     const SESSION_ID: &str = "ce44bd17-4750-410d-8c42-8a832c0c13f2";

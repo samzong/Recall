@@ -15,8 +15,8 @@ use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
 use crate::adapters::opencode;
 use crate::adapters::paths::resolve_home_dir;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
-    last_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, first_timestamp, last_timestamp,
 };
 use crate::types::{
     CommandEvidenceStatus, FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -55,33 +55,27 @@ impl SourceAdapter for CopilotAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(sessions_dir) = resolve_copilot_dir()? else {
-            return Ok(vec![]);
-        };
-
-        let usage = load_copilot_usage_index(resolve_session_store_db().as_deref());
-        let mut sessions = Vec::new();
-        for entry in collect_copilot_entries(&sessions_dir) {
-            let Some(mtime_ms) = entry_mtime(&entry, &usage) else {
-                continue;
-            };
-            if let Some(raw) = parse_copilot_session_for_entry(entry, mtime_ms, true, &usage)? {
-                sessions.push(raw);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(sessions_dir) = resolve_copilot_dir()? else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
+        if force {
+            let usage = load_copilot_usage_index(resolve_session_store_db().as_deref());
+            let mut sessions = Vec::new();
+            for entry in collect_copilot_entries(&sessions_dir) {
+                let Some(mtime_ms) = entry_mtime(&entry, &usage) else {
+                    continue;
+                };
+                if let Some(raw) = parse_copilot_session_for_entry(entry, mtime_ms, true, &usage)? {
+                    sessions.push(raw);
+                }
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
         let result = scan_for_sync_impl(
             &sessions_dir,
             context,
@@ -89,7 +83,7 @@ impl SourceAdapter for CopilotAdapter {
             include_events,
             resolve_session_store_db().as_deref(),
         )?;
-        Ok(Some(result))
+        Ok(result.into())
     }
 }
 

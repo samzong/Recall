@@ -12,7 +12,8 @@ use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, usage_json_count, usage_json_i64};
 use crate::adapters::paths::{self, resolve_home_dir};
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    first_timestamp,
 };
 use crate::types::{
     FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role,
@@ -58,30 +59,25 @@ impl SourceAdapter for CodeBuddyAdapter {
         Some(crate::adapters::prompt_start("codebuddy", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(config_dir) = resolve_config_dir()? else {
-            return Ok(vec![]);
-        };
-        let mut sessions = Vec::new();
-        for entry in collect_entries(&config_dir) {
-            let Some(mtime_ms) = file_scan::stat_mtime_ms(&entry.stat_target) else {
-                continue;
-            };
-            sessions.extend(parse_entry(entry, mtime_ms, true)?);
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(config_dir) = resolve_config_dir()? else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(file_scan::run_file_scan_with_options_and_snapshot(
+        if force {
+            let mut sessions = Vec::new();
+            for entry in collect_entries(&config_dir) {
+                let Some(mtime_ms) = file_scan::stat_mtime_ms(&entry.stat_target) else {
+                    continue;
+                };
+                sessions.extend(parse_entry(entry, mtime_ms, true)?);
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
             since_ts,
             FileScanOptions {
@@ -96,7 +92,8 @@ impl SourceAdapter for CodeBuddyAdapter {
                 Some(file_scan::FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot))
             },
             |entry, mtime_ms| parse_entry(entry, mtime_ms, include_events),
-        )?))
+        )?
+        .into())
     }
 }
 
