@@ -1,5 +1,6 @@
+use crate::utils::recorded_absolute;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::{Connection, params_from_iter, types::ValueRef};
 use serde_json::Value;
@@ -28,7 +29,7 @@ pub(crate) use sync::{scan_for_sync_conn, scan_for_sync_output_with_options};
 
 const MAX_SQL_VARS_PER_BATCH: usize = 900;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 2;
-pub(crate) const EVENT_PARSER_VERSION: u32 = 7;
+event_version!(7, pub(crate));
 pub(crate) const METADATA_PARSER_VERSION: u32 = 2;
 const NATIVE_METADATA_PARSER_VERSION: u32 = 3;
 const PARSED_PART_FILTER_SQL: &str = "
@@ -603,7 +604,7 @@ fn observe_zcode_file(event: &mut RawSessionEvent, part: &Value) {
         Some("Write" | "Edit") => FileOperation::Write,
         _ => return,
     };
-    if let Some(path) = observation["path"].as_str().filter(|p| Path::new(p).is_absolute()) {
+    if let Some(path) = observation["path"].as_str().filter(|p| recorded_absolute(p)) {
         event.files.push(FileEvidence {
             path: path.into(),
             operation,
@@ -635,18 +636,13 @@ fn apply_tool_input(event: &mut RawSessionEvent, input: &Value, cwd: Option<&str
             event.kind = "command".into();
             event.target = input["command"].as_str().map(str::to_string);
             if let Some(command) = event.target.as_deref() {
-                let base = base.map(Path::new).filter(|path| path.is_absolute());
                 let dir = match input.get("workdir") {
                     _ if zcode => None,
-                    Some(Value::String(path)) if Path::new(path).is_absolute() => {
-                        Some(PathBuf::from(path))
-                    }
-                    Some(Value::String(path)) => base.map(|base| base.join(path)),
+                    Some(Value::String(path)) => events::command_directory(base, path),
                     Some(_) => None,
-                    None => base.map(Path::to_owned),
+                    None => base.filter(|p| recorded_absolute(p)).map(str::to_owned),
                 };
-                let (files, status) =
-                    events::shell_file_evidence(command, dir.as_deref().and_then(Path::to_str));
+                let (files, status) = events::shell_file_evidence(command, dir.as_deref());
                 event.files = files;
                 event.command_evidence_status = Some(status);
             }

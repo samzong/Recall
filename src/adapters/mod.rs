@@ -1,3 +1,9 @@
+macro_rules! event_version {
+    ($version:literal $(, $visibility:vis)?) => {
+        $($visibility)? const EVENT_PARSER_VERSION: u32 = $version + cfg!(windows) as u32;
+    };
+}
+
 pub(crate) mod amp;
 pub(crate) mod antigravity;
 pub(crate) mod cherry_studio;
@@ -399,6 +405,10 @@ pub(crate) fn dashboard_source_labels() -> Vec<(String, String)> {
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::db::store::{SessionTopologyWrite, Store};
+
+    pub(super) fn set_modified(path: &std::path::Path, time: std::time::SystemTime) {
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    }
 
     pub(super) fn existing_session(
         source: &str,

@@ -40,7 +40,10 @@ fn real_session_preserves_messages_usage_and_tool_events() {
     assert_eq!(session.events[4].status.as_deref(), Some("success"));
     assert_eq!(session.events[5].kind, "file_write");
     assert_eq!(session.events[5].files[0].operation, FileOperation::Write);
-    assert_eq!(session.event_parser_version, Some(2));
+    assert_eq!(
+        session.event_parser_version,
+        Some(crate::adapters::pi_session::EVENT_PARSER_VERSION + 1)
+    );
 }
 
 #[test]

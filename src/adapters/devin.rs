@@ -17,7 +17,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, Role};
 pub(crate) struct DevinAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 4;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 
 struct SessionRow {
     id: String,
@@ -411,7 +411,7 @@ fn tool_call_event(
         && let Some(command) = args.and_then(|args| args.get("command")).and_then(Value::as_str)
     {
         let cwd = non_empty_str(args.and_then(|args| args.get("workdir")))
-            .filter(|cwd| Path::new(cwd).is_absolute())
+            .filter(|cwd| crate::utils::recorded_absolute(cwd))
             .or(directory);
         let (files, status) = events::shell_file_evidence(command, cwd.as_deref());
         event.target = Some(command.to_string());

@@ -25,7 +25,7 @@ use crate::{
 const DSH_SESSION_FORMAT_VERSION: i64 = 0;
 const USAGE_PARSER_VERSION: u32 = 3;
 const METADATA_PARSER_VERSION: u32 = 1;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 
 pub(crate) struct DeepSeekHarnessAdapter;
 
@@ -393,15 +393,9 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                                 .and_then(|args| args.get("workdir"))
                                 .and_then(Value::as_str);
                             let command_cwd = match workdir {
-                                Some(workdir) if Path::new(workdir).is_absolute() => {
-                                    Some(workdir.to_string())
+                                Some(path) => {
+                                    crate::adapters::events::command_directory(cwd.as_deref(), path)
                                 }
-                                Some(workdir) => cwd
-                                    .as_deref()
-                                    .filter(|cwd| Path::new(cwd).is_absolute())
-                                    .and_then(|cwd| {
-                                        Path::new(cwd).join(workdir).to_str().map(str::to_string)
-                                    }),
                                 None => cwd.clone(),
                             };
                             let (files, status) =

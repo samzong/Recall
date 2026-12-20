@@ -93,7 +93,7 @@ pub(super) fn session(
                 source_path: Some(source_path.clone()),
                 source_event_id: native_id.as_ref().map(|id| format!("{id}:{index}")),
                 message_seq,
-                parser_version: PARSER_VERSION,
+                parser_version: super::EVENT_PARSER_VERSION,
             };
             match block.get("type").and_then(Value::as_str) {
                 Some("tool_use") if role == Role::Assistant => {
@@ -154,7 +154,7 @@ pub(super) fn session(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string);
     if include_events {
-        raw = raw.with_events(events, PARSER_VERSION);
+        raw = raw.with_events(events, super::EVENT_PARSER_VERSION);
         raw.metadata_parser_version = Some(PARSER_VERSION);
     }
     Ok(Some(raw))

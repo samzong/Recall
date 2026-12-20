@@ -111,10 +111,10 @@ struct FileHistoryCursor {
 
 fn file_history_predicate() -> &'static str {
     "((json_extract(f.evidence_json, '$.target.repo_remote') = ?1
-            AND json_extract(f.evidence_json, '$.target.repo_relative_path') = ?3)
+            AND json_extract(f.evidence_json, '$.target.repo_relative_path') IN (?3, ?7))
        OR (json_extract(f.evidence_json, '$.target.repo_remote') IS NULL
             AND json_extract(f.evidence_json, '$.target.repo_root') = ?2
-            AND json_extract(f.evidence_json, '$.target.repo_relative_path') = ?3)
+            AND json_extract(f.evidence_json, '$.target.repo_relative_path') IN (?3, ?7))
        OR (json_extract(f.evidence_json, '$.target.absolute_path') = ?4)
        OR (f.path = ?4 AND substr(f.path, 1, 1) = '/')
        OR (f.path = ?6 AND substr(?6, 1, 1) = '/'))
@@ -129,6 +129,7 @@ fn file_history_parameters(query: &FileHistoryQuery) -> Vec<Box<dyn rusqlite::ty
         Box::new(query.target.absolute_path.clone()),
         Box::new(query.include_command_candidates),
         Box::new(query.target.requested_path.clone()),
+        Box::new(query.target.portable_path()),
     ]
 }
 
@@ -303,14 +304,14 @@ impl SearchEngine<'_> {
                 parameters.iter().map(|value| value.as_ref()).collect();
             hit.evidence.matching_file_associations = tx.query_row(
                 &format!(
-                    "SELECT COUNT(*) FROM event_files f WHERE event_id = ?7 AND {}",
+                    "SELECT COUNT(*) FROM event_files f WHERE event_id = ?8 AND {}",
                     file_history_predicate()
                 ),
                 refs.as_slice(),
                 |row| row.get(0),
             )?;
             let files_sql = format!(
-                "SELECT evidence_json FROM event_files f WHERE event_id = ?7 AND {} ORDER BY position LIMIT 32",
+                "SELECT evidence_json FROM event_files f WHERE event_id = ?8 AND {} ORDER BY position LIMIT 32",
                 file_history_predicate()
             );
             let bytes: usize = tx.query_row(&format!("SELECT COALESCE(SUM(length(CAST(evidence_json AS BLOB))), 0) FROM ({files_sql})"), refs.as_slice(), |row| row.get(0))?;
@@ -319,18 +320,18 @@ impl SearchEngine<'_> {
             let mut stmt = tx.prepare(&files_sql)?;
             for evidence in stmt.query_map(refs.as_slice(), |row| row.get::<_, String>(0))? {
                 let evidence: crate::types::FileEvidence = serde_json::from_str(&evidence?)?;
-                let basis = if evidence.target.as_ref().is_some_and(|target| {
-                    query.target.path.is_some()
-                        && target.repo_remote.is_some()
-                        && target.repo_remote == query.target.repo_remote
-                        && target.repo_relative_path.as_deref() == query.target.path.as_deref()
+                let matched = evidence.target.as_ref().filter(|target| {
+                    target.repo_relative_path.as_ref().is_some_and(|path| {
+                        Some(path) == query.target.path.as_ref()
+                            || Some(path) == query.target.portable_path().as_ref()
+                    })
+                });
+                let basis = if matched.is_some_and(|target| {
+                    target.repo_remote.is_some() && target.repo_remote == query.target.repo_remote
                 }) {
                     "repository_identity"
-                } else if evidence.target.as_ref().is_some_and(|target| {
-                    query.target.path.is_some()
-                        && target.repo_root.is_some()
-                        && target.repo_root == query.target.repo_root
-                        && target.repo_relative_path.as_deref() == query.target.path.as_deref()
+                } else if matched.is_some_and(|target| {
+                    target.repo_root.is_some() && target.repo_root == query.target.repo_root
                 }) {
                     "repository_root"
                 } else if evidence.target.as_ref().is_some_and(|target| {

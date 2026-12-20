@@ -1,4 +1,5 @@
 use super::*;
+use crate::adapters::test_support::set_modified;
 use std::time::{Duration, UNIX_EPOCH};
 
 fn fixtures_dir() -> PathBuf {
@@ -161,10 +162,7 @@ fn incremental_rereads_when_mtime_stale_and_size_grown() {
     let path = root.path().join("thread.json");
     fs::copy(fixtures_dir().join("thread.json"), &path).unwrap();
     let first_mtime = 1_700_000_000_000i64;
-    fs::File::open(&path)
-        .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_millis(first_mtime as u64))
-        .unwrap();
+    set_modified(&path, UNIX_EPOCH + Duration::from_millis(first_mtime as u64));
 
     let first = scan_threads(&[root.path().to_path_buf()], None, None).unwrap();
     assert_eq!(first.sessions.len(), 1);
@@ -182,10 +180,7 @@ fn incremental_rereads_when_mtime_stale_and_size_grown() {
         "content": [{"type": "tool_use", "id": "large-call", "name": "create_file", "input": {"path": "large.txt", "content": content}}]
     }));
     fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
-    fs::File::open(&path)
-        .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_millis(first_mtime as u64))
-        .unwrap();
+    set_modified(&path, UNIX_EPOCH + Duration::from_millis(first_mtime as u64));
 
     let result = scan_threads(&[root.path().to_path_buf()], None, None).unwrap();
     assert_eq!(result.stats.skipped_sessions, 0);
@@ -222,10 +217,7 @@ fn w3d_amp_warm_scan_skips_and_target_only_reads_one_thread() {
     fs::write(&duplicate_path, serde_json::json!({
         "id": "T-one", "created": 2000, "messages": [{"role": "user", "content": [{"type": "text", "text": "duplicate"}], "created": 2000}]
     }).to_string()).unwrap();
-    fs::File::open(&duplicate_path)
-        .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_secs(2000))
-        .unwrap();
+    set_modified(&duplicate_path, UNIX_EPOCH + Duration::from_secs(2000));
     let roots = [root.path().to_path_buf(), duplicate.path().to_path_buf()];
     let initial = scan_threads(&roots, None, None).unwrap();
     assert_eq!(initial.sessions.len(), 3);

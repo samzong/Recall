@@ -27,7 +27,7 @@ pub(crate) struct CopilotChatAdapter;
 
 const HOSTS: &[&str] = &["Code", "Code - Insiders", "VSCodium"];
 const METADATA_PARSER_VERSION: u32 = 1;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 
 impl SourceAdapter for CopilotChatAdapter {
     fn id(&self) -> &str {

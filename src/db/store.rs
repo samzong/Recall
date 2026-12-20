@@ -435,7 +435,7 @@ mod exclusion_tests {
     #[test]
     fn open_read_only_at_opens_path_with_uri_characters() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("recall?.db");
+        let path = dir.path().join(if cfg!(windows) { "recall#%20.db" } else { "recall?.db" });
         {
             let store = Store::open_at(&path).unwrap();
             store.insert_session(&sess("a", None)).unwrap();

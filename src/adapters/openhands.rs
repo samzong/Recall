@@ -23,7 +23,7 @@ use crate::types::{
 };
 
 const SOURCE: &str = "openhands";
-const EVENT_PARSER_VERSION: u32 = 2;
+event_version!(2);
 
 #[derive(Deserialize)]
 struct EventIndexEntry {
@@ -723,15 +723,10 @@ mod tests {
             "event-100000-ddd.json" < "event-99999-ccc.json",
             "lex order would invert 100000 vs 99999"
         );
-        let session =
-            parse_conversation_dir(&fixtures_dir().join("sdk-layout"), "sdk-conv-1", Some(1), true)
-                .unwrap()
-                .unwrap();
+        let dir = fixtures_dir().join("sdk-layout");
+        let session = parse_conversation_dir(&dir, "sdk-conv-1", Some(1), true).unwrap().unwrap();
         assert_eq!(session.source_id, "sdk-conv-1");
-        assert_eq!(
-            session.source_file_path.as_deref(),
-            fixtures_dir().join("sdk-layout/events").to_str()
-        );
+        assert_eq!(session.source_file_path.as_deref(), dir.join("events").to_str());
         assert_eq!(session.directory.as_deref(), Some("/tmp/oh-sdk"));
         assert_eq!(session.started_at, 1_767_225_601_000);
         assert_eq!(session.custom_title.as_deref(), Some("SDK conversation"));

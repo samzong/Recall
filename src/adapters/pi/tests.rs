@@ -64,7 +64,7 @@ fn settings_session_dir_keeps_global_when_current_dir_is_unavailable() {
     fs::create_dir_all(&global_session_dir).unwrap();
     fs::write(
         agent_dir.join("settings.json"),
-        format!(r#"{{"sessionDir":"{}"}}"#, global_session_dir.display()),
+        serde_json::json!({"sessionDir": global_session_dir}).to_string(),
     )
     .unwrap();
 

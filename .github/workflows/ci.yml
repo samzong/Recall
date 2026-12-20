@@ -34,6 +34,12 @@ jobs:
           done
           XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
       - run: make check
+      - &test-hash
+        name: Record the library test binary hash
+        shell: bash
+        run: |
+          exe=$(cargo test --locked --lib --no-run --message-format=json | jq -er 'select(.executable).executable' | tr -d '\r')
+          sha256sum "$exe"
 
   windows-schedule:
     runs-on: windows-latest
@@ -45,6 +51,15 @@ jobs:
         with:
           shared-key: windows-schedule
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked schedule
+      - name: Check schedules, historical sessions and database upgrades
+        run: >-
+          cargo test --locked schedule --
+          adapters:: db:: export::transform:: integration::regression::usage_index::
+          integration::regression::export_usage:: integration::regression::parsers::
+          integration::rx_agent:: integration::roundtrip_conformance::
+          integration::team_seams::transform_redacts_strips_paths_and_keeps_project_files_only
+          --skip gemini_home_precedence_and_missing_paths
+          --skip today_starts_at_first_valid_time_on_midnight_dst_gap
+      - *test-hash
       - run: cargo build --locked --bin recall
       - run: python scripts/contract_schedule_git.py target/debug/recall.exe

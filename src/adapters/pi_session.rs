@@ -37,7 +37,7 @@ use crate::types::EvidenceVisibility;
 
 pub(super) const METADATA_PARSER_VERSION: u32 = 2;
 pub(super) const USAGE_PARSER_VERSION: u32 = 5;
-pub(super) const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1, pub(super));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
@@ -66,7 +66,7 @@ impl Format {
     }
 
     fn event_parser_version(self) -> u32 {
-        if self == Self::Senpi { 2 } else { EVENT_PARSER_VERSION }
+        EVENT_PARSER_VERSION + u32::from(self == Self::Senpi)
     }
 
     fn source(self) -> &'static str {

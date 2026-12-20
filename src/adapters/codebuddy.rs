@@ -24,7 +24,7 @@ pub(crate) struct CodeBuddyAdapter;
 
 const SOURCE: &str = "codebuddy";
 const USAGE_PARSER_VERSION: u32 = 2;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 const METADATA_PARSER_VERSION: u32 = 1;
 
 const ENVELOPE_PREFIXES: &[&str] = &[

@@ -27,7 +27,7 @@ use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, 
 pub(crate) struct MinimaxCodeAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 2;
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 const METADATA_PARSER_VERSION: u32 = 1;
 const RUNTIME_DB: &str = "runtime-state.sqlite";
 
@@ -493,7 +493,7 @@ fn tool_call_from_part(
             let shell_cwd = arguments
                 .and_then(|arguments| arguments.get("cwd"))
                 .and_then(Value::as_str)
-                .filter(|cwd| Path::new(cwd).is_absolute())
+                .filter(|cwd| crate::utils::recorded_absolute(cwd))
                 .or(cwd);
             let (files, status) = shell_file_evidence(&command, shell_cwd);
             event.files = files;

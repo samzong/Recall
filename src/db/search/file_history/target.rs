@@ -9,6 +9,15 @@ pub(crate) struct FileHistoryTarget {
     pub(crate) absolute_path: Option<String>,
 }
 
+impl FileHistoryTarget {
+    pub(super) fn portable_path(&self) -> Option<String> {
+        self.path
+            .as_ref()
+            .filter(|_| cfg!(windows))
+            .map(|s| s.replace(std::path::MAIN_SEPARATOR, "/"))
+    }
+}
+
 impl SearchEngine<'_> {
     pub(crate) fn resolve_file_history_target(
         &self,
@@ -71,7 +80,7 @@ impl SearchEngine<'_> {
             }
         };
         let mut absolute_path = None;
-        let relative = if std::path::Path::new(path).is_absolute() || root.is_some() {
+        let relative = if crate::utils::recorded_absolute(path) || root.is_some() {
             let resolved = RepoIdentityCache::default().resolve_file(path, root.as_deref())?;
             if let Some(file) = resolved.filter(|file| {
                 remote.as_deref().is_some_and(|remote| file.repo_remote.as_deref() == Some(remote))
@@ -92,7 +101,7 @@ impl SearchEngine<'_> {
                             .map(str::to_string)
                     })
                     .ok_or_else(|| anyhow::anyhow!("target path is outside target_project"))?
-            } else if std::path::Path::new(path).is_absolute() {
+            } else if crate::utils::recorded_absolute(path) {
                 let mut stmt = self.conn.prepare("SELECT DISTINCT json_extract(evidence_json, '$.target.repo_relative_path') FROM event_files WHERE json_extract(evidence_json, '$.target.repo_remote') = ?1 AND json_extract(evidence_json, '$.target.absolute_path') = ?2")?;
                 let paths = stmt
                     .query_map(rusqlite::params![remote, path], |row| {

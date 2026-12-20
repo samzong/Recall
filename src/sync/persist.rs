@@ -318,7 +318,16 @@ pub(super) fn resolve_files(
     events: &mut [RawSessionEvent],
 ) -> Result<()> {
     for file in events.iter_mut().flat_map(|event| &mut event.files) {
-        file.target = cache.resolve_file(&file.path, file.cwd.as_deref())?;
+        let cwd = file.cwd.as_deref();
+        file.target = if cfg!(windows)
+            && file.kind == crate::types::FileEvidenceKind::Command
+            && cwd
+                .is_some_and(|dir| dir.starts_with('/') && !std::path::Path::new(dir).is_absolute())
+        {
+            None
+        } else {
+            cache.resolve_file(&file.path, cwd)?
+        };
     }
     Ok(())
 }

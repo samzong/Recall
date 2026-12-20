@@ -27,7 +27,7 @@ pub(crate) struct CursorAdapter;
 
 const METADATA_PARSER_VERSION: u32 = 4;
 const USAGE_PARSER_VERSION: u32 = 4;
-const EVENT_PARSER_VERSION: u32 = 6;
+event_version!(6);
 
 #[derive(Debug, Clone, Default)]
 struct ComposerMeta {
@@ -697,7 +697,7 @@ fn cursor_tool_call(
         let native_cwd = args.and_then(|args| args.get(cwd_key));
         let cwd = native_cwd
             .and_then(Value::as_str)
-            .filter(|path| Path::new(path).is_absolute() && !path.contains(['$', '`']));
+            .filter(|path| crate::utils::recorded_absolute(path) && !path.contains(['$', '`']));
         let (files, mut status) =
             match args.and_then(|args| args.get("command")).and_then(Value::as_str) {
                 Some(command) => events::shell_file_evidence(command, cwd),
@@ -1497,11 +1497,8 @@ mod tests {
     use std::io::Write;
 
     fn temp_root(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "recall-cursor-test-{}-{}",
-            label,
-            uuid::Uuid::new_v4()
-        ));
+        let id = uuid::Uuid::new_v4();
+        let root = std::env::temp_dir().join(format!("recall-cursor-test-{label}-{id}"));
         fs::create_dir_all(&root).unwrap();
         root
     }
@@ -2235,7 +2232,12 @@ mod tests {
         let entries = collect_agent_transcript_paths_from_dir(&projects_dir);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].session_id, uuid);
-        assert_eq!(entries[0].directory.as_deref(), Some(workspace.to_string_lossy().as_ref()));
+        let current = std::env::current_dir().unwrap();
+        let expected = workspace
+            .strip_prefix(current.ancestors().last().unwrap())
+            .ok()
+            .map(|relative| Path::new("/").join(relative));
+        assert_eq!(entries[0].directory.as_deref().map(Path::new), expected.as_deref());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2395,6 +2397,7 @@ mod tests {
             .to_string(),
             "source_missing"
         );
+        drop(conn);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2410,19 +2413,9 @@ mod tests {
         let conn = seed_global_db(&root, &composer_id, &first_bubble);
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;").unwrap();
         let initial_mtime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_100);
-        fs::File::options()
-            .write(true)
-            .open(&db_path)
-            .unwrap()
-            .set_modified(initial_mtime)
-            .unwrap();
+        crate::adapters::test_support::set_modified(&db_path, initial_mtime);
         if wal_path.exists() {
-            fs::File::options()
-                .write(true)
-                .open(&wal_path)
-                .unwrap()
-                .set_modified(initial_mtime)
-                .unwrap();
+            crate::adapters::test_support::set_modified(&wal_path, initial_mtime);
         }
         let db_mtime_before = stat_mtime_ms(&db_path).unwrap();
         assert_eq!(db_mtime_with_wal(&db_path), Some(db_mtime_before));

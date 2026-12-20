@@ -18,7 +18,7 @@ use crate::types::{
 };
 
 const USAGE_PARSER_VERSION: u32 = 1;
-const EVENT_PARSER_VERSION: u32 = 2;
+event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 1;
 const MS_THRESHOLD: i64 = 1_000_000_000_000;
 
@@ -441,7 +441,7 @@ fn parse_tool_event(
                             Some(_) => None,
                             None => Some(directory),
                         }
-                        .filter(|cwd| Path::new(cwd).is_absolute());
+                        .filter(|cwd| crate::utils::recorded_absolute(cwd));
                         let (files, status) = events::shell_file_evidence(command, cwd);
                         event.files = files;
                         event.command_evidence_status = Some(status);

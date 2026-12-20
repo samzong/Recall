@@ -29,7 +29,7 @@ pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
-const EVENT_PARSER_VERSION: u32 = 6;
+event_version!(6);
 const METADATA_PARSER_VERSION: u32 = 3;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
@@ -2979,7 +2979,7 @@ mod tests {
         fs::copy(&archive, &second).unwrap();
         let newer = archives.join(format!("rollout-newer-{other}.jsonl.zst"));
         fs::copy(&archive, &newer).unwrap();
-        fs::File::open(&second).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        crate::adapters::test_support::set_modified(&second, std::time::UNIX_EPOCH);
 
         let entries = collect_codex_entries(&[&sessions, &archives]);
         assert_eq!(entries.len(), 2);

@@ -27,7 +27,7 @@ use crate::types::{
 
 const SOURCE: &str = "amp";
 const EXTENSION_ID: &str = "sourcegraph.amp";
-const EVENT_PARSER_VERSION: u32 = 1;
+event_version!(1);
 const METADATA_PARSER_VERSION: u32 = 1;
 const SKIP_NAMES: &[&str] = &["config.json", "settings.json", "secrets.json"];
 
@@ -376,7 +376,7 @@ fn parse_messages(value: Option<&Value>, path: &Path) -> ParsedMessages {
                         let raw_cwd = input.and_then(|input| input.get(cwd_key));
                         let cwd = raw_cwd
                             .and_then(Value::as_str)
-                            .filter(|cwd| Path::new(cwd).is_absolute());
+                            .filter(|cwd| crate::utils::recorded_absolute(cwd));
                         let (files, mut status) = command
                             .map(|command| shell_file_evidence(command, cwd))
                             .unwrap_or((Vec::new(), CommandEvidenceStatus::Unsupported));

@@ -321,15 +321,18 @@ pub(super) fn write_streamed_session(
         writer.write_all(b"],\"event_files\":[")?;
         first = true;
         let mut stmt = store.conn.prepare_cached(
-            "SELECT f.path, e.source, e.timestamp, CASE WHEN ?2 THEN json_extract(f.evidence_json, '$.target.absolute_path') END
+            "SELECT f.path, e.source, e.timestamp, CASE WHEN ?2 THEN json_extract(f.evidence_json, '$.target.absolute_path') END,
+                    CASE WHEN ?2 THEN json_extract(f.evidence_json, '$.cwd') END
              FROM session_events e JOIN event_files f ON f.event_id = e.id
              WHERE e.session_id = ?1 ORDER BY e.event_seq, f.position")?;
         let mut rows =
             stmt.query(rusqlite::params![id, transform.filter_event_files_to_project])?;
         while let Some(row) = rows.next()? {
-            let Some(path) =
-                shaper.event_file_path(row.get(0)?, row.get::<_, Option<String>>(3)?.as_deref())
-            else {
+            let Some(path) = shaper.event_file_path(
+                row.get(0)?,
+                row.get::<_, Option<String>>(3)?.as_deref(),
+                row.get::<_, Option<String>>(4)?.as_deref(),
+            ) else {
                 continue;
             };
             let file = EventFile { path, source: row.get(1)?, timestamp: row.get(2)? };
