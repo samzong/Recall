@@ -387,21 +387,8 @@ pub(crate) fn persist_raw_session_for_conformance(
     source: &str,
     raw: adapters::RawSession,
 ) -> Result<Store> {
-    let mut job = SyncJob::new(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope: ProjectScope::Global,
-            target_session: None,
-        },
-        store,
-        AppConfig::default(),
-        &[],
-    )?;
+    let mut job =
+        SyncJob::new(SyncRunOptions::new(ProjectScope::Global), store, AppConfig::default(), &[])?;
     let context = job.load_adapter_sync_context(source)?;
     let mut existing = job.prepare_existing_state(source, context)?;
     job.process_raw_session(source, raw, &mut existing, &mut HashSet::new())?;

@@ -216,21 +216,6 @@ pub(crate) fn format_age(started_at: i64) -> String {
     }
 }
 
-pub(crate) fn parse_since(s: &str) -> Option<i64> {
-    let s = s.trim().to_lowercase();
-    let (num_str, multiplier) = if let Some(n) = s.strip_suffix('d') {
-        (n, 24 * 3600 * 1000i64)
-    } else if let Some(n) = s.strip_suffix('w') {
-        (n, 7 * 24 * 3600 * 1000i64)
-    } else {
-        let n = s.strip_suffix('m')?;
-        (n, 30 * 24 * 3600 * 1000i64)
-    };
-    let n: i64 = num_str.parse().ok()?;
-    let now = chrono::Utc::now().timestamp_millis();
-    Some(now - n * multiplier)
-}
-
 pub(crate) fn sanitize_line(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     for c in line.chars() {

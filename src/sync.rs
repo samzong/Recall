@@ -44,6 +44,21 @@ pub(crate) struct SyncRunOptions {
     pub(crate) target_session: Option<String>,
 }
 
+impl SyncRunOptions {
+    pub(crate) fn new(scope: ProjectScope) -> Self {
+        Self {
+            scope,
+            force: false,
+            verbose: false,
+            emit: false,
+            usage_only: false,
+            backfill_events: false,
+            sources: None,
+            target_session: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BackfillPlan {
     pub(super) usage: bool,

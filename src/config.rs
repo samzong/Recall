@@ -37,12 +37,13 @@ impl SyncWindow {
     }
 
     pub(crate) fn to_since_cutoff(self) -> Option<i64> {
-        match self {
-            Self::Today => crate::utils::parse_since("1d"),
-            Self::Week => crate::utils::parse_since("7d"),
-            Self::Month => crate::utils::parse_since("30d"),
-            Self::All => None,
-        }
+        let days = match self {
+            Self::Today => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+            Self::All => return None,
+        };
+        Some((chrono::Utc::now() - chrono::Duration::days(days)).timestamp_millis())
     }
 
     pub(crate) fn to_time_range(self) -> TimeRange {

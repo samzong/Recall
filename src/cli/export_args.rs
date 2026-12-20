@@ -74,24 +74,7 @@ pub(super) struct ExportArgs {
 
 impl ExportArgs {
     pub(super) fn run(self) -> anyhow::Result<()> {
-        let Self {
-            command,
-            source,
-            time,
-            project,
-            thread_role,
-            limit,
-            include,
-            messages,
-            with_scope,
-            reject_secrets,
-            filter_event_files_to_project,
-            redact_secrets,
-            strip_host_paths,
-            since_cursor,
-            changes,
-        } = self;
-        if let Some(ExportCommand::Wait { project, after, timeout_ms }) = command {
+        if let Some(ExportCommand::Wait { project, after, timeout_ms }) = self.command {
             return crate::export::wait::run(
                 project,
                 after.as_deref(),
@@ -99,37 +82,37 @@ impl ExportArgs {
             );
         }
         let store = crate::db::store::Store::open()?;
-        if let Some(cursor) = changes {
+        if let Some(cursor) = self.changes {
             crate::export::write_changes(
                 &store,
                 std::io::stdout().lock(),
-                project.as_deref().unwrap_or_default(),
-                source.as_deref(),
+                self.project.as_deref().unwrap_or_default(),
+                self.source.as_deref(),
                 &cursor,
-                limit,
+                self.limit,
                 crate::export::ChangeFields::parse(
-                    include.as_deref(),
-                    filter_event_files_to_project,
+                    self.include.as_deref(),
+                    self.filter_event_files_to_project,
                 )?,
             )?;
         } else {
-            crate::export::run_cli_with_transform(
+            crate::export::run_cli(
                 &store,
                 std::io::stdout().lock(),
-                source.as_deref(),
-                time.as_deref(),
-                project.as_deref(),
-                thread_role,
-                limit,
-                include.as_deref(),
-                messages,
-                with_scope,
-                reject_secrets,
+                self.source.as_deref(),
+                self.time.as_deref(),
+                self.project.as_deref(),
+                self.thread_role,
+                self.limit,
+                self.include.as_deref(),
+                self.messages,
+                self.with_scope,
+                self.reject_secrets,
                 crate::export::ExportTransform {
-                    filter_event_files_to_project,
-                    redact_secrets,
-                    strip_host_paths,
-                    since_cursor,
+                    filter_event_files_to_project: self.filter_event_files_to_project,
+                    redact_secrets: self.redact_secrets,
+                    strip_host_paths: self.strip_host_paths,
+                    since_cursor: self.since_cursor,
                     ..Default::default()
                 },
             )?;

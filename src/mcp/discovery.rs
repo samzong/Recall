@@ -97,10 +97,8 @@ pub(super) fn search_ready(
     let repo_hint = crate::team_federation::scope_repo_remote(&scope).map(str::to_string);
     let filters = SearchFilters {
         sources,
-        time_range: TimeRange::All,
-        scope,
-        thread_role: None,
         excluded_session_id: current_session.session_id.clone(),
+        ..SearchFilters::new(scope)
     };
     let results = SearchEngine::new(&store.conn)
         .search(&args.query, &filters, limit)

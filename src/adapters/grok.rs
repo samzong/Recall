@@ -1631,9 +1631,10 @@ fn grok_file_evidence(update: &Value, cwd: Option<&str>) -> Vec<FileEvidence> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::test_support::{seed_empty_event_state, seed_empty_metadata_state};
+    use crate::adapters::test_support::{
+        existing_session, seed_empty_event_state, seed_empty_metadata_state,
+    };
     use crate::adapters::test_support::{seed_empty_usage_state, store as setup_store};
-    use crate::types::Session;
     use std::io::Cursor;
 
     fn temp_grok_root(label: &str) -> PathBuf {
@@ -1659,17 +1660,6 @@ mod tests {
         let updates_path = session_dir.join("updates.jsonl");
         fs::write(&updates_path, updates).unwrap();
         updates_path
-    }
-
-    fn make_existing_session(source_id: &str, updated_at: i64, message_count: u32) -> Session {
-        Session {
-            source: "grok".to_string(),
-            source_id: source_id.to_string(),
-            title: "existing".to_string(),
-            updated_at: Some(updated_at),
-            message_count,
-            ..crate::types::test_support::session(&format!("internal-{source_id}"))
-        }
     }
 
     #[test]
@@ -2000,7 +1990,7 @@ mod tests {
             "not json",
         );
         let store = setup_store();
-        store.insert_session(&make_existing_session(session_id, 1, 1)).unwrap();
+        store.insert_session(&existing_session("grok", session_id, 1, 1)).unwrap();
 
         let result = scan_for_sync_impl(
             &root,
@@ -2059,7 +2049,7 @@ mod tests {
             r#"{"timestamp":1,"method":"session/update","params":{"sessionId":"119e9003-1ed9-70e3-803b-1e7f96a072eb","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"machinery"}}}}"#,
         );
         let store = setup_store();
-        store.insert_session(&make_existing_session(subagent_id, 1, 1)).unwrap();
+        store.insert_session(&existing_session("grok", subagent_id, 1, 1)).unwrap();
 
         let result = scan_for_sync_impl(
             &root,
@@ -2094,7 +2084,7 @@ mod tests {
         );
         let mtime = file_scan::stat_mtime_ms(&updates_path).unwrap();
         let store = setup_store();
-        store.insert_session(&make_existing_session(session_id, mtime, 1)).unwrap();
+        store.insert_session(&existing_session("grok", session_id, mtime, 1)).unwrap();
 
         let result = scan_for_sync_impl(
             &root,
@@ -2200,7 +2190,7 @@ mod tests {
         .unwrap()
         .effective_mtime_ms();
         let store = setup_store();
-        store.insert_session(&make_existing_session(session_id, mtime, 1)).unwrap();
+        store.insert_session(&existing_session("grok", session_id, mtime, 1)).unwrap();
         seed_empty_usage_state(&store, "grok", session_id, USAGE_PARSER_VERSION, Some(mtime));
 
         let result = scan_for_sync_impl(
@@ -2385,9 +2375,9 @@ mod tests {
         let idle_mtime = file_scan::stat_mtime_ms(&idle_updates).unwrap();
 
         let store = setup_store();
-        store.insert_session(&make_existing_session(active_id, base_mtime, 2)).unwrap();
+        store.insert_session(&existing_session("grok", active_id, base_mtime, 2)).unwrap();
         seed_empty_usage_state(&store, "grok", active_id, USAGE_PARSER_VERSION, Some(base_mtime));
-        store.insert_session(&make_existing_session(idle_id, idle_mtime, 2)).unwrap();
+        store.insert_session(&existing_session("grok", idle_id, idle_mtime, 2)).unwrap();
         seed_empty_usage_state(&store, "grok", idle_id, USAGE_PARSER_VERSION, Some(idle_mtime));
 
         let unchanged = scan_for_sync_impl(

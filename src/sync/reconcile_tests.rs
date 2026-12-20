@@ -56,16 +56,7 @@ fn make_session(id: &str, source_id: &str, is_import: bool) -> Session {
 
 fn global_job(usage_only: bool, adapters: &[Box<dyn SourceAdapter>]) -> SyncJob {
     SyncJob::new(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only,
-            backfill_events: false,
-            sources: None,
-            scope: ProjectScope::Global,
-            target_session: None,
-        },
+        SyncRunOptions { usage_only, ..SyncRunOptions::new(ProjectScope::Global) },
         Store::open_in_memory().unwrap(),
         AppConfig::default(),
         adapters,

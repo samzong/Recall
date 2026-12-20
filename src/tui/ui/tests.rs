@@ -243,7 +243,7 @@ fn usage_charts_render_today_daily_weekly_and_metric_toggles() {
 #[test]
 fn share_picker_defaults_toggles_and_renders_counts() {
     use crate::db::store::SessionTopologyWrite;
-    use crate::tui::share_state::SharePublishOutcome;
+    use crate::share::PublishBundleResult;
     use crate::types::{ParentLink, ParentRelation, ThreadRole};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -375,7 +375,7 @@ fn share_picker_defaults_toggles_and_renders_counts() {
     app.share_publish_rx = Some(rx);
     tx.send(crate::tui::share_state::SharePublishResponse {
         request_id: 4,
-        result: Ok(SharePublishOutcome {
+        result: Ok(PublishBundleResult {
             url: "https://stale.example".into(),
             session_count: 1,
             bundle_diff: None,

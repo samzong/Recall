@@ -24,14 +24,8 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
 
     if sync {
         run_sync_job_inner(SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
             sources: resolved_source.clone(),
-            scope: scope.clone(),
-            target_session: None,
+            ..SyncRunOptions::new(scope.clone())
         })?;
     }
 
@@ -42,9 +36,8 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
         let filters = SearchFilters {
             sources: resolved_source.clone(),
             time_range,
-            scope: scope.clone(),
             thread_role,
-            excluded_session_id: None,
+            ..SearchFilters::new(scope.clone())
         };
         let results = engine.search_page(query, &filters, effective_limit, offset)?;
         results

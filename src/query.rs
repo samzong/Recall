@@ -38,9 +38,7 @@ pub(crate) fn run_message_search(
     let filters = SearchFilters {
         sources: resolve_source_filter(source, &adapters::source_labels())?,
         time_range: parse_time_range(time)?,
-        scope,
-        thread_role: None,
-        excluded_session_id: None,
+        ..SearchFilters::new(scope)
     };
     let mut matches = if team_only {
         Vec::new()
@@ -127,13 +125,8 @@ pub(crate) fn run_search(
     let resolved_source = resolve_source_filter(source_filter, &sources)?;
     let scope = store.resolve_scope(project_filter)?.announce();
 
-    let filters = SearchFilters {
-        sources: resolved_source,
-        time_range,
-        scope,
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters =
+        SearchFilters { sources: resolved_source, time_range, ..SearchFilters::new(scope) };
 
     let mut results = engine.search(query, &filters, 20)?;
     let repo_hint = crate::team_federation::scope_repo_remote(&filters.scope).map(str::to_string);

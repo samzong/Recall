@@ -1,12 +1,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use super::*;
 use crate::share::{MAX_BUNDLE_SESSIONS, ShareRenderOptions};
-use crate::tui::share_state::{
-    PreviewTarget, SharePickerItem, SharePublishOutcome, SharePublishResponse,
-};
+use crate::tui::share_state::{SharePickerItem, SharePublishResponse};
 use crate::tui::viewing_state::load_bundled_inputs_from_store;
 use crate::types::Session;
 
@@ -209,57 +206,34 @@ impl App {
         (present, missing_count)
     }
 
-    fn share_selected_sessions(&mut self, store: &Store) {
-        if self.share_publish_rx.is_some() {
-            return;
-        }
+    fn selected_share_items(&mut self, store: &Store) -> Option<Vec<SharePickerItem>> {
         let (present, _) = self.revalidate_selection(store);
         if present.is_empty() {
             self.mode = AppMode::Search;
             self.status_message = Some("All selected sessions are already missing".to_string());
-            return;
+            return None;
         }
-        let items = match build_selected_share_items(&present) {
-            Ok(items) => items,
+        match build_selected_share_items(&present) {
+            Ok(items) => Some(items),
             Err(message) => {
                 self.status_message = Some(message);
-                return;
+                None
             }
-        };
-        self.dispatch_bundle_share(store, items, ResumeOrigin::Search);
+        }
+    }
+
+    fn share_selected_sessions(&mut self, store: &Store) {
+        if self.share_publish_rx.is_none()
+            && let Some(items) = self.selected_share_items(store)
+        {
+            self.dispatch_bundle_share(store, items, ResumeOrigin::Search);
+        }
     }
 
     fn preview_selected_sessions(&mut self, store: &Store) {
-        let (present, _) = self.revalidate_selection(store);
-        if present.is_empty() {
-            self.mode = AppMode::Search;
-            self.status_message = Some("All selected sessions are already missing".to_string());
-            return;
+        if let Some(items) = self.selected_share_items(store) {
+            self.dispatch_bundle_preview(store, items);
         }
-        let items = match build_selected_share_items(&present) {
-            Ok(items) => items,
-            Err(message) => {
-                self.status_message = Some(message);
-                return;
-            }
-        };
-        let db_path = store.conn.path().filter(|p| !p.is_empty()).map(PathBuf::from);
-        let preloaded = if db_path.is_none() {
-            Some(load_bundled_inputs_from_store(store, &items).map_err(|e| e.to_string()))
-        } else {
-            None
-        };
-        self.dispatch_preview(PreviewTarget::SharePicker, move || {
-            let inputs = match db_path {
-                Some(path) => Store::open_read_only_at(&path)
-                    .and_then(|ro_store| load_bundled_inputs_from_store(&ro_store, &items))
-                    .map_err(|error| error.to_string()),
-                None => preloaded.unwrap_or_else(|| Err("Preview unavailable".to_string())),
-            }?;
-            crate::share::create_bundle_preview(&inputs)
-                .map(Arc::new)
-                .map_err(|error| error.to_string())
-        });
     }
 
     fn open_highlighted_selected_session(&mut self, store: &Store) {
@@ -309,11 +283,6 @@ impl App {
                     &inputs,
                     &ShareRenderOptions::default(),
                 )
-                .map(|res| SharePublishOutcome {
-                    url: res.url,
-                    session_count: res.session_count,
-                    bundle_diff: res.bundle_diff,
-                })
                 .map_err(|e| e.to_string())
             });
             let _ = tx.send(SharePublishResponse { request_id, result });

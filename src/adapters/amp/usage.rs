@@ -3,7 +3,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::adapters::json_util::{json_i64, rfc3339_ms, usage_json_i64};
+use crate::adapters::json_util::{json_i64, rfc3339_ms};
+use crate::adapters::usage::{model_provider, non_empty, opt_nonneg_count};
 use crate::types::RawUsageEvent;
 
 pub(super) const USAGE_PARSER_VERSION: u32 = 1;
@@ -35,17 +36,6 @@ struct MessageUsageRecord {
     index: usize,
 }
 
-fn opt_nonneg_count(value: Option<&Value>) -> Result<i64, ()> {
-    match value {
-        None | Some(Value::Null) => Ok(0),
-        Some(value) => usage_json_i64(Some(value)).filter(|n| *n >= 0).ok_or(()),
-    }
-}
-
-fn non_empty(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
-}
-
 fn normalized_id(value: Option<&Value>) -> Option<String> {
     match value {
         Some(Value::String(s)) => {
@@ -66,30 +56,6 @@ fn timestamp_ms(item: &Value) -> Option<i64> {
         .or_else(|| json_i64(item.get("created")))
         .or_else(|| rfc3339_ms(item.get("created")))
         .or_else(|| json_i64(item.pointer("/meta/sentAt")))
-}
-
-fn infer_provider(model: &str) -> &'static str {
-    let lower = model.trim().to_ascii_lowercase();
-    let tail = lower.rsplit('/').next().unwrap_or(&lower);
-    if tail.starts_with("claude") {
-        "anthropic"
-    } else if tail.starts_with("gpt")
-        || tail.starts_with("o1")
-        || tail.starts_with("o3")
-        || tail.starts_with("o4")
-    {
-        "openai"
-    } else if tail.starts_with("gemini") {
-        "google"
-    } else if tail.starts_with("grok") {
-        "xai"
-    } else if tail.starts_with("deepseek") {
-        "deepseek"
-    } else if tail.starts_with("qwen") {
-        "qwen"
-    } else {
-        "unknown"
-    }
 }
 
 fn models_compatible(a: Option<&str>, b: Option<&str>) -> bool {
@@ -122,7 +88,7 @@ fn extract_ledger_records(doc: &Value, root: &Value) -> Vec<LedgerRecord> {
         let cache_write_v = tokens
             .and_then(|t| t.get("cacheCreationInputTokens"))
             .or_else(|| item.get("cacheCreationInputTokens"));
-        let (Ok(input), Ok(output), Ok(cache_read), Ok(cache_write)) = (
+        let (Some(input), Some(output), Some(cache_read), Some(cache_write)) = (
             opt_nonneg_count(input_v),
             opt_nonneg_count(output_v),
             opt_nonneg_count(cache_read_v),
@@ -173,7 +139,7 @@ fn extract_message_records(
         let cache_read_v = usage.get("cacheReadInputTokens");
         let cache_write_v = usage.get("cacheCreationInputTokens");
         let reasoning_v = usage.get("reasoningTokens").or_else(|| usage.get("thinkingTokens"));
-        let (Ok(input), Ok(output), Ok(cache_read), Ok(cache_write), Ok(reasoning)) = (
+        let (Some(input), Some(output), Some(cache_read), Some(cache_write), Some(reasoning)) = (
             opt_nonneg_count(input_v),
             opt_nonneg_count(output_v),
             opt_nonneg_count(cache_read_v),
@@ -227,7 +193,7 @@ fn push_event(
     if !seen_keys.insert(draft.event_key.clone()) {
         return;
     }
-    let provider = infer_provider(&draft.model).to_string();
+    let provider = model_provider(&draft.model).unwrap_or("unknown").to_string();
     let mut event = RawUsageEvent::observed(
         draft.event_key,
         events.len() as u32,

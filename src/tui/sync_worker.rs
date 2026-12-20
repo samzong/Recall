@@ -70,16 +70,9 @@ fn run_worker(request_rx: Receiver<SyncRequest>, response_tx: Sender<Result<(), 
     drain_pending_maintenance();
     while let Ok(request) = request_rx.recv() {
         let result = match request {
-            SyncRequest::Full { sources, scope } => run_sync_job_inner(SyncRunOptions {
-                force: false,
-                verbose: false,
-                emit: false,
-                usage_only: false,
-                backfill_events: false,
-                sources,
-                scope,
-                target_session: None,
-            }),
+            SyncRequest::Full { sources, scope } => {
+                run_sync_job_inner(SyncRunOptions { sources, ..SyncRunOptions::new(scope) })
+            }
             SyncRequest::Dashboard => run_dashboard_sync_job_quiet(),
         }
         .map_err(|error| format!("{error:#}"));

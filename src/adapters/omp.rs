@@ -5,64 +5,14 @@ use std::path::{Path, PathBuf};
 use tracing::debug;
 
 use crate::adapters::paths;
-use crate::adapters::pi_session::{self, Format, USAGE_PARSER_VERSION, push_existing_unique_dir};
+use crate::adapters::pi_session::push_existing_unique_dir;
+#[cfg(test)]
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
+    RawSession,
+    pi_session::{self, Format, USAGE_PARSER_VERSION},
 };
 
-pub(crate) struct OmpAdapter;
-
-impl SourceAdapter for OmpAdapter {
-    fn id(&self) -> &str {
-        "omp"
-    }
-
-    fn label(&self) -> &str {
-        "OMP"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("omp", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("omp", prompt))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        pi_session::scan(&resolve_omp_session_dirs()?, Format::Omp)
-    }
-
-    fn scan_for_sync_output(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        let (session_dirs, missing_dirs, issues) = resolve_omp_session_dirs_for_sync()?;
-        Ok(Some(pi_session::scan_for_sync_output_with_issues(
-            &session_dirs,
-            &missing_dirs,
-            issues,
-            context,
-            since_ts,
-            include_events,
-            force,
-            Format::Omp,
-        )?))
-    }
-}
-
-fn resolve_omp_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
-    Ok(resolve_omp_session_dirs_for_sync()?.0)
-}
-
-fn resolve_omp_session_dirs_for_sync()
+pub(super) fn resolve_omp_session_dirs_for_sync()
 -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>, Vec<crate::adapters::InventoryIssue>)> {
     let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let (session_dirs, missing_dirs, issues) = resolve_omp_session_dirs_for_sync_from(

@@ -1,4 +1,4 @@
-use super::{SearchEngine, SearchFilters, TimeRange};
+use super::{SearchEngine, SearchFilters};
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::types::{Role, test_support};
@@ -18,10 +18,7 @@ fn seed(contents: &[(&str, &str, &str)]) -> Store {
 fn filters(source: Option<&str>) -> SearchFilters {
     SearchFilters {
         sources: source.map(|source| vec![source.into()]),
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
+        ..SearchFilters::new(ProjectScope::Global)
     }
 }
 

@@ -12,7 +12,8 @@ use crate::adapters::SyncScanResult;
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, SyncScanOutput, first_timestamp,
+    AdapterSyncContext, InventoryIssue, RawMessage, RawSession, ResumeCommand, SourceAdapter,
+    SyncScanOutput, first_timestamp, prompt_start,
 };
 use crate::types::{ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role, ThreadRole};
 
@@ -49,6 +50,21 @@ pub(crate) enum Format {
 }
 
 impl Format {
+    fn directories(self) -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>, Vec<InventoryIssue>)> {
+        let dirs = match self {
+            Self::Omp => return super::omp::resolve_omp_session_dirs_for_sync(),
+            Self::Pi => {
+                let (dirs, missing) = super::pi::resolve_pi_session_dirs_for_sync()?;
+                return Ok((dirs, missing, Vec::new()));
+            }
+            Self::PrimeAgent => super::prime_agent::resolve_session_dirs()?,
+            Self::Gjc => super::gjc::resolve_session_dirs()?,
+            Self::Kimchi => super::kimchi::resolve_session_dirs()?,
+            Self::Senpi => super::senpi::resolve_session_dirs()?,
+        };
+        Ok((dirs, Vec::new(), Vec::new()))
+    }
+
     fn event_parser_version(self) -> u32 {
         if self == Self::Senpi { 2 } else { EVENT_PARSER_VERSION }
     }
@@ -62,6 +78,66 @@ impl Format {
             Self::Kimchi => "kimchi",
             Self::Senpi => "senpi",
         }
+    }
+}
+
+impl SourceAdapter for Format {
+    fn id(&self) -> &str {
+        self.source()
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Self::Pi => "PI",
+            Self::Omp => "OMP",
+            Self::PrimeAgent => "PRM",
+            Self::Gjc => "GJC",
+            Self::Kimchi => "KMC",
+            Self::Senpi => "SNP",
+        }
+    }
+
+    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
+        if !matches!(self, Self::Pi | Self::Omp)
+            && (source_id.is_empty() || source_id.starts_with(['-', '@']))
+        {
+            return None;
+        }
+        let flag = if matches!(self, Self::Pi | Self::Senpi) { "--session" } else { "--resume" };
+        Some(ResumeCommand::new(self.source(), &[flag, source_id]))
+    }
+
+    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
+        Some(prompt_start(self.source(), prompt))
+    }
+
+    fn usage_parser_version(&self) -> Option<u32> {
+        Some(USAGE_PARSER_VERSION)
+    }
+
+    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
+        scan(&self.directories()?.0, *self)
+    }
+
+    fn scan_for_sync_output(
+        &self,
+        context: &AdapterSyncContext,
+        since_ts: Option<i64>,
+        include_events: bool,
+        force: bool,
+    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        let (dirs, missing, issues) = self.directories()?;
+        scan_for_sync_output_with_issues(
+            &dirs,
+            &missing,
+            issues,
+            context,
+            since_ts,
+            include_events,
+            force,
+            *self,
+        )
+        .map(Some)
     }
 }
 
@@ -89,7 +165,8 @@ struct ParsedSession {
     parent_session: Option<String>,
 }
 
-pub(crate) fn scan_for_sync_output(
+#[cfg(test)]
+pub(super) fn scan_for_sync_output(
     session_dirs: &[PathBuf],
     missing_dirs: &[PathBuf],
     context: &AdapterSyncContext,

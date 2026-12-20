@@ -47,6 +47,7 @@ pub(crate) enum MessageMode {
     Preview,
 }
 
+#[derive(Clone)]
 pub(crate) struct ExportOptions {
     pub(crate) session_ids: Vec<String>,
     pub(crate) sources: Option<Vec<String>>,
@@ -59,50 +60,12 @@ pub(crate) struct ExportOptions {
 
 impl ExportOptions {
     fn without_limit(&self) -> Self {
-        Self {
-            session_ids: self.session_ids.clone(),
-            sources: self.sources.clone(),
-            time_range: self.time_range,
-            scope: self.scope.clone(),
-            thread_role: self.thread_role,
-            limit: None,
-            includes: self.includes,
-        }
+        Self { limit: None, ..self.clone() }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
 pub(crate) fn run_cli(
-    store: &Store,
-    writer: impl Write,
-    source_filter: Option<&str>,
-    time_filter: Option<&str>,
-    project_filter: Option<&str>,
-    thread_role: Option<ThreadRoleFilter>,
-    limit: usize,
-    include_filter: Option<&str>,
-    messages: MessageMode,
-    with_scope: bool,
-) -> Result<()> {
-    run_cli_with_transform(
-        store,
-        writer,
-        source_filter,
-        time_filter,
-        project_filter,
-        thread_role,
-        limit,
-        include_filter,
-        messages,
-        with_scope,
-        false,
-        ExportTransform::default(),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_cli_with_transform(
     store: &Store,
     mut writer: impl Write,
     source_filter: Option<&str>,

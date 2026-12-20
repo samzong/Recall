@@ -1,60 +1,9 @@
 use std::path::{Component, Path, PathBuf};
 
-use crate::adapters::pi_session::{self, Format, USAGE_PARSER_VERSION};
-use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
-};
+#[cfg(test)]
+use crate::adapters::pi_session::{self, Format};
 
-pub(crate) struct GjcAdapter;
-
-impl SourceAdapter for GjcAdapter {
-    fn id(&self) -> &str {
-        "gjc"
-    }
-
-    fn label(&self) -> &str {
-        "GJC"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        if source_id.is_empty() || source_id.starts_with(['-', '@']) {
-            return None;
-        }
-        Some(ResumeCommand::new("gjc", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("gjc", prompt))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        pi_session::scan(&resolve_session_dirs()?, Format::Gjc)
-    }
-
-    fn scan_for_sync_output(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(pi_session::scan_for_sync_output(
-            &resolve_session_dirs()?,
-            &[],
-            context,
-            since_ts,
-            include_events,
-            force,
-            Format::Gjc,
-        )?))
-    }
-}
-
-fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
+pub(super) fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
     let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let config_dir = ["GJC_CONFIG_DIR", "PI_CONFIG_DIR"]
         .into_iter()

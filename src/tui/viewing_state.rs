@@ -104,7 +104,7 @@ pub(crate) struct ViewingState {
     pub(crate) search_status: Option<String>,
     pub(crate) lines: Vec<Vec<SanitizedLine>>,
     pub(crate) matches: Vec<usize>,
-    pub(crate) local_preview: Option<Result<std::sync::Arc<tempfile::NamedTempFile>, String>>,
+    pub(crate) local_preview: Option<std::sync::Arc<tempfile::NamedTempFile>>,
     pub(crate) preview_session_id: Option<String>,
     pub(crate) preview_generation: u64,
     pub(crate) loading: bool,
@@ -346,24 +346,9 @@ impl ViewingState {
         if self.loading || self.load_error.is_some() {
             return;
         }
-        let Some(session) = self.session.as_ref() else {
-            return;
-        };
-        if self.local_preview.is_some()
-            && self.preview_session_id.as_deref() == Some(session.id.as_str())
-        {
-            return;
+        if let Some(session) = self.session.clone() {
+            self.ensure_preview_for_session(store, &session);
         }
-        self.preview_session_id = Some(session.id.clone());
-        self.local_preview = Some(
-            build_session_or_bundle_preview(
-                store,
-                session,
-                Some((&self.messages, &self.events, &self.usage_events)),
-            )
-            .map(std::sync::Arc::new)
-            .map_err(|error| error.to_string()),
-        );
     }
 
     #[cfg(test)]
@@ -373,12 +358,12 @@ impl ViewingState {
         {
             return;
         }
+        let file = crate::tui::share_state::load_session_preview_input(store, session)
+            .unwrap()
+            .render()
+            .unwrap();
         self.preview_session_id = Some(session.id.clone());
-        self.local_preview = Some(
-            build_session_or_bundle_preview(store, session, None)
-                .map(std::sync::Arc::new)
-                .map_err(|error| error.to_string()),
-        );
+        self.local_preview = Some(std::sync::Arc::new(file));
     }
 
     fn request_usage(&mut self, store: &Store, session_id: &str, events: usize) {
@@ -510,15 +495,6 @@ pub(crate) fn load_bundled_inputs_from_store(
         anyhow::bail!("All selected sessions are already missing");
     }
     Ok(inputs)
-}
-
-#[cfg(test)]
-fn build_session_or_bundle_preview(
-    store: &Store,
-    session: &Session,
-    preloaded: Option<(&[Message], &[SessionEventRecord], &[SessionUsageEventRecord])>,
-) -> anyhow::Result<tempfile::NamedTempFile> {
-    crate::tui::share_state::load_session_preview_input(store, session, preloaded)?.render()
 }
 
 #[cfg(test)]

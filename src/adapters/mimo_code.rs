@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use tracing::debug;
@@ -57,43 +56,11 @@ impl SourceAdapter for MimoCodeAdapter {
 }
 
 fn open_mimo_db() -> anyhow::Result<Option<Connection>> {
-    let Some(db_path) = resolve_mimo_db_path() else {
+    let Some(db_path) = super::paths::xdg_database("mimocode", "MIMOCODE_DB") else {
         debug!("MiMo Code DB not found, skipping");
         return Ok(None);
     };
     opencode::open_readonly(&db_path)
-}
-
-fn resolve_mimo_db_path() -> Option<PathBuf> {
-    resolve_mimo_db_path_from(
-        std::env::var("MIMOCODE_DB").ok(),
-        std::env::var("XDG_DATA_HOME").ok(),
-        dirs::home_dir()?,
-    )
-}
-
-fn resolve_mimo_db_path_from(
-    mimo_db: Option<String>,
-    xdg_data_home: Option<String>,
-    home: PathBuf,
-) -> Option<PathBuf> {
-    let data_dir = mimo_data_dir(xdg_data_home.as_deref(), &home);
-    let path = match mimo_db.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        Some(":memory:") => return None,
-        Some(raw) => {
-            let candidate = Path::new(raw);
-            if candidate.is_absolute() { candidate.to_path_buf() } else { data_dir.join(raw) }
-        }
-        None => data_dir.join("mimocode.db"),
-    };
-    path.exists().then_some(path)
-}
-
-fn mimo_data_dir(xdg_data_home: Option<&str>, home: &Path) -> PathBuf {
-    match xdg_data_home.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(xdg) => PathBuf::from(xdg).join("mimocode"),
-        None => home.join(".local/share/mimocode"),
-    }
 }
 
 fn scan_conn(conn: &Connection, include_events: bool) -> anyhow::Result<Vec<RawSession>> {
@@ -126,61 +93,7 @@ fn imported_session_ids(conn: &Connection) -> HashSet<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn default_path_is_xdg_share_mimocode_db() {
-        let empty_home = tempfile::tempdir().unwrap();
-        assert!(resolve_mimo_db_path_from(None, None, empty_home.path().to_path_buf()).is_none());
-
-        let root = tempfile::tempdir().unwrap();
-        let db = root.path().join(".local/share/mimocode/mimocode.db");
-        fs_write_empty(&db);
-        let resolved = resolve_mimo_db_path_from(None, None, root.path().to_path_buf()).unwrap();
-        assert_eq!(resolved, db);
-    }
-
-    #[test]
-    fn xdg_data_home_overrides_default_root() {
-        let root = tempfile::tempdir().unwrap();
-        let xdg = root.path().join("xdg-data");
-        let db = xdg.join("mimocode/mimocode.db");
-        fs_write_empty(&db);
-        let resolved = resolve_mimo_db_path_from(
-            None,
-            Some(xdg.to_string_lossy().into_owned()),
-            PathBuf::from("/unused"),
-        )
-        .unwrap();
-        assert_eq!(resolved, db);
-    }
-
-    #[test]
-    fn mimo_db_absolute_path_wins() {
-        let root = tempfile::tempdir().unwrap();
-        let db = root.path().join("custom.db");
-        fs_write_empty(&db);
-        let resolved = resolve_mimo_db_path_from(
-            Some(db.to_string_lossy().into_owned()),
-            None,
-            PathBuf::from("/unused"),
-        )
-        .unwrap();
-        assert_eq!(resolved, db);
-    }
-
-    #[test]
-    fn mimo_db_relative_path_is_under_data_dir() {
-        let root = tempfile::tempdir().unwrap();
-        let xdg = root.path().join("xdg-data");
-        let db = xdg.join("mimocode/alt.db");
-        fs_write_empty(&db);
-        let resolved = resolve_mimo_db_path_from(
-            Some("alt.db".to_string()),
-            Some(xdg.to_string_lossy().into_owned()),
-            PathBuf::from("/unused"),
-        )
-        .unwrap();
-        assert_eq!(resolved, db);
-    }
+    use std::path::PathBuf;
 
     #[test]
     fn scan_reads_opencode_shaped_native_session() {
@@ -290,12 +203,5 @@ mod tests {
         .unwrap();
         drop(conn);
         (root, db_path)
-    }
-
-    fn fs_write_empty(path: &Path) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(path, []).unwrap();
     }
 }

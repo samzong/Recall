@@ -2,45 +2,11 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::adapters::json_util::{json_i64, usage_json_i64};
+use crate::adapters::json_util::json_i64;
+use crate::adapters::usage::{model_provider, non_empty, opt_nonneg_count};
 use crate::types::RawUsageEvent;
 
 pub(super) const USAGE_PARSER_VERSION: u32 = 1;
-
-fn opt_nonneg_count(value: Option<&Value>) -> Result<i64, ()> {
-    match value {
-        None | Some(Value::Null) => Ok(0),
-        Some(value) => usage_json_i64(Some(value)).filter(|n| *n >= 0).ok_or(()),
-    }
-}
-
-fn non_empty_str(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
-}
-
-fn infer_provider(model: &str) -> &'static str {
-    let lower = model.trim().to_ascii_lowercase();
-    let tail = lower.rsplit('/').next().unwrap_or(&lower);
-    if tail.starts_with("claude") {
-        "anthropic"
-    } else if tail.starts_with("gpt")
-        || tail.starts_with("o1")
-        || tail.starts_with("o3")
-        || tail.starts_with("o4")
-    {
-        "openai"
-    } else if tail.starts_with("gemini") {
-        "google"
-    } else if tail.starts_with("grok") {
-        "xai"
-    } else if tail.starts_with("deepseek") {
-        "deepseek"
-    } else if tail.starts_with("qwen") {
-        "qwen"
-    } else {
-        "github-copilot"
-    }
-}
 
 pub(super) fn extract_request_usage(
     request_index: usize,
@@ -60,15 +26,15 @@ pub(super) fn extract_request_usage(
         .filter(|v| !v.is_null())
         .or_else(|| request.pointer("/result/metadata/outputTokens"));
 
-    let input_tokens = opt_nonneg_count(input_val).ok()?;
-    let output_tokens = opt_nonneg_count(output_val).ok()?;
+    let input_tokens = opt_nonneg_count(input_val)?;
+    let output_tokens = opt_nonneg_count(output_val)?;
 
     let mut reasoning_tokens: i64 = 0;
     if let Some(rounds) =
         request.pointer("/result/metadata/toolCallRounds").and_then(Value::as_array)
     {
         for round in rounds {
-            let tokens = opt_nonneg_count(round.pointer("/thinking/tokens")).ok()?;
+            let tokens = opt_nonneg_count(round.pointer("/thinking/tokens"))?;
             reasoning_tokens = reasoning_tokens.saturating_add(tokens);
         }
     }
@@ -77,18 +43,18 @@ pub(super) fn extract_request_usage(
         return None;
     }
 
-    let event_key = non_empty_str(request.get("requestId"))
+    let event_key = non_empty(request.get("requestId"))
         .map(|id| format!("request:{id}"))
         .unwrap_or_else(|| format!("request_index:{request_index}"));
     if !seen_keys.insert(event_key.clone()) {
         return None;
     }
 
-    let resolved = non_empty_str(request.pointer("/result/metadata/resolvedModel"));
+    let resolved = non_empty(request.pointer("/result/metadata/resolvedModel"));
     let raw_model =
-        non_empty_str(request.get("modelId")).map(|m| m.strip_prefix("copilot/").unwrap_or(m));
+        non_empty(request.get("modelId")).map(|m| m.strip_prefix("copilot/").unwrap_or(m));
     let model = resolved.or(raw_model).unwrap_or("unknown").to_string();
-    let provider = infer_provider(&model).to_string();
+    let provider = model_provider(&model).unwrap_or("github-copilot").to_string();
     let timestamp = json_i64(request.get("timestamp"))
         .or_else(|| json_i64(request.get("responseTimestamp")))
         .or(started_at)

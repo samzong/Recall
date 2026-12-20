@@ -2,6 +2,21 @@ use super::*;
 use crate::db::store::SessionTopologyWrite;
 use crate::types::{ParentLink, ParentRelation, Role, ThreadRole};
 
+fn show_session(store: &Store, session: Session) -> serde_json::Value {
+    build_session_show_value(
+        store,
+        session,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        false,
+        None,
+        None,
+    )
+    .unwrap()
+}
+
 #[test]
 fn show_json_preserves_topology_and_adds_children_and_related() {
     let store = Store::open_in_memory().unwrap();
@@ -58,18 +73,7 @@ fn show_json_preserves_topology_and_adds_children_and_related() {
         )
         .unwrap();
 
-    let root_json = build_session_show_value(
-        &store,
-        root,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
+    let root_json = show_session(&store, root);
     assert_eq!(root_json["session"]["topology"]["thread_role"], "primary");
     assert_eq!(root_json["session"]["topology"]["parents"], serde_json::json!([]));
     assert_eq!(root_json["session"]["topology"]["children"][0]["id"], "c1");
@@ -80,18 +84,7 @@ fn show_json_preserves_topology_and_adds_children_and_related() {
     assert_eq!(root_json["related"][0]["relation"], "spawn");
     assert!(root_json["related"][0].get("via").is_none());
 
-    let child_json = build_session_show_value(
-        &store,
-        child,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
+    let child_json = show_session(&store, child);
     assert_eq!(child_json["session"]["topology"]["children"], serde_json::json!([]));
     assert_eq!(child_json["related"], serde_json::json!([]));
 }
@@ -117,18 +110,7 @@ fn show_json_distinguishes_confirmed_native_imported_replicated_and_team_session
             None,
         )
         .unwrap();
-    let native_json = build_session_show_value(
-        &store,
-        store.get_session_by_id("native-1").unwrap().unwrap(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
+    let native_json = show_session(&store, store.get_session_by_id("native-1").unwrap().unwrap());
     assert_eq!(native_json["session"]["is_import"], serde_json::json!(false));
     assert_eq!(native_json["session"]["native_bound"], serde_json::json!(true));
 
@@ -150,18 +132,7 @@ fn show_json_distinguishes_confirmed_native_imported_replicated_and_team_session
             None,
         )
         .unwrap();
-    let imported_json = build_session_show_value(
-        &store,
-        store.get_session_by_id("import-1").unwrap().unwrap(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
+    let imported_json = show_session(&store, store.get_session_by_id("import-1").unwrap().unwrap());
     assert_eq!(imported_json["session"]["is_import"], serde_json::json!(true));
     assert_eq!(imported_json["session"]["native_bound"], serde_json::json!(false));
 
@@ -171,18 +142,7 @@ fn show_json_distinguishes_confirmed_native_imported_replicated_and_team_session
         .unwrap();
     store.delete_session_data("codex", "native-src").unwrap();
     let replicated = store.get_session_by_id("native-1").unwrap().unwrap();
-    let replicated_json = build_session_show_value(
-        &store,
-        replicated,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
+    let replicated_json = show_session(&store, replicated);
     assert_eq!(replicated_json["session"]["is_import"], serde_json::json!(true));
     assert_eq!(replicated_json["session"]["native_bound"], serde_json::json!(false));
 
@@ -208,18 +168,8 @@ fn show_json_distinguishes_confirmed_native_imported_replicated_and_team_session
         .conn
         .execute("UPDATE native_bindings SET confirmed = 0 WHERE session_id = 'provisional-1'", [])
         .unwrap();
-    let provisional_json = build_session_show_value(
-        &store,
-        store.get_session_by_id("provisional-1").unwrap().unwrap(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        false,
-        None,
-        None,
-    )
-    .unwrap();
+    let provisional_json =
+        show_session(&store, store.get_session_by_id("provisional-1").unwrap().unwrap());
     assert_eq!(provisional_json["session"]["is_import"], serde_json::json!(false));
     assert_eq!(provisional_json["session"]["native_bound"], serde_json::json!(false));
 

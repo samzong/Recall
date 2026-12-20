@@ -3,13 +3,7 @@ use crate::db::store::Store;
 use crate::types::{Role, test_support};
 
 fn filters() -> SearchFilters {
-    SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    }
+    SearchFilters::new(ProjectScope::Global)
 }
 
 fn insert(store: &Store, id: &str, text: &str) {

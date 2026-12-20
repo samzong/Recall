@@ -120,10 +120,7 @@ fn search_with_source_filter() {
     let engine = SearchEngine::new(&store.conn);
     let filters = SearchFilters {
         sources: Some(vec!["claude-code".to_string()]),
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
+        ..SearchFilters::new(ProjectScope::Global)
     };
     let results = engine.search("parser", &filters, 10).unwrap();
     assert_eq!(results.len(), 1);

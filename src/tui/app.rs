@@ -117,16 +117,8 @@ impl App {
         all_sources: Vec<(String, String)>,
         config: AppConfig,
     ) -> Self {
-        let (total_sessions, total_messages) = store.stats().unwrap_or((0, 0));
-        let scope = crate::project_scope::auto_scope();
-
-        let mut app = Self::empty(all_sources, config, scope);
-        app.search_initialized = true;
-        app.total_sessions = total_sessions;
-        app.total_messages = total_messages;
-        app.project_directories = store.list_project_directories().unwrap_or_default();
-        app.reset_search_defaults();
-        app.update_scope_metrics(store);
+        let mut app = Self::empty(all_sources, config);
+        app.initialize_search(store);
         app.load_recent(store);
         app
     }
@@ -136,7 +128,7 @@ impl App {
         config: AppConfig,
         start: UsageStart,
     ) -> Self {
-        let mut app = Self::empty(all_sources, config, ProjectScope::Global);
+        let mut app = Self::empty(all_sources, config);
         app.search_initialized = false;
         app.filters.active.sources = start.sources.unwrap_or_default();
         if let Some(time_filter) = start.time_range {
@@ -151,10 +143,7 @@ impl App {
         app
     }
 
-    pub(crate) fn ensure_search_initialized(&mut self, store: &Store) {
-        if self.search_initialized {
-            return;
-        }
+    fn initialize_search(&mut self, store: &Store) {
         self.search_initialized = true;
         let active_sources = std::mem::take(&mut self.filters.active.sources);
         let (total_sessions, total_messages) = store.stats().unwrap_or((0, 0));
@@ -167,9 +156,9 @@ impl App {
         self.update_scope_metrics(store);
     }
 
-    fn empty(all_sources: Vec<(String, String)>, config: AppConfig, scope: ProjectScope) -> Self {
+    fn empty(all_sources: Vec<(String, String)>, config: AppConfig) -> Self {
         Self {
-            filters: FilterState::new(scope),
+            filters: FilterState::new(),
             selection: SelectionState::default(),
             viewing: ViewingState::default(),
             terminal_area: Rect::new(0, 0, 80, 24),

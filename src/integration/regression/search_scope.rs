@@ -24,13 +24,7 @@ fn search_with_directory_filter_respects_project_boundary() {
     store.insert_messages(&messages).unwrap();
 
     let engine = SearchEngine::new(&store.conn);
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Directory("/tmp/project".to_string()),
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Directory("/tmp/project".to_string()));
     let results = engine.search("parser", &filters, 10).unwrap();
     let mut ids: Vec<String> = results.into_iter().map(|result| result.session.id).collect();
     ids.sort();
@@ -300,13 +294,8 @@ fn search_filters_by_thread_role_in_sql() {
     persist("s", "sub-src", ThreadRole::Subagent);
 
     let engine = SearchEngine::new(&store.conn);
-    let filter = |thread_role| SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role,
-        excluded_session_id: None,
-    };
+    let filter =
+        |thread_role| SearchFilters { thread_role, ..SearchFilters::new(ProjectScope::Global) };
     let source_ids = |results: Vec<crate::types::SearchResult>| {
         let mut ids = results.into_iter().map(|r| r.session.source_id).collect::<Vec<_>>();
         ids.sort();

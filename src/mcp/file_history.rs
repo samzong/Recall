@@ -45,7 +45,7 @@ pub(super) struct FileHistoryArgs {
         description = "Include command evidence matched by target identity or native absolute path. Inspect match_basis; commands do not prove a modification succeeded. Only valid with target_project."
     )]
     pub(super) include_command_candidates: Option<bool>,
-    #[serde(default, deserialize_with = "deserialize_opt_cursor")]
+    #[serde(default, deserialize_with = "deserialize_opt_opaque_json")]
     #[schemars(
         description = "Opaque next_cursor from structured file history. Repeat the same path, target_project, source, kind and candidate selection; target-relevant index changes invalidate it. Only valid with target_project."
     )]

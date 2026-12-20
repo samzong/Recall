@@ -193,20 +193,11 @@ fn subagent_meta_json_mtime_triggers_incremental_rescan() {
         source_id: raw.source_id.clone(),
         title: "Inspect auth".to_string(),
         directory: raw.directory.clone(),
-        repo_remote: None,
-        repo_slug: None,
-        repo_name: None,
         started_at: raw.started_at,
         updated_at: raw.updated_at,
         message_count: msgs.len() as u32,
-        entrypoint: None,
         custom_title: raw.custom_title.clone(),
-        summary: None,
-        duration_minutes: None,
-        source_file_path: None,
-        is_import: false,
-        locations: Vec::new(),
-        alternative_versions: 0,
+        ..Default::default()
     };
     store
         .persist_session_with_usage_and_events_with_topology(

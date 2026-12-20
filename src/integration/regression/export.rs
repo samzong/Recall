@@ -375,6 +375,8 @@ fn export_cli_scope_record_precedes_sessions_and_survives_empty_results() {
                 Some("metadata,usage"),
                 crate::export::MessageMode::None,
                 with_scope,
+                false,
+                crate::export::ExportTransform::default(),
             )
             .unwrap();
             let text = String::from_utf8(output).unwrap();
