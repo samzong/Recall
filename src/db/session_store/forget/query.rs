@@ -20,7 +20,9 @@ impl Store {
                  ) OR EXISTS(
                      SELECT 1 FROM ignored_sync_ids
                      WHERE (source = ?1 AND source_id = ?2)
-                        OR (?3 IS NOT NULL AND original_session_id = ?3)
+                        OR (original_session_id = ?3
+                            AND (source IS NULL OR source = ?1)
+                            AND (source_id IS NULL OR source_id = ?2))
                  )",
                 params![source, source_id, original_session_id],
                 |row| row.get(0),
