@@ -46,7 +46,7 @@ fn persist(store: &Store, id: &str, content: &str, events: &[RawSessionEvent]) {
         .cloned()
         .enumerate()
         .map(|(index, mut event)| {
-            event.event_seq = index as u32;
+            event.event_seq = u32::try_from(index).unwrap();
             event
         })
         .collect();

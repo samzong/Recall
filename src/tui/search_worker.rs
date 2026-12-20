@@ -34,7 +34,7 @@ impl SearchWorker {
 
         let interrupt = Arc::new(OnceLock::new());
         let worker_interrupt = Arc::clone(&interrupt);
-        thread::spawn(move || run_worker(request_rx, response_tx, worker_interrupt));
+        thread::spawn(move || run_worker(&request_rx, &response_tx, &worker_interrupt));
 
         Self { interrupt, request_tx, response_rx }
     }
@@ -52,15 +52,15 @@ impl SearchWorker {
 }
 
 fn run_worker(
-    request_rx: Receiver<SearchRequest>,
-    response_tx: Sender<SearchResponse>,
-    interrupt: Arc<OnceLock<rusqlite::InterruptHandle>>,
+    request_rx: &Receiver<SearchRequest>,
+    response_tx: &Sender<SearchResponse>,
+    interrupt: &OnceLock<rusqlite::InterruptHandle>,
 ) {
     let store = match Store::default_db_path().and_then(|path| Store::open_at(&path)) {
         Ok(store) => store,
         Err(err) => {
             while let Ok(request) = request_rx.recv() {
-                send_error(&response_tx, request, format!("Search error: {err}"));
+                send_error(response_tx, request, format!("Search error: {err}"));
             }
             return;
         }
@@ -84,7 +84,7 @@ fn run_worker(
 
         let local = run_request(&store, &engine, &request);
         let local_view = local.as_ref().ok().cloned();
-        send_result(&response_tx, &request, local, false);
+        send_result(response_tx, &request, local, false);
 
         let Some(local_results) = local_view else { continue };
         if !crate::team_federation::is_installed() {
@@ -93,13 +93,16 @@ fn run_worker(
         let repo_hint =
             crate::team_federation::scope_repo_remote(&request.filters.scope).map(str::to_string);
         let answer = if request.query.trim().is_empty() {
-            crate::team_federation::list_sessions(repo_hint.as_deref(), SEARCH_LIMIT as u32)
+            crate::team_federation::list_sessions(
+                repo_hint.as_deref(),
+                u32::try_from(SEARCH_LIMIT).unwrap_or(u32::MAX),
+            )
         } else {
             crate::team_federation::search_sessions(
                 &request.query,
                 None,
                 repo_hint.as_deref(),
-                SEARCH_LIMIT as u32,
+                u32::try_from(SEARCH_LIMIT).unwrap_or(u32::MAX),
             )
         };
         if let Ok(next) = request_rx.try_recv() {
@@ -118,7 +121,7 @@ fn run_worker(
             .collect();
         let mut merged = crate::team_federation::interleave(local_results, team_results);
         merged.truncate(SEARCH_LIMIT);
-        send_result(&response_tx, &request, Ok(merged), true);
+        send_result(response_tx, &request, Ok(merged), true);
     }
 }
 
@@ -150,19 +153,19 @@ fn send_result(
     result: anyhow::Result<Vec<SearchResult>>,
     preserve_selection: bool,
 ) {
-    let _ = response_tx.send(SearchResponse {
+    drop(response_tx.send(SearchResponse {
         id: request.id,
         query: request.query.clone(),
         result: result.map_err(|err| format!("Search error: {err}")),
         preserve_selection,
-    });
+    }));
 }
 
 fn send_error(response_tx: &Sender<SearchResponse>, request: SearchRequest, error: String) {
-    let _ = response_tx.send(SearchResponse {
+    drop(response_tx.send(SearchResponse {
         id: request.id,
         query: request.query,
         result: Err(error),
         preserve_selection: false,
-    });
+    }));
 }

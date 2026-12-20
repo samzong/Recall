@@ -49,7 +49,7 @@ fn event_evidence_pages_native_payload_and_binds_related_revisions() {
         let page = get_event_evidence(&index, &args).unwrap();
         assert!(serde_json::to_vec(&page).unwrap().len() <= 2048);
         let page = serde_json::to_value(page).unwrap();
-        assert_eq!(page["byte_offset"].as_u64().unwrap() as usize, body.len());
+        assert_eq!(usize::try_from(page["byte_offset"].as_u64().unwrap()).unwrap(), body.len());
         body.push_str(page["data"].as_str().unwrap());
         args.cursor = page["next_cursor"].as_str().map(str::to_string);
         args.max_bytes = None;
@@ -159,7 +159,7 @@ fn event_evidence_defaults_to_inline_budget_and_packs_utf8_without_6x_waste() {
             assert!(bytes.len() > 7_500, "first page wasted inline budget: {} bytes", bytes.len());
         }
         let value = serde_json::to_value(&page).unwrap();
-        assert_eq!(value["byte_offset"].as_u64().unwrap() as usize, full.len());
+        assert_eq!(usize::try_from(value["byte_offset"].as_u64().unwrap()).unwrap(), full.len());
         full.push_str(value["data"].as_str().unwrap());
         pages += 1;
         args.cursor = value["next_cursor"].as_str().map(str::to_string);

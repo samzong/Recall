@@ -42,13 +42,15 @@ pub(crate) const PROTOCOL_VERSION: u32 = 2;
 mod integration;
 
 pub fn init() {
-    let _ = tracing_subscriber::fmt()
-        .with_writer(sync_progress::ProgressAwareStderr)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
-        )
-        .try_init();
+    drop(
+        tracing_subscriber::fmt()
+            .with_writer(sync_progress::ProgressAwareStderr)
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+            )
+            .try_init(),
+    );
 }
 
 pub fn run() -> anyhow::Result<()> {

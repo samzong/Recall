@@ -26,8 +26,8 @@ fn writer_id(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
 }
 
-fn is_error(error: &anyhow::Error, code: ErrorCode) -> bool {
-    error.downcast_ref::<RemoteError>().is_some_and(|error| error.code == code)
+fn is_error(error: &anyhow::Error, code: &ErrorCode) -> bool {
+    error.downcast_ref::<RemoteError>().is_some_and(|error| &error.code == code)
 }
 
 fn get(
@@ -47,7 +47,7 @@ fn get(
             if path.exists() {
                 std::fs::remove_file(&path)?;
             }
-            if is_error(&error, ErrorCode::ObjectMissing) { Ok(None) } else { Err(error) }
+            if is_error(&error, &ErrorCode::ObjectMissing) { Ok(None) } else { Err(error) }
         }
         result => {
             let Reply::Downloaded(size) = result? else {
@@ -101,7 +101,7 @@ pub(super) fn publish(
             put(transport, chunk_key, &pending.body, dir)
         };
         match result {
-            Err(error) if is_error(&error, ErrorCode::Conflict) && rotations < 3 => {
+            Err(error) if is_error(&error, &ErrorCode::Conflict) && rotations < 3 => {
                 store.rotate_journal_writer(epoch)?;
                 rotations += 1;
             }
@@ -260,7 +260,7 @@ fn fetch_payload(
     } else {
         None
     };
-    let wire = get(transport, &entry.key, entry.wire_size as usize, dir)?
+    let wire = get(transport, &entry.key, usize::try_from(entry.wire_size)?, dir)?
         .context("journal payload is missing")?;
     ensure!(wire.len() as u64 == entry.wire_size, "journal wire size mismatch");
     let raw = name.decode(&wire, base.as_deref())?;

@@ -36,12 +36,13 @@ pub(crate) fn retract_session(
     let Some(binary) = crate::extension::installed_extension_binary("team") else {
         return ("not_installed", Unconfirmed);
     };
-    let request = TeamQueryRequest::DeliverRetraction { index_id, record: record.clone() };
+    let operation_id = record.operation_id.clone();
+    let request = TeamQueryRequest::DeliverRetraction { index_id, record };
     let Some(output) = invoke(binary, &request) else {
         return ("unreachable", Unconfirmed);
     };
     if let Ok(receipt) = serde_json::from_slice::<RetractionReceipt>(&output)
-        && receipt.operation_id == record.operation_id
+        && receipt.operation_id == operation_id
     {
         return ("notified", receipt.outcome);
     }

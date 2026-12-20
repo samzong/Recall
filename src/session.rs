@@ -56,7 +56,7 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             &selector,
             messages,
             include.as_deref(),
-            MessageWindow { from_seq, to_seq, around_seq, before, after },
+            &MessageWindow { from_seq, to_seq, around_seq, before, after },
             max_chars,
             cursor.as_deref(),
             role,
@@ -298,7 +298,7 @@ mod tests {
         fs::write(&path, " \n\t").unwrap();
         assert_eq!(read_tldr_file(&path), None);
 
-        let _ = fs::remove_file(path);
+        drop(fs::remove_file(path));
     }
 
     #[test]

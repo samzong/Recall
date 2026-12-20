@@ -62,7 +62,7 @@ pub(super) fn download_objects(
     store: &Store,
     progress: &mut SyncProgress,
     transport: &Transport<'_>,
-    downloads: Vec<Object>,
+    downloads: &[Object],
     directory: &Path,
 ) -> Result<usize> {
     let pending = downloads.len();
@@ -75,7 +75,6 @@ pub(super) fn download_objects(
         for _ in 0..workers {
             let sender = sender.clone();
             let next = &next;
-            let downloads = &downloads;
             let aborted = &aborted;
             scope.spawn(move || {
                 while !aborted.load(Ordering::Relaxed) {
@@ -218,7 +217,7 @@ pub(super) fn upload_objects(
     store: &Store,
     progress: &mut SyncProgress,
     transport: &Transport<'_>,
-    uploads: Vec<String>,
+    uploads: &[String],
     available: &HashSet<String>,
     directory: &Path,
 ) -> Result<usize> {
@@ -260,7 +259,7 @@ fn upload_wave(
     let state = || results.lock().unwrap_or_else(PoisonError::into_inner);
     let mut staging = Ok(());
     let worker = || loop {
-        let next = receiver.lock().expect("upload queue").recv();
+        let next = receiver.lock().unwrap_or_else(PoisonError::into_inner).recv();
         let Ok(upload) = next else { break };
         if state().failure.is_some() {
             continue;
@@ -289,7 +288,7 @@ fn upload_wave(
             }
         }
         drop(sender);
-        while !handles.iter().all(|handle| handle.is_finished()) {
+        while !handles.iter().all(std::thread::ScopedJoinHandle::is_finished) {
             let line = state().line(pending);
             progress.detail(line);
             std::thread::sleep(Duration::from_millis(100));

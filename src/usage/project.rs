@@ -160,11 +160,11 @@ impl TrendWindow {
             TrendMode::Today(today) => (date == today).then_some(dt.hour() as usize),
             TrendMode::Daily { start, days } => {
                 let offset = (date - start).num_days();
-                (0..days).contains(&offset).then_some(offset as usize)
+                (0..days).contains(&offset).then(|| usize::try_from(offset).ok()).flatten()
             }
             TrendMode::Weekly { start_monday, weeks } => {
                 let offset = (date - start_monday).num_days().div_euclid(7);
-                (0..weeks).contains(&offset).then_some(offset as usize)
+                (0..weeks).contains(&offset).then(|| usize::try_from(offset).ok()).flatten()
             }
         }
     }

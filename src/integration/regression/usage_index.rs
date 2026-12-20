@@ -324,7 +324,7 @@ fn migrate_v23_suppresses_codex_copied_fork_mirror_until_native_binding_deleted(
                     mirror_session.id,
                     shared_source_id,
                     event.event_key,
-                    idx as i64,
+                    i64::try_from(idx).unwrap(),
                     event.timestamp,
                     event.input_tokens,
                     event.output_tokens,

@@ -62,7 +62,7 @@ pub(crate) fn render_bundle_html_with_active(
             .role_label
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .or_else(|| item.relation.map(|r| r.as_str().to_string()))
             .unwrap_or_else(|| "related".to_string());
         spawn_cards_by_parent[parent_idx].entry(anchor_seq).or_default().push(SpawnCard {

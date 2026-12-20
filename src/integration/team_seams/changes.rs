@@ -171,7 +171,7 @@ fn session_pages_follow_event_backfills_and_filter_tool_paths() {
         .enumerate()
         .map(|(seq, path)| {
             let mut e = event("tool_call", path, "details");
-            e.event_seq = seq as u32;
+            e.event_seq = u32::try_from(seq).unwrap();
             e.files.push(FileEvidence::call(path.to_string(), FileOperation::Read, None));
             e
         })

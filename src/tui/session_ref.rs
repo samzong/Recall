@@ -1,10 +1,11 @@
 use crate::types::Session;
+use std::fmt::Write as _;
 
 pub(crate) fn format_session_refs(sessions: &[Session]) -> String {
     let mut out = String::from("Recall sessions:");
     for session in sessions {
         let title = crate::utils::display_session_title(&session.title);
-        out.push_str(&format!("\n- {} [{}] {}", session.id, session.source, title));
+        let _formatted = write!(out, "\n- {} [{}] {}", session.id, session.source, title);
     }
     out
 }

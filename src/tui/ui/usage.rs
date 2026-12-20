@@ -71,7 +71,7 @@ pub(super) fn usage_controls(app: &App, inner: Rect, slots: &mut Vec<IconSlot>) 
         tail.push_span(Span::styled("  syncing...", muted));
     }
     let mut filter_area = inner;
-    filter_area.width = inner.width.saturating_sub(tail.width() as u16);
+    filter_area.width = inner.width.saturating_sub(super::terminal_size(tail.width()));
     push_source_filter(&mut line, app, slots, filter_area, chip, true);
     line.spans.extend(tail.spans);
     line
@@ -131,7 +131,8 @@ pub(super) fn render_usage_header(
         let model_prefix = Span::styled(" top-model ", muted);
         let model = Span::styled(truncate_label(top_model, 32), Style::default().fg(THEME.text));
         let mut row = block.inner(area).rows().nth(lines.len()).unwrap_or_default();
-        row.width = row.width.saturating_sub((model_prefix.width() + model.width()) as u16);
+        row.width =
+            row.width.saturating_sub(super::terminal_size(model_prefix.width() + model.width()));
         let source = SourceLabel::leading(
             app,
             icon_slots,
@@ -196,7 +197,7 @@ pub(super) fn render_usage_breakdown(
     f.render_widget(block, area);
 
     let inner_width = inner.width as usize;
-    let source_rows = report.by_source.len().max(1) as u16 + 2;
+    let source_rows = super::terminal_size(report.by_source.len().max(1).saturating_add(2));
     let token_mix_rows = 7;
     let sections = Layout::default()
         .direction(Direction::Vertical)
@@ -232,7 +233,8 @@ fn build_usage_source_lines(
 
     for (source, row) in report.by_source.iter().zip(area.rows().skip(1)) {
         let label = app.source_label_for(&source.source);
-        let label_area = Rect { width: usage_label_width(area.width as usize) as u16 + 1, ..row };
+        let label_area =
+            Rect { width: super::terminal_size(usage_label_width(area.width as usize)) + 1, ..row };
         let source_label = SourceLabel::leading(
             app,
             icon_slots,
@@ -288,7 +290,7 @@ fn build_usage_model_lines(
     let models = report.by_model.iter().skip(scroll.saturating_sub(1));
     let width = area.width as usize;
     for (model, row) in models.zip(area.rows().skip(lines.len())) {
-        let label_area = Rect { width: usage_label_width(width) as u16, ..row };
+        let label_area = Rect { width: super::terminal_size(usage_label_width(width)), ..row };
         let label = SourceLabel::trailing(
             app,
             icon_slots,
@@ -392,12 +394,7 @@ fn usage_bar_line(
     let padding = label_width.saturating_sub(label.width());
     let value_text = format_compact(value);
     let bar_width = width.saturating_sub(label_width + value_text.len() + 4).max(1);
-    let filled = if max_value > 0 {
-        ((value as f64 / max_value as f64) * bar_width as f64).round() as usize
-    } else {
-        0
-    }
-    .min(bar_width);
+    let filled = super::scaled_units(value, max_value, bar_width);
     let bar = format!("{}{}", "█".repeat(filled), "░".repeat(bar_width - filled));
 
     Line::from(vec![

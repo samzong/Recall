@@ -150,7 +150,9 @@ impl RepoIdentityCache {
                 })?);
             }
             for worker in workers {
-                for (directory, root) in worker.join().expect("Git probe worker panicked")? {
+                for (directory, root) in
+                    worker.join().map_err(|_| anyhow::anyhow!("Git probe worker panicked"))??
+                {
                     let identity = root
                         .as_deref()
                         .map(|root| self.resolve_toplevel(root))
@@ -356,12 +358,14 @@ fn git_output<const N: usize>(args: [&str; N], probe: GitProbe) -> Result<Option
 fn stop_probe(child: &mut Child) -> Result<()> {
     #[cfg(unix)]
     {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", "--", &format!("-{}", child.id())])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        drop(
+            Command::new("/bin/kill")
+                .args(["-KILL", "--", &format!("-{}", child.id())])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status(),
+        );
     }
     let killed = child.kill();
     let reaped = child.wait();

@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use super::*;
@@ -146,7 +147,7 @@ impl App {
             match db_path {
                 Some(path) => Store::open_read_only_at(&path)
                     .and_then(|store| load_session_preview_input(&store, &session))
-                    .and_then(|input| input.render())
+                    .and_then(super::super::share_state::SessionPreviewInput::render)
                     .map(Arc::new)
                     .map_err(|error| error.to_string()),
                 None => {
@@ -185,13 +186,13 @@ impl App {
                 }
                 Err(error) => (None, Err(error)),
             };
-            let _ = tx.send(PreviewResponse {
+            drop(tx.send(PreviewResponse {
                 request_id,
                 target,
                 elapsed_ms: started.elapsed().as_millis(),
                 file,
                 result,
-            });
+            }));
         });
     }
 
@@ -290,7 +291,7 @@ impl App {
             }
             KeyCode::Char(' ') => {
                 if let Err(message) = picker.toggle_selected() {
-                    self.status_message = Some(message.to_string());
+                    self.status_message = Some(message.clone());
                 }
             }
             KeyCode::Char('a') => {
@@ -398,7 +399,7 @@ impl App {
                 &ShareRenderOptions::default(),
             )
             .map_err(|e| e.to_string());
-            let _ = tx.send(SharePublishResponse { request_id, result });
+            drop(tx.send(SharePublishResponse { request_id, result }));
         });
         self.share_publish_rx = Some(rx);
         self.share_popup = Some(SharePopup {
@@ -435,11 +436,12 @@ impl App {
                             format!("Shared {} sessions", outcome.session_count)
                         };
                         if let Some(diff) = outcome.bundle_diff {
-                            message.push_str(&format!(
+                            let _formatted = write!(
+                                message,
                                 " (+{} added, -{} removed)",
                                 diff.added.len(),
                                 diff.removed.len()
-                            ));
+                            );
                         }
                         SharePopup { url: Some(outcome.url), message, is_error: false, origin }
                     }

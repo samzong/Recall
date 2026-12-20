@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 mod paths;
 use paths::*;
 mod bundle;
@@ -212,7 +213,7 @@ fn render_user_toc(out: &mut String, entries: &[(usize, String)]) {
         out.push_str("<a class=\"tick\" href=\"#user-");
         out.push_str(&index.to_string());
         out.push_str("\"><span class=\"tick-label\"><span class=\"tick-n\">");
-        out.push_str(&format!("{index:02}"));
+        let _formatted = write!(out, "{index:02}");
         out.push_str("</span><span class=\"tick-t\">");
         out.push_str(&escape_html(label));
         out.push_str("</span></span><span class=\"tick-line\"></span></a>");
@@ -251,7 +252,7 @@ fn render_bundle_user_toc(
         out.push_str("-user-");
         out.push_str(&index.to_string());
         out.push_str("\"><span class=\"tick-label\"><span class=\"tick-n\">");
-        out.push_str(&format!("{index:02}"));
+        let _formatted = write!(out, "{index:02}");
         out.push_str("</span><span class=\"tick-t\">");
         out.push_str(&escape_html(label));
         out.push_str("</span></span><span class=\"tick-line\"></span></a>");

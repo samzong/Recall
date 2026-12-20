@@ -121,7 +121,7 @@ pub(super) struct SessionEventDetail {
 pub(super) fn get_ready(
     store: &Store,
     args: &GetSessionArgs,
-    session: Session,
+    session: &Session,
 ) -> std::result::Result<SessionDetail, String> {
     let window = MessageWindow {
         from_seq: args.from_seq,
@@ -132,7 +132,7 @@ pub(super) fn get_ready(
     };
     window.validate().map_err(|e| e.to_string())?;
     let paging = window.is_selected() || args.cursor.is_some() || args.max_chars.is_some();
-    let mut title = session_title(&session);
+    let mut title = session_title(session);
     let summary = session
         .summary
         .as_deref()
@@ -159,7 +159,7 @@ pub(super) fn get_ready(
             );
         }
         let msg_budget = paged_message_byte_budget(
-            &session,
+            session,
             &mut title,
             summary.as_deref(),
             &timestamp,
@@ -222,7 +222,7 @@ pub(super) fn get_ready(
                 .map_err(|error| error.to_string())?,
         };
         let (events, truncated) =
-            render_session_events(records, first_message_seq, last_message_seq, args.tail);
+            render_session_events(&records, first_message_seq, last_message_seq, args.tail);
         let returned = events.len();
         (Some(events), Some(returned), Some(truncated))
     } else {
@@ -328,7 +328,7 @@ pub(super) fn empty_detail(message: Option<String>) -> SessionDetail {
 }
 
 pub(super) fn render_session_events(
-    records: Vec<SessionEventRecord>,
+    records: &[SessionEventRecord],
     first_message_seq: Option<u32>,
     last_message_seq: Option<u32>,
     tail: bool,

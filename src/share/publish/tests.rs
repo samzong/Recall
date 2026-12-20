@@ -311,7 +311,7 @@ fn public_fields_and_rendered_credentials_are_gated_before_writes() {
                 item.via = Some("confer".into());
             }
             "markdown_escape" => item.messages[0].content = format!("ghp\\_{}", "A".repeat(36)),
-            _ => unreachable!(),
+            _ => panic!("unknown field {field}"),
         }
         let mut child = item.clone();
         child.session.id = "child".into();

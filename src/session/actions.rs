@@ -4,7 +4,7 @@ use super::*;
 use crate::session::related::RelatedSessionGraph;
 use crate::share::{BundledSessionInput, MAX_BUNDLE_SESSIONS};
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
 pub(super) fn cmd_session_share(
     ids: Vec<String>,
     source: Option<&str>,
@@ -384,13 +384,10 @@ pub(super) fn cmd_session_handoff(
             (session, messages)
         }
         Err(error) => {
-            let id = match (
-                selector.id.as_deref(),
-                selector.source.as_deref(),
-                selector.source_id.as_deref(),
-            ) {
-                (Some(id), None, None) => id,
-                _ => return Err(error),
+            let (Some(id), None, None) =
+                (selector.id.as_deref(), selector.source.as_deref(), selector.source_id.as_deref())
+            else {
+                return Err(error);
             };
             let Some((hit, answer)) = crate::team_federation::get_session(id) else {
                 return Err(error);

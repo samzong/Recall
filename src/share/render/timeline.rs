@@ -243,7 +243,7 @@ pub(super) fn prepare_structured_tool_timeline(
         let message_seq = execution.events[0].message_seq;
         by_message.entry(message_seq).or_default().push(execution);
     }
-    let truncated_at = truncated.then(|| *by_message.keys().next_back().unwrap());
+    let truncated_at = if truncated { by_message.keys().next_back().copied() } else { None };
     Some(StructuredToolTimeline { by_message, covered_messages, result_anchors, truncated_at })
 }
 

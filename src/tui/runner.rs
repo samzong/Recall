@@ -37,13 +37,13 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     let store = Store::open_at(&Store::default_db_path()?)?;
 
     fn restore_terminal() {
-        let _ = disable_raw_mode();
-        let _ = execute!(
+        drop(disable_raw_mode());
+        drop(execute!(
             io::stdout(),
             crossterm::event::DisableMouseCapture,
             LeaveAlternateScreen,
             crossterm::cursor::Show
-        );
+        ));
     }
 
     struct TerminalGuard;
@@ -224,19 +224,19 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     let exec_on_exit = app.exec_on_exit.take();
     drop(app);
     if let Some((command, cwd)) = exec_on_exit {
-        exec_resume(command, cwd)?;
+        exec_resume(&command, cwd.as_deref())?;
     }
 
     Ok(())
 }
 
 #[cfg(unix)]
-fn exec_resume(command: adapters::ResumeCommand, cwd: Option<String>) -> Result<()> {
+fn exec_resume(command: &adapters::ResumeCommand, cwd: Option<&str>) -> Result<()> {
     use std::os::unix::process::CommandExt;
 
     let mut cmd = std::process::Command::new(&command.program);
     cmd.args(&command.args);
-    if let Some(ref dir) = cwd
+    if let Some(dir) = cwd
         && std::path::Path::new(dir).is_dir()
     {
         cmd.current_dir(dir);
@@ -246,10 +246,10 @@ fn exec_resume(command: adapters::ResumeCommand, cwd: Option<String>) -> Result<
 }
 
 #[cfg(not(unix))]
-fn exec_resume(command: adapters::ResumeCommand, cwd: Option<String>) -> Result<()> {
+fn exec_resume(command: &adapters::ResumeCommand, cwd: Option<&str>) -> Result<()> {
     let mut cmd = std::process::Command::new(&command.program);
     cmd.args(&command.args);
-    if let Some(ref dir) = cwd
+    if let Some(dir) = cwd
         && std::path::Path::new(dir).is_dir()
     {
         cmd.current_dir(dir);

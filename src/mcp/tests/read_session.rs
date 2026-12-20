@@ -302,7 +302,7 @@ fn get_session_events_bound_unicode_fields_and_total_text() {
     stored.message_count = 0;
     store.insert_session(&stored).unwrap();
     let long = "€".repeat(GET_EVENT_FIELD_CHAR_CAP + 50);
-    let events = (0..GET_EVENT_LIMIT as u32)
+    let events = (0..u32::try_from(GET_EVENT_LIMIT).unwrap())
         .map(|seq| {
             let mut event = event(seq, "tool_call", None, None, Some(&long), None);
             event.message_seq = None;

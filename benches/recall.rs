@@ -3,6 +3,13 @@ use recall::bench_api::{
     Transcript, UsageWorkload, normalize_remote_url,
 };
 
+fn checked<T>(result: anyhow::Result<T>) -> T {
+    result.unwrap_or_else(|error| {
+        eprintln!("Benchmark failed: {error:#}");
+        std::process::exit(1)
+    })
+}
+
 fn main() {
     divan::main();
 }
@@ -16,12 +23,12 @@ mod parsing {
     use super::*;
 
     /// Turn counts spanning a short session up to a long working session.
-    const TURNS: &[usize] = &[8, 64, 256];
+    const TURNS: &[u32] = &[8, 64, 256];
 
     #[divan::bench(args = TURNS)]
-    fn claude_code(bencher: divan::Bencher, turns: usize) {
-        let transcript = Transcript::claude(turns);
-        let parse = || divan::black_box(transcript.parse_claude(true));
+    fn claude_code(bencher: divan::Bencher, turns: u32) {
+        let transcript = checked(Transcript::claude(turns));
+        let parse = || divan::black_box(checked(transcript.parse_claude(true)));
         warm_up(&parse);
         bencher.bench(parse);
     }
@@ -30,16 +37,16 @@ mod parsing {
     /// only search and usage data is refreshed.
     #[divan::bench]
     fn claude_code_messages_only(bencher: divan::Bencher) {
-        let transcript = Transcript::claude(64);
-        let parse = || divan::black_box(transcript.parse_claude(false));
+        let transcript = checked(Transcript::claude(64));
+        let parse = || divan::black_box(checked(transcript.parse_claude(false)));
         warm_up(&parse);
         bencher.bench(parse);
     }
 
     #[divan::bench(args = TURNS)]
-    fn codex(bencher: divan::Bencher, turns: usize) {
-        let transcript = Transcript::codex(turns);
-        let parse = || divan::black_box(transcript.parse_codex(true));
+    fn codex(bencher: divan::Bencher, turns: u32) {
+        let transcript = checked(Transcript::codex(turns));
+        let parse = || divan::black_box(checked(transcript.parse_codex(true)));
         warm_up(&parse);
         bencher.bench(parse);
     }
@@ -52,17 +59,17 @@ mod indexing {
     /// The measured store is generated per iteration, so the warm-up needs its
     /// own throwaway store rather than the one being measured.
     fn warm_up_persist(workload: &IndexWorkload) {
-        let store = BenchStore::empty();
-        divan::black_box(workload.persist(&store));
+        let store = checked(BenchStore::empty());
+        divan::black_box(checked(workload.persist(&store)));
     }
 
     #[divan::bench(args = [8, 64])]
-    fn persist_sessions(bencher: divan::Bencher, sessions: usize) {
+    fn persist_sessions(bencher: divan::Bencher, sessions: u32) {
         let workload = IndexWorkload::generate(sessions, 24);
         warm_up_persist(&workload);
         bencher
-            .with_inputs(BenchStore::empty)
-            .bench_local_refs(|store| divan::black_box(workload.persist(store)));
+            .with_inputs(|| checked(BenchStore::empty()))
+            .bench_local_refs(|store| divan::black_box(checked(workload.persist(store))));
     }
 
     /// One long session: message insert throughput rather than session upserts.
@@ -71,8 +78,8 @@ mod indexing {
         let workload = IndexWorkload::generate(1, 512);
         warm_up_persist(&workload);
         bencher
-            .with_inputs(BenchStore::empty)
-            .bench_local_refs(|store| divan::black_box(workload.persist(store)));
+            .with_inputs(|| checked(BenchStore::empty()))
+            .bench_local_refs(|store| divan::black_box(checked(workload.persist(store))));
     }
 }
 
@@ -81,10 +88,12 @@ mod incremental_sync_unchanged {
 
     #[divan::bench]
     fn messages_64_events_16_usage_16(bencher: divan::Bencher) {
-        divan::black_box(SyncWorkload::incremental_sync_unchanged().run());
+        divan::black_box(checked(
+            SyncWorkload::incremental_sync_unchanged().and_then(SyncWorkload::run),
+        ));
         bencher
-            .with_inputs(SyncWorkload::incremental_sync_unchanged)
-            .bench_local_values(|workload| divan::black_box(workload.run()));
+            .with_inputs(|| checked(SyncWorkload::incremental_sync_unchanged()))
+            .bench_local_values(|workload| divan::black_box(checked(workload.run())));
     }
 }
 
@@ -93,19 +102,21 @@ mod refresh_existing_session {
 
     #[divan::bench]
     fn messages_64_events_16_usage_16(bencher: divan::Bencher) {
-        divan::black_box(SyncWorkload::refresh_existing_session().run());
+        divan::black_box(checked(
+            SyncWorkload::refresh_existing_session().and_then(SyncWorkload::run),
+        ));
         bencher
-            .with_inputs(SyncWorkload::refresh_existing_session)
-            .bench_local_values(|workload| divan::black_box(workload.run()));
+            .with_inputs(|| checked(SyncWorkload::refresh_existing_session()))
+            .bench_local_values(|workload| divan::black_box(checked(workload.run())));
     }
 }
 
 mod mcp_get_session {
     use super::*;
 
-    fn bench(bencher: divan::Bencher, build: fn() -> McpGetSessionWorkload) {
-        let workload = build();
-        let get = || workload.run();
+    fn bench(bencher: divan::Bencher, build: fn() -> anyhow::Result<McpGetSessionWorkload>) {
+        let workload = checked(build());
+        let get = || checked(workload.run());
         warm_up(&get);
         bencher.bench_local(get);
     }
@@ -136,24 +147,24 @@ mod search {
 
     #[divan::bench]
     fn keyword_single_term(bencher: divan::Bencher) {
-        let index = SearchIndex::build(64, 24);
-        let search = || divan::black_box(index.keyword_search("sqlite"));
+        let index = checked(SearchIndex::build(64, 24));
+        let search = || divan::black_box(checked(index.keyword_search("sqlite")));
         warm_up(&search);
         bencher.bench_local(search);
     }
 
     #[divan::bench]
     fn keyword_multi_term(bencher: divan::Bencher) {
-        let index = SearchIndex::build(64, 24);
-        let search = || divan::black_box(index.keyword_search("sqlite query index"));
+        let index = checked(SearchIndex::build(64, 24));
+        let search = || divan::black_box(checked(index.keyword_search("sqlite query index")));
         warm_up(&search);
         bencher.bench_local(search);
     }
 
     #[divan::bench]
     fn export_jsonl(bencher: divan::Bencher) {
-        let index = SearchIndex::build(32, 24);
-        let export = || divan::black_box(index.export_jsonl());
+        let index = checked(SearchIndex::build(32, 24));
+        let export = || divan::black_box(checked(index.export_jsonl()));
         warm_up(&export);
         bencher.bench_local(export);
     }
@@ -163,7 +174,7 @@ mod analytics {
     use super::*;
 
     #[divan::bench(args = [1_000, 10_000])]
-    fn aggregate_usage(bencher: divan::Bencher, events: usize) {
+    fn aggregate_usage(bencher: divan::Bencher, events: u32) {
         let workload = UsageWorkload::generate(events);
         let aggregate = || divan::black_box(workload.aggregate());
         warm_up(&aggregate);
@@ -193,7 +204,7 @@ mod rendering {
     use super::*;
 
     #[divan::bench(args = [32, 256])]
-    fn plain_transcript(bencher: divan::Bencher, messages: usize) {
+    fn plain_transcript(bencher: divan::Bencher, messages: u32) {
         let workload = RenderWorkload::generate(messages);
         let render = || divan::black_box(workload.render_plain());
         warm_up(&render);
@@ -201,7 +212,7 @@ mod rendering {
     }
 
     #[divan::bench(args = [32, 256])]
-    fn share_html(bencher: divan::Bencher, messages: usize) {
+    fn share_html(bencher: divan::Bencher, messages: u32) {
         let workload = RenderWorkload::generate(messages);
         let render = || divan::black_box(workload.render_html());
         warm_up(&render);

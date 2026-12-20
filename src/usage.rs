@@ -433,7 +433,7 @@ pub(crate) fn local_datetime(timestamp_ms: i64) -> DateTime<Local> {
     Local
         .timestamp_millis_opt(timestamp_ms)
         .single()
-        .unwrap_or_else(|| Local.timestamp_millis_opt(0).single().expect("epoch is valid"))
+        .unwrap_or_else(|| chrono::DateTime::UNIX_EPOCH.with_timezone(&Local))
 }
 
 fn period_keys_from_date(date: NaiveDate) -> (String, String, String) {
@@ -528,8 +528,12 @@ mod tests {
     fn aggregate_usage_dedupes_qoder_forked_messages() {
         let mut events = Vec::new();
         for (index, (input, output)) in [(120, 20), (170, 15), (190, 12)].into_iter().enumerate() {
-            let mut original =
-                event("qoder", "parent", &format!("assistant:msg-{index}"), index as i64);
+            let mut original = event(
+                "qoder",
+                "parent",
+                &format!("assistant:msg-{index}"),
+                i64::try_from(index).unwrap(),
+            );
             original.input_tokens = input;
             original.output_tokens = output;
             original.cache_read_tokens = 0;

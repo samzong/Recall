@@ -45,7 +45,11 @@ pub(crate) fn run_message_search(
     } else {
         SearchEngine::new(&store.conn).search_messages(query, &filters, session_id, limit)?
     };
-    let team = crate::team_federation::search_messages(query, session_id, limit as u32);
+    let team = crate::team_federation::search_messages(
+        query,
+        session_id,
+        u32::try_from(limit).unwrap_or(u32::MAX),
+    );
     team.emit_notice();
     for hit in team.hits {
         if matches.len() >= limit {

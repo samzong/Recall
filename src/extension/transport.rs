@@ -183,8 +183,8 @@ async fn exchange(
         }
     };
     if result.is_err() {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+        drop(child.kill().await);
+        drop(child.wait().await);
     }
     result
 }
@@ -312,7 +312,8 @@ fn parse_reply(operation: &Operation, value: serde_json::Value) -> Result<Reply>
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(unix)]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

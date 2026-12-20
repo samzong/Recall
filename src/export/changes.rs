@@ -176,7 +176,7 @@ fn write_change(
         return super::write_streamed_session(
             store,
             writer,
-            session,
+            &session,
             super::ExportIncludes {
                 messages: true,
                 events: true,

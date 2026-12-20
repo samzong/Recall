@@ -64,7 +64,7 @@ impl ExportOptions {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
 pub(crate) fn run_cli(
     store: &Store,
     mut writer: impl Write,
@@ -144,7 +144,8 @@ pub(crate) fn scope_envelope(options: &ExportOptions) -> serde_json::Value {
         TimeRange::Month => "30d",
         TimeRange::All => "all",
     });
-    scope["thread_role"] = serde_json::json!(options.thread_role.map(|role| role.as_str()));
+    scope["thread_role"] =
+        serde_json::json!(options.thread_role.map(super::db::search::ThreadRoleFilter::as_str));
     scope["limit"] = serde_json::json!(options.limit);
     scope
 }
@@ -327,7 +328,7 @@ pub(crate) fn write_jsonl_with_transform<W: Write>(
         write_streamed_session(
             store,
             &mut spool,
-            session,
+            &session,
             options.includes,
             &keys,
             reject_secrets,

@@ -13,7 +13,7 @@ use crate::tui::theme::THEME;
 use crate::tui::usage_state::{ChartGranularity, ChartMetric};
 use crate::usage::UsageReport;
 
-use super::{format_compact, format_count};
+use super::{chart_value, format_compact};
 
 const BAR_BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const SPARK_BLOCKS: [char; 9] = ['·', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -54,7 +54,9 @@ pub(super) fn render_activity_map(f: &mut Frame, app: &App, area: Rect) {
     let grid_start = start
         .checked_sub_signed(Duration::days(start.weekday().num_days_from_monday() as i64))
         .unwrap_or(start);
-    let total_days = today.signed_duration_since(grid_start).num_days().max(0) as usize + 1;
+    let total_days = usize::try_from(today.signed_duration_since(grid_start).num_days().max(0))
+        .unwrap_or(usize::MAX - 1)
+        + 1;
     let weeks = total_days.div_ceil(7);
 
     let inner_width = area.width.saturating_sub(2) as usize;
@@ -75,7 +77,7 @@ pub(super) fn render_activity_map(f: &mut Frame, app: &App, area: Rect) {
         let mut cells = String::new();
         for (visible_col, col) in (first_col..weeks).enumerate() {
             let cell_width = distributed_width(visible_col, visible_weeks, map_width);
-            let offset = (col * 7 + row) as i64;
+            let offset = chart_value(col * 7 + row);
             let Some(date) = grid_start.checked_add_signed(Duration::days(offset)) else {
                 continue;
             };
@@ -155,10 +157,7 @@ pub(super) fn render_over_time_chart(f: &mut Frame, app: &App, area: Rect) {
     let chart_height = area.height.saturating_sub(5).max(1) as usize;
     let units: Vec<usize> =
         points.iter().map(|(_, value)| bar_units(*value, max_value, chart_height)).collect();
-    let max_label = match app.usage.chart_metric {
-        ChartMetric::Tokens => format_compact(max_value),
-        ChartMetric::Sessions => format_count(max_value as usize),
-    };
+    let max_label = format_compact(max_value);
 
     let mut lines = Vec::new();
     for row_from_bottom in (0..chart_height).rev() {
@@ -218,7 +217,12 @@ pub(super) fn sparkline_string(values: &[i64], width: usize) -> String {
             if value <= 0 || max_value <= 0 {
                 SPARK_BLOCKS[0]
             } else {
-                let idx = (((value as f64 / max_value as f64) * 8.0).ceil() as usize).clamp(1, 8);
+                let idx = usize::try_from(
+                    (u128::from(value.unsigned_abs()) * 8)
+                        .div_ceil(u128::from(max_value.unsigned_abs())),
+                )
+                .unwrap_or(8)
+                .clamp(1, 8);
                 SPARK_BLOCKS[idx]
             }
         })
@@ -239,13 +243,13 @@ fn daily_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Naive
             if !report.daily_all_sessions.is_empty() {
                 for (period, count) in &report.daily_all_sessions {
                     if let Ok(date) = NaiveDate::parse_from_str(period, "%Y-%m-%d") {
-                        values.insert(date, *count as i64);
+                        values.insert(date, chart_value(*count));
                     }
                 }
             } else {
                 for day in &report.daily {
                     if let Ok(date) = NaiveDate::parse_from_str(&day.period, "%Y-%m-%d") {
-                        values.insert(date, day.sessions as i64);
+                        values.insert(date, chart_value(day.sessions));
                     }
                 }
             }
@@ -268,13 +272,13 @@ fn weekly_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Naiv
             if !report.weekly_all_sessions.is_empty() {
                 for (period, count) in &report.weekly_all_sessions {
                     if let Some(monday) = parse_iso_week_monday(period) {
-                        values.insert(monday, *count as i64);
+                        values.insert(monday, chart_value(*count));
                     }
                 }
             } else {
                 for week in &report.weekly {
                     if let Some(monday) = parse_iso_week_monday(&week.period) {
-                        values.insert(monday, week.sessions as i64);
+                        values.insert(monday, chart_value(week.sessions));
                     }
                 }
             }
@@ -301,7 +305,7 @@ fn over_time_points(
             .map(|hour| {
                 let value = match metric {
                     ChartMetric::Tokens => report.hourly_today_tokens[hour],
-                    ChartMetric::Sessions => report.hourly_today_sessions[hour] as i64,
+                    ChartMetric::Sessions => chart_value(report.hourly_today_sessions[hour]),
                 };
                 (format!("{hour:02}"), value)
             })
@@ -341,13 +345,15 @@ fn daily_series(
         }
     };
 
-    let total_days = end_date.signed_duration_since(start_date).num_days().max(0) as usize + 1;
+    let total_days = usize::try_from(end_date.signed_duration_since(start_date).num_days().max(0))
+        .unwrap_or(usize::MAX - 1)
+        + 1;
     let visible = total_days.min(max_points);
     let visible_start =
-        end_date.checked_sub_signed(Duration::days((visible - 1) as i64)).unwrap_or(start_date);
+        end_date.checked_sub_signed(Duration::days(chart_value(visible - 1))).unwrap_or(start_date);
 
     (0..visible)
-        .filter_map(|offset| visible_start.checked_add_signed(Duration::days(offset as i64)))
+        .filter_map(|offset| visible_start.checked_add_signed(Duration::days(chart_value(offset))))
         .map(|date| {
             let label = date.format("%m-%d").to_string();
             let value = values.get(&date).copied().unwrap_or(0);
@@ -389,14 +395,19 @@ fn weekly_series(
     };
 
     let total_weeks =
-        (end_monday.signed_duration_since(start_monday).num_days().max(0) as usize) / 7 + 1;
+        (usize::try_from(end_monday.signed_duration_since(start_monday).num_days().max(0))
+            .unwrap_or(usize::MAX - 1))
+            / 7
+            + 1;
     let visible = total_weeks.min(max_points);
     let visible_start = end_monday
-        .checked_sub_signed(Duration::days(((visible - 1) * 7) as i64))
+        .checked_sub_signed(Duration::days(chart_value((visible - 1) * 7)))
         .unwrap_or(start_monday);
 
     (0..visible)
-        .filter_map(|offset| visible_start.checked_add_signed(Duration::days((offset * 7) as i64)))
+        .filter_map(|offset| {
+            visible_start.checked_add_signed(Duration::days(chart_value(offset * 7)))
+        })
         .map(|monday| {
             let iso = monday.iso_week();
             let label = format!("{}-W{:02}", iso.year(), iso.week());
@@ -422,8 +433,8 @@ fn bar_units(value: i64, max_value: i64, chart_height: usize) -> usize {
     if value <= 0 || max_value <= 0 || chart_height == 0 {
         return 0;
     }
-    let total_units = chart_height * 8;
-    let scaled = ((value as f64 / max_value as f64) * total_units as f64).round() as usize;
+    let total_units = chart_height.saturating_mul(8);
+    let scaled = super::scaled_units(value, max_value, total_units);
     scaled.clamp(1, total_units)
 }
 
@@ -436,12 +447,13 @@ fn heatmap_cell(value: i64, max_value: i64) -> char {
     if value <= 0 || max_value <= 0 {
         return '·';
     }
-    let ratio = value as f64 / max_value as f64;
-    if ratio < 0.25 {
+    let quarters = i128::from(value) * 4;
+    let maximum = i128::from(max_value);
+    if quarters < maximum {
         '░'
-    } else if ratio < 0.5 {
+    } else if quarters < maximum * 2 {
         '▒'
-    } else if ratio < 0.75 {
+    } else if quarters < maximum * 3 {
         '▓'
     } else {
         '█'

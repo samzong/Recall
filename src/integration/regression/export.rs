@@ -229,9 +229,8 @@ fn export_jsonl_applies_include_projection() {
 
 #[test]
 fn export_include_requires_messages() {
-    let err = match crate::export::parse_export_includes(Some("metadata,usage")) {
-        Ok(_) => panic!("messages should be required"),
-        Err(err) => err,
+    let Err(err) = crate::export::parse_export_includes(Some("metadata,usage")) else {
+        panic!("messages should be required")
     };
     assert_eq!(err.to_string(), "--include must include messages");
     assert!(crate::export::parse_export_includes(Some("metadata,messages")).unwrap().messages);

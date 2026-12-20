@@ -83,7 +83,7 @@ fn message_span_minutes(messages: &[Message]) -> Option<u32> {
     let first = timestamps.next()?;
     let (min_ts, max_ts) =
         timestamps.fold((first, first), |(min_ts, max_ts), ts| (min_ts.min(ts), max_ts.max(ts)));
-    Some(max_ts.saturating_sub(min_ts).div_euclid(60_000) as u32)
+    Some(u32::try_from(max_ts.saturating_sub(min_ts).div_euclid(60_000)).unwrap_or(u32::MAX))
 }
 
 #[derive(Default)]
@@ -213,7 +213,7 @@ impl ViewingState {
         }
     }
     pub(crate) fn load(&mut self, session: Session, store: &Store) -> bool {
-        self.request_id = self.request_id.checked_add(1).expect("viewing request ID exhausted");
+        self.request_id = self.request_id.wrapping_add(1);
         self.usage_request_id = self.usage_request_id.wrapping_add(1);
         self.loading = true;
         self.load_error = None;
@@ -419,7 +419,7 @@ impl ViewingState {
             preview_session_id: self.preview_session_id.take(),
             preview_generation: self.preview_generation.wrapping_add(1),
             worker: self.worker.take(),
-            request_id: self.request_id.checked_add(1).expect("viewing request ID exhausted"),
+            request_id: self.request_id.wrapping_add(1),
             usage_worker: self.usage_worker.take(),
             usage_request_id: self.usage_request_id,
             child_selected: self.child_selected,

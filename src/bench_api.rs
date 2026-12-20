@@ -12,6 +12,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, Result};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -31,9 +32,9 @@ use crate::{export, mcp, repo_identity, sync, transcript, usage};
 const BASE_TIMESTAMP_MS: i64 = 1_735_689_600_000;
 
 const SYNC_SOURCE: &str = "claude-code";
-const SYNC_MESSAGES: usize = 64;
-const SYNC_USAGE_EVENTS: usize = 16;
-const SYNC_SESSION_EVENTS: usize = 16;
+const SYNC_MESSAGES: u32 = 64;
+const SYNC_USAGE_EVENTS: u32 = 16;
+const SYNC_SESSION_EVENTS: u32 = 16;
 const SYNC_USAGE_PARSER_VERSION: u32 = 7;
 const SYNC_EVENT_PARSER_VERSION: u32 = 5;
 const SYNC_METADATA_PARSER_VERSION: u32 = 3;
@@ -100,12 +101,16 @@ impl Rng {
         x
     }
 
-    fn below(&mut self, bound: usize) -> usize {
-        (self.next_u64() % bound as u64) as usize
+    fn below(&mut self, bound: u32) -> i64 {
+        (self.next_u64() % u64::from(bound)).cast_signed()
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The remainder is smaller than the slice length"
+    )]
     fn pick(&mut self, items: &'static [&'static str]) -> &'static str {
-        items[self.below(items.len())]
+        items[(self.next_u64() % items.len() as u64) as usize]
     }
 }
 
@@ -167,23 +172,23 @@ impl Transcript {
         &self.path
     }
 
-    fn write(name: &str, lines: &[String]) -> Self {
-        let dir = TempDir::new().expect("temp dir");
+    fn write(name: &str, lines: &[String]) -> Result<Self> {
+        let dir = TempDir::new()?;
         let path = dir.path().join(name);
-        let mut file = std::fs::File::create(&path).expect("create transcript");
+        let mut file = std::fs::File::create(&path)?;
         for line in lines {
-            writeln!(file, "{line}").expect("write transcript");
+            writeln!(file, "{line}")?;
         }
-        file.sync_all().expect("flush transcript");
-        Self { _dir: dir, path }
+        file.sync_all()?;
+        Ok(Self { _dir: dir, path })
     }
 
     /// Claude Code transcript: `{user,assistant}` records with content blocks,
     /// tool calls and per-message `usage` payloads.
-    pub fn claude(turns: usize) -> Self {
+    pub fn claude(turns: u32) -> Result<Self> {
         let mut rng = Rng::new(0x5eed_1234);
         let session_id = "6f1c3ba4-1f42-4c1a-9c2f-0f9a51d2b7e1";
-        let mut lines = Vec::with_capacity(turns * 2 + 2);
+        let mut lines = Vec::with_capacity(usize::try_from(turns)? * 2 + 2);
         lines.push(
             json!({
                 "type": "summary",
@@ -193,7 +198,7 @@ impl Transcript {
             .to_string(),
         );
         for turn in 0..turns {
-            let ts = BASE_TIMESTAMP_MS + turn as i64 * 45_000;
+            let ts = BASE_TIMESTAMP_MS + i64::from(turn) * 45_000;
             lines.push(
                 json!({
                     "type": "user",
@@ -256,10 +261,10 @@ impl Transcript {
 
     /// Codex rollout: `session_meta`, `event_msg` and `response_item` records
     /// with cumulative `token_count` events.
-    pub fn codex(turns: usize) -> Self {
+    pub fn codex(turns: u32) -> Result<Self> {
         let mut rng = Rng::new(0xc0de_9876);
         let session_id = "019e6d8d-588b-7fd2-a326-c525469ed120";
-        let mut lines = Vec::with_capacity(turns * 4 + 1);
+        let mut lines = Vec::with_capacity(usize::try_from(turns)? * 4 + 1);
         lines.push(
             json!({
                 "timestamp": rfc3339(BASE_TIMESTAMP_MS),
@@ -279,7 +284,7 @@ impl Transcript {
         let mut cached_total = 0i64;
         let mut reasoning_total = 0i64;
         for turn in 0..turns {
-            let ts = BASE_TIMESTAMP_MS + turn as i64 * 45_000;
+            let ts = BASE_TIMESTAMP_MS + i64::from(turn) * 45_000;
             lines.push(
                 json!({
                     "timestamp": rfc3339(ts),
@@ -325,10 +330,10 @@ impl Transcript {
                 })
                 .to_string(),
             );
-            input_total += 900 + rng.below(600) as i64;
-            output_total += 300 + rng.below(400) as i64;
-            cached_total += 5_000 + rng.below(2_000) as i64;
-            reasoning_total += rng.below(500) as i64;
+            input_total += 900 + rng.below(600);
+            output_total += 300 + rng.below(400);
+            cached_total += 5_000 + rng.below(2_000);
+            reasoning_total += rng.below(500);
             lines.push(
                 json!({
                     "timestamp": rfc3339(ts + 14_000),
@@ -361,32 +366,31 @@ impl Transcript {
     }
 
     /// Full Claude Code transcript parse, the `recall sync` hot path.
-    pub fn parse_claude(&self, include_events: bool) -> ParsedCounts {
+    pub fn parse_claude(&self, include_events: bool) -> Result<ParsedCounts> {
         let parsed =
-            claude_code::parse_conversation_jsonl(&self.path, BASE_TIMESTAMP_MS, include_events)
-                .expect("parse claude transcript");
-        ParsedCounts {
+            claude_code::parse_conversation_jsonl(&self.path, BASE_TIMESTAMP_MS, include_events)?;
+        Ok(ParsedCounts {
             messages: parsed.messages.len(),
             usage_events: parsed.usage_events.len(),
             events: parsed.events.len(),
-        }
+        })
     }
 
     /// Full Codex rollout parse, the `recall sync` hot path.
-    pub fn parse_codex(&self, include_events: bool) -> ParsedCounts {
-        let parsed = codex::parse_rollout(&self.path, include_events, codex::RolloutDialect::Codex)
-            .expect("parse codex rollout")
-            .expect("non-empty codex rollout");
-        ParsedCounts {
+    pub fn parse_codex(&self, include_events: bool) -> Result<ParsedCounts> {
+        let parsed =
+            codex::parse_rollout(&self.path, include_events, codex::RolloutDialect::Codex)?
+                .context("empty codex rollout")?;
+        Ok(ParsedCounts {
             messages: parsed.messages.len(),
             usage_events: parsed.usage_events.len(),
             events: parsed.events.len(),
-        }
+        })
     }
 }
 
-fn synthetic_session(index: usize, message_count: usize) -> Session {
-    let mut rng = Rng::new(0xa11ce ^ index as u64);
+fn synthetic_session(index: u32, message_count: u32) -> Session {
+    let mut rng = Rng::new(0xa11ce ^ u64::from(index));
     Session {
         id: format!("claude-code:session-{index}"),
         source: "claude-code".to_string(),
@@ -396,9 +400,9 @@ fn synthetic_session(index: usize, message_count: usize) -> Session {
         repo_remote: Some("github.com/samzong/recall".to_string()),
         repo_slug: Some("samzong/recall".to_string()),
         repo_name: Some("recall".to_string()),
-        started_at: BASE_TIMESTAMP_MS - (index as i64 * 3_600_000),
-        updated_at: Some(BASE_TIMESTAMP_MS - (index as i64 * 3_600_000) + 900_000),
-        message_count: message_count as u32,
+        started_at: BASE_TIMESTAMP_MS - (i64::from(index) * 3_600_000),
+        updated_at: Some(BASE_TIMESTAMP_MS - (i64::from(index) * 3_600_000) + 900_000),
+        message_count,
         entrypoint: Some("cli".to_string()),
         custom_title: None,
         summary: Some(words(&mut rng, 12)),
@@ -410,8 +414,8 @@ fn synthetic_session(index: usize, message_count: usize) -> Session {
     }
 }
 
-fn synthetic_messages(session: &Session, count: usize) -> Vec<Message> {
-    let mut rng = Rng::new(0xb0b ^ session.started_at as u64);
+fn synthetic_messages(session: &Session, count: u32) -> Vec<Message> {
+    let mut rng = Rng::new(0xb0b ^ session.started_at.cast_unsigned());
     (0..count)
         .map(|seq| {
             let role = if seq % 2 == 0 { Role::User } else { Role::Assistant };
@@ -423,8 +427,8 @@ fn synthetic_messages(session: &Session, count: usize) -> Vec<Message> {
                 session_id: session.id.clone(),
                 role,
                 content,
-                timestamp: Some(session.started_at + seq as i64 * 30_000),
-                seq: seq as u32,
+                timestamp: Some(session.started_at + i64::from(seq) * 30_000),
+                seq,
             }
         })
         .collect()
@@ -435,8 +439,8 @@ pub struct BenchStore {
 }
 
 impl BenchStore {
-    pub fn empty() -> Self {
-        Self { store: Store::open_in_memory().expect("in-memory store") }
+    pub fn empty() -> Result<Self> {
+        Ok(Self { store: Store::open_in_memory()? })
     }
 }
 
@@ -449,19 +453,19 @@ fn sync_messages(session: &Session, revision: u32) -> Vec<Message> {
 fn sync_usage_events() -> Vec<RawUsageEvent> {
     (0..SYNC_USAGE_EVENTS)
         .map(|index| RawUsageEvent {
-            message_seq: Some((index * 4) as u32),
+            message_seq: Some(index * 4),
             model: "claude-sonnet-4-5".to_string(),
             provider: "anthropic".to_string(),
-            input_tokens: 1_000 + index as i64,
-            output_tokens: 400 + index as i64,
-            cache_read_tokens: 20_000 + index as i64,
-            cache_write_tokens: 2_000 + index as i64,
-            reasoning_tokens: 100 + index as i64,
+            input_tokens: 1_000 + i64::from(index),
+            output_tokens: 400 + i64::from(index),
+            cache_read_tokens: 20_000 + i64::from(index),
+            cache_write_tokens: 2_000 + i64::from(index),
+            reasoning_tokens: 100 + i64::from(index),
             source_path: Some("/fixtures/bench-sync-session.jsonl".to_string()),
             ..RawUsageEvent::observed(
                 format!("usage-{index}"),
-                index as u32,
-                BASE_TIMESTAMP_MS + index as i64 * 45_000,
+                index,
+                BASE_TIMESTAMP_MS + i64::from(index) * 45_000,
                 SYNC_USAGE_PARSER_VERSION,
             )
         })
@@ -473,11 +477,11 @@ fn sync_session_events() -> Vec<RawSessionEvent> {
         .map(|index| {
             file_write_event(
                 EventContext {
-                    event_seq: index as u32,
-                    timestamp: Some(BASE_TIMESTAMP_MS + index as i64 * 45_000),
+                    event_seq: index,
+                    timestamp: Some(BASE_TIMESTAMP_MS + i64::from(index) * 45_000),
                     source_path: Some("/fixtures/bench-sync-session.jsonl".to_string()),
                     source_event_id: Some(format!("event-{index}")),
-                    message_seq: Some((index * 4 + 1) as u32),
+                    message_seq: Some(index * 4 + 1),
                     parser_version: SYNC_EVENT_PARSER_VERSION,
                 },
                 "Edit".to_string(),
@@ -518,13 +522,12 @@ fn sync_raw_session(revision: u32) -> RawSession {
     raw
 }
 
-fn populated_sync_store() -> Store {
+fn populated_sync_store() -> Result<Store> {
     sync::persist_raw_session_for_conformance(
-        BenchStore::empty().store,
+        BenchStore::empty()?.store,
         SYNC_SOURCE,
         sync_raw_session(0),
     )
-    .expect("persist sync fixture")
 }
 
 pub struct SyncWorkload {
@@ -533,19 +536,18 @@ pub struct SyncWorkload {
 }
 
 impl SyncWorkload {
-    pub fn incremental_sync_unchanged() -> Self {
-        Self { store: populated_sync_store(), raw: sync_raw_session(0) }
+    pub fn incremental_sync_unchanged() -> Result<Self> {
+        Ok(Self { store: populated_sync_store()?, raw: sync_raw_session(0) })
     }
 
-    pub fn refresh_existing_session() -> Self {
-        Self { store: populated_sync_store(), raw: sync_raw_session(1) }
+    pub fn refresh_existing_session() -> Result<Self> {
+        Ok(Self { store: populated_sync_store()?, raw: sync_raw_session(1) })
     }
 
-    pub fn run(self) -> BenchStore {
-        BenchStore {
-            store: sync::persist_raw_session_for_conformance(self.store, SYNC_SOURCE, self.raw)
-                .expect("process benchmark sync session"),
-        }
+    pub fn run(self) -> Result<BenchStore> {
+        Ok(BenchStore {
+            store: sync::persist_raw_session_for_conformance(self.store, SYNC_SOURCE, self.raw)?,
+        })
     }
 }
 
@@ -556,7 +558,7 @@ pub struct IndexWorkload {
 }
 
 impl IndexWorkload {
-    pub fn generate(sessions: usize, messages_per_session: usize) -> Self {
+    pub fn generate(sessions: u32, messages_per_session: u32) -> Self {
         Self {
             sessions: (0..sessions)
                 .map(|index| {
@@ -568,24 +570,21 @@ impl IndexWorkload {
         }
     }
 
-    pub fn persist(&self, target: &BenchStore) -> usize {
+    pub fn persist(&self, target: &BenchStore) -> Result<usize> {
         let mut written = 0;
         for (session, messages) in &self.sessions {
-            target
-                .store
-                .persist_session_with_usage_and_events_with_topology(
-                    session,
-                    messages,
-                    &[],
-                    None,
-                    &[],
-                    None,
-                    &SessionTopologyWrite::none(),
-                )
-                .expect("persist session");
+            target.store.persist_session_with_usage_and_events_with_topology(
+                session,
+                messages,
+                &[],
+                None,
+                &[],
+                None,
+                &SessionTopologyWrite::none(),
+            )?;
             written += messages.len();
         }
-        written
+        Ok(written)
     }
 }
 
@@ -594,29 +593,29 @@ pub struct McpGetSessionWorkload {
 }
 
 impl McpGetSessionWorkload {
-    fn build(messages: usize, max_messages: u32, tail: bool) -> Self {
-        let target = BenchStore::empty();
-        IndexWorkload::generate(1, messages).persist(&target);
-        Self { benchmark: mcp::GetSessionBenchmark::new(target.store, max_messages, tail) }
+    fn build(messages: u32, max_messages: u32, tail: bool) -> Result<Self> {
+        let target = BenchStore::empty()?;
+        IndexWorkload::generate(1, messages).persist(&target)?;
+        Ok(Self { benchmark: mcp::GetSessionBenchmark::new(target.store, max_messages, tail)? })
     }
 
-    pub fn short_full_8() -> Self {
+    pub fn short_full_8() -> Result<Self> {
         Self::build(8, 8, false)
     }
 
-    pub fn medium_full_32() -> Self {
+    pub fn medium_full_32() -> Result<Self> {
         Self::build(32, 32, false)
     }
 
-    pub fn long_head_response_cap_256() -> Self {
+    pub fn long_head_response_cap_256() -> Result<Self> {
         Self::build(256, 256, false)
     }
 
-    pub fn long_tail_response_cap_256() -> Self {
+    pub fn long_tail_response_cap_256() -> Result<Self> {
         Self::build(256, 256, true)
     }
 
-    pub fn run(&self) -> Vec<u8> {
+    pub fn run(&self) -> Result<Vec<u8>> {
         self.benchmark.run()
     }
 }
@@ -626,25 +625,22 @@ pub struct SearchIndex {
 }
 
 impl SearchIndex {
-    pub fn build(sessions: usize, messages_per_session: usize) -> Self {
-        let target = BenchStore::empty();
-        IndexWorkload::generate(sessions, messages_per_session).persist(&target);
-        Self { store: target.store }
+    pub fn build(sessions: u32, messages_per_session: u32) -> Result<Self> {
+        let target = BenchStore::empty()?;
+        IndexWorkload::generate(sessions, messages_per_session).persist(&target)?;
+        Ok(Self { store: target.store })
     }
 
     fn filters() -> SearchFilters {
         SearchFilters::new(ProjectScope::Global)
     }
 
-    pub fn keyword_search(&self, query: &str) -> usize {
-        SearchEngine::new(&self.store.conn)
-            .search(query, &Self::filters(), 20)
-            .expect("keyword search")
-            .len()
+    pub fn keyword_search(&self, query: &str) -> Result<usize> {
+        Ok(SearchEngine::new(&self.store.conn).search(query, &Self::filters(), 20)?.len())
     }
 
     /// `recall export`: read every session back out and serialize it as JSONL.
-    pub fn export_jsonl(&self) -> usize {
+    pub fn export_jsonl(&self) -> Result<usize> {
         let options = ExportOptions {
             session_ids: Vec::new(),
             sources: None,
@@ -655,8 +651,8 @@ impl SearchIndex {
             includes: ExportIncludes::full(),
         };
         let mut buffer = Vec::with_capacity(1 << 16);
-        export::write_jsonl(&self.store, &options, &mut buffer).expect("export jsonl");
-        buffer.len()
+        export::write_jsonl(&self.store, &options, &mut buffer)?;
+        Ok(buffer.len())
     }
 }
 
@@ -666,7 +662,7 @@ pub struct UsageWorkload {
 }
 
 impl UsageWorkload {
-    pub fn generate(events: usize) -> Self {
+    pub fn generate(events: u32) -> Self {
         let mut rng = Rng::new(0xfeed_beef);
         Self {
             events: (0..events)
@@ -677,14 +673,14 @@ impl UsageWorkload {
                         source: if index % 3 == 0 { "codex" } else { "claude-code" }.to_string(),
                         source_id: format!("session-{session}"),
                         event_key: format!("assistant:req_{index}:msg_{index}"),
-                        timestamp: BASE_TIMESTAMP_MS - index as i64 * 600_000,
+                        timestamp: BASE_TIMESTAMP_MS - i64::from(index) * 600_000,
                         model: rng.pick(MODELS).to_string(),
                         provider: if index % 3 == 0 { "openai" } else { "anthropic" }.to_string(),
-                        input_tokens: 900 + rng.below(900) as i64,
-                        output_tokens: 300 + rng.below(500) as i64,
-                        cache_read_tokens: 12_000 + rng.below(8_000) as i64,
-                        cache_write_tokens: rng.below(3_000) as i64,
-                        reasoning_tokens: rng.below(700) as i64,
+                        input_tokens: 900 + rng.below(900),
+                        output_tokens: 300 + rng.below(500),
+                        cache_read_tokens: 12_000 + rng.below(8_000),
+                        cache_write_tokens: rng.below(3_000),
+                        reasoning_tokens: rng.below(700),
                         token_source: if index % 3 == 0 { "derived" } else { "observed" }
                             .to_string(),
                     }
@@ -707,7 +703,7 @@ pub struct RenderWorkload {
 }
 
 impl RenderWorkload {
-    pub fn generate(messages: usize) -> Self {
+    pub fn generate(messages: u32) -> Self {
         let session = synthetic_session(0, messages);
         let messages = synthetic_messages(&session, messages);
         Self {

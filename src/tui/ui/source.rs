@@ -20,7 +20,7 @@ fn place_icon(app: &App, slots: &mut Vec<IconSlot>, row: Rect, column: usize, id
         && column + ICON_CELL_WIDTH as usize <= row.width as usize
         && let Some(bitmap) = app.icon_mode.bitmap(id)
     {
-        slots.push(IconSlot::new(row.x + column as u16, row.y, bitmap));
+        slots.push(IconSlot::new(row.x + super::terminal_size(column), row.y, bitmap));
         return true;
     }
     false

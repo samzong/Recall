@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
@@ -107,14 +108,22 @@ where
     F: FnOnce(&Path, &str) -> Result<()>,
 {
     let page = find_share_page(share, id)?;
-    let html = fs::read(&page.file_path)
-        .with_context(|| format!("failed to read {}", page.file_path.display()))?;
-    fs::remove_file(&page.file_path)
+    let publish_dir = expand_path(&share.publish_dir);
+    let root = publish_dir.canonicalize()?;
+    let parent = root.parent().context("publish directory has no parent")?;
+    let backup = tempfile::Builder::new().prefix(".recall-unpublish-").tempdir_in(parent)?;
+    let saved = backup.path().join("page.html");
+    fs::rename(&page.file_path, &saved)
         .with_context(|| format!("failed to remove {}", page.file_path.display()))?;
-    if let Err(error) = deploy(&expand_path(&share.publish_dir), &share.project_name) {
-        fs::write(&page.file_path, html).with_context(|| {
-            format!("failed to restore {} after deploy error: {error}", page.file_path.display())
-        })?;
+    if let Err(error) = deploy(&publish_dir, &share.project_name) {
+        if let Err(restore) = fs::hard_link(&saved, &page.file_path) {
+            let recovery = backup.keep().join("page.html");
+            bail!(
+                "failed to restore {} after deploy error: {error}. Original file: {} ({restore})",
+                page.file_path.display(),
+                recovery.display()
+            );
+        }
         return Err(error);
     }
     Ok(page)
@@ -207,14 +216,14 @@ fn source_from_legacy_meta(html: &str) -> Option<String> {
     if source.is_empty() { None } else { Some(source.to_string()) }
 }
 
-fn extract_between(haystack: &str, start: &str, end: &str) -> Option<String> {
+fn extract_between<'a>(haystack: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let from = haystack.find(start)? + start.len();
     let rest = haystack.get(from..)?;
     let to = rest.find(end)?;
-    Some(rest[..to].to_string())
+    Some(&rest[..to])
 }
 
-fn unescape_html(input: String) -> String {
+fn unescape_html(input: &str) -> String {
     input
         .replace("&amp;", "&")
         .replace("&lt;", "<")
@@ -301,26 +310,29 @@ fn inventory_text_with_width(inventory: &ShareInventory, columns: usize) -> Stri
             columns.saturating_sub(source_width.saturating_add(url_width).saturating_add(4)).max(5),
         );
     let mut out = String::new();
-    out.push_str(&format!(
-        "{}  {}  {}\n",
+    let _formatted = writeln!(
+        out,
+        "{}  {}  {}",
         pad_width("TITLE", title_width),
         pad_width("SOURCE", source_width),
         pad_width("URL", url_width)
-    ));
+    );
     for page in &inventory.shares {
-        out.push_str(&format!(
-            "{}  {}  {}\n",
+        let _formatted = writeln!(
+            out,
+            "{}  {}  {}",
             pad_width(&share_title(page), title_width),
             pad_width(page.source.as_deref().unwrap_or("-"), source_width),
             pad_width(&page.url, url_width)
-        ));
+        );
     }
     let count = inventory.shares.len();
-    out.push_str(&format!(
-        "\n{count} share{}  {}\n",
+    let _formatted = writeln!(
+        out,
+        "\n{count} share{}  {}",
         if count == 1 { "" } else { "s" },
         inventory.url_base
-    ));
+    );
     out
 }
 

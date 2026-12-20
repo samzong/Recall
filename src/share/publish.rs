@@ -97,14 +97,14 @@ pub(crate) fn preflight_cloudflare_pages() -> Result<()> {
 pub(crate) fn init_cloudflare_pages(
     config: &mut AppConfig,
     project_name: String,
-    publish_dir: PathBuf,
+    publish_dir: &Path,
 ) -> Result<()> {
     validate_project_name(&project_name)?;
     ensure_wrangler_available()?;
     ensure_wrangler_login()?;
     ensure_pages_project(&project_name)?;
     let project_domain = resolve_pages_project_domain(&project_name)?;
-    init_publish_dir(&publish_dir)?;
+    init_publish_dir(publish_dir)?;
     config.share = Some(ShareConfig {
         provider: PROVIDER_CLOUDFLARE_PAGES.to_string(),
         project_name,
@@ -217,7 +217,7 @@ pub(crate) fn dry_run_bundle_to_output(
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
-    fs::write(output, html.as_bytes())
+    super::write_asset(output, html.as_bytes())
         .with_context(|| format!("failed to write {}", output.display()))?;
 
     let primary = &sessions[0].session;
@@ -283,7 +283,7 @@ pub(crate) fn publish_prepared_bundle(
 ) -> Result<PublishBundleResult> {
     let PreparedBundlePublish { preview, html } = prepared;
     init_publish_dir(&preview.publish_dir)?;
-    fs::write(&preview.file_path, html)
+    super::write_asset(&preview.file_path, html)
         .with_context(|| format!("failed to write {}", preview.file_path.display()))?;
     deploy_pages(&preview.publish_dir, &preview.project_name)?;
     Ok(PublishBundleResult { url: preview.url, session_count, bundle_diff: preview.bundle_diff })
@@ -425,10 +425,10 @@ pub(super) fn init_publish_dir(publish_dir: &Path) -> Result<()> {
         );
     }
     if !managed {
-        fs::write(publish_dir.join(PUBLISH_DIR_MARKER), PUBLISH_DIR_MARKER_CONTENT)?;
+        super::write_asset(publish_dir.join(PUBLISH_DIR_MARKER), PUBLISH_DIR_MARKER_CONTENT)?;
     }
-    fs::write(publish_dir.join("_headers"), HEADERS)?;
-    fs::write(publish_dir.join("robots.txt"), ROBOTS)?;
+    super::write_asset(publish_dir.join("_headers"), HEADERS)?;
+    super::write_asset(publish_dir.join("robots.txt"), ROBOTS)?;
     Ok(())
 }
 

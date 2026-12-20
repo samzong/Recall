@@ -248,10 +248,12 @@ impl UsageState {
         }
     }
 
-    pub(crate) fn try_apply_cached(&mut self, sources: Option<Vec<String>>) -> bool {
+    pub(crate) fn try_apply_cached(&mut self, sources: Option<&[String]>) -> bool {
         let target = self.effective_target();
         let Some(pos) = self.cache.iter().position(|(key, _)| {
-            key.sources == sources && key.time_range == self.time_filter && key.target == target
+            key.sources.as_deref() == sources
+                && key.time_range == self.time_filter
+                && key.target == target
         }) else {
             return false;
         };
@@ -400,10 +402,12 @@ impl UsageState {
         let step = page_size.max(1);
         match (self.tab, up) {
             (UsageTab::Tokens, true) => {
-                self.breakdown_scroll = self.breakdown_scroll.saturating_sub(step as u16);
+                self.breakdown_scroll =
+                    self.breakdown_scroll.saturating_sub(u16::try_from(step).unwrap_or(u16::MAX));
             }
             (UsageTab::Tokens, false) => {
-                self.breakdown_scroll = self.breakdown_scroll.saturating_add(step as u16);
+                self.breakdown_scroll =
+                    self.breakdown_scroll.saturating_add(u16::try_from(step).unwrap_or(u16::MAX));
             }
             (UsageTab::Projects, true) => {
                 self.select_project(self.project_selected.saturating_sub(step));

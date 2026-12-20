@@ -239,7 +239,7 @@ async fn run_child(
     let stdout = child.stdout.take()?;
     let exchange = async {
         let write = async {
-            let _ = stdin.write_all(&payload).await;
+            drop(stdin.write_all(&payload).await);
             drop(stdin);
         };
         let read = async {
@@ -258,8 +258,8 @@ async fn run_child(
     match tokio::time::timeout(timeout, completed).await {
         Ok(Some(output)) => Some(output),
         Ok(None) | Err(_) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            drop(child.kill().await);
+            drop(child.wait().await);
             None
         }
     }
@@ -431,7 +431,7 @@ pub(crate) fn preview_messages(session: &Session) -> Vec<Message> {
 
 pub(crate) fn merge_unseen(local_ids: &[&str], hits: Vec<TeamHit>) -> Vec<TeamHit> {
     let mut seen: std::collections::HashSet<String> =
-        local_ids.iter().map(|id| id.to_string()).collect();
+        local_ids.iter().map(std::string::ToString::to_string).collect();
     hits.into_iter().filter(|hit| seen.insert(hit.session_id.clone())).collect()
 }
 

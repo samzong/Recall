@@ -34,7 +34,7 @@ pub(crate) struct UsageWorker {
 
 impl UsageWorker {
     pub(crate) fn spawn() -> Self {
-        Self::spawn_with(run_worker)
+        Self::spawn_with(|rx, tx| run_worker(&rx, &tx))
     }
 
     fn spawn_with(
@@ -55,18 +55,18 @@ impl UsageWorker {
     }
 }
 
-fn run_worker(request_rx: Receiver<UsageRequest>, response_tx: Sender<UsageResponse>) {
+fn run_worker(request_rx: &Receiver<UsageRequest>, response_tx: &Sender<UsageResponse>) {
     let path = match Store::default_db_path() {
         Ok(path) => path,
         Err(error) => {
-            send_unavailable(request_rx, response_tx, error.to_string());
+            send_unavailable(request_rx, response_tx, &error.to_string());
             return;
         }
     };
     let store = match Store::open_read_only_at(&path) {
         Ok(store) => store,
         Err(error) => {
-            send_unavailable(request_rx, response_tx, format!("Database unavailable: {error}"));
+            send_unavailable(request_rx, response_tx, &format!("Database unavailable: {error}"));
             return;
         }
     };
@@ -76,8 +76,8 @@ fn run_worker(request_rx: Receiver<UsageRequest>, response_tx: Sender<UsageRespo
 
 fn run_worker_with_store(
     store: &Store,
-    request_rx: Receiver<UsageRequest>,
-    response_tx: Sender<UsageResponse>,
+    request_rx: &Receiver<UsageRequest>,
+    response_tx: &Sender<UsageResponse>,
 ) {
     let mut next_request = None;
     loop {
@@ -110,9 +110,9 @@ fn run_worker_with_store(
 }
 
 fn send_unavailable(
-    request_rx: Receiver<UsageRequest>,
-    response_tx: Sender<UsageResponse>,
-    error: String,
+    request_rx: &Receiver<UsageRequest>,
+    response_tx: &Sender<UsageResponse>,
+    error: &str,
 ) {
     while let Ok(request) = request_rx.recv() {
         let dashboard = UsageResponse {
@@ -120,7 +120,7 @@ fn send_unavailable(
             sources: request.sources.clone(),
             time_range: request.time_range,
             target: request.target.clone(),
-            payload: UsagePayload::Dashboard(Err(error.clone())),
+            payload: UsagePayload::Dashboard(Err(error.to_owned())),
         };
         if response_tx.send(dashboard).is_err() {
             return;
@@ -130,7 +130,7 @@ fn send_unavailable(
             sources: request.sources,
             time_range: request.time_range,
             target: request.target,
-            payload: UsagePayload::Skills(Err(error.clone())),
+            payload: UsagePayload::Skills(Err(error.to_owned())),
         };
         if response_tx.send(skills).is_err() {
             return;
@@ -213,7 +213,7 @@ mod tests {
     fn worker_emits_dashboard_before_skills_for_request() {
         let worker = UsageWorker::spawn_with(|request_rx, response_tx| {
             let store = Store::open_in_memory().unwrap();
-            run_worker_with_store(&store, request_rx, response_tx);
+            run_worker_with_store(&store, &request_rx, &response_tx);
         });
 
         assert!(worker.refresh(request(TimeRange::All)));

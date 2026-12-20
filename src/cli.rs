@@ -278,14 +278,14 @@ enum ExtensionCommands {
 }
 
 pub(crate) fn run() -> Result<()> {
-    if print_root_help_if_requested()? {
+    if print_root_help_if_requested() {
         return Ok(());
     }
 
     let cli = Cli::parse();
 
     match cli.command {
-        Some(Commands::Services(action)) => crate::extension::services::run(action)?,
+        Some(Commands::Services(action)) => crate::extension::services::run(&action)?,
         Some(Commands::Info { format }) => crate::info::run(format)?,
         Some(Commands::Sync {
             command: Some(schedule::SyncCommands::Schedule { command }),
@@ -405,18 +405,18 @@ pub(crate) fn run() -> Result<()> {
     Ok(())
 }
 
-fn print_root_help_if_requested() -> Result<bool> {
+fn print_root_help_if_requested() -> bool {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     if args.len() != 1 {
-        return Ok(false);
+        return false;
     }
     let arg = args[0].as_os_str();
     if arg != OsStr::new("--help") && arg != OsStr::new("-h") && arg != OsStr::new("help") {
-        return Ok(false);
+        return false;
     }
 
     print!("{}", render_root_help());
-    Ok(true)
+    true
 }
 
 fn render_root_help() -> String {

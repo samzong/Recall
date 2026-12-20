@@ -52,9 +52,6 @@ pub(crate) struct ExpectedSession {
 pub(crate) struct EvalEntry {
     pub(crate) query: String,
     pub(crate) expected: Vec<ExpectedSession>,
-    #[serde(default)]
-    #[allow(dead_code)] // optional metadata in eval dataset JSON
-    pub(crate) notes: Option<String>,
 }
 
 #[derive(Debug, Clone)]

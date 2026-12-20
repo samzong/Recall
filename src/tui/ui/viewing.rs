@@ -162,7 +162,7 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
     }
 
     render_viewing_summary(f, app, layout.summary);
-    let scroll = viewport_start.min(u16::MAX as usize) as u16;
+    let scroll = super::terminal_size(viewport_start);
     let visible_lines = lines
         .into_iter()
         .skip(scroll as usize)
@@ -255,7 +255,12 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
 
     if let Some(ref input) = app.viewing.search_input {
         let cursor_byte = app.viewing.search_cursor.min(input.len());
-        let cursor_x = layout.help.x + 2 + UnicodeWidthStr::width(&input[..cursor_byte]) as u16;
+        let cursor_x = layout
+            .help
+            .x
+            .saturating_add(2)
+            .saturating_add(super::terminal_size(UnicodeWidthStr::width(&input[..cursor_byte])))
+            .min(layout.help.right().saturating_sub(1));
         f.set_cursor_position((cursor_x, layout.help.y));
     }
 
@@ -318,12 +323,14 @@ fn fit_summary_text(variants: Vec<String>, width: usize) -> String {
     if width == 0 {
         return String::new();
     }
-    for variant in &variants {
+    let mut last = String::new();
+    for variant in variants {
         if UnicodeWidthStr::width(variant.as_str()) <= width {
-            return variant.clone();
+            return variant;
         }
+        last = variant;
     }
-    truncate_label(variants.last().map(String::as_str).unwrap_or(""), width)
+    truncate_label(&last, width)
 }
 
 fn format_duration_minutes(minutes: Option<u32>) -> String {

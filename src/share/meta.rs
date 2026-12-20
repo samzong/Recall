@@ -238,7 +238,7 @@ mod tests {
         )
         .unwrap();
         enrich_display_meta_from_codex_rollout(&rollout, &mut meta).unwrap();
-        let _ = fs::remove_dir_all(dir);
+        drop(fs::remove_dir_all(dir));
 
         assert_eq!(meta.models, vec!["gpt-5.5", "gpt-5-codex"]);
         assert_eq!(meta.thinking_depths, vec!["xhigh", "high", "medium"]);

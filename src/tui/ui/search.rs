@@ -56,7 +56,13 @@ pub(super) fn render_search_box(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(input, area);
 
     if app.panel_focus == PanelFocus::SessionList {
-        let cursor_x = area.x + 1 + UnicodeWidthStr::width(&app.query[..app.cursor_pos]) as u16;
+        let cursor_x = area
+            .x
+            .saturating_add(1)
+            .saturating_add(super::terminal_size(UnicodeWidthStr::width(
+                &app.query[..app.cursor_pos],
+            )))
+            .min(area.right().saturating_sub(2));
         f.set_cursor_position((cursor_x, area.y + 1));
     }
 }
@@ -257,9 +263,9 @@ pub(super) fn render_result_list(
                     spans.push(span);
                 }
                 let row = Rect::new(
-                    list_inner.x + check_w as u16,
-                    list_inner.y + offset as u16,
-                    budget as u16,
+                    list_inner.x + super::terminal_size(check_w),
+                    list_inner.y + super::terminal_size(offset),
+                    super::terminal_size(budget),
                     1,
                 );
                 let source =
@@ -267,7 +273,7 @@ pub(super) fn render_result_list(
                 let source_w = source.text.width();
                 if source.has_icon && i == app.selected_index {
                     let gap = if budget > source_w + 1 { 1 } else { 2 };
-                    highlight_x = row.x + source_w as u16 + gap;
+                    highlight_x = row.x + super::terminal_size(source_w) + gap;
                 }
                 spans.push(Span::styled(truncate_to_width(&source.text, budget), source_style));
 
@@ -309,7 +315,7 @@ pub(super) fn render_result_list(
     let list = List::new(items).block(block);
     f.render_widget(list, area);
     if focused && app.selected_index >= start && app.selected_index < end {
-        let row_y = list_inner.y + (app.selected_index - start) as u16;
+        let row_y = list_inner.y + super::terminal_size(app.selected_index - start);
         f.buffer_mut().set_style(
             Rect::new(highlight_x, row_y, list_inner.right() - highlight_x, 1),
             Style::default()
@@ -408,104 +414,10 @@ pub(super) fn render_preview(f: &mut Frame, app: &App, area: Rect) {
         visual_row += 1;
     }
 
-    let p = Paragraph::new(lines).block(block).scroll((viewport_start as u16, 0));
+    let p = Paragraph::new(lines).block(block).scroll((super::terminal_size(viewport_start), 0));
     f.render_widget(p, area);
     render_vertical_scrollbar(f, area, pane.total_rows(), inner.height as usize, viewport_start);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::AppConfig;
-    use crate::db::store::Store;
-    use crate::types::{SearchResult, Session};
-    use ratatui::{Terminal, backend::TestBackend};
-
-    #[test]
-    fn result_list_preserves_age_suffix_for_long_cjk_titles() {
-        let store = Store::open_in_memory().unwrap();
-        let mut app = App::new(
-            &store,
-            vec![("antigravity".to_string(), "Antigravity".to_string())],
-            AppConfig::default(),
-        );
-        let started_at = chrono::Utc::now().timestamp_millis() - 26 * 3600 * 1000;
-        let long_cjk =
-            "这是一个非常长的中文提示词用于复现会话列表右侧时间被截断的问题\n第二行".repeat(2);
-        app.results = vec![
-            SearchResult {
-                session: Session {
-                    id: "s1".to_string(),
-                    source: "antigravity".to_string(),
-                    source_id: "src1".to_string(),
-                    title: long_cjk.clone(),
-                    directory: None,
-                    repo_remote: None,
-                    repo_slug: None,
-                    repo_name: None,
-                    started_at,
-                    updated_at: None,
-                    message_count: 1,
-                    entrypoint: None,
-                    custom_title: None,
-                    summary: None,
-                    duration_minutes: None,
-                    source_file_path: None,
-                    is_import: false,
-                    locations: Vec::new(),
-                    alternative_versions: 0,
-                },
-                snippet: None,
-            },
-            SearchResult {
-                session: Session {
-                    id: "s2".to_string(),
-                    source: "antigravity".to_string(),
-                    source_id: "src2".to_string(),
-                    title: long_cjk,
-                    directory: None,
-                    repo_remote: None,
-                    repo_slug: None,
-                    repo_name: None,
-                    started_at,
-                    updated_at: None,
-                    message_count: 1,
-                    entrypoint: None,
-                    custom_title: None,
-                    summary: None,
-                    duration_minutes: None,
-                    source_file_path: None,
-                    is_import: false,
-                    locations: vec![crate::host::Location {
-                        host: crate::host::Host {
-                            id: "host-1".to_string(),
-                            name: "macbook-workstation-dev".to_string(),
-                            revision: 1,
-                        },
-                        directory: None,
-                        source_file_path: None,
-                        observed_at: 0,
-                    }],
-                    alternative_versions: 2,
-                },
-                snippet: None,
-            },
-        ];
-
-        for width in [80u16, 120, 160] {
-            let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
-            terminal.draw(|f| render_search(f, &app, &mut Vec::new())).unwrap();
-            let area = terminal.backend().buffer().area;
-            let list_inner = search_layout(area).list_inner();
-            for row_offset in 0..2u16 {
-                let row: String = (list_inner.x..list_inner.right())
-                    .map(|x| terminal.backend().buffer()[(x, list_inner.y + row_offset)].symbol())
-                    .collect();
-                assert!(
-                    row.trim_end().ends_with("  1d"),
-                    "width {width} row {row_offset} clipped age suffix in row: {row:?}"
-                );
-            }
-        }
-    }
-}
+mod tests;

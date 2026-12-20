@@ -128,7 +128,7 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App, icon_slots: &mut V
             }
         })
         .sum();
-    let desired_height = (visual_rows.saturating_add(2)).min(u16::MAX as usize) as u16;
+    let desired_height = super::terminal_size(visual_rows.saturating_add(2));
     let height = desired_height.min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;

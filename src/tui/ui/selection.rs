@@ -61,7 +61,7 @@ pub(super) fn render_selected_sessions_popup(
     let sessions = app.selection.sessions();
     let count = sessions.len();
     let width = area.width.min(82);
-    let desired_height = count.saturating_add(7).clamp(8, 22) as u16;
+    let desired_height = super::terminal_size(count.saturating_add(7).clamp(8, 22));
     let max_height = area.height.saturating_sub(2).max(1);
     let height = desired_height.min(max_height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
