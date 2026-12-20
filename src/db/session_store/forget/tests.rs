@@ -328,7 +328,7 @@ fn restore_preserves_cross_device_sync_isolation_and_validates_sync_id() {
              INSERT INTO ignored_sync_ids(sync_id, original_session_id, source, source_id, team_retracted, ignored_at)
              VALUES ('sync-a', 'orig-a', 'codex', 'shared-src', 0, 100),
                     ('sync-b', 'orig-b', 'codex', 'shared-src', 1, 200),
-                    ('sync-other', 'orig-other', 'codex', 'other-src', 0, 300);",
+                    ('sync-other', 'orig-b', 'codex', 'other-src', 0, 300);",
         )
         .unwrap();
 

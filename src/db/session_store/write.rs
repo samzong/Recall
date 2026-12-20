@@ -9,6 +9,29 @@ use crate::db::{skill_audit_store, usage_store};
 use crate::types::{Message, RawSessionEvent, RawUsageEvent, Session};
 
 impl Store {
+    pub(crate) fn confirm_imports_tx<'a>(
+        tx: &rusqlite::Transaction<'_>,
+        source: &str,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<()> {
+        let mut ids = ids.into_iter().peekable();
+        if ids.peek().is_none() {
+            return Ok(());
+        }
+        for source_id in ids {
+            tx.execute(
+                "UPDATE sessions SET is_import = 0 WHERE id =
+                 (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
+                rusqlite::params![source, source_id],
+            )?;
+            tx.execute(
+                "UPDATE native_bindings SET confirmed = 1 WHERE source = ?1 AND source_id = ?2",
+                rusqlite::params![source, source_id],
+            )?;
+        }
+        usage_store::flush_dirty_usage_tx(tx)
+    }
+
     pub(crate) fn update_session_fields(
         &self,
         source: &str,

@@ -45,7 +45,7 @@ impl Store {
             return Ok(true);
         }
         let query_only: bool = self.conn.query_row("PRAGMA query_only", [], |row| row.get(0))?;
-        if query_only {
+        if query_only || !self.conn.is_autocommit() {
             return Ok(false);
         }
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;

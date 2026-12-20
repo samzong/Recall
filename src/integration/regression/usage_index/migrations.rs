@@ -316,6 +316,12 @@ fn native_ownership_tracks_binding_lifecycle_and_rebuild() {
         .conn
         .execute("UPDATE native_bindings SET session_id = 'aaa-import', confirmed = 0", [])
         .unwrap();
+    let snapshot = store.conn.unchecked_transaction().unwrap();
+    let ids = [imported.id.as_str(), native.id.as_str()].into_iter().collect();
+    let counted = store.counted_usage_event_keys(&ids).unwrap();
+    assert_eq!(counted.len(), 1);
+    assert!(counted[&imported.id].contains("shared"));
+    snapshot.commit().unwrap();
     assert_usage_owner(&store, &imported.id);
     let raw = crate::adapters::RawSession::search_only(
         "shared",
