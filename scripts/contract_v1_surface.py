@@ -1,4 +1,5 @@
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,8 @@ import re
 import subprocess
 import sys
 import tempfile
+
+from contract_windows import prepare_profile
 
 
 BASELINE_PATH = Path(__file__).resolve().with_name("contract_v1_surface.json")
@@ -61,8 +64,7 @@ def isolated_env(home: Path, inherited: dict[str, str]) -> dict[str, str]:
         }
     )
     if sys.platform == "win32":
-        env["APPDATA"] = str(home / "appdata")
-        env["LOCALAPPDATA"] = str(home / "localappdata")
+        env.update({key: os.environ[key] for key in ("APPDATA", "LOCALAPPDATA")})
     return env
 
 
@@ -72,6 +74,16 @@ def config_root(home: Path, env: dict[str, str]) -> Path:
     if sys.platform == "win32":
         return Path(env["APPDATA"])
     return Path(env["XDG_CONFIG_HOME"])
+
+
+def contract_environment(home, inherited):
+    home.mkdir(parents=True, exist_ok=True)
+    env = isolated_env(home, inherited)
+    config = config_root(home, env)
+    data = config if sys.platform in ("darwin", "win32") else Path(env["XDG_DATA_HOME"])
+    if sys.platform == "win32":
+        env["CLINE_DIR"] = str(home / ".cline")
+    return home, env, data / "recall" / "recall.db", config
 
 
 def parse_help(text: str) -> dict:
@@ -266,7 +278,9 @@ def check_v1_surface(binary: Path, root: Path, inherited: dict[str, str]) -> Non
     assert_subset_surface(baseline, live)
     if sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") != "true":
         return
-    check_config_contract(binary, root / "config-probe", inherited)
+    with ExitStack() as profile:
+        prepare_profile(profile, "config")
+        check_config_contract(binary, root / "config-probe", inherited)
 
 
 def main() -> int:

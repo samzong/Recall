@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -10,26 +11,44 @@ permissions:
   contents: read
 
 env:
+  CARGO_BUILD_WARNINGS: deny
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
+  governance:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       RUSTFLAGS: -Dwarnings
-      CARGO_BUILD_WARNINGS: deny
       RUSTDOCFLAGS: -Dwarnings
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: check
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/quality-tools
+      - run: cargo metadata --locked --format-version 1 > /dev/null
+      - run: make audit
+      - run: typos
+      - run: make workflows
+      - run: cargo fmt --all -- --check
+      - run: make doc
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env: &strict
+      RUSTFLAGS: -Dwarnings
+      PYTHONUTF8: "1"
+    steps:
+      - *checkout
+      - run: rustup toolchain install --no-self-update
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: native
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Enable systemd user manager
         run: |
           sudo loginctl enable-linger "$USER"
@@ -38,50 +57,58 @@ jobs:
             sleep 0.1
           done
           XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
-      - run: make check
+      - &lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - &lint-all
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - &test
+        run: cargo test --locked --workspace
       - &test-hash
         name: Record the library test binary hash
         shell: bash
         run: |
           exe=$(cargo test --locked --lib --no-run --message-format=json | jq -er 'select(.executable).executable' | tr -d '\r')
-          sha256sum "$exe"
+          python -c 'import hashlib, sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest(), sys.argv[1])' "$exe"
+      - &build
+        run: cargo build --locked --workspace
+      - run: python3 scripts/check-contracts target/debug/recall
 
-  windows-schedule:
-    runs-on: windows-latest
-    env:
-      CARGO_BUILD_WARNINGS: deny
-      RUSTFLAGS: -Dwarnings
-    timeout-minutes: 20
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env: *strict
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
+      - *checkout
       - run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: windows-schedule
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - name: Check schedules, historical sessions and database upgrades
-        run: >-
-          cargo test --locked schedule --
-          adapters:: db:: export::transform:: integration::regression::usage_index::
-          integration::regression::export_usage:: integration::regression::parsers::
-          integration::rx_agent:: integration::roundtrip_conformance::
-          integration::team_seams::transform_redacts_strips_paths_and_keeps_project_files_only
+      - *cache
+      - *lint
+      - *lint-all
+      - *test
       - *test-hash
-      - run: cargo build --locked --bin recall
+      - *build
+      - run: TMPDIR=/tmp python3 scripts/check-contracts target/debug/recall
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env: *strict
+    steps:
+      - *checkout
+      - run: rustup toolchain install --no-self-update
+      - *cache
+      - *lint
+      - *lint-all
+      - *test
+      - *test-hash
+      - *build
       - run: python scripts/contract_schedule_git.py target/debug/recall.exe
+      - run: python scripts/check-contracts target/debug/recall.exe
 
   msrv:
     runs-on: ubuntu-latest
-    env:
-      CARGO_BUILD_WARNINGS: deny
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
+      - *checkout
       - name: Install the minimum Rust version
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["rust-version"])')
@@ -89,3 +116,15 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - run: cargo check --locked --workspace --all-targets
       - run: cargo check --locked --workspace --all-targets --all-features
+
+  merge-gate:
+    if: always()
+    needs: [governance, msrv, linux, macos, windows]
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e 'keys == ["governance","linux","macos","msrv","windows"] and all(.[]; .result == "success")' <<< "$RESULTS"

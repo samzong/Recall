@@ -21,6 +21,7 @@ import zipfile
 
 sys.dont_write_bytecode = True
 from contract_v1_surface import isolated_env as contract_env
+from contract_windows import windows_recall_dirs
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -310,22 +311,6 @@ def verify_glibc(binary, limit):
                     failures.append(label)
         if failures:
             raise SystemExit(f"Required glibc versions exceed {'.'.join(map(str, limit))}: {', '.join(failures)}")
-
-
-def windows_recall_dirs() -> list[Path]:
-    import ctypes
-
-    paths = []
-    for key, folder in (("APPDATA", 26), ("LOCALAPPDATA", 28)):
-        buffer = ctypes.create_unicode_buffer(260)
-        result = ctypes.windll.shell32.SHGetFolderPathW(None, folder, None, 0, buffer)
-        if result or not buffer.value or not Path(buffer.value).samefile(os.environ[key]):
-            raise AssertionError(f"{key} must match the Windows known folder.")
-        path = Path(buffer.value) / "recall"
-        if os.path.lexists(path):
-            raise AssertionError(f"Use a clean Windows account. Found existing data at {path}")
-        paths.append(path)
-    return paths
 
 
 @contextmanager

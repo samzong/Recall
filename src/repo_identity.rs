@@ -81,9 +81,13 @@ impl RepoIdentityCache {
             root.as_deref().map(|root| self.resolve_toplevel(root)).transpose()?.flatten();
         let relative = root
             .as_deref()
-            .and_then(|root| absolute.strip_prefix(root).ok())
+            .and_then(|root| {
+                #[cfg(windows)]
+                let root = std::fs::canonicalize(root).ok()?;
+                absolute.strip_prefix(root).ok()
+            })
             .and_then(Path::to_str)
-            .map(str::to_string);
+            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
         let Some(absolute_path) = absolute.to_str() else { return Ok(None) };
         Ok(Some(FileTarget {
             absolute_path: absolute_path.to_string(),

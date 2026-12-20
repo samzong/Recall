@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -27,7 +28,7 @@ def check_export_wait(run, binary, env, home, session_id, database):
                  "--project", "https://example.org/other/project",
                  "--project", "/fixture", "--project", "/next"]
     original = wait(run, selection, "initial", [])
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.create_function("recall_sha256", 1, lambda value: hashlib.sha256(value.encode()).hexdigest())
         move = "UPDATE sessions SET repo_remote = 'example.org/other/project', directory = '/next/child'"
         connection.execute(move)
@@ -41,6 +42,6 @@ def check_export_wait(run, binary, env, home, session_id, database):
         run("session", "forget", "--id", session_id)
         output, _ = pending.communicate(timeout=10)
         assert pending.returncode == 0 and json.loads(output)["changed"] == [1, 3], output
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("UPDATE export_index SET generation = lower(hex(randomblob(16)))")
     wait(run, selection, "reset", [], "--after", moved)

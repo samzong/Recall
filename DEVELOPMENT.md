@@ -398,6 +398,11 @@ version bump unless its subject is `chore(release): bump to v{{version}}`.
 
 ### Cut a release
 
+Run the dry run on `main`. Cargo-release prepares the version commit and pushes `main` and the tag together.
+Required status checks can block that push because the new commit has no CI results yet.
+Before you require checks, move the version commit to a pull request or authorize a release bypass.
+A bypass for repository administrators also covers their other pushes.
+
 ```bash
 make release-patch              # dry-run: shows what would happen
 make release-patch EXECUTE=1    # apply: bump, commit, tag, push

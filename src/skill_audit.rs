@@ -294,7 +294,7 @@ fn home_dir() -> Option<PathBuf> {
 
 fn shorten_home_path(path: &Path, home: &Path) -> String {
     if let Ok(stripped) = path.strip_prefix(home) {
-        return format!("~/{}", stripped.display());
+        return format!("~/{}", stripped.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
     }
     path.display().to_string()
 }
