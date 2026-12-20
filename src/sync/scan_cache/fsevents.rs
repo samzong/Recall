@@ -163,6 +163,8 @@ pub(super) fn replay(path: &Path, since: u64) -> Result<Vec<(PathBuf, bool)>> {
         release: None,
         description: None,
     };
+    let run_loop = unsafe { CFRunLoopGetCurrent() };
+    ensure!(!run_loop.is_null(), "FSEvents run loop unavailable");
     let stream = unsafe {
         FSEventStreamCreate(
             null(),
@@ -176,8 +178,6 @@ pub(super) fn replay(path: &Path, since: u64) -> Result<Vec<(PathBuf, bool)>> {
     };
     ensure!(!stream.is_null(), "FSEvents stream creation failed");
     let mut stream = ActiveStream { handle: stream, started: false };
-    let run_loop = unsafe { CFRunLoopGetCurrent() };
-    ensure!(!run_loop.is_null(), "FSEvents run loop unavailable");
     unsafe { FSEventStreamScheduleWithRunLoop(stream.handle, run_loop, mode.0) };
     ensure!(unsafe { FSEventStreamStart(stream.handle) } != 0, "FSEvents stream start failed");
     stream.started = true;
