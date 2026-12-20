@@ -1,0 +1,23 @@
+name: Release rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/build-binaries.yml
+      - .github/workflows/release.yml
+      - .github/workflows/release-rehearsal.yml
+      - scripts/release-*
+      - rust-toolchain.toml
+
+permissions: {}
+
+jobs:
+  rehearsal:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-binaries.yml
+    with:
+      ref: ${{ github.sha }}
+      upload: true
+      upgrade_from: v1.2.0

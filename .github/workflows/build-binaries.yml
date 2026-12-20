@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       ref:
-        description: Commit or tag ref to build
+        description: Full commit SHA
         required: true
         type: string
       upload:
@@ -12,16 +12,24 @@ on:
         required: false
         default: false
         type: boolean
+      upgrade_from:
+        type: string
+        required: true
+    outputs:
+      manifest:
+        value: ${{ jobs.verify.outputs.manifest }}
 
-permissions:
-  contents: read
+permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   build:
+    permissions:
+      contents: read
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
@@ -31,7 +39,7 @@ jobs:
             os: ubuntu-24.04-arm
             artifact: recall-linux-aarch64
           - target: x86_64-apple-darwin
-            os: macos-15
+            os: macos-15-intel
             artifact: recall-macos-x86_64
           - target: aarch64-apple-darwin
             os: macos-latest
@@ -46,43 +54,83 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - run: rustup toolchain install --no-self-update
-      - run: rustup target add ${{ matrix.target }}
-
-      - name: Build
-        run: cargo build --locked --release --target ${{ matrix.target }} -p recall
-
-      - name: Record built commit
-        if: inputs.upload
+      - name: Confirm the source commit
         shell: bash
-        run: git rev-parse HEAD > ${{ matrix.artifact }}.sha
-
-      - name: Package (unix)
-        if: inputs.upload && runner.os != 'Windows'
+        env:
+          EXPECTED: ${{ inputs.ref }}
         run: |
-          cd target/${{ matrix.target }}/release
-          tar czf ../../../${{ matrix.artifact }}.tar.gz recall
-          cd ../../..
-
-      - name: Smoke test archive (unix)
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse HEAD > ${{ matrix.artifact }}.sha
+      - run: rustup toolchain install --no-self-update
+      - name: Build on Linux
+        if: runner.os == 'Linux'
+        run: bash scripts/release-linux build ${{ matrix.target }} ${{ matrix.artifact }}.tar.gz
+      - name: Build on macOS or Windows
+        if: runner.os != 'Linux'
+        run: cargo build --locked --release --target ${{ matrix.target }} -p recall
+      - name: Package on Unix
         if: inputs.upload && runner.os != 'Windows'
-        run: python3 scripts/release-smoke archive "${{ matrix.artifact }}.tar.gz" --target "${{ matrix.target }}"
-
-      - name: Package (windows)
+        run: tar czf ${{ matrix.artifact }}.tar.gz -C target/${{ matrix.target }}/release recall
+      - name: Package on Windows
         if: inputs.upload && runner.os == 'Windows'
-        shell: pwsh
         run: Compress-Archive -Path target/${{ matrix.target }}/release/recall.exe -DestinationPath ${{ matrix.artifact }}.zip
-
-      - name: Smoke test archive (windows)
-        if: inputs.upload && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $py = if (Get-Command python3 -ErrorAction SilentlyContinue) { "python3" } else { "python" }
-          & $py scripts/release-smoke archive "${{ matrix.artifact }}.zip" --target "${{ matrix.target }}"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
+      - name: Run the archive on the minimum Linux system
+        if: inputs.upload && runner.os == 'Linux'
+        run: bash scripts/release-linux smoke ${{ matrix.target }} ${{ matrix.artifact }}.tar.gz
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.*
+          if-no-files-found: error
+      - name: Download the previous release
+        if: inputs.upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ inputs.upgrade_from }}
+        run: |
+          test -n "$BASELINE"
+          gh release download "$BASELINE" --repo "$GITHUB_REPOSITORY" --pattern "${{ matrix.artifact }}.*" --dir previous
+      - name: Run the archive and upgrade the previous index
+        if: inputs.upload
+        shell: bash
+        env:
+          ARCHIVE: ${{ matrix.artifact }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          PYTHONUTF8: "1"
+        run: |
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" scripts/release-smoke archive "$ARCHIVE" --target "${{ matrix.target }}" --upgrade-from "previous/$ARCHIVE"
+
+  verify:
+    if: inputs.upload
+    needs: build
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    outputs:
+      manifest: ${{ steps.digest.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: recall-*
+          merge-multiple: true
+          path: dist
+      - id: digest
+        working-directory: dist
+        env:
+          EXPECTED: ${{ inputs.ref }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          bash ../scripts/release-manifest "$EXPECTED"
+          echo "manifest=$(sha256sum SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: checksums
+          path: dist/SHA256SUMS
+          if-no-files-found: error

@@ -29,6 +29,11 @@ brew install samzong/tap/recall
 ```
 
 Or [download the latest stable release](https://github.com/samzong/Recall/releases/latest) for macOS, Linux, or Windows.
+For releases with `SHA256SUMS`, Linux binaries require glibc 2.28 or later on x86_64 and aarch64.
+To confirm the source of one archive, use the GitHub CLI with its file name.
+For example, run `gh attestation verify recall-linux-x86_64.tar.gz --repo samzong/Recall`.
+If you download all five archives and `SHA256SUMS` from one release, run `shasum -a 256 -c SHA256SUMS` in that directory.
+
 Extract the archive and put the executable on your `PATH`.
 
 ## Find your first conversation
