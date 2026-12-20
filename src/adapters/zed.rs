@@ -17,7 +17,8 @@ use crate::adapters::{
     SourceObservation, SyncScanOutput, SyncScanResult,
 };
 use crate::types::{
-    FileEvidence, FileOperation, ParentLink, ParentRelation, RawUsageEvent, Role, ThreadRole,
+    FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role,
+    ThreadRole,
 };
 
 const USAGE_PARSER_VERSION: u32 = 2;
@@ -211,48 +212,18 @@ fn parse_thread(
     };
     let source_messages =
         thread.get("messages").and_then(Value::as_array).context("missing Zed messages")?;
-    let snapshot = thread.get("initial_project_snapshot");
+    let snapshot = &thread["initial_project_snapshot"];
     let updated_at = timestamp(&meta.updated_at)
         .or_else(|| thread.get("updated_at").and_then(Value::as_str).and_then(timestamp))
         .context("missing Zed thread timestamp")?;
-    let started_at = snapshot
-        .and_then(|snapshot| snapshot.get("timestamp"))
-        .and_then(Value::as_str)
+    let started_at = snapshot["timestamp"]
+        .as_str()
         .and_then(timestamp)
         .or_else(|| meta.created_at.as_deref().and_then(timestamp))
         .unwrap_or(updated_at);
-    let directory = meta
-        .folder_paths
-        .as_deref()
-        .and_then(|paths| {
-            let paths: Vec<_> = paths.lines().collect();
-            let first = meta
-                .folder_paths_order
-                .as_deref()
-                .and_then(|order| {
-                    order
-                        .split(',')
-                        .map(|index| index.parse::<usize>().ok())
-                        .collect::<Option<Vec<_>>>()
-                })
-                .filter(|order| {
-                    order.len() == paths.len()
-                        && order.iter().all(|index| *index < paths.len())
-                        && order.iter().collect::<HashSet<_>>().len() == paths.len()
-                })
-                .and_then(|order| order.iter().position(|index| *index == 0))
-                .unwrap_or(0);
-            paths.get(first).filter(|path| !path.is_empty()).map(|path| (*path).to_string())
-        })
-        .or_else(|| {
-            snapshot
-                .and_then(|snapshot| snapshot.get("worktree_snapshots"))
-                .and_then(Value::as_array)
-                .and_then(|worktrees| worktrees.first())
-                .and_then(|worktree| worktree.get("worktree_path"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
+    let directory = workspace_directory(meta)
+        .or_else(|| snapshot["worktree_snapshots"].as_array()?.first()?["worktree_path"].as_str())
+        .map(str::to_string);
     let mut messages = Vec::new();
     let mut events = Vec::new();
     let mut tools = HashMap::new();
@@ -292,114 +263,43 @@ fn parse_thread(
         if !include_events {
             continue;
         }
-        let calls = if current {
-            message
-                .get("content")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|part| part.get("ToolUse"))
-                .collect::<Vec<_>>()
-        } else {
-            message.get("tool_uses").and_then(Value::as_array).into_iter().flatten().collect()
-        };
-        for call in calls {
-            let Some(id) = call.get("id").and_then(Value::as_str) else { continue };
-            let Some(name) = call.get("name").and_then(Value::as_str) else { continue };
-            let args = call.get("input").map(|input| {
-                if input
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .is_some_and(|kind| kind == "json" || kind == "text")
-                {
-                    input.get("value").unwrap_or(input)
-                } else {
-                    input
-                }
-            });
-            let mut event = tool_call_event(
+        let key = if current { "content" } else { "tool_uses" };
+        for part in message[key].as_array().into_iter().flatten() {
+            let call = if current { &part["ToolUse"] } else { part };
+            let (Some(id), Some(name)) = (call["id"].as_str(), call["name"].as_str()) else {
+                continue;
+            };
+            let mut event = zed_tool_call(
                 event_context(events.len(), index, message_seq, path),
-                name.to_string(),
-                args,
+                name,
+                call.get("input"),
+                directory.as_deref(),
             );
             let scoped_id = format!("message:{index}:{id}");
             event.tool_call_id = Some(scoped_id.clone());
-            if name == "terminal" {
-                event.kind = "command".into();
-                let command = args.and_then(|args| args.get("command")).and_then(Value::as_str);
-                let cwd = args
-                    .and_then(|args| args.get("cd"))
-                    .and_then(Value::as_str)
-                    .or(directory.as_deref());
-                if let Some(command) = command {
-                    let (files, status) = shell_file_evidence(command, cwd);
-                    event.files = files;
-                    event.command_evidence_status = Some(status);
-                }
-            } else if matches!(name, "read_file" | "edit_file" | "write_file" | "delete_path")
-                && let Some(target) = event.target.as_ref()
-            {
-                let operation = match name {
-                    "read_file" => FileOperation::Read,
-                    "delete_path" => FileOperation::Delete,
-                    _ => FileOperation::Write,
-                };
-                event.kind =
-                    if operation == FileOperation::Read { "file_read" } else { "file_write" }
-                        .into();
-                event.files.push(FileEvidence::call(target.clone(), operation, directory.clone()));
-            } else if matches!(name, "copy_path" | "move_path") {
-                event.kind = "file_write".into();
-                for (key, operation) in if name == "move_path" {
-                    [
-                        ("source_path", FileOperation::MoveFrom),
-                        ("destination_path", FileOperation::MoveTo),
-                    ]
-                } else {
-                    [
-                        ("source_path", FileOperation::Read),
-                        ("destination_path", FileOperation::Write),
-                    ]
-                } {
-                    if let Some(target) =
-                        args.and_then(|args| args.get(key)).and_then(Value::as_str)
-                    {
-                        event.files.push(FileEvidence::call(
-                            target.into(),
-                            operation,
-                            directory.clone(),
-                        ));
-                    }
-                }
-                event.target = args
-                    .and_then(|args| args.get("destination_path"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-            }
-            tools.insert(id.to_string(), (name.to_string(), scoped_id));
+            tools.insert(id, (name, scoped_id));
             events.push(event);
         }
-        let results = match message.get("tool_results") {
-            Some(Value::Object(results)) => results.values().collect::<Vec<_>>(),
-            Some(Value::Array(results)) => results.iter().collect(),
-            _ => Vec::new(),
-        };
+        let results = &message["tool_results"];
+        let results = results
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.values())
+            .chain(results.as_array().into_iter().flatten());
         for result in results {
             let Some(id) = result.get("tool_use_id").and_then(Value::as_str) else { continue };
-            let name = result
-                .get("tool_name")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .or_else(|| tools.get(id).map(|(name, _)| name.clone()));
+            let tool = tools.get(id);
+            let name = result["tool_name"]
+                .as_str()
+                .or_else(|| tool.map(|(name, _)| *name))
+                .map(str::to_string);
             let mut event = tool_result_event(
                 event_context(events.len(), index, message_seq, path),
                 name,
                 Some(text_parts(result.get("content"))),
             );
             event.tool_call_id = Some(
-                tools
-                    .get(id)
-                    .map(|(_, scoped_id)| scoped_id.clone())
+                tool.map(|(_, scoped_id)| scoped_id.clone())
                     .unwrap_or_else(|| format!("message:{index}:{id}")),
             );
             event.status = result
@@ -438,6 +338,84 @@ fn parse_thread(
         .map(str::to_string)
         .or_else(|| (!meta.title.trim().is_empty()).then(|| meta.title.clone()));
     Ok(Some(raw))
+}
+
+fn workspace_directory(meta: &ThreadMetadata) -> Option<&str> {
+    meta.folder_paths.as_deref().and_then(|paths| {
+        let paths: Vec<_> = paths.lines().collect();
+        let first = meta
+            .folder_paths_order
+            .as_deref()
+            .and_then(|order| {
+                order
+                    .split(',')
+                    .map(|index| index.parse::<usize>().ok())
+                    .collect::<Option<Vec<_>>>()
+            })
+            .filter(|order| {
+                order.len() == paths.len()
+                    && order.iter().all(|index| *index < paths.len())
+                    && order.iter().collect::<HashSet<_>>().len() == paths.len()
+            })
+            .and_then(|order| order.iter().position(|index| *index == 0))
+            .unwrap_or(0);
+        paths.get(first).copied().filter(|path| !path.is_empty())
+    })
+}
+
+fn zed_tool_call(
+    context: EventContext,
+    name: &str,
+    input: Option<&Value>,
+    directory: Option<&str>,
+) -> RawSessionEvent {
+    let args = input.map(|input| match input["type"].as_str() {
+        Some("json" | "text") => input.get("value").unwrap_or(input),
+        _ => input,
+    });
+    let mut event = tool_call_event(context, name.into(), args);
+    let field = |key: &str| args?.get(key)?.as_str();
+    let file =
+        |path: &str, op| FileEvidence::call(path.to_owned(), op, directory.map(str::to_owned));
+    match name {
+        "terminal" => {
+            event.kind = "command".into();
+            if let Some(command) = field("command") {
+                let (files, status) = shell_file_evidence(command, field("cd").or(directory));
+                event.files = files;
+                event.command_evidence_status = Some(status);
+            }
+        }
+        "read_file" | "write_file" | "edit_file" | "delete_path" => {
+            if let Some(target) = event.target.as_deref() {
+                let op = match name {
+                    "read_file" => FileOperation::Read,
+                    "delete_path" => FileOperation::Delete,
+                    _ => FileOperation::Write,
+                };
+                event.kind =
+                    if op == FileOperation::Read { "file_read" } else { "file_write" }.into();
+                event.files.push(file(target, op));
+            }
+        }
+        "copy_path" | "move_path" => {
+            event.kind = "file_write".into();
+            let (from, to) = if name == "move_path" {
+                (FileOperation::MoveFrom, FileOperation::MoveTo)
+            } else {
+                (FileOperation::Read, FileOperation::Write)
+            };
+            if let Some(path) = field("source_path") {
+                event.files.push(file(path, from));
+            }
+            event.target = field("destination_path").map(str::to_owned);
+            if let Some(path) = event.target.as_deref() {
+                event.files.push(file(path, to));
+            }
+        }
+        _ => {}
+    }
+    event
 }
 
 fn text_parts(content: Option<&Value>) -> String {
