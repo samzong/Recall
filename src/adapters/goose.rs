@@ -687,9 +687,6 @@ fn normalize_ts(timestamp: i64) -> i64 {
 }
 
 fn parse_session_timestamp(raw: &str) -> Option<i64> {
-    const NAIVE_FMTS: &[&str] =
-        &["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f"];
-    const OFFSET_FMTS: &[&str] = &["%Y-%m-%d %H:%M:%S%z", "%Y-%m-%d %H:%M:%S%.f%z"];
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
@@ -697,20 +694,18 @@ fn parse_session_timestamp(raw: &str) -> Option<i64> {
     if let Ok(value) = raw.parse::<i64>() {
         return Some(normalize_ts(value));
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return Some(dt.timestamp_millis());
-    }
-    for fmt in NAIVE_FMTS {
-        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, fmt) {
-            return Some(naive.and_utc().timestamp_millis());
-        }
-    }
-    for fmt in OFFSET_FMTS {
-        if let Ok(dt) = chrono::DateTime::parse_from_str(raw, fmt) {
-            return Some(dt.timestamp_millis());
-        }
-    }
-    None
+    super::json_util::parse_rfc3339_ms(raw).or_else(|| super::json_util::naive_utc_ms(raw)).or_else(
+        || {
+            super::json_util::unix_millis(
+                jiff::Timestamp::strptime(
+                    "%F %T%.f%z",
+                    super::json_util::limit_fraction(raw).as_ref(),
+                )
+                .ok()?,
+                raw,
+            )
+        },
+    )
 }
 
 fn table_columns(conn: &Connection, table: &str) -> anyhow::Result<HashSet<String>> {
@@ -1533,23 +1528,20 @@ mod tests {
 
     #[test]
     fn rfc3339_and_sqlite_timestamps_parse() {
+        for text in [
+            "2025-03-10T14:30:22Z",
+            "2025-03-10 14:30:22",
+            "2025-03-10 09:30:22-0500",
+            "2025-03-10T15:30:22+01:00",
+        ] {
+            assert_eq!(parse_session_timestamp(text), Some(1_741_617_022_000));
+        }
+        assert_eq!(parse_session_timestamp("1969-12-31T23:59:59.999999Z"), Some(-1));
         assert_eq!(
-            parse_session_timestamp("2025-03-10T14:30:22Z"),
-            Some(
-                chrono::DateTime::parse_from_rfc3339("2025-03-10T14:30:22Z")
-                    .unwrap()
-                    .timestamp_millis()
-            )
+            parse_session_timestamp("2024-02-29 23:59:59.9999999999"),
+            Some(1_709_251_199_999)
         );
-        assert_eq!(
-            parse_session_timestamp("2025-03-10 14:30:22"),
-            Some(
-                chrono::NaiveDateTime::parse_from_str("2025-03-10 14:30:22", "%Y-%m-%d %H:%M:%S")
-                    .unwrap()
-                    .and_utc()
-                    .timestamp_millis()
-            )
-        );
+        assert_eq!(parse_session_timestamp("2023-02-29 00:00:00"), None);
         assert_eq!(parse_session_timestamp("1741615822"), Some(1_741_615_822_000));
     }
 }

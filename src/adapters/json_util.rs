@@ -3,8 +3,54 @@ use std::io;
 use serde_json::Value;
 
 pub(crate) fn rfc3339_ms(value: Option<&Value>) -> Option<i64> {
-    let text = value?.as_str()?;
-    chrono::DateTime::parse_from_rfc3339(text).ok().map(|dt| dt.timestamp_millis())
+    parse_rfc3339_ms(value?.as_str()?)
+}
+
+pub(super) fn unix_millis(timestamp: jiff::Timestamp, text: &str) -> Option<i64> {
+    let millis = i64::try_from(timestamp.as_nanosecond().div_euclid(1_000_000)).ok()?;
+    Some(if text.get(17..19) == Some("60") { millis + 1000 } else { millis })
+}
+
+pub(super) fn limit_fraction(text: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(digits) = text.get(20..).filter(|_| text.as_bytes().get(19) == Some(&b'.')) {
+        let end = digits.bytes().take_while(u8::is_ascii_digit).count();
+        if end > 9 {
+            return format!("{}{}", &text[..29], &digits[end..]).into();
+        }
+    }
+    text.into()
+}
+
+pub(super) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
+    let (datetime, tail) = text.split_at_checked(19)?;
+    if datetime.as_bytes().get(4) != Some(&b'-') || datetime.as_bytes().get(16) != Some(&b':') {
+        return None;
+    }
+    let offset = if let Some(digits) = tail.strip_prefix('.') {
+        let end = digits.bytes().take_while(u8::is_ascii_digit).count();
+        if end == 0 {
+            return None;
+        }
+        &digits[end..]
+    } else {
+        tail
+    };
+    match offset.as_bytes() {
+        [b'Z' | b'z'] => {}
+        [b'+' | b'-', _, _, b':', _, _] if offset.get(1..3)? <= "23" => {}
+        _ => return None,
+    }
+    unix_millis(limit_fraction(text).parse().ok()?, text)
+}
+
+pub(super) fn naive_utc_ms(text: &str) -> Option<i64> {
+    let format = match text.as_bytes().get(10)? {
+        b'T' => "%FT%T%.f",
+        b' ' => "%F %T%.f",
+        _ => return None,
+    };
+    let dt = jiff::civil::DateTime::strptime(format, limit_fraction(text).as_ref()).ok()?;
+    unix_millis(jiff::tz::TimeZone::UTC.to_timestamp(dt).ok()?, text)
 }
 
 pub(crate) fn json_i64(value: Option<&Value>) -> Option<i64> {
@@ -43,6 +89,14 @@ pub(crate) fn jsonl_indexed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rfc3339_preserves_historical_precision_and_rejects_invalid_offsets() {
+        assert_eq!(parse_rfc3339_ms("2016-12-31T23:59:60.001Z"), Some(1_483_228_800_001));
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:00.123456789123Z"), Some(123));
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:00+24:00"), None);
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00Z"), None);
+    }
 
     #[test]
     fn jsonl_indexed_strips_utf8_bom() {

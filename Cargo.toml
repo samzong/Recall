@@ -22,7 +22,7 @@ pre-release-commit-message = "chore(release): bump to v{{version}}"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
-rmcp = { version = "3.9", default-features = false, features = [
+rmcp = { version = "3.16", default-features = false, features = [
     "server",
     "macros",
     "schemars",
@@ -35,7 +35,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
 dirs = "6"
-chrono = "0.4"
+jiff = "1.1.1"
 anyhow = "1"
 flate2 = "1"
 kitup = "0.1.6"

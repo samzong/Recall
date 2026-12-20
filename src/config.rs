@@ -43,7 +43,7 @@ impl SyncWindow {
             Self::Month => 30,
             Self::All => return None,
         };
-        Some((chrono::Utc::now() - chrono::Duration::days(days)).timestamp_millis())
+        Some(jiff::Timestamp::now().as_millisecond() - days * 86_400_000)
     }
 
     pub(crate) fn to_time_range(self) -> TimeRange {

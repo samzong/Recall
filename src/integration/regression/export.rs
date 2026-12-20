@@ -271,7 +271,7 @@ fn export_jsonl_can_select_sessions_by_id() {
 #[test]
 fn export_jsonl_applies_source_time_project_and_limit_filters() {
     let store = setup();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
 
     let mut newest = make_session("s-newest", "codex", "raw-newest", "Newest Codex");
     newest.started_at = now;

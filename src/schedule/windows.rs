@@ -109,7 +109,7 @@ impl TaskManager {
             BTreeMap::new()
         };
         let runner_args = runner_arguments(&binary, self.job, &aws)?;
-        let start_boundary = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let start_boundary = jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
         let xml_bytes = render_task_xml(
             &self.sid,
             current_logon_type(),

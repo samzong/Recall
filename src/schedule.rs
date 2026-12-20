@@ -88,9 +88,24 @@ impl Job {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn log_timestamp(timestamp: jiff::Timestamp) -> String {
+    let nanos = timestamp.subsec_nanosecond();
+    let time = if nanos == 0 {
+        format!("{timestamp:.0}")
+    } else if nanos % 1_000_000 == 0 {
+        format!("{timestamp:.3}")
+    } else if nanos % 1_000 == 0 {
+        format!("{timestamp:.6}")
+    } else {
+        format!("{timestamp:.9}")
+    };
+    time.replace('Z', "+00:00")
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(super) fn log_status(name: &str, path: &Path) -> Result<()> {
     let modified = match fs::metadata(path) {
-        Ok(metadata) => chrono::DateTime::<chrono::Utc>::from(metadata.modified()?).to_rfc3339(),
+        Ok(metadata) => log_timestamp(jiff::Timestamp::try_from(metadata.modified()?)?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => "none".to_string(),
         Err(error) => return Err(error.into()),
     };

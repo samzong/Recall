@@ -901,7 +901,7 @@ pub(crate) fn parse_kiro_conversation(
     let mut events = Vec::new();
     for (turn_index, turn) in history.iter().enumerate() {
         if let Some(user) = turn.get("user") {
-            let timestamp = parse_kiro_timestamp(user.get("timestamp"));
+            let timestamp = rfc3339_ms(user.get("timestamp"));
             if let Some(results) =
                 user.pointer("/content/ToolUseResults/tool_use_results").and_then(Value::as_array)
             {
@@ -1002,12 +1002,6 @@ pub(crate) fn parse_kiro_conversation(
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
     Ok(Some(session))
-}
-
-fn parse_kiro_timestamp(ts: Option<&Value>) -> Option<i64> {
-    ts.and_then(|t| t.as_str())
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|dt| dt.timestamp_millis())
 }
 
 #[cfg(test)]

@@ -4,9 +4,9 @@ use std::path::Path;
 mod render;
 
 use anyhow::Result;
-use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone, Timelike};
+use jiff::{ToSpan, ZonedDateTime, civil::Date};
 
-use crate::db::search::{RepoFilter, first_valid_local_millis};
+use crate::db::search::RepoFilter;
 use crate::db::store::Store;
 use crate::db::usage_store::UsageSlice;
 use crate::project_scope::ProjectScope;
@@ -37,20 +37,15 @@ impl WrappedPeriod {
         }
     }
 
-    fn after_millis_at(self, now: DateTime<Local>) -> Option<i64> {
+    fn after_millis_at(self, now: &ZonedDateTime) -> Option<i64> {
         let lookback_days = match self {
             Self::Week => 6,
             Self::Month => 29,
             Self::Year => 364,
             Self::All => return None,
         };
-        let start = now
-            .date_naive()
-            .checked_sub_days(Days::new(lookback_days))?
-            .and_time(chrono::NaiveTime::MIN);
-        Some(first_valid_local_millis(start, |candidate| {
-            Local.from_local_datetime(&candidate).earliest().map(|value| value.timestamp_millis())
-        }))
+        let start = now.date().checked_sub(lookback_days.days()).ok()?;
+        Some(start.to_zoned_datetime(now.time_zone().clone()).ok()?.timestamp().as_millisecond())
     }
 }
 
@@ -99,7 +94,7 @@ struct SourceAcc {
 struct WrappedAcc {
     tokens: TokenTotals,
     sessions: BTreeSet<String>,
-    days: BTreeSet<NaiveDate>,
+    days: BTreeSet<Date>,
     by_source: BTreeMap<String, SourceAcc>,
     by_model: BTreeMap<String, i64>,
     slot_tokens: [[i64; 24]; 7],
@@ -117,11 +112,8 @@ impl WrappedAcc {
         let added = slice.total_tokens();
         self.sessions.insert(slice.session_id.clone());
 
-        let dt = Local
-            .timestamp_millis_opt(slice.timestamp)
-            .single()
-            .unwrap_or_else(|| chrono::DateTime::UNIX_EPOCH.with_timezone(&Local));
-        self.days.insert(dt.date_naive());
+        let dt = crate::usage::local_datetime(slice.timestamp);
+        self.days.insert(dt.date());
 
         let source = self.by_source.entry(slice.source.clone()).or_default();
         source.tokens.add_slice(slice);
@@ -131,8 +123,8 @@ impl WrappedAcc {
         let model_total = self.by_model.entry(model.to_string()).or_insert(0);
         *model_total = model_total.saturating_add(added);
 
-        let weekday = dt.weekday().num_days_from_monday() as usize;
-        let hour = dt.hour() as usize;
+        let weekday = usize::from(dt.weekday().to_monday_zero_offset().unsigned_abs());
+        let hour = usize::from(dt.hour().unsigned_abs());
         self.slot_tokens[weekday][hour] = self.slot_tokens[weekday][hour].saturating_add(added);
         self.slot_events[weekday][hour] += slice.events;
     }
@@ -210,14 +202,14 @@ pub(crate) fn build_wrapped_report(
     period: WrappedPeriod,
     project_filter: Option<&str>,
 ) -> Result<WrappedReport> {
-    build_wrapped_report_at(store, period, project_filter, Local::now())
+    build_wrapped_report_at(store, period, project_filter, &ZonedDateTime::now())
 }
 
 pub(crate) fn build_wrapped_report_at(
     store: &Store,
     period: WrappedPeriod,
     project_filter: Option<&str>,
-    now: DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> Result<WrappedReport> {
     let scope = match project_filter {
         Some(project) => Some(store.resolve_cli_project_selector(project)?),
@@ -322,15 +314,12 @@ fn format_home_segments(segs: &[&str]) -> String {
     }
 }
 
-fn longest_streak(days: &BTreeSet<NaiveDate>) -> usize {
+fn longest_streak(days: &BTreeSet<Date>) -> usize {
     let mut best = 0usize;
     let mut current = 0usize;
-    let mut prev: Option<NaiveDate> = None;
+    let mut prev: Option<Date> = None;
     for day in days {
-        current = if prev
-            .and_then(|p| p.checked_add_signed(chrono::TimeDelta::days(1)))
-            .is_some_and(|expected| expected == *day)
-        {
+        current = if prev.and_then(|p| p.tomorrow().ok()).is_some_and(|expected| expected == *day) {
             current + 1
         } else {
             1
@@ -427,9 +416,10 @@ mod saturation_tests {
         assert_eq!(acc.tokens.total_tokens, i64::MAX);
         assert_eq!(acc.by_model["first"], i64::MAX);
         assert_eq!(acc.by_model["second"], 7);
-        let dt = Local.timestamp_millis_opt(slice.timestamp).unwrap();
+        let dt = crate::usage::local_datetime(slice.timestamp);
         assert_eq!(
-            acc.slot_tokens[dt.weekday().num_days_from_monday() as usize][dt.hour() as usize],
+            acc.slot_tokens[usize::from(dt.weekday().to_monday_zero_offset().unsigned_abs())]
+                [usize::from(dt.hour().unsigned_abs())],
             7
         );
     }

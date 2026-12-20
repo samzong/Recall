@@ -62,8 +62,6 @@ jobs:
           integration::regression::export_usage:: integration::regression::parsers::
           integration::rx_agent:: integration::roundtrip_conformance::
           integration::team_seams::transform_redacts_strips_paths_and_keeps_project_files_only
-          --skip gemini_home_precedence_and_missing_paths
-          --skip today_starts_at_first_valid_time_on_midnight_dst_gap
       - *test-hash
       - run: cargo build --locked --bin recall
       - run: python scripts/contract_schedule_git.py target/debug/recall.exe

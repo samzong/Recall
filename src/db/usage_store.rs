@@ -8,7 +8,6 @@ pub(super) use dirty::flush_dirty_usage_tx;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use anyhow::Result;
-use chrono::Utc;
 
 use crate::types::{ExcludedCodexUsage, RawUsageEvent, UsageEventRecord};
 use crate::usage::TokenTotals;
@@ -420,7 +419,7 @@ pub(super) fn replace_usage_events(
             "DELETE FROM usage_events WHERE session_id = ?1",
             rusqlite::params![session_id],
         )?;
-        let created_at = Utc::now().timestamp_millis();
+        let created_at = jiff::Timestamp::now().as_millisecond();
         let conflict = match conflict {
             UsageConflict::Reject => "",
             UsageConflict::Update => {
@@ -483,7 +482,7 @@ pub(super) fn replace_usage_events(
     }
 
     if let Some(parser_version) = usage_parser_version {
-        let synced_at = Utc::now().timestamp_millis();
+        let synced_at = jiff::Timestamp::now().as_millisecond();
         tx.execute(
             "INSERT INTO usage_session_state (
                 session_id, source, source_id, parser_version,

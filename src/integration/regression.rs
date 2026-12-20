@@ -34,7 +34,7 @@ fn make_session(id: &str, source: &str, source_id: &str, title: &str) -> Session
         source_id: source_id.to_string(),
         title: title.to_string(),
         directory: Some("/tmp/test".to_string()),
-        started_at: chrono::Utc::now().timestamp_millis(),
+        started_at: jiff::Timestamp::now().as_millisecond(),
         message_count: 1,
         ..crate::types::test_support::session(id)
     }
@@ -45,7 +45,7 @@ fn make_message(session_id: &str, role: Role, content: &str, seq: u32) -> Messag
         session_id: session_id.to_string(),
         role,
         content: content.to_string(),
-        timestamp: Some(chrono::Utc::now().timestamp_millis()),
+        timestamp: Some(jiff::Timestamp::now().as_millisecond()),
         seq,
     }
 }

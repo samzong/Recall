@@ -251,8 +251,5 @@ pub(super) fn extract_user_request(content: &str) -> String {
 }
 
 fn parse_created_at(v: &Value) -> Option<i64> {
-    v.get("created_at")
-        .and_then(|timestamp| timestamp.as_str())
-        .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
-        .map(|dt| dt.timestamp_millis())
+    crate::adapters::json_util::rfc3339_ms(v.get("created_at"))
 }

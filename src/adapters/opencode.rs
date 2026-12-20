@@ -6,7 +6,6 @@ use rusqlite::{Connection, params_from_iter, types::ValueRef};
 use serde_json::Value;
 use tracing::{debug, warn};
 
-use crate::adapters::json_util::rfc3339_ms;
 use crate::adapters::paths;
 
 use crate::adapters::AdapterSyncContext;
@@ -299,13 +298,7 @@ fn parse_opencode_text_millis(text: &str) -> Option<i64> {
     if let Ok(value) = text.parse::<i64>() {
         return Some(normalize_opencode_ts(value));
     }
-    if let Some(timestamp) = rfc3339_ms(Some(&Value::String(text.to_string()))) {
-        return Some(timestamp);
-    }
-    ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"]
-        .into_iter()
-        .find_map(|format| chrono::NaiveDateTime::parse_from_str(text, format).ok())
-        .map(|timestamp| timestamp.and_utc().timestamp_millis())
+    super::json_util::parse_rfc3339_ms(text).or_else(|| super::json_util::naive_utc_ms(text))
 }
 
 fn normalize_opencode_ts(value: i64) -> i64 {
@@ -1654,10 +1647,7 @@ mod tests {
         let sessions = scan(&conn, false).unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].messages.len(), 1);
-        assert_eq!(
-            sessions[0].messages[0].timestamp,
-            rfc3339_ms(Some(&Value::String("2026-04-13T10:00:30Z".into())))
-        );
+        assert_eq!(sessions[0].messages[0].timestamp, Some(1_776_074_430_000));
         drop(conn);
         drop(std::fs::remove_file(path));
     }

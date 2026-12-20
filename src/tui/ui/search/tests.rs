@@ -12,7 +12,7 @@ fn result_list_preserves_age_suffix_for_long_cjk_titles() {
         vec![("antigravity".to_string(), "Antigravity".to_string())],
         AppConfig::default(),
     );
-    let started_at = chrono::Utc::now().timestamp_millis() - 26 * 3600 * 1000;
+    let started_at = jiff::Timestamp::now().as_millisecond() - 26 * 3600 * 1000;
     let long_cjk =
         "这是一个非常长的中文提示词用于复现会话列表右侧时间被截断的问题\n第二行".repeat(2);
     app.results = vec![

@@ -70,7 +70,7 @@ impl SyncJob {
             };
             let (device_uuid, ino, barrier) = identity(&path, &metadata).unwrap_or_default();
             let cached = self.store.scan_root(source, &path)?;
-            let now = chrono::Utc::now().timestamp_millis();
+            let now = jiff::Timestamp::now().as_millisecond();
             let events = cached
                 .as_ref()
                 .filter(|root| {

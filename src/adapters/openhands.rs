@@ -3,7 +3,7 @@ use std::fs;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
-use chrono::TimeZone;
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::Value;
 use tracing::{debug, warn};
@@ -434,21 +434,21 @@ fn event_timestamp(value: &Value) -> Option<i64> {
 fn timestamp_field(value: Option<&Value>) -> Option<i64> {
     json_i64(value)
         .or_else(|| rfc3339_ms(value))
-        .or_else(|| naive_iso8601_ms(value, &chrono::Local))
+        .or_else(|| naive_iso8601_ms(value, &TimeZone::system()))
 }
 
-fn naive_iso8601_ms<Tz: TimeZone>(value: Option<&Value>, timezone: &Tz) -> Option<i64> {
-    const FMTS: &[&str] = &["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f"];
+fn naive_iso8601_ms(value: Option<&Value>, timezone: &TimeZone) -> Option<i64> {
     let text = value?.as_str()?.trim();
-    for fmt in FMTS {
-        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(text, fmt) {
-            return timezone
-                .from_local_datetime(&naive)
-                .earliest()
-                .map(|timestamp| timestamp.timestamp_millis());
-        }
+    let dt = jiff::civil::DateTime::strptime(
+        "%FT%T%.f",
+        super::json_util::limit_fraction(text).as_ref(),
+    )
+    .ok()?;
+    let local = timezone.to_ambiguous_timestamp(dt);
+    if matches!(local.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+        return None;
     }
-    None
+    super::json_util::unix_millis(local.earlier().ok()?, text)
 }
 
 fn workspace_dir(value: &Value) -> Option<String> {
@@ -697,7 +697,7 @@ mod tests {
     fn naive_iso8601_timestamp_uses_source_local_timezone() {
         let naive = serde_json::json!({ "timestamp": "2026-01-01T00:00:01" });
         let zulu = serde_json::json!({ "timestamp": "2026-01-01T00:00:01Z" });
-        let eastern = chrono::FixedOffset::west_opt(5 * 60 * 60).unwrap();
+        let eastern = jiff::tz::offset(-5).to_time_zone();
         assert_eq!(naive_iso8601_ms(naive.get("timestamp"), &eastern), Some(1_767_243_601_000));
         assert_eq!(event_timestamp(&zulu), Some(1_767_225_601_000));
     }

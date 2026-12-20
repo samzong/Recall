@@ -4,11 +4,13 @@ use super::*;
 fn v21_usage_index_matches_legacy_and_updates_incrementally() {
     use crate::usage::{UsageTarget, build_dashboard_bundle_at};
     use crate::wrapped::{WrappedPeriod, build_wrapped_report_at};
-    use chrono::TimeZone;
 
     let store = setup();
-    let now = chrono::Local.with_ymd_and_hms(2026, 6, 15, 14, 7, 30).unwrap();
-    let cutoff = TimeRange::Month.cutoff_millis_at(now).unwrap();
+    let now = jiff::civil::date(2026, 6, 15)
+        .at(14, 7, 30, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap();
+    let cutoff = TimeRange::Month.cutoff_millis_at(&now).unwrap();
 
     let codex_v4 = RawUsageEvent {
         timestamp: cutoff + 60_000,
@@ -43,7 +45,7 @@ fn v21_usage_index_matches_legacy_and_updates_incrementally() {
         ..crate::types::test_support::usage_event("assistant:cc-shared")
     };
     let warp_ev = RawUsageEvent {
-        timestamp: now.timestamp_millis() - 120_000,
+        timestamp: now.timestamp().as_millisecond() - 120_000,
         model: "claude-opus".to_string(),
         provider: "anthropic".to_string(),
         input_tokens: 20,
@@ -56,7 +58,7 @@ fn v21_usage_index_matches_legacy_and_updates_incrementally() {
         ..crate::types::test_support::usage_event("assistant:w-shared")
     };
     let qoder_ev = RawUsageEvent {
-        timestamp: now.timestamp_millis() - 60_000,
+        timestamp: now.timestamp().as_millisecond() - 60_000,
         model: "qoder-1".to_string(),
         provider: "qoder".to_string(),
         input_tokens: 11,
@@ -161,14 +163,14 @@ fn v21_usage_index_matches_legacy_and_updates_incrementally() {
 
     let global = UsageTarget::Scope(ProjectScope::Global);
     let legacy_bundle =
-        build_dashboard_bundle_at(&store, None, TimeRange::Month, &global, now).unwrap();
+        build_dashboard_bundle_at(&store, None, TimeRange::Month, &global, &now).unwrap();
     let legacy_all =
         build_usage_report(&store, &UsageFilters { sources: None, time_range: TimeRange::All })
             .unwrap();
     let legacy_wrapped_all =
-        build_wrapped_report_at(&store, WrappedPeriod::All, None, now).unwrap();
+        build_wrapped_report_at(&store, WrappedPeriod::All, None, &now).unwrap();
     let legacy_wrapped_week =
-        build_wrapped_report_at(&store, WrappedPeriod::Week, None, now).unwrap();
+        build_wrapped_report_at(&store, WrappedPeriod::Week, None, &now).unwrap();
     let legacy_by_session = store.usage_by_session().unwrap();
     let legacy_s_w1 = store.session_usage("s-w-1").unwrap();
     let legacy_s_w2 = store.session_usage("s-w-2").unwrap();
@@ -189,13 +191,13 @@ fn v21_usage_index_matches_legacy_and_updates_incrementally() {
     assert!(store.usage_index_ready().unwrap());
 
     let fast_bundle =
-        build_dashboard_bundle_at(&store, None, TimeRange::Month, &global, now).unwrap();
+        build_dashboard_bundle_at(&store, None, TimeRange::Month, &global, &now).unwrap();
     let fast_all =
         build_usage_report(&store, &UsageFilters { sources: None, time_range: TimeRange::All })
             .unwrap();
-    let fast_wrapped_all = build_wrapped_report_at(&store, WrappedPeriod::All, None, now).unwrap();
+    let fast_wrapped_all = build_wrapped_report_at(&store, WrappedPeriod::All, None, &now).unwrap();
     let fast_wrapped_week =
-        build_wrapped_report_at(&store, WrappedPeriod::Week, None, now).unwrap();
+        build_wrapped_report_at(&store, WrappedPeriod::Week, None, &now).unwrap();
     let fast_by_session = store.usage_by_session().unwrap();
     let fast_s_w1 = store.session_usage("s-w-1").unwrap();
     let fast_s_w2 = store.session_usage("s-w-2").unwrap();
