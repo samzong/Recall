@@ -9,7 +9,7 @@ pub(super) const GET_EVENT_TEXT_CHAR_CAP: usize = 10_000;
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub(super) struct GetSessionArgs {
-    #[serde(default, deserialize_with = "deserialize_opt_event_ref")]
+    #[serde(default, deserialize_with = "deserialize_opt_opaque_json")]
     pub(super) event_ref: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_evidence_part")]
     pub(super) evidence_part: Option<crate::event_evidence::EvidencePart>,
@@ -62,7 +62,7 @@ pub(super) struct GetSessionArgs {
         range(min = 1, max = 6000)
     )]
     pub(super) max_chars: Option<u32>,
-    #[serde(default, deserialize_with = "deserialize_opt_cursor")]
+    #[serde(default, deserialize_with = "deserialize_opt_opaque_json")]
     #[schemars(
         description = "Opaque next_cursor copied from the previous page. Use with session_id, without sequence selectors or tail. Reindexing invalidates cursors."
     )]

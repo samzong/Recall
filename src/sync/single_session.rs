@@ -47,14 +47,9 @@ pub(crate) fn run(source: Option<&str>, native_id: &str, format: SessionSyncForm
     let available = adapters::all_adapters();
     let mut job = SyncJob::new(
         SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
             sources: Some(vec![source.clone()]),
-            scope: ProjectScope::Global,
             target_session: Some(native_id.to_string()),
+            ..SyncRunOptions::new(ProjectScope::Global)
         },
         store,
         config,

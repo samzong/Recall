@@ -32,7 +32,7 @@ fn scan_for_sync_reparses_unchanged_session_for_ai_title_backfill() {
     let mtime = file_scan::stat_mtime_ms(&path).unwrap();
 
     let store = setup_store();
-    store.insert_session(&make_existing_session("sess-ai-title", mtime, 1)).unwrap();
+    store.insert_session(&existing_session("claude-code", "sess-ai-title", mtime, 1)).unwrap();
     seed_empty_usage_state(
         &store,
         "claude-code",
@@ -69,7 +69,9 @@ fn scan_for_sync_reparses_unchanged_session_with_stale_event_parser() {
     let mtime = file_scan::stat_mtime_ms(&path).unwrap();
 
     let store = setup_store();
-    store.insert_session(&make_existing_session("sess-event-backfill", mtime, 1)).unwrap();
+    store
+        .insert_session(&existing_session("claude-code", "sess-event-backfill", mtime, 1))
+        .unwrap();
     seed_empty_usage_state(
         &store,
         "claude-code",

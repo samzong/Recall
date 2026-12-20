@@ -135,17 +135,8 @@ pub(crate) fn json_escaped_str_bytes(text: &str) -> usize {
     text.chars().map(json_escaped_char_bytes).sum()
 }
 
-fn decimal_digits(mut value: usize) -> usize {
-    let mut digits = 1;
-    while value >= 10 {
-        value /= 10;
-        digits += 1;
-    }
-    digits
-}
-
 fn rendered_prefix_bytes(seq: u32, role: &Role) -> usize {
-    decimal_digits(seq as usize) + role.as_str().len() + 5
+    seq.max(1).ilog10() as usize + 1 + role.as_str().len() + 5
 }
 
 impl Store {

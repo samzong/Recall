@@ -1,16 +1,10 @@
 use super::*;
-use crate::db::search::{SearchEngine, SearchFilters, TimeRange};
+use crate::db::search::{SearchEngine, SearchFilters};
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 
 fn filters() -> SearchFilters {
-    SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    }
+    SearchFilters::new(ProjectScope::Global)
 }
 
 #[test]

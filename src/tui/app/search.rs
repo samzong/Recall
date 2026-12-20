@@ -110,11 +110,9 @@ impl App {
 
     fn search_filters(&self) -> SearchFilters {
         SearchFilters {
-            scope: self.filters.active.scope.clone(),
             sources: self.source_filter_ids(),
             time_range: self.filters.active.time,
-            thread_role: None,
-            excluded_session_id: None,
+            ..SearchFilters::new(self.filters.active.scope.clone())
         }
     }
 

@@ -20,17 +20,17 @@ fn preview_is_cached_until_reload_and_removed_on_drop() {
     let mut state = ViewingState::default();
     state.load(target.clone(), &store);
     state.ensure_preview(&store);
-    let first = state.local_preview.as_ref().unwrap().as_ref().unwrap().path().to_owned();
+    let first = state.local_preview.as_ref().unwrap().path().to_owned();
     assert!(first.exists());
     state.ensure_preview(&store);
-    assert_eq!(state.local_preview.as_ref().unwrap().as_ref().unwrap().path(), first);
+    assert_eq!(state.local_preview.as_ref().unwrap().path(), first);
     let messages = [message("cached", Role::User, "Updated transcript", 0)];
     store.persist_session_with_usage(&target, &messages, &[], Some(1)).unwrap();
     state.load(target, &store);
     assert!(state.local_preview.is_none());
     assert!(!first.exists());
     state.ensure_preview(&store);
-    let second = state.local_preview.as_ref().unwrap().as_ref().unwrap().path().to_owned();
+    let second = state.local_preview.as_ref().unwrap().path().to_owned();
     assert!(std::fs::read_to_string(&second).unwrap().contains("Updated transcript"));
     state.clear();
     assert!(second.exists());
@@ -171,9 +171,7 @@ fn viewing_preview_renders_related_bundle_with_active_subagent() {
     let mut state = ViewingState::default();
     state.load(child, &store);
     state.ensure_preview(&store);
-    let html =
-        std::fs::read_to_string(state.local_preview.as_ref().unwrap().as_ref().unwrap().path())
-            .unwrap();
+    let html = std::fs::read_to_string(state.local_preview.as_ref().unwrap().path()).unwrap();
     assert!(html.contains("<meta name=\"recall-session-count\" content=\"2\">"));
     assert!(html.contains("class=\"session-panel is-active\" id=\"panel-s1\""));
     assert!(html.contains("root prompt"));
@@ -221,9 +219,7 @@ fn viewing_preview_renders_related_bundle_with_active_subagent() {
         .unwrap();
     state.load(solo_root, &store);
     state.ensure_preview(&store);
-    let solo_html =
-        std::fs::read_to_string(state.local_preview.as_ref().unwrap().as_ref().unwrap().path())
-            .unwrap();
+    let solo_html = std::fs::read_to_string(state.local_preview.as_ref().unwrap().path()).unwrap();
     assert!(!solo_html.contains("recall-session-count"));
     assert!(solo_html.contains("solo prompt"));
 }

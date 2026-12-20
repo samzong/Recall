@@ -101,8 +101,8 @@ impl FilterState {
         }
     }
 
-    pub(crate) fn new(scope: ProjectScope) -> Self {
-        let active = FilterValues::new(scope);
+    pub(crate) fn new() -> Self {
+        let active = FilterValues::new(ProjectScope::Global);
         Self {
             draft: active.clone(),
             active,
@@ -167,18 +167,10 @@ impl FilterState {
         self.set_sort_order(next);
     }
     pub(crate) fn clear_filters(&mut self) {
-        let was_filtered = !self.draft.sources.is_empty()
-            || self.draft.scope != ProjectScope::Global
-            || self.draft.time != TimeRange::All
-            || self.draft.sort != SortOrder::Relevance;
-        self.draft.sources.clear();
-        self.draft.scope = ProjectScope::Global;
-        self.draft.time = TimeRange::All;
-        self.draft.sort = SortOrder::Relevance;
+        let defaults = FilterValues::new(ProjectScope::Global);
+        self.dirty |= self.draft != defaults;
+        self.draft = defaults;
         self.focus = FilterFocus::Source;
-        if was_filtered {
-            self.dirty = true;
-        }
     }
 }
 

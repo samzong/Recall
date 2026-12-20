@@ -66,7 +66,7 @@ pub(crate) fn command_for_target(target: &HandoffTarget, prompt: String) -> Resu
 
 pub(crate) fn target_for(target_id: &str) -> Result<HandoffTarget> {
     let id = target_id.to_ascii_lowercase();
-    let supported = supported_targets();
+    let supported = available_targets_with(|_| true);
     supported.iter().find(|target| target.id == id).cloned().ok_or_else(|| {
         let names =
             supported.iter().map(|target| target.id.as_str()).collect::<Vec<_>>().join(", ");
@@ -79,14 +79,6 @@ pub(crate) fn require_installed(command: &ResumeCommand) -> Result<()> {
         return Ok(());
     }
     anyhow::bail!("{} not found on PATH", command.program)
-}
-
-fn supported_targets() -> Vec<HandoffTarget> {
-    adapters::all_adapters()
-        .into_iter()
-        .filter(|adapter| adapter.start_command(String::new()).is_some())
-        .map(|adapter| target_from_adapter(adapter.as_ref()))
-        .collect()
 }
 
 fn target_from_adapter(adapter: &dyn adapters::SourceAdapter) -> HandoffTarget {

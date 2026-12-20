@@ -66,13 +66,8 @@ impl RelatedSessionGraph {
         confer_rooms_path: Option<&Path>,
     ) -> Result<Self> {
         let root = resolve_root_session(store, session)?;
-        let mut visited = HashSet::new();
-        visited.insert(root.id.clone());
-
-        let mut tree_hosts: Vec<(Session, usize)> = vec![(root.clone(), 0)];
-        let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-        queue.push_back((root.id.clone(), 0));
-
+        let mut visited = HashSet::from([root.id.clone()]);
+        let mut queue = VecDeque::from([(root.id.clone(), 0)]);
         let mut raw_nodes: Vec<RawRelatedNode> = Vec::new();
         while let Some((parent_id, depth)) = queue.pop_front() {
             for (relation, child) in store.child_subagent_links(&parent_id)? {
@@ -84,7 +79,6 @@ impl RelatedSessionGraph {
                     ParentRelation::Spawn => RelatedRelation::Spawn,
                     ParentRelation::Fork | ParentRelation::Resume => RelatedRelation::Fork,
                 };
-                tree_hosts.push((child.clone(), child_depth));
                 queue.push_back((child.id.clone(), child_depth));
                 raw_nodes.push(RawRelatedNode {
                     session: child,
@@ -99,43 +93,29 @@ impl RelatedSessionGraph {
             }
         }
 
-        let mut host_events_cache: HashMap<String, Vec<SessionEventRecord>> = HashMap::new();
-        for (host, host_depth) in &tree_hosts {
+        let hosts = std::iter::once((&root, 0))
+            .chain(raw_nodes.iter().map(|node| (&node.session, node.depth)));
+        let mut host_events = HashMap::new();
+        let mut peers = Vec::new();
+        for (host, depth) in hosts {
             let events = store.list_session_events_for_session(&host.id)?;
-            let peers = resolve_confer_peers_for_host(
+            peers.extend(resolve_confer_peers_for_host(
                 store,
                 host,
-                *host_depth,
+                depth,
                 &events,
                 confer_rooms_path,
                 &mut visited,
-            )?;
-            raw_nodes.extend(peers);
-            host_events_cache.insert(host.id.clone(), events);
+            )?);
+            host_events.insert(host.id.clone(), events);
         }
 
-        let mut child_events_cache: HashMap<String, Vec<SessionEventRecord>> = HashMap::new();
-        let mut related = Vec::with_capacity(raw_nodes.len());
-        for node in raw_nodes {
-            let parent_events = match host_events_cache.get(&node.parent_id) {
-                Some(events) => events.as_slice(),
-                None => &[],
-            };
-            let child_events = if node.relation == RelatedRelation::Peer {
-                Vec::new()
-            } else if let Some(cached) = host_events_cache.get(&node.session.id) {
-                cached.clone()
-            } else if let Some(cached) = child_events_cache.get(&node.session.id) {
-                cached.clone()
-            } else {
-                let loaded = store.list_session_events_for_session(&node.session.id)?;
-                child_events_cache.insert(node.session.id.clone(), loaded.clone());
-                loaded
-            };
+        let mut related = Vec::with_capacity(raw_nodes.len() + peers.len());
+        for node in raw_nodes.into_iter().chain(peers) {
             let spawn_anchor = resolve_spawn_anchors(
-                parent_events,
+                host_events.get(&node.parent_id).map_or(&[], Vec::as_slice),
                 &node.session,
-                &child_events,
+                host_events.get(&node.session.id).map_or(&[], Vec::as_slice),
                 node.room_id.as_deref(),
             );
             let display_title = format_related_title(
@@ -358,9 +338,8 @@ pub(crate) fn resolve_spawn_anchors(
             }
             if is_native {
                 for offset in [1isize, -1, 2, -2] {
-                    let neighbor_idx = idx as isize + offset;
-                    if neighbor_idx >= 0
-                        && let Some(neighbor) = parent_events.get(neighbor_idx as usize)
+                    if let Some(neighbor) =
+                        idx.checked_add_signed(offset).and_then(|i| parent_events.get(i))
                         && (neighbor.name.as_deref() == Some("invoke_subagent")
                             || neighbor.kind == "invoke_subagent")
                         && let Some(seq) = neighbor.message_seq

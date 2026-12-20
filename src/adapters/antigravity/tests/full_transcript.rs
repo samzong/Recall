@@ -24,21 +24,6 @@ pub(super) fn write_transcript(root: &Path, conversation_id: &str, text: &str) -
     write_transcript_at(root, conversation_id, TRANSCRIPT_RELATIVE_PATH, text)
 }
 
-pub(super) fn make_existing_session(
-    source_id: &str,
-    updated_at: i64,
-    message_count: u32,
-) -> Session {
-    Session {
-        source: "antigravity-cli".to_string(),
-        source_id: source_id.to_string(),
-        title: "existing".to_string(),
-        updated_at: Some(updated_at),
-        message_count,
-        ..crate::types::test_support::session(&format!("internal-{source_id}"))
-    }
-}
-
 #[test]
 fn sync_prefers_full_transcript_and_refreshes_compact_indexed_session() {
     let root = temp_antigravity_root("full-refresh");
@@ -124,7 +109,7 @@ fn sync_prefers_full_transcript_and_refreshes_compact_indexed_session() {
     let mtime =
         antigravity_snapshot(&full_entries[0], Some(&db_path)).unwrap().effective_mtime_ms();
     let mut store = setup_store();
-    let mut stale = make_existing_session(cid, mtime, 2);
+    let mut stale = existing_session("antigravity-cli", cid, mtime, 2);
     stale.source_file_path = compact_only.to_str().map(str::to_string);
     let original_uuid = stale.id.clone();
     store.insert_session(&stale).unwrap();

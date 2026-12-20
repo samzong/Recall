@@ -57,14 +57,8 @@ fn sync_skips_forgotten_native_session_across_force_and_usage_only() {
 
     let store = SyncJob::run_for_test(
         SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
             sources: Some(vec!["codex".into()]),
-            scope: ProjectScope::Global,
-            target_session: None,
+            ..SyncRunOptions::new(ProjectScope::Global)
         },
         store,
         config.clone(),
@@ -85,13 +79,8 @@ fn sync_skips_forgotten_native_session_across_force_and_usage_only() {
     let store = SyncJob::run_for_test(
         SyncRunOptions {
             force: true,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
             sources: Some(vec!["codex".into()]),
-            scope: ProjectScope::Global,
-            target_session: None,
+            ..SyncRunOptions::new(ProjectScope::Global)
         },
         store,
         config.clone(),
@@ -104,13 +93,9 @@ fn sync_skips_forgotten_native_session_across_force_and_usage_only() {
     let store = SyncJob::run_for_test(
         SyncRunOptions {
             force: true,
-            verbose: false,
-            emit: false,
             usage_only: true,
-            backfill_events: false,
             sources: Some(vec!["codex".into()]),
-            scope: ProjectScope::Global,
-            target_session: None,
+            ..SyncRunOptions::new(ProjectScope::Global)
         },
         store,
         config,

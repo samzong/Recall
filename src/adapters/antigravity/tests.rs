@@ -3,7 +3,8 @@ use std::io::Cursor;
 
 use super::*;
 use crate::adapters::test_support::{
-    seed_empty_event_state, seed_empty_metadata_state, seed_empty_usage_state, store as setup_store,
+    existing_session, seed_empty_event_state, seed_empty_metadata_state, seed_empty_usage_state,
+    store as setup_store,
 };
 use crate::types::Session;
 use rusqlite::params;
@@ -170,7 +171,7 @@ fn scan_for_sync_skips_unchanged_session() {
     assert_eq!(fresh.sessions[0].source_file_path.as_deref(), transcript.to_str());
     assert_eq!(fresh.sessions[0].usage_parser_version, Some(usage::USAGE_PARSER_VERSION));
 
-    store.insert_session(&make_existing_session(conversation_id, mtime, 1)).unwrap();
+    store.insert_session(&existing_session("antigravity-cli", conversation_id, mtime, 1)).unwrap();
     seed_empty_usage_state(
         &store,
         "antigravity-cli",
@@ -460,7 +461,7 @@ fn parse_antigravity_subagent_handles_nested_original_task_and_metadata_backfill
     let transcript = write_transcript(&root, self_id, &jsonl);
     let mtime = file_scan::stat_mtime_ms(&transcript).unwrap();
     let store = setup_store();
-    store.insert_session(&make_existing_session(self_id, mtime, 0)).unwrap();
+    store.insert_session(&existing_session("antigravity-cli", self_id, mtime, 0)).unwrap();
     seed_empty_event_state(
         &store,
         "antigravity-cli",
@@ -907,7 +908,7 @@ fn empty_wal_is_ignored_and_broken_db_preserves_transcript() {
     let mtime = snap.effective_mtime_ms();
 
     let store = setup_store();
-    store.insert_session(&make_existing_session(cid, mtime, 1)).unwrap();
+    store.insert_session(&existing_session("antigravity-cli", cid, mtime, 1)).unwrap();
     seed_empty_usage_state(
         &store,
         "antigravity-cli",
@@ -991,7 +992,7 @@ fn usage_only_shell_keeps_source_path_and_recovers_acp_meta_cwd() {
     .effective_mtime_ms();
 
     let store = setup_store();
-    let mut existing = make_existing_session(cid, snap_mtime, 1);
+    let mut existing = existing_session("antigravity-cli", cid, snap_mtime, 1);
     existing.directory = None;
     existing.source_file_path = transcript.to_str().map(str::to_string);
     store.insert_session(&existing).unwrap();
@@ -1026,7 +1027,7 @@ fn antigravity_usage_db_availability_preserves_transcript_and_shell_state() {
     let db = root.path().join("usage.db");
     let entry = FileScanEntry { session_id: cid.into(), stat_target: transcript, directory: None };
     let store = setup_store();
-    store.insert_session(&make_existing_session(cid, 1, 1)).unwrap();
+    store.insert_session(&existing_session("antigravity-cli", cid, 1, 1)).unwrap();
     let context = AdapterSyncContext::from_store_for_test(&store, "antigravity-cli").unwrap();
     let meta = context.session_meta().get(cid).unwrap();
     for case in

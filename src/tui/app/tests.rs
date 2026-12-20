@@ -11,7 +11,6 @@ fn app_with_sources() -> App {
     App::empty(
         vec![source("claude", "Claude"), source("cursor", "Cursor"), source("codex", "Codex")],
         AppConfig::default(),
-        ProjectScope::Global,
     )
 }
 
@@ -27,20 +26,8 @@ fn codex_search_result() -> SearchResult {
             source_id: "019e6d8d-588b-7fd2-a326-c525469ed120".to_string(),
             title: "Codex thread".to_string(),
             directory: Some("/tmp/project".to_string()),
-            repo_remote: None,
-            repo_slug: None,
-            repo_name: None,
-            started_at: 0,
-            updated_at: None,
             message_count: 1,
-            entrypoint: None,
-            custom_title: None,
-            summary: None,
-            duration_minutes: None,
-            source_file_path: None,
-            is_import: false,
-            locations: Vec::new(),
-            alternative_versions: 0,
+            ..Default::default()
         },
         snippet: None,
     }

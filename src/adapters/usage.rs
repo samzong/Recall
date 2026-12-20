@@ -1,6 +1,7 @@
 use serde_json::Value;
 
-use crate::adapters::json_util::{usage_json_count, usage_json_i64};
+pub(super) use crate::adapters::json_util::usage_json_count as usage_count;
+use crate::adapters::json_util::usage_json_i64;
 use crate::types::{RawUsageEvent, TokenSource};
 
 impl RawUsageEvent {
@@ -55,8 +56,32 @@ pub(crate) fn normalize_effort(value: &str) -> Option<String> {
     (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("unknown")).then(|| trimmed.to_string())
 }
 
-pub(crate) fn usage_count(usage: &Value, keys: &[&str]) -> i64 {
-    usage_json_count(usage, keys)
+pub(super) fn opt_nonneg_count(value: Option<&Value>) -> Option<i64> {
+    match value {
+        None | Some(Value::Null) => Some(0),
+        Some(value) => usage_json_i64(Some(value)).filter(|n| *n >= 0),
+    }
+}
+
+pub(super) fn non_empty(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
+}
+
+pub(super) fn model_provider(model: &str) -> Option<&'static str> {
+    let tail = model.trim().rsplit('/').next()?.to_ascii_lowercase();
+    [
+        ("claude", "anthropic"),
+        ("gpt", "openai"),
+        ("o1", "openai"),
+        ("o3", "openai"),
+        ("o4", "openai"),
+        ("gemini", "google"),
+        ("grok", "xai"),
+        ("deepseek", "deepseek"),
+        ("qwen", "qwen"),
+    ]
+    .into_iter()
+    .find_map(|(prefix, provider)| tail.starts_with(prefix).then_some(provider))
 }
 
 pub(crate) fn disjoint_output_and_reasoning(

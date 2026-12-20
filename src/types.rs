@@ -423,7 +423,7 @@ pub(crate) struct SessionUsageEventRecord {
     pub(crate) raw_usage_json: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct SearchResult {
     pub(crate) session: Session,
     pub(crate) snippet: Option<String>,

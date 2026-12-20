@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use tracing::debug;
 
 use crate::adapters::AdapterSyncContext;
@@ -58,109 +56,9 @@ impl SourceAdapter for KiloCodeAdapter {
 }
 
 fn open_kilo_db() -> anyhow::Result<Option<rusqlite::Connection>> {
-    let Some(db_path) = resolve_kilo_db_path() else {
+    let Some(db_path) = super::paths::xdg_database("kilo", "KILO_DB") else {
         debug!("Kilo Code DB not found, skipping");
         return Ok(None);
     };
     opencode::open_readonly(&db_path)
-}
-
-fn resolve_kilo_db_path() -> Option<PathBuf> {
-    resolve_kilo_db_path_from(
-        std::env::var("KILO_DB").ok(),
-        std::env::var("XDG_DATA_HOME").ok(),
-        dirs::home_dir()?,
-    )
-}
-
-fn resolve_kilo_db_path_from(
-    kilo_db: Option<String>,
-    xdg_data_home: Option<String>,
-    home: PathBuf,
-) -> Option<PathBuf> {
-    let data_dir = kilo_data_dir(xdg_data_home.as_deref(), &home);
-    let path = match kilo_db.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        Some(":memory:") => return None,
-        Some(raw) => {
-            let candidate = Path::new(raw);
-            if candidate.is_absolute() { candidate.to_path_buf() } else { data_dir.join(raw) }
-        }
-        None => data_dir.join("kilo.db"),
-    };
-    path.exists().then_some(path)
-}
-
-fn kilo_data_dir(xdg_data_home: Option<&str>, home: &Path) -> PathBuf {
-    match xdg_data_home.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(xdg) => PathBuf::from(xdg).join("kilo"),
-        None => home.join(".local/share/kilo"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_path_is_xdg_share_kilo_db() {
-        let empty_home = tempfile::tempdir().unwrap();
-        assert!(resolve_kilo_db_path_from(None, None, empty_home.path().to_path_buf()).is_none());
-
-        let root = tempfile::tempdir().unwrap();
-        let db = root.path().join(".local/share/kilo/kilo.db");
-        fs_write_empty(&db);
-        let resolved = resolve_kilo_db_path_from(None, None, root.path().to_path_buf()).unwrap();
-        assert_eq!(resolved, db);
-    }
-
-    #[test]
-    fn xdg_data_home_overrides_default_root() {
-        let root = tempfile::tempdir().unwrap();
-        let xdg = root.path().join("xdg-data");
-        let db = xdg.join("kilo/kilo.db");
-        fs_write_empty(&db);
-        let resolved = resolve_kilo_db_path_from(
-            None,
-            Some(xdg.to_string_lossy().into_owned()),
-            PathBuf::from("/unused"),
-        )
-        .unwrap();
-        assert_eq!(resolved, db);
-    }
-
-    #[test]
-    fn kilo_db_absolute_path_wins() {
-        let root = tempfile::tempdir().unwrap();
-        let db = root.path().join("custom.db");
-        fs_write_empty(&db);
-        let resolved = resolve_kilo_db_path_from(
-            Some(db.to_string_lossy().into_owned()),
-            None,
-            PathBuf::from("/unused"),
-        )
-        .unwrap();
-        assert_eq!(resolved, db);
-    }
-
-    #[test]
-    fn kilo_db_relative_path_is_under_data_dir() {
-        let root = tempfile::tempdir().unwrap();
-        let xdg = root.path().join("xdg-data");
-        let db = xdg.join("kilo/alt.db");
-        fs_write_empty(&db);
-        let resolved = resolve_kilo_db_path_from(
-            Some("alt.db".to_string()),
-            Some(xdg.to_string_lossy().into_owned()),
-            PathBuf::from("/unused"),
-        )
-        .unwrap();
-        assert_eq!(resolved, db);
-    }
-
-    fn fs_write_empty(path: &Path) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(path, []).unwrap();
-    }
 }

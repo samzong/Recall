@@ -110,67 +110,24 @@ fn ensure_bin_file(path: &Path) -> Result<()> {
 }
 
 fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
-    match host {
-        Host::Claude => Some(vec![
-            "mcp".into(),
-            "add".into(),
-            "--scope".into(),
-            "user".into(),
-            SERVER_NAME.into(),
-            "--".into(),
-            bin.into(),
-            SERVER_ARG.into(),
-        ]),
-        Host::Codex => Some(vec![
-            "mcp".into(),
-            "add".into(),
-            SERVER_NAME.into(),
-            "--".into(),
-            bin.into(),
-            SERVER_ARG.into(),
-        ]),
-        Host::Antigravity => Some(vec![
-            "mcp".into(),
-            "add".into(),
-            SERVER_NAME.into(),
-            "--".into(),
-            bin.into(),
-            SERVER_ARG.into(),
-        ]),
-        Host::Grok => Some(vec![
-            "mcp".into(),
-            "add".into(),
-            "--scope".into(),
-            "user".into(),
-            SERVER_NAME.into(),
-            "--".into(),
-            bin.into(),
-            SERVER_ARG.into(),
-        ]),
-        Host::Cursor => None,
-    }
+    let args: &[&str] = match host {
+        Host::Claude | Host::Grok => {
+            &["mcp", "add", "--scope", "user", SERVER_NAME, "--", bin, SERVER_ARG]
+        }
+        Host::Codex | Host::Antigravity => &["mcp", "add", SERVER_NAME, "--", bin, SERVER_ARG],
+        Host::Cursor => return None,
+    };
+    Some(args.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
 fn remove_args(host: Host) -> Option<Vec<String>> {
-    match host {
-        Host::Claude => Some(vec![
-            "mcp".into(),
-            "remove".into(),
-            SERVER_NAME.into(),
-            "-s".into(),
-            "user".into(),
-        ]),
-        Host::Codex => Some(vec!["mcp".into(), "remove".into(), SERVER_NAME.into()]),
-        Host::Antigravity => Some(vec!["mcp".into(), "remove".into(), SERVER_NAME.into()]),
-        Host::Grok => Some(vec![
-            "mcp".into(),
-            "remove".into(),
-            "--scope".into(),
-            "user".into(),
-            SERVER_NAME.into(),
-        ]),
-        Host::Cursor => None,
-    }
+    let args: &[&str] = match host {
+        Host::Claude => &["mcp", "remove", SERVER_NAME, "-s", "user"],
+        Host::Codex | Host::Antigravity => &["mcp", "remove", SERVER_NAME],
+        Host::Grok => &["mcp", "remove", "--scope", "user", SERVER_NAME],
+        Host::Cursor => return None,
+    };
+    Some(args.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
 fn run_hosts(hosts: Vec<Host>, dry_run: bool, action: HostAction) -> Result<()> {

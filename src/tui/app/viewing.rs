@@ -4,8 +4,8 @@ use super::*;
 use crate::session::related::RelatedSessionGraph;
 use crate::share::{BundledSessionInput, ShareRenderOptions};
 use crate::tui::share_state::{
-    PreviewResponse, PreviewTarget, SharePickerItem, SharePickerState, SharePublishOutcome,
-    SharePublishResponse, load_session_preview_input,
+    PreviewResponse, PreviewTarget, SharePickerItem, SharePickerState, SharePublishResponse,
+    load_session_preview_input,
 };
 use crate::tui::viewing_state::load_bundled_inputs_from_store;
 use std::sync::Arc;
@@ -123,17 +123,15 @@ impl App {
     }
 
     fn dispatch_session_preview(&mut self, store: &Store, session: crate::types::Session) {
-        let cached = self.viewing.local_preview.as_ref().and_then(|file| {
-            (self.viewing.preview_session_id.as_deref() == Some(session.id.as_str()))
-                .then(|| file.as_ref().ok().cloned())
-                .flatten()
-        });
+        let cached = self
+            .viewing
+            .local_preview
+            .as_ref()
+            .filter(|_| self.viewing.preview_session_id.as_deref() == Some(session.id.as_str()))
+            .cloned();
         let db_path = store.conn.path().filter(|p| !p.is_empty()).map(PathBuf::from);
         let preloaded = if cached.is_none() && db_path.is_none() {
-            Some(
-                load_session_preview_input(store, &session, None)
-                    .map_err(|error| error.to_string()),
-            )
+            Some(load_session_preview_input(store, &session).map_err(|error| error.to_string()))
         } else {
             None
         };
@@ -147,7 +145,7 @@ impl App {
             }
             match db_path {
                 Some(path) => Store::open_read_only_at(&path)
-                    .and_then(|store| load_session_preview_input(&store, &session, None))
+                    .and_then(|store| load_session_preview_input(&store, &session))
                     .and_then(|input| input.render())
                     .map(Arc::new)
                     .map_err(|error| error.to_string()),
@@ -229,7 +227,7 @@ impl App {
                                     .is_some_and(|session| session.id == *session_id),
                             }
                         {
-                            self.viewing.local_preview = Some(Ok(file));
+                            self.viewing.local_preview = Some(file);
                             self.viewing.preview_session_id = Some(session_id.clone());
                         }
                     }
@@ -309,17 +307,22 @@ impl App {
     }
 
     fn preview_share_picker(&mut self, store: &Store) {
-        let Some(picker) = self.share_picker.as_mut() else {
+        let Some(picker) = &self.share_picker else {
             return;
         };
-        if let Some(file) = picker.local_preview.take() {
-            self.last_opened_preview = Some((self.preview_request_id, Arc::new(file)));
-        }
         let selected: Vec<SharePickerItem> =
             picker.items.iter().filter(|item| item.checked).cloned().collect();
         if selected.is_empty() {
             return;
         }
+        self.dispatch_bundle_preview(store, selected);
+    }
+
+    pub(super) fn dispatch_bundle_preview(
+        &mut self,
+        store: &Store,
+        selected: Vec<SharePickerItem>,
+    ) {
         let db_path = store.conn.path().filter(|p| !p.is_empty()).map(PathBuf::from);
         let preloaded = if db_path.is_none() {
             Some(load_bundled_inputs_from_store(store, &selected).map_err(|e| e.to_string()))
@@ -394,11 +397,6 @@ impl App {
                 &[input],
                 &ShareRenderOptions::default(),
             )
-            .map(|res| SharePublishOutcome {
-                url: res.url,
-                session_count: res.session_count,
-                bundle_diff: res.bundle_diff,
-            })
             .map_err(|e| e.to_string());
             let _ = tx.send(SharePublishResponse { request_id, result });
         });

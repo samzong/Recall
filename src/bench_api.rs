@@ -633,13 +633,7 @@ impl SearchIndex {
     }
 
     fn filters() -> SearchFilters {
-        SearchFilters {
-            sources: None,
-            time_range: TimeRange::All,
-            scope: ProjectScope::Global,
-            thread_role: None,
-            excluded_session_id: None,
-        }
+        SearchFilters::new(ProjectScope::Global)
     }
 
     pub fn keyword_search(&self, query: &str) -> usize {

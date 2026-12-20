@@ -12,10 +12,7 @@ pub(super) fn deserialize_opt_u32<'de, D>(deserializer: D) -> Result<Option<u32>
 where
     D: Deserializer<'de>,
 {
-    let Some(value) = Option::<Value>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    match value {
+    match Value::deserialize(deserializer)? {
         Value::Null => Ok(None),
         Value::Number(num) => {
             if let Some(unsigned) = num.as_u64() {
@@ -77,10 +74,7 @@ pub(super) fn deserialize_opt_bool<'de, D>(deserializer: D) -> Result<Option<boo
 where
     D: Deserializer<'de>,
 {
-    let Some(value) = Option::<Value>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    match value {
+    match Value::deserialize(deserializer)? {
         Value::Null => Ok(None),
         Value::Bool(flag) => Ok(Some(flag)),
         Value::String(text) => match text.trim() {
@@ -112,10 +106,7 @@ pub(super) fn deserialize_opt_string<'de, D>(deserializer: D) -> Result<Option<S
 where
     D: Deserializer<'de>,
 {
-    let Some(value) = Option::<Value>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    match value {
+    match Value::deserialize(deserializer)? {
         Value::Null => Ok(None),
         Value::String(text) => Ok(Some(text)),
         _ => Err(de::Error::custom(
@@ -128,10 +119,7 @@ pub(super) fn deserialize_opt_source<'de, D>(deserializer: D) -> Result<Option<S
 where
     D: Deserializer<'de>,
 {
-    let Some(value) = Option::<Value>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    match value {
+    match Value::deserialize(deserializer)? {
         Value::Null => Ok(None),
         Value::String(text) => parse_source_string(&text).map_err(de::Error::custom),
         Value::Array(items) => parse_source_array(&items).map(Some).map_err(de::Error::custom),
@@ -174,28 +162,13 @@ fn parse_source_array(items: &[Value]) -> Result<String, &'static str> {
     Ok(joined.join(","))
 }
 
-pub(super) fn deserialize_opt_cursor<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+pub(super) fn deserialize_opt_opaque_json<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    deserialize_opt_opaque_json(deserializer)
-}
-
-pub(super) fn deserialize_opt_event_ref<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    deserialize_opt_opaque_json(deserializer)
-}
-
-fn deserialize_opt_opaque_json<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let Some(value) = Option::<Value>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    match value {
+    match Value::deserialize(deserializer)? {
         Value::Null => Ok(None),
         Value::Object(map) => serialize_opaque_object(map).map(Some).map_err(de::Error::custom),
         Value::String(text) => validate_opaque_string(text).map(Some).map_err(de::Error::custom),
@@ -229,10 +202,7 @@ pub(super) fn deserialize_opt_evidence_part<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    let Some(value) = Option::<Value>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    match value {
+    match Value::deserialize(deserializer)? {
         Value::Null => Ok(None),
         Value::String(text) => match text.trim() {
             "payload" => Ok(Some(EvidencePart::Payload)),

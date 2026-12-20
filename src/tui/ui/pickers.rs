@@ -375,8 +375,7 @@ mod bounds_tests {
     fn picker_bounds_at_tiny_terminal_sizes() {
         let store = Store::open_in_memory().unwrap();
         let mut app = App::new(&store, Vec::new(), AppConfig::default());
-        app.share_picker =
-            Some(SharePickerState { items: Vec::new(), selected: 0, local_preview: None });
+        app.share_picker = Some(SharePickerState { items: Vec::new(), selected: 0 });
         let renderers: [fn(&mut Frame, &App); 4] = [
             render_subagents_picker,
             |frame, app| render_handoff_target_picker(frame, app, &mut Vec::new()),

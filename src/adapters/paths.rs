@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const VSCODE_HOSTS: &[&str] = &[
     "Code",
@@ -21,6 +21,35 @@ pub(crate) fn resolve_home_dir(
         return Ok(None);
     }
     Ok(Some(dir))
+}
+
+pub(super) fn xdg_database(app: &str, override_key: &str) -> Option<PathBuf> {
+    database_path(
+        app,
+        std::env::var(override_key).ok().as_deref(),
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
+        &dirs::home_dir()?,
+    )
+}
+
+fn database_path(
+    app: &str,
+    database: Option<&str>,
+    xdg: Option<&str>,
+    home: &Path,
+) -> Option<PathBuf> {
+    let root = xdg
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join(app);
+    let path = match database.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(":memory:") => return None,
+        Some(raw) => root.join(raw),
+        None => root.join(format!("{app}.db")),
+    };
+    path.exists().then_some(path)
 }
 
 pub(crate) fn env_path_dir(name: &str) -> Option<PathBuf> {
@@ -180,5 +209,28 @@ mod tests {
         assert!(expand_user_path("~/.qwen").unwrap().ends_with(".qwen"));
         assert_eq!(expand_user_path("/tmp/qwen").unwrap(), PathBuf::from("/tmp/qwen"));
         assert_eq!(expand_user_path("~").unwrap(), dirs::home_dir().unwrap());
+    }
+
+    #[test]
+    fn xdg_database_paths_respect_overrides() {
+        for app in ["kilo", "mimocode"] {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path();
+            let xdg = home.join("xdg-data");
+            let default = home.join(".local/share").join(app).join(format!("{app}.db"));
+            let custom = home.join("custom.db");
+            assert_eq!(database_path(app, None, None, home), None);
+            for (database, data_home, expected) in [
+                (None, None, default),
+                (None, xdg.to_str(), xdg.join(app).join(format!("{app}.db"))),
+                (custom.to_str(), None, custom.clone()),
+                (Some("alt.db"), xdg.to_str(), xdg.join(app).join("alt.db")),
+            ] {
+                std::fs::create_dir_all(expected.parent().unwrap()).unwrap();
+                std::fs::write(&expected, []).unwrap();
+                assert_eq!(database_path(app, database, data_home, home), Some(expected));
+            }
+            assert_eq!(database_path(app, Some(":memory:"), None, home), None);
+        }
     }
 }

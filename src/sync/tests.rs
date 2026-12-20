@@ -320,16 +320,7 @@ fn single_session_job(adapters: &[Box<dyn SourceAdapter>], target: &str) -> Sync
 
 fn global_job(adapters: &[Box<dyn SourceAdapter>]) -> SyncJob {
     SyncJob::new(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope: ProjectScope::Global,
-            target_session: None,
-        },
+        SyncRunOptions::new(ProjectScope::Global),
         Store::open_in_memory().unwrap(),
         AppConfig::default(),
         adapters,
@@ -763,16 +754,7 @@ impl SourceAdapter for TwoProjectAdapter {
 fn scoped_job(scope: ProjectScope) -> (SyncJob, Vec<Box<dyn SourceAdapter>>) {
     let adapters: Vec<Box<dyn SourceAdapter>> = vec![Box::new(TwoProjectAdapter)];
     let job = SyncJob::new(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope,
-            target_session: None,
-        },
+        SyncRunOptions::new(scope),
         Store::open_in_memory().unwrap(),
         AppConfig::default(),
         &adapters,
@@ -932,16 +914,7 @@ fn skipped_observation_applies_path_exclusion_after_success() {
     let config =
         AppConfig { excluded_paths: vec!["**/observed.jsonl".to_string()], ..Default::default() };
     let mut job = SyncJob::new(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope: ProjectScope::Global,
-            target_session: None,
-        },
+        SyncRunOptions::new(ProjectScope::Global),
         Store::open_in_memory().unwrap(),
         config,
         &adapters,
@@ -1198,16 +1171,7 @@ fn source_path_backfill_runs_after_scope_and_before_time_filter() {
     let mut config = AppConfig::default();
     config.sync_window = crate::config::SyncWindow::Today;
     let mut global_job = SyncJob::new(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope: ProjectScope::Global,
-            target_session: None,
-        },
+        SyncRunOptions::new(ProjectScope::Global),
         Store::open_in_memory().unwrap(),
         config,
         &adapters,
@@ -1223,16 +1187,7 @@ fn source_path_backfill_runs_after_scope_and_before_time_filter() {
     );
 
     let mut scoped_job = SyncJob::new(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope: ProjectScope::Directory("/repo/root".to_string()),
-            target_session: None,
-        },
+        SyncRunOptions::new(ProjectScope::Directory("/repo/root".to_string())),
         Store::open_in_memory().unwrap(),
         AppConfig::default(),
         &adapters,
@@ -1294,16 +1249,7 @@ fn excluded_source_file_path_blocks_fresh_and_force_sync() {
             ..Default::default()
         };
         let mut job = SyncJob::new(
-            SyncRunOptions {
-                force,
-                verbose: false,
-                emit: false,
-                usage_only: false,
-                backfill_events: false,
-                sources: None,
-                scope: ProjectScope::Global,
-                target_session: None,
-            },
+            SyncRunOptions { force, ..SyncRunOptions::new(ProjectScope::Global) },
             Store::open_in_memory().unwrap(),
             config,
             &adapters,

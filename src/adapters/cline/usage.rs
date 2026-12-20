@@ -4,7 +4,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::adapters::json_util::{json_i64, rfc3339_ms, usage_json_i64};
+use crate::adapters::json_util::{json_i64, rfc3339_ms};
+use crate::adapters::usage::{model_provider, non_empty, opt_nonneg_count};
 use crate::types::RawUsageEvent;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 1;
@@ -14,17 +15,6 @@ const ROO_GROSS_INPUT_FROM_MS: i64 = 1_762_041_600_000;
 pub(crate) enum TaskDialect {
     Cline,
     Roo,
-}
-
-fn opt_nonneg_count(value: Option<&Value>) -> Result<i64, ()> {
-    match value {
-        None | Some(Value::Null) => Ok(0),
-        Some(value) => usage_json_i64(Some(value)).filter(|n| *n >= 0).ok_or(()),
-    }
-}
-
-fn non_empty(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
 }
 
 fn infer_provider_from_model(model: &str) -> Option<&'static str> {
@@ -48,31 +38,16 @@ fn infer_provider_from_model(model: &str) -> Option<&'static str> {
             return Some(mapped);
         }
     }
-    let lower = model.trim().to_ascii_lowercase();
-    let tail = lower.rsplit('/').next().unwrap_or(&lower);
-    if tail.starts_with("claude") {
-        Some("anthropic")
-    } else if tail.starts_with("gpt")
-        || tail.starts_with("o1")
-        || tail.starts_with("o3")
-        || tail.starts_with("o4")
-    {
-        Some("openai")
-    } else if tail.starts_with("gemini") {
-        Some("google")
-    } else if tail.starts_with("deepseek") {
-        Some("deepseek")
-    } else if tail.starts_with("qwen") {
-        Some("qwen")
-    } else if tail.starts_with("kimi") || tail.starts_with("moonshot") {
-        Some("moonshot")
-    } else if tail.starts_with("minimax") {
-        Some("minimax")
-    } else if tail.starts_with("grok") {
-        Some("xai")
-    } else {
-        None
-    }
+    model_provider(model).or_else(|| {
+        let tail = model.trim().rsplit('/').next()?.to_ascii_lowercase();
+        if tail.starts_with("kimi") || tail.starts_with("moonshot") {
+            Some("moonshot")
+        } else if tail.starts_with("minimax") {
+            Some("minimax")
+        } else {
+            None
+        }
+    })
 }
 
 fn extract_tag_value(block: &str, tag: &str) -> Option<String> {
@@ -179,7 +154,7 @@ pub(super) fn extract_task_usage(input: TaskUsageInput<'_>) -> Vec<RawUsageEvent
             continue;
         }
 
-        let (Ok(raw_in), Ok(output_tokens), Ok(cache_read_tokens), Ok(cache_write_tokens)) = (
+        let (Some(raw_in), Some(output_tokens), Some(cache_read_tokens), Some(cache_write_tokens)) = (
             opt_nonneg_count(payload.get("tokensIn")),
             opt_nonneg_count(payload.get("tokensOut")),
             opt_nonneg_count(payload.get("cacheReads")),
@@ -288,7 +263,7 @@ pub(super) fn extract_cli_usage(
         let Some(metrics) = message.get("metrics").filter(|v| v.is_object()) else {
             continue;
         };
-        let (Ok(raw_in), Ok(output_tokens), Ok(cache_read_tokens), Ok(cache_write_tokens)) = (
+        let (Some(raw_in), Some(output_tokens), Some(cache_read_tokens), Some(cache_write_tokens)) = (
             opt_nonneg_count(metrics.get("inputTokens")),
             opt_nonneg_count(metrics.get("outputTokens")),
             opt_nonneg_count(metrics.get("cacheReadTokens")),

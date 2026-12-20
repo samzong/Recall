@@ -40,7 +40,6 @@ impl ExportFormat {
 }
 
 pub(crate) struct ExportResponse {
-    request_id: u64,
     skipped_missing: usize,
     result: Result<String, String>,
 }
@@ -52,7 +51,6 @@ pub(crate) struct ExportState {
     pub(crate) origin: ExportOrigin,
     pub(crate) sessions: Vec<Session>,
     pub(super) skipped_missing: usize,
-    request_id: u64,
     rx: Option<mpsc::Receiver<ExportResponse>>,
 }
 
@@ -299,8 +297,6 @@ impl App {
             return;
         }
 
-        self.export.request_id = self.export.request_id.wrapping_add(1);
-        let request_id = self.export.request_id;
         let (tx, rx) = mpsc::channel();
         self.export.rx = Some(rx);
         self.status_message = Some(format!("Exporting to {path}..."));
@@ -318,7 +314,7 @@ impl App {
                     })
                     .map(|()| path)
                     .map_err(|error| error.to_string());
-                let _ = tx.send(ExportResponse { request_id, skipped_missing, result });
+                let _ = tx.send(ExportResponse { skipped_missing, result });
             });
             return;
         }
@@ -343,7 +339,7 @@ impl App {
                 })
                 .map(|()| path)
                 .map_err(|error| error.to_string());
-            let _ = tx.send(ExportResponse { request_id, skipped_missing, result });
+            let _ = tx.send(ExportResponse { skipped_missing, result });
         });
     }
 
@@ -361,9 +357,6 @@ impl App {
             }
         };
         self.export.rx = None;
-        if response.request_id != self.export.request_id {
-            return;
-        }
         self.status_message = Some(match response.result {
             Ok(path) if response.skipped_missing > 0 => {
                 format!("Exported to {path} ({} already missing)", response.skipped_missing)

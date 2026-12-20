@@ -1,4 +1,4 @@
-use super::{FileHistoryQuery, SearchEngine, SearchFilters, SessionEventQuery, TimeRange};
+use super::{FileHistoryQuery, SearchEngine, SearchFilters, SessionEventQuery};
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::types::{RawSessionEvent, Session};
@@ -29,13 +29,7 @@ fn search_keeps_short_and_mixed_terms_without_embeddings() {
             rusqlite::params![cjk, crate::utils::text_needs_trigram(cjk)],
         )
         .unwrap();
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Global);
     let engine = SearchEngine::new(&store.conn);
 
     let short = engine.search("rx", &filters, 10).unwrap();
@@ -185,13 +179,7 @@ fn message_search_returns_distinct_anchors_and_match_centered_excerpts() {
     ] {
         store.conn.execute("INSERT INTO messages (session_id, seq, role, content) VALUES (?1, ?2, 'assistant', ?3)", rusqlite::params![id, seq, content]).unwrap();
     }
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Global);
     let engine = SearchEngine::new(&store.conn);
     let hits = engine.search_messages("evidencekeyword", &filters, Some("s"), 10).unwrap();
     assert_eq!(hits.len(), 2);

@@ -266,13 +266,12 @@ fn search_preview_focus_keeps_session_list_typing_and_renders_full_transcript_pr
     assert!(status_row.contains("v preview"), "preview status bar: {status_row}");
 
     app.viewing.ensure_preview_for_session(&store, &session);
-    let first_path =
-        app.viewing.local_preview.as_ref().unwrap().as_ref().unwrap().path().to_owned();
+    let first_path = app.viewing.local_preview.as_ref().unwrap().path().to_owned();
     let html = std::fs::read_to_string(&first_path).unwrap();
     assert!(html.contains("message-body-34"));
 
     app.viewing.ensure_preview_for_session(&store, &session);
-    assert_eq!(app.viewing.local_preview.as_ref().unwrap().as_ref().unwrap().path(), first_path);
+    assert_eq!(app.viewing.local_preview.as_ref().unwrap().path(), first_path);
 
     app.sync_in_flight = true;
     app.apply_sync_response(&store, Ok(()));

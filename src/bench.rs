@@ -4,7 +4,7 @@ use std::time::Instant;
 use anyhow::Result;
 use serde::Deserialize;
 
-use crate::db::search::{SearchEngine, SearchFilters, TimeRange};
+use crate::db::search::{SearchEngine, SearchFilters};
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::types::SearchResult;
@@ -20,13 +20,7 @@ pub(crate) fn run_search(query: &str) -> Result<()> {
     let open_ms = t_open.elapsed().as_millis();
 
     let engine = SearchEngine::new(&store.conn);
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Global);
 
     let t_search = Instant::now();
     let results = engine.search(query, &filters, 20)?;
@@ -121,13 +115,7 @@ pub(crate) fn evaluate(
     entries: &[EvalEntry],
     top_k_max: usize,
 ) -> Result<EvalReport> {
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Global);
     let mut report = EvalReport { total: entries.len(), ..Default::default() };
 
     for entry in entries {

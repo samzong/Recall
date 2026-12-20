@@ -1,8 +1,8 @@
 use super::*;
 use crate::adapters::test_support::{
-    seed_empty_event_state, seed_empty_metadata_state, seed_empty_usage_state, store as setup_store,
+    existing_session, seed_empty_event_state, seed_empty_metadata_state, seed_empty_usage_state,
+    store as setup_store,
 };
-use crate::types::Session;
 
 fn temp_root(label: &str) -> PathBuf {
     let root =
@@ -17,17 +17,6 @@ fn write_task(root: &Path, task_id: &str, messages: &str) -> PathBuf {
     let path = task_dir.join("ui_messages.json");
     fs::write(&path, messages).unwrap();
     path
-}
-
-fn make_existing_session(source_id: &str, updated_at: i64, message_count: u32) -> Session {
-    Session {
-        source: "cline".to_string(),
-        source_id: source_id.to_string(),
-        title: "existing".to_string(),
-        updated_at: Some(updated_at),
-        message_count,
-        ..crate::types::test_support::session(&format!("internal-{source_id}"))
-    }
 }
 
 #[test]
@@ -286,7 +275,7 @@ fn scan_for_sync_skips_unchanged_session() {
     let mtime = file_scan::stat_mtime_ms(&path).unwrap();
 
     let store = setup_store();
-    store.insert_session(&make_existing_session("1765706891317", mtime, 1)).unwrap();
+    store.insert_session(&existing_session("cline", "1765706891317", mtime, 1)).unwrap();
     seed_empty_usage_state(&store, "cline", "1765706891317", USAGE_PARSER_VERSION, Some(mtime));
 
     let result = scan_task_dirs_for_sync(

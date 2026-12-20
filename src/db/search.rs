@@ -28,6 +28,18 @@ pub(crate) struct SearchFilters {
     pub(crate) excluded_session_id: Option<String>,
 }
 
+impl SearchFilters {
+    pub(crate) fn new(scope: ProjectScope) -> Self {
+        Self {
+            scope,
+            sources: None,
+            time_range: TimeRange::All,
+            thread_role: None,
+            excluded_session_id: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SessionEventQuery<'a> {
     pub(crate) kinds: Option<&'a [String]>,
@@ -204,10 +216,7 @@ impl<'a> SearchEngine<'a> {
 
         let filters = SearchFilters {
             sources: query.sources.map(<[String]>::to_vec),
-            time_range: TimeRange::All,
-            scope: query.scope.clone(),
-            thread_role: None,
-            excluded_session_id: None,
+            ..SearchFilters::new(query.scope.clone())
         };
         apply_filters(&mut sql, &mut params, &mut param_idx, &filters);
 

@@ -83,7 +83,7 @@ fn run_worker(
         }
 
         let local = run_request(&store, &engine, &request);
-        let local_view = local.as_ref().ok().map(|results| clone_results(results));
+        let local_view = local.as_ref().ok().cloned();
         send_result(&response_tx, &request, local, false);
 
         let Some(local_results) = local_view else { continue };
@@ -120,16 +120,6 @@ fn run_worker(
         merged.truncate(SEARCH_LIMIT);
         send_result(&response_tx, &request, Ok(merged), true);
     }
-}
-
-fn clone_results(results: &[SearchResult]) -> Vec<SearchResult> {
-    results
-        .iter()
-        .map(|result| SearchResult {
-            session: result.session.clone(),
-            snippet: result.snippet.clone(),
-        })
-        .collect()
 }
 
 fn run_request(

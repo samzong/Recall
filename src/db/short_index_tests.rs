@@ -1,4 +1,4 @@
-use super::search::{SearchEngine, SearchFilters, TimeRange};
+use super::search::{SearchEngine, SearchFilters};
 use super::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::types::{Role, test_support};
@@ -30,13 +30,7 @@ fn short_index_upgrade_preserves_search_through_resume_and_deletion() {
     store
         .insert_messages(&[test_support::message("added", Role::User, "prefix魑後中文", 1)])
         .unwrap();
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Global);
     let queries =
         ["中", "中文", "中a", "中á", "中Σ", "𠀀", "한글", "日本", "中 中文", "prefix 中文", "魑"];
     let sessions = |store: &Store, query| {
@@ -121,13 +115,7 @@ fn lean_short_rebuild_keeps_readers_live_and_import_bounded() {
     assert!(store.short_index_backfill_pending().unwrap());
     let reader = Store::open_read_only_at(&path).unwrap();
     assert_eq!(reader.conn.query_row("PRAGMA query_only", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Global,
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Global);
     let results = |store: &Store| {
         ["会话", "中", "魑魅", "prefix 会话"].map(|query| {
             let engine = SearchEngine::new(&store.conn);

@@ -263,12 +263,12 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
         Box::new(codewhale::CodeWhaleAdapter),
         Box::new(opencode::OpenCodeAdapter),
         Box::new(codex::CodexAdapter),
-        Box::new(pi::PiAdapter),
-        Box::new(omp::OmpAdapter),
-        Box::new(prime_agent::PrimeAgentAdapter),
-        Box::new(gjc::GjcAdapter),
-        Box::new(kimchi::KimchiAdapter),
-        Box::new(senpi::SenpiAdapter),
+        Box::new(pi_session::Format::Pi),
+        Box::new(pi_session::Format::Omp),
+        Box::new(pi_session::Format::PrimeAgent),
+        Box::new(pi_session::Format::Gjc),
+        Box::new(pi_session::Format::Kimchi),
+        Box::new(pi_session::Format::Senpi),
         Box::new(rx_agent::RxAgentAdapter),
         Box::new(antigravity::AntigravityAdapter::Cli),
         Box::new(antigravity::AntigravityAdapter::Desktop),
@@ -387,6 +387,22 @@ pub(crate) fn dashboard_source_labels() -> Vec<(String, String)> {
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::db::store::{SessionTopologyWrite, Store};
+
+    pub(super) fn existing_session(
+        source: &str,
+        source_id: &str,
+        updated_at: i64,
+        message_count: u32,
+    ) -> crate::types::Session {
+        crate::types::Session {
+            source: source.to_string(),
+            source_id: source_id.to_string(),
+            title: "existing".to_string(),
+            updated_at: Some(updated_at),
+            message_count,
+            ..crate::types::test_support::session(&format!("internal-{source_id}"))
+        }
+    }
 
     pub(crate) fn store() -> crate::db::store::Store {
         crate::db::store::Store::open_in_memory().unwrap()

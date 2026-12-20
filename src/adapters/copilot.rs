@@ -687,9 +687,8 @@ mod tests {
 
     use super::*;
     use crate::adapters::test_support::{
-        seed_empty_event_state, seed_empty_metadata_state, store as setup_store,
+        existing_session, seed_empty_event_state, seed_empty_metadata_state, store as setup_store,
     };
-    use crate::types::Session;
 
     fn temp_copilot_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
@@ -730,17 +729,6 @@ mod tests {
         writeln!(f, "{start}").unwrap();
         writeln!(f, "{user}").unwrap();
         events_path
-    }
-
-    fn make_existing_session(source_id: &str, updated_at: i64, message_count: u32) -> Session {
-        Session {
-            source: "copilot-cli".to_string(),
-            source_id: source_id.to_string(),
-            title: "existing".to_string(),
-            updated_at: Some(updated_at),
-            message_count,
-            ..crate::types::test_support::session(&format!("internal-{source_id}"))
-        }
     }
 
     #[test]
@@ -947,7 +935,7 @@ mod tests {
         let mtime = file_scan::stat_mtime_ms(&events_path).unwrap();
 
         let store = setup_store();
-        store.insert_session(&make_existing_session(uuid, mtime, 1)).unwrap();
+        store.insert_session(&existing_session("copilot-cli", uuid, mtime, 1)).unwrap();
         seed_empty_event_state(&store, "copilot-cli", uuid, EVENT_PARSER_VERSION, Some(mtime));
 
         seed_empty_metadata_state(&store, "copilot-cli", uuid, METADATA_PARSER_VERSION);

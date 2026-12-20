@@ -35,8 +35,7 @@ pub(crate) fn run_cli(
                     usage_only: true,
                     backfill_events: true,
                     sources,
-                    scope,
-                    target_session: None,
+                    ..SyncRunOptions::new(scope)
                 },
                 store,
                 AppConfig::load()?,
@@ -52,16 +51,7 @@ pub(crate) fn run_cli(
         let sources = resolve_source_filter(source_filter, &labels)?;
         let scope = Store::open()?.resolve_scope(project_filter)?.announce();
         run_sync_job_with(
-            SyncRunOptions {
-                force,
-                verbose,
-                emit: true,
-                usage_only: false,
-                backfill_events: false,
-                sources,
-                scope,
-                target_session: None,
-            },
+            SyncRunOptions { force, verbose, emit: true, sources, ..SyncRunOptions::new(scope) },
             None,
         )?;
         compact_database_if_bloated()
@@ -100,16 +90,7 @@ fn compact_database_if_bloated() -> Result<()> {
 }
 
 fn usage_sync_options() -> SyncRunOptions {
-    SyncRunOptions {
-        force: false,
-        verbose: false,
-        emit: false,
-        usage_only: true,
-        backfill_events: false,
-        sources: None,
-        scope: ProjectScope::Global,
-        target_session: None,
-    }
+    SyncRunOptions { usage_only: true, ..SyncRunOptions::new(ProjectScope::Global) }
 }
 
 pub(crate) fn run_usage_sync_job() -> Result<()> {
@@ -130,19 +111,7 @@ pub(crate) fn run_sync_job_inner(options: SyncRunOptions) -> Result<()> {
 }
 
 pub(crate) fn scan_remote_scope(scope: ProjectScope) -> Result<()> {
-    run_sync_job_with(
-        SyncRunOptions {
-            force: false,
-            verbose: false,
-            emit: false,
-            usage_only: false,
-            backfill_events: false,
-            sources: None,
-            scope,
-            target_session: None,
-        },
-        None,
-    )
+    run_sync_job_with(SyncRunOptions::new(scope), None)
 }
 
 fn run_with_sync_lock<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {

@@ -2,7 +2,7 @@ use crate::adapters::ResumeCommand;
 use crate::db::store::Store;
 use crate::session::related::{RelatedRelation, RelatedSessionGraph, format_related_title};
 use crate::share::BundledSessionInput;
-use crate::share::{BundleDiff, MAX_BUNDLE_SESSIONS};
+use crate::share::{MAX_BUNDLE_SESSIONS, PublishBundleResult};
 use crate::tui::viewing_state::load_bundled_inputs_from_store;
 use crate::types::Session;
 use crate::types::{Message, SessionEventRecord, SessionUsageEventRecord};
@@ -95,7 +95,6 @@ pub(crate) struct SharePickerItem {
 pub(crate) struct SharePickerState {
     pub(crate) items: Vec<SharePickerItem>,
     pub(crate) selected: usize,
-    pub(crate) local_preview: Option<tempfile::NamedTempFile>,
 }
 
 impl SharePickerState {
@@ -133,7 +132,7 @@ impl SharePickerState {
                 is_root: false,
             });
         }
-        Self { items, selected: 0, local_preview: None }
+        Self { items, selected: 0 }
     }
 
     pub(crate) fn checked_count(&self) -> usize {
@@ -190,15 +189,9 @@ impl SharePickerState {
     }
 }
 
-pub(crate) struct SharePublishOutcome {
-    pub(crate) url: String,
-    pub(crate) session_count: usize,
-    pub(crate) bundle_diff: Option<BundleDiff>,
-}
-
 pub(crate) struct SharePublishResponse {
     pub(crate) request_id: u64,
-    pub(crate) result: Result<SharePublishOutcome, String>,
+    pub(crate) result: Result<PublishBundleResult, String>,
 }
 
 pub(crate) enum SessionPreviewInput {
@@ -230,7 +223,6 @@ impl SessionPreviewInput {
 pub(crate) fn load_session_preview_input(
     store: &Store,
     session: &Session,
-    preloaded: Option<(&[Message], &[SessionEventRecord], &[SessionUsageEventRecord])>,
 ) -> anyhow::Result<SessionPreviewInput> {
     if let Ok(graph) = RelatedSessionGraph::for_session(store, session) {
         let picker = SharePickerState::from_graph(graph);
@@ -243,21 +235,11 @@ pub(crate) fn load_session_preview_input(
             });
         }
     }
-    let (messages, events, usage_events) = match preloaded {
-        Some((messages, events, usage_events)) => {
-            (messages.to_vec(), events.to_vec(), usage_events.to_vec())
-        }
-        None => (
-            store.get_messages(&session.id)?,
-            store.list_session_events_for_session(&session.id)?,
-            store.list_usage_events_for_session(&session.id)?,
-        ),
-    };
     Ok(SessionPreviewInput::Single {
         session: Box::new(session.clone()),
-        messages,
-        events,
-        usage_events,
+        messages: store.get_messages(&session.id)?,
+        events: store.list_session_events_for_session(&session.id)?,
+        usage_events: store.list_usage_events_for_session(&session.id)?,
     })
 }
 

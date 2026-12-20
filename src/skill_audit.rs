@@ -69,7 +69,6 @@ pub(crate) struct InstalledSkill {
 
 #[derive(Default)]
 struct SkillAccumulator {
-    invocations: usize,
     sessions: HashSet<String>,
     last_used: Option<i64>,
     signals: BTreeSet<SkillSignal>,
@@ -122,13 +121,7 @@ fn build_skill_audit_report_with_installed(
             } else {
                 None
             };
-            let effective_ts = match (t_nonnull, t_null) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            };
-            let Some(timestamp) = effective_ts else {
+            let Some(timestamp) = t_nonnull.max(t_null) else {
                 continue;
             };
             any_events = true;
@@ -142,34 +135,26 @@ fn build_skill_audit_report_with_installed(
             };
             let skill_id = resolve_skill_id(&row.raw_skill, &installed_ids);
             let entry = usage.entry(skill_id).or_default();
-            if entry.sessions.insert(row.session_id) {
-                entry.invocations += 1;
-            }
+            entry.sessions.insert(row.session_id);
             entry.signals.insert(signal);
-            entry.last_used = Some(entry.last_used.map_or(timestamp, |cur| cur.max(timestamp)));
+            entry.last_used = entry.last_used.max(Some(timestamp));
         }
         any_events
     } else {
         let events =
             store.list_skill_audit_events(filters.sources.as_deref(), filters.time_range)?;
         let any_events = !events.is_empty();
-        for event in &events {
+        for event in events {
             if !in_target(&event.session_id) {
                 continue;
             }
-            let Some((skill_id, signal)) = extract_skill_from_event(event, &installed_ids) else {
+            let Some((skill_id, signal)) = extract_skill_from_event(&event, &installed_ids) else {
                 continue;
             };
             let entry = usage.entry(skill_id).or_default();
-            let first_in_session = entry.sessions.insert(event.session_id.clone());
-            if first_in_session {
-                entry.invocations += 1;
-            }
+            entry.sessions.insert(event.session_id);
             entry.signals.insert(signal);
-            if let Some(timestamp) = event.timestamp {
-                entry.last_used =
-                    Some(entry.last_used.map_or(timestamp, |current| current.max(timestamp)));
-            }
+            entry.last_used = entry.last_used.max(event.timestamp);
         }
         any_events
     };
@@ -212,9 +197,10 @@ fn build_skill_audit_report_with_installed(
 }
 
 fn build_entry(id: String, install_path: String, accumulator: SkillAccumulator) -> SkillUsageEntry {
-    let tier = if accumulator.invocations >= CORE_INVOCATION_THRESHOLD {
+    let invocations = accumulator.sessions.len();
+    let tier = if invocations >= CORE_INVOCATION_THRESHOLD {
         SkillTier::Core
-    } else if accumulator.invocations > 0 {
+    } else if invocations > 0 {
         SkillTier::Occasional
     } else {
         SkillTier::Dormant
@@ -224,7 +210,7 @@ fn build_entry(id: String, install_path: String, accumulator: SkillAccumulator) 
     SkillUsageEntry {
         id,
         tier,
-        invocations: accumulator.invocations,
+        invocations,
         last_used: accumulator.last_used,
         signals: accumulator.signals.into_iter().collect(),
         install_path: Some(install_path),

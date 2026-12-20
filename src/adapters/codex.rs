@@ -2364,10 +2364,9 @@ fn push_codex_message(
 mod tests {
     use super::*;
     use crate::adapters::test_support::{
-        seed_empty_event_state, seed_empty_metadata_state, seed_empty_usage_state,
-        store as setup_store,
+        existing_session, seed_empty_event_state, seed_empty_metadata_state,
+        seed_empty_usage_state, store as setup_store,
     };
-    use crate::types::Session;
     use std::io::Write;
 
     fn temp_codex_root(label: &str) -> PathBuf {
@@ -3179,17 +3178,6 @@ mod tests {
         }
     }
 
-    fn make_existing_session(source_id: &str, updated_at: i64, message_count: u32) -> Session {
-        Session {
-            source: "codex".to_string(),
-            source_id: source_id.to_string(),
-            title: "existing".to_string(),
-            updated_at: Some(updated_at),
-            message_count,
-            ..crate::types::test_support::session(&format!("internal-{source_id}"))
-        }
-    }
-
     #[test]
     fn extract_session_id_from_filename_rejects_non_uuid_tail() {
         assert_eq!(extract_session_id_from_filename("short"), None);
@@ -3579,7 +3567,7 @@ mod tests {
         let mtime = file_scan::stat_mtime_ms(&path).unwrap();
 
         let store = setup_store();
-        store.insert_session(&make_existing_session(uuid, mtime, 1)).unwrap();
+        store.insert_session(&existing_session("codex", uuid, mtime, 1)).unwrap();
         seed_empty_usage_state(&store, "codex", uuid, USAGE_PARSER_VERSION, Some(mtime));
         seed_empty_event_state(&store, "codex", uuid, EVENT_PARSER_VERSION - 1, Some(mtime));
         seed_empty_metadata_state(&store, "codex", uuid, METADATA_PARSER_VERSION);
