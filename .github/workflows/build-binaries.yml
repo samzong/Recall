@@ -7,11 +7,6 @@ on:
         description: Commit or tag ref to build
         required: true
         type: string
-      save-cache:
-        description: Warm and save the per-target rust-cache
-        required: false
-        default: false
-        type: boolean
       upload:
         description: Package and upload release artifacts
         required: false
@@ -50,15 +45,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
       - run: rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        if: inputs.save-cache && !inputs.upload
-        id: rust-cache
-        with:
-          shared-key: release-${{ matrix.target }}
-          save-if: ${{ inputs.save-cache }}
 
       - name: Build
-        if: ${{ inputs.upload || !inputs.save-cache || steps.rust-cache.outputs.cache-hit != 'true' }}
         run: cargo build --locked --release --target ${{ matrix.target }} -p recall
 
       - name: Record built commit

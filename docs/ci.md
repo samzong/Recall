@@ -39,5 +39,3 @@ The two trigger exceptions in `.github/zizmor.yml` apply only to those event dec
 Keep local references in the `./` form until actionlint accepts the `$/` syntax that zizmor recommends.
 
 Set `rust-analyzer.check.command` to `clippy` for the rules in `Cargo.toml`. `clippy.toml` permits `unwrap`, `expect`, and `panic!` in tests.
-
-`build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip the scheduled build. Release jobs build without these caches.

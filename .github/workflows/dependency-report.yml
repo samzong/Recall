@@ -25,7 +25,7 @@ jobs:
           {
             echo '# Dependency report'
             printf 'Commit %s\n' "$GITHUB_SHA"
-            for command in 'cargo update --dry-run --verbose' 'cargo deny --locked check -D warnings' 'cargo shear'; do
+            for command in 'cargo update --dry-run --verbose' 'cargo deny --locked check -D warnings' 'cargo shear --locked'; do
               printf '\n## %s\n\n```text\n' "$command"
               read -r -a args <<< "$command"
               if "${args[@]}" 2>&1; then

@@ -39,7 +39,7 @@ check: ## Full quality gate — dependency audit, format, lint, test
 audit: ## Check dependency policy and usage
 	python3 -c 'import sys, tomllib; sys.exit("Remove advisory exceptions from deny.toml") if tomllib.load(open("deny.toml", "rb"))["advisories"]["ignore"] else None'
 	$(CARGO) deny --locked check -D warnings
-	$(CARGO) shear
+	$(CARGO) shear --locked
 
 workflows:
 	actionlint .github/workflows/*.yml
