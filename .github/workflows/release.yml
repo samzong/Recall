@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTFLAGS: -Dwarnings
+      CARGO_BUILD_WARNINGS: deny
+      RUSTDOCFLAGS: -Dwarnings
     outputs:
       sha: ${{ steps.release.outputs.sha }}
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
@@ -77,9 +79,7 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: check

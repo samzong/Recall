@@ -319,11 +319,14 @@ Native resume returned `KIMCHI_RECALL_INPUT=42`. Other platforms, interactive la
 
 ## CI
 
-CI runs `make check` — the same single command you run locally. `build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.
+Run `rustup toolchain install` at the repository root. Development, CI, and releases use `rust-toolchain.toml`.
+The weekly and manual canary tests stable and beta. CI also compiles all targets with default and all features on Rust 1.98.0, the minimum in `Cargo.toml`.
 
-```
-make check = cargo audit --file Cargo.lock → cargo fmt --all -- --check → cargo clippy --workspace --all-targets --features bench -- -D warnings → cargo test --workspace → cargo build --workspace → python3 scripts/check-contracts target/debug/recall
-```
+Before you push, run `make check` as Ubuntu CI does. It checks the lockfile, audits dependencies, checks formatting, and runs Clippy on all targets with default and all features.
+It then builds docs, tests and builds the workspace, and runs `scripts/check-contracts`.
+The Makefile uses `--locked` where supported, `CARGO_BUILD_WARNINGS=deny`, and `RUSTDOCFLAGS=-Dwarnings`.
+
+`build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.
 
 Regression and eval harness tests live in `src/integration/` inside the library crate. Run them with:
 
@@ -333,8 +336,6 @@ cargo test integration::eval_harness
 ```
 
 The former standalone targets `cargo test --test regression` and `cargo test --test eval_harness` are no longer used.
-
-Always run `make check` before pushing. If it passes locally, CI will pass.
 
 ## Benchmarks
 

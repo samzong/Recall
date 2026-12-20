@@ -48,9 +48,8 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - run: rustup toolchain install --no-self-update
+      - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         id: rust-cache
         with:

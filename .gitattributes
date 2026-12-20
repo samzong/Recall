@@ -6,3 +6,17 @@ docs/recall-overview/*.pdf linguist-generated=true binary
 * -linguist-detectable
 *.rs linguist-detectable
 Makefile linguist-detectable
+
+* text=auto eol=lf
+*.png binary
+*.pdf binary
+*.ico binary
+*.woff* binary
+*.ttf binary
+*.db binary
+*.sqlite* binary
+*.gz binary
+*.zst binary
+*.zip binary
+*.pb binary
+tests/fixtures/** -text
