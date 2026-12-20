@@ -154,7 +154,7 @@ Usage event rules:
 
 ## Guidelines
 
-- If the tool is not installed, return `Ok(vec![])` -- never error on missing data.
+- If the tool is not installed, return `Ok(SyncScanOutput::default())`.
 - Open external databases read-only (`SQLITE_OPEN_READ_ONLY`) to avoid locking the user's data.
 - Extract only `text` content. Skip tool calls, images, and internal metadata.
 - Use `tracing::warn!` for recoverable parse errors, skip the session, and continue.
