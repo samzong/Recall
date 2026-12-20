@@ -148,7 +148,7 @@ impl App {
             }
         };
         if !outcomes.is_empty() {
-            let _ = store.run_bounded_maintenance_locked(Duration::from_millis(20));
+            drop(store.run_bounded_maintenance_locked(Duration::from_millis(20)));
         }
 
         let removed_ids: HashSet<String> =

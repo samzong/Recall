@@ -15,7 +15,7 @@ pub(super) fn render_subagents_picker(f: &mut Frame, app: &App) {
     let area = f.area();
     let width = area.width.saturating_sub(4).clamp(48, 96).min(area.width);
     let count = app.viewing.children.len();
-    let desired_height = count.saturating_add(5).min(u16::MAX as usize) as u16;
+    let desired_height = super::terminal_size(count.saturating_add(5));
     let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
@@ -96,7 +96,7 @@ pub(super) fn render_handoff_target_picker(
     let area = f.area();
     let width = area.width.clamp(36, 56).min(area.width);
     let count = app.handoff_targets.len();
-    let desired_height = count.saturating_add(5).min(u16::MAX as usize) as u16;
+    let desired_height = super::terminal_size(count.saturating_add(5));
     let max_height = area.height.max(1);
     let height = if max_height < 8 { max_height } else { desired_height.clamp(8, max_height) }
         .min(area.height);
@@ -167,7 +167,7 @@ pub(super) fn render_filter_picker(
         (Vec::new(), app.source_picker_rows())
     };
     let row_count = projects.len() + sources.len();
-    let desired_height = row_count.saturating_add(7).min(u16::MAX as usize) as u16;
+    let desired_height = super::terminal_size(row_count.saturating_add(7));
     let height = desired_height.clamp(8, area.height.saturating_sub(2).max(8)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
@@ -261,9 +261,11 @@ pub(super) fn render_filter_picker(
     f.render_widget(Clear, popup);
     f.render_widget(Paragraph::new(lines).block(block), popup);
     if picker.typing && popup.width > 2 && popup.height > 2 {
-        let cursor_offset = UnicodeWidthStr::width(&picker.query[..picker.cursor])
-            .saturating_add(9)
-            .min(popup.width.saturating_sub(2) as usize) as u16;
+        let cursor_offset = super::terminal_size(
+            UnicodeWidthStr::width(&picker.query[..picker.cursor])
+                .saturating_add(9)
+                .min(popup.width.saturating_sub(2) as usize),
+        );
         f.set_cursor_position((popup.x + cursor_offset, popup.y + 1));
     }
 }
@@ -275,7 +277,7 @@ pub(super) fn render_share_picker(f: &mut Frame, app: &App) {
     let area = f.area();
     let width = area.width.saturating_sub(4).clamp(52, 100).min(area.width);
     let count = picker.items.len();
-    let desired_height = count.saturating_add(5).min(u16::MAX as usize) as u16;
+    let desired_height = super::terminal_size(count.saturating_add(5));
     let height = desired_height.clamp(9, area.height.saturating_sub(2).max(9)).min(area.height);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;

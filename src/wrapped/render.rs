@@ -29,7 +29,7 @@ impl StderrProgress {
         let text = format!("Refreshing usage · {painted}");
         let (line, width) = progress_overwrite(self.last_width, &text);
         eprint!("{line}");
-        let _ = io::stderr().flush();
+        drop(io::stderr().flush());
         self.last_width = width;
     }
 
@@ -38,7 +38,7 @@ impl StderrProgress {
             return;
         }
         eprint!("{}", progress_clear(self.last_width));
-        let _ = io::stderr().flush();
+        drop(io::stderr().flush());
         self.last_width = 0;
     }
 }
@@ -53,7 +53,7 @@ fn progress_clear(previous_width: usize) -> String {
 }
 
 pub(super) fn format_tokens(value: i64) -> String {
-    let abs = value.abs() as f64;
+    let abs = value.unsigned_abs() as f64;
     if abs >= 1_000_000_000.0 {
         format!("{:.2}B", value as f64 / 1_000_000_000.0)
     } else if abs >= 1_000_000.0 {
@@ -337,9 +337,9 @@ pub(super) fn render_card(report: &WrappedReport, color: bool) -> String {
         color,
         &pair_row(
             "sessions",
-            &format_tokens(report.sessions as i64),
+            &format_tokens(i64::try_from(report.sessions).unwrap_or(i64::MAX)),
             "active days",
-            &format_tokens(report.active_days as i64),
+            &format_tokens(i64::try_from(report.active_days).unwrap_or(i64::MAX)),
             color,
         ),
     ));
@@ -402,7 +402,7 @@ fn source_header_row(color: bool) -> String {
 
 fn source_data_row(row: &WrappedSourceRow, color: bool, ascii: bool) -> String {
     let name = truncate_width(&title_source(&sanitize_label(&row.source)), 26, ascii);
-    let sessions = format_tokens(row.sessions as i64);
+    let sessions = format_tokens(i64::try_from(row.sessions).unwrap_or(i64::MAX));
     let tokens = paint(color, &["\x1b[1m", "\x1b[32m"], &format_tokens(row.tokens.total_tokens));
     format_source_columns(
         &name,

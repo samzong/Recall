@@ -107,7 +107,7 @@ pub(super) fn search_ready(
         &args.query,
         args.source.as_deref(),
         repo_hint.as_deref(),
-        limit as u32,
+        u32::try_from(limit).unwrap_or(u32::MAX),
     );
     let local_ids: Vec<&str> = results.iter().map(|result| result.session.id.as_str()).collect();
     let team = team::session_hits(answer.hits, &local_ids);
@@ -172,7 +172,10 @@ pub(super) fn list_ready(
             limit,
         )
         .map_err(|error| error.to_string())?;
-    let answer = crate::team_federation::list_sessions(repo_hint.as_deref(), limit as u32);
+    let answer = crate::team_federation::list_sessions(
+        repo_hint.as_deref(),
+        u32::try_from(limit).unwrap_or(u32::MAX),
+    );
     let local_ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
     let team = team::session_hits(answer.hits, &local_ids);
     let budget = inline_page_budget(args.limit, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX);

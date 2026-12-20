@@ -186,7 +186,7 @@ mod race_tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| crate::tui::ui::render(frame, &app)).unwrap();
         let screen: String =
-            terminal.backend().buffer().content.iter().map(|cell| cell.symbol()).collect();
+            terminal.backend().buffer().content.iter().map(ratatui::buffer::Cell::symbol).collect();
         assert!(screen.contains("Type to search..."));
     }
 }

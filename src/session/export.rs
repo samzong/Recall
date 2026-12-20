@@ -1,7 +1,7 @@
 use super::*;
 use std::io::Write;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
 pub(super) fn cmd_session_export(
     ids: Vec<String>,
     source_filter: Option<&str>,
@@ -164,13 +164,77 @@ pub(crate) fn write_file_atomically(
     let mut temp = builder.tempfile_in(parent)?;
     write(temp.as_file_mut())?;
     #[cfg(unix)]
-    if let Some(metadata) = existing_metadata {
+    if let (Some(metadata), Some(source)) = (existing_metadata, existing_file) {
         std::os::unix::fs::fchown(temp.as_file(), Some(metadata.uid()), Some(metadata.gid()))?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        copy_access_acl(&source, temp.as_file())?;
         temp.as_file()
             .set_permissions(fs::Permissions::from_mode(metadata.permissions().mode() & 0o777))?;
     }
     temp.as_file().sync_all()?;
     temp.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn copy_access_acl(source: &fs::File, target: &fs::File) -> std::io::Result<()> {
+    use std::ffi::{c_char, c_int, c_void};
+    use std::os::fd::AsRawFd;
+
+    unsafe extern "C" {
+        fn fgetxattr(fd: c_int, name: *const c_char, data: *mut c_void, size: usize) -> isize;
+        fn fsetxattr(
+            fd: c_int,
+            name: *const c_char,
+            data: *const c_void,
+            size: usize,
+            flags: c_int,
+        ) -> c_int;
+        fn fremovexattr(fd: c_int, name: *const c_char) -> c_int;
+    }
+
+    const ENODATA: i32 = 61;
+    let name = c"system.posix_acl_access".as_ptr();
+    let mut acl = vec![0u8; 65536];
+    let length = unsafe { fgetxattr(source.as_raw_fd(), name, acl.as_mut_ptr().cast(), acl.len()) };
+    if let Ok(size) = usize::try_from(length) {
+        if unsafe { fsetxattr(target.as_raw_fd(), name, acl.as_ptr().cast(), size, 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    } else {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Unsupported {
+            return Ok(());
+        }
+        if error.raw_os_error() != Some(ENODATA) {
+            return Err(error);
+        }
+        if unsafe { fremovexattr(target.as_raw_fd(), name) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(ENODATA) {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn copy_access_acl(source: &fs::File, target: &fs::File) -> std::io::Result<()> {
+    use std::ffi::{c_int, c_void};
+    use std::os::fd::AsRawFd;
+
+    unsafe extern "C" {
+        fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
+    }
+
+    const COPYFILE_ACL: u32 = 1;
+    if unsafe {
+        fcopyfile(source.as_raw_fd(), target.as_raw_fd(), std::ptr::null_mut(), COPYFILE_ACL)
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
     Ok(())
 }
 

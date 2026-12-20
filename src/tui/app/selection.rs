@@ -285,7 +285,7 @@ impl App {
                 )
                 .map_err(|e| e.to_string())
             });
-            let _ = tx.send(SharePublishResponse { request_id, result });
+            drop(tx.send(SharePublishResponse { request_id, result }));
         });
         self.share_publish_rx = Some(rx);
         self.share_popup = Some(SharePopup {

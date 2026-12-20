@@ -76,7 +76,7 @@ impl ExportArgs {
     pub(super) fn run(self) -> anyhow::Result<()> {
         if let Some(ExportCommand::Wait { project, after, timeout_ms }) = self.command {
             return crate::export::wait::run(
-                project,
+                &project,
                 after.as_deref(),
                 std::time::Duration::from_millis(timeout_ms),
             );

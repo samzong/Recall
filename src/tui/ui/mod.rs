@@ -161,12 +161,29 @@ pub(super) fn truncate_start(label: &str, max_chars: usize) -> String {
     format!("…{tail}")
 }
 
+fn terminal_size(value: usize) -> u16 {
+    u16::try_from(value).unwrap_or(u16::MAX)
+}
+
+fn chart_value(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn scaled_units(value: i64, maximum: i64, units: usize) -> usize {
+    if maximum <= 0 || value <= 0 {
+        return 0;
+    }
+    let numerator = u128::from(value.min(maximum).unsigned_abs()) * units as u128;
+    let denominator = u128::from(maximum.unsigned_abs());
+    usize::try_from((numerator + denominator / 2) / denominator).unwrap_or(units)
+}
+
 pub(super) fn format_count(value: usize) -> String {
-    format_compact(value as i64)
+    format_compact(chart_value(value))
 }
 
 pub(super) fn format_compact(value: i64) -> String {
-    let abs = value.abs() as f64;
+    let abs = value.unsigned_abs() as f64;
     if abs >= 1_000_000_000.0 {
         format!("{:.2}B", value as f64 / 1_000_000_000.0)
     } else if abs >= 1_000_000.0 {

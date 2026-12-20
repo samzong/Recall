@@ -155,15 +155,12 @@ impl RecallMcp {
             open_world_hint = false
         )
     )]
-    fn search_sessions(
-        &self,
-        Parameters(args): Parameters<SearchSessionsArgs>,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
-        Ok(json_result(search_sessions_with_context(
+    fn search_sessions(&self, Parameters(args): Parameters<SearchSessionsArgs>) -> CallToolResult {
+        json_result(search_sessions_with_context(
             &lock_index(&self.index),
             &args,
             &self.current_session,
-        )))
+        ))
     }
 
     #[tool(
@@ -175,14 +172,11 @@ impl RecallMcp {
             open_world_hint = false
         )
     )]
-    fn search_messages(
-        &self,
-        Parameters(args): Parameters<SearchMessagesArgs>,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
-        Ok(json_result(
+    fn search_messages(&self, Parameters(args): Parameters<SearchMessagesArgs>) -> CallToolResult {
+        json_result(
             search_message_matches(&lock_index(&self.index), &args, &self.current_session)
                 .map_err(|message| serde_json::json!({"message": message, "matches": []})),
-        ))
+        )
     }
 
     #[tool(
@@ -238,12 +232,12 @@ impl RecallMcp {
     fn list_recent_sessions(
         &self,
         Parameters(args): Parameters<ListRecentSessionsArgs>,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
-        Ok(json_result(list_recent_sessions_with_context(
+    ) -> CallToolResult {
+        json_result(list_recent_sessions_with_context(
             &lock_index(&self.index),
             &args,
             &self.current_session,
-        )))
+        ))
     }
 
     #[tool(
@@ -255,11 +249,8 @@ impl RecallMcp {
             open_world_hint = false
         )
     )]
-    fn file_history(
-        &self,
-        Parameters(args): Parameters<FileHistoryArgs>,
-    ) -> Result<CallToolResult, rmcp::ErrorData> {
-        Ok(json_result(file_history(&lock_index(&self.index), &args)))
+    fn file_history(&self, Parameters(args): Parameters<FileHistoryArgs>) -> CallToolResult {
+        json_result(file_history(&lock_index(&self.index), &args))
     }
 }
 
@@ -273,9 +264,9 @@ pub(crate) struct GetSessionBenchmark {
 
 #[cfg(feature = "bench")]
 impl GetSessionBenchmark {
-    pub(crate) fn new(store: Store, max_messages: u32, tail: bool) -> Self {
-        Self {
-            runtime: tokio::runtime::Builder::new_current_thread().build().unwrap(),
+    pub(crate) fn new(store: Store, max_messages: u32, tail: bool) -> anyhow::Result<Self> {
+        Ok(Self {
+            runtime: tokio::runtime::Builder::new_current_thread().build()?,
             server: RecallMcp {
                 index: Arc::new(Mutex::new(IndexState::Ready(store))),
                 team_read: Arc::default(),
@@ -283,21 +274,19 @@ impl GetSessionBenchmark {
             },
             max_messages,
             tail,
-        }
+        })
     }
 
-    pub(crate) fn run(&self) -> Vec<u8> {
-        let result = self
-            .runtime
-            .block_on(self.server.get_session(Parameters(GetSessionArgs {
+    pub(crate) fn run(&self) -> anyhow::Result<Vec<u8>> {
+        let result =
+            self.runtime.block_on(self.server.get_session(Parameters(GetSessionArgs {
                 session_id: "claude-code:session-0".to_string(),
                 max_messages: Some(self.max_messages),
                 tail: self.tail,
                 include_events: false,
                 ..Default::default()
-            })))
-            .expect("benchmark get_session");
-        serde_json::to_vec(&result).expect("serialize benchmark get_session")
+            })))?;
+        Ok(serde_json::to_vec(&result)?)
     }
 }
 
@@ -360,7 +349,7 @@ fn render_capabilities(report: &McpCapabilities) -> String {
 }
 
 fn lock_index(index: &Mutex<IndexState>) -> std::sync::MutexGuard<'_, IndexState> {
-    let mut guard = index.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = index.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.ensure_open();
     guard
 }
@@ -464,7 +453,7 @@ fn search_message_matches(
     let team_answer = crate::team_federation::search_messages(
         &args.search.query,
         args.session_id.as_deref(),
-        limit as u32,
+        u32::try_from(limit).unwrap_or(u32::MAX),
     );
     let team_matches = team::message_hits(team_answer.hits);
     if team_only && team_matches.is_empty() {
@@ -602,7 +591,7 @@ fn get_session(
         .ok_or_else(|| {
             SessionReadError::Missing(format!("{SESSION_NOT_FOUND} {}", args.session_id))
         })?;
-    get_ready(store, args, session).map_err(SessionReadError::Failed)
+    get_ready(store, args, &session).map_err(SessionReadError::Failed)
 }
 
 fn get_event_evidence(

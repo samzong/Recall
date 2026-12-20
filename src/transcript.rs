@@ -1,4 +1,5 @@
 use crate::types::{Message, Role, Session};
+use std::fmt::Write as _;
 
 fn format_session_date(started_at: i64) -> String {
     chrono::DateTime::from_timestamp_millis(started_at)
@@ -11,13 +12,14 @@ fn markdown_table_cell(raw: &str) -> String {
 }
 
 fn append_markdown_metadata(content: &mut String, session: &Session, message_count: usize) {
-    content.push_str(&format!("- **ID**: `{}`\n", session.id));
-    content.push_str(&format!("- **Source**: `{}` (`{}`)\n", session.source, session.source_id));
+    let _formatted = writeln!(content, "- **ID**: `{}`", session.id);
+    let _formatted =
+        writeln!(content, "- **Source**: `{}` (`{}`)", session.source, session.source_id);
     if let Some(ref dir) = session.directory {
-        content.push_str(&format!("- **Directory**: `{dir}`\n"));
+        let _formatted = writeln!(content, "- **Directory**: `{dir}`");
     }
-    content.push_str(&format!("- **Date**: {}\n", format_session_date(session.started_at)));
-    content.push_str(&format!("- **Messages**: {message_count}\n"));
+    let _formatted = writeln!(content, "- **Date**: {}", format_session_date(session.started_at));
+    let _formatted = writeln!(content, "- **Messages**: {message_count}");
 }
 
 fn append_markdown_messages(content: &mut String, messages: &[Message], heading_prefix: &str) {
@@ -26,21 +28,22 @@ fn append_markdown_messages(content: &mut String, messages: &[Message], heading_
             Role::User => "User",
             Role::Assistant => "Assistant",
         };
-        content.push_str(&format!("{heading_prefix} {role} [{}]\n\n{}\n\n", msg.seq, msg.content));
+        let _formatted =
+            writeln!(content, "{heading_prefix} {role} [{}]\n\n{}\n", msg.seq, msg.content);
     }
 }
 
 pub(crate) fn render_plain(session: &Session, messages: &[Message]) -> String {
     let mut content = String::new();
-    content.push_str(&format!("Session: {}\n", session.title));
-    content.push_str(&format!("ID: {}\n", session.id));
-    content.push_str(&format!("Source: {}\n", session.source));
-    content.push_str(&format!("Source ID: {}\n", session.source_id));
+    let _formatted = writeln!(content, "Session: {}", session.title);
+    let _formatted = writeln!(content, "ID: {}", session.id);
+    let _formatted = writeln!(content, "Source: {}", session.source);
+    let _formatted = writeln!(content, "Source ID: {}", session.source_id);
     if let Some(ref dir) = session.directory {
-        content.push_str(&format!("Directory: {dir}\n"));
+        let _formatted = writeln!(content, "Directory: {dir}");
     }
-    content.push_str(&format!("Date: {}\n", format_session_date(session.started_at)));
-    content.push_str(&format!("Messages: {}\n", messages.len()));
+    let _formatted = writeln!(content, "Date: {}", format_session_date(session.started_at));
+    let _formatted = writeln!(content, "Messages: {}", messages.len());
     content.push_str("\n---\n\n");
 
     append_markdown_messages(&mut content, messages, "##");
@@ -54,14 +57,15 @@ pub(crate) fn render_markdown_bundle(sessions: &[(Session, Vec<Message>)]) -> St
     let mut content = String::new();
     if sessions.len() == 1 {
         let (session, messages) = &sessions[0];
-        content.push_str(&format!("# {}\n\n", crate::utils::display_session_title(&session.title)));
+        let _formatted =
+            writeln!(content, "# {}\n", crate::utils::display_session_title(&session.title));
         append_markdown_metadata(&mut content, session, messages.len());
         content.push_str("\n---\n\n");
         append_markdown_messages(&mut content, messages, "##");
         return content;
     }
 
-    content.push_str(&format!("# Recall Session Bundle ({} sessions)\n\n", sessions.len()));
+    let _formatted = writeln!(content, "# Recall Session Bundle ({} sessions)\n", sessions.len());
     content.push_str("| # | Source | Session ID | Title | Date | Messages |\n");
     content.push_str("| --- | --- | --- | --- | --- | --- |\n");
     for (idx, (session, messages)) in sessions.iter().enumerate() {
@@ -69,25 +73,27 @@ pub(crate) fn render_markdown_bundle(sessions: &[(Session, Vec<Message>)]) -> St
         let source = markdown_table_cell(&session.source);
         let id = markdown_table_cell(&session.id);
         let date = format_session_date(session.started_at);
-        content.push_str(&format!(
-            "| {} | {} | `{}` | {} | {} | {} |\n",
+        let _formatted = writeln!(
+            content,
+            "| {} | {} | `{}` | {} | {} | {} |",
             idx + 1,
             source,
             id,
             title,
             date,
             messages.len()
-        ));
+        );
     }
 
     for (idx, (session, messages)) in sessions.iter().enumerate() {
         content.push_str("\n---\n\n");
-        content.push_str(&format!(
-            "## {}. [{}] {}\n\n",
+        let _formatted = writeln!(
+            content,
+            "## {}. [{}] {}\n",
             idx + 1,
             session.source,
             crate::utils::display_session_title(&session.title)
-        ));
+        );
         append_markdown_metadata(&mut content, session, messages.len());
         content.push('\n');
         append_markdown_messages(&mut content, messages, "###");

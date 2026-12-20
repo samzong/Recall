@@ -110,7 +110,7 @@ pub(super) fn commit_install(
     let version = &package.manifest.version;
     let mut state = load_installed_state(root)?;
     let package_binary = package_binary_path(root, name, version);
-    let package_dir = package_binary.parent().expect("package binary directory");
+    let package_dir = package_binary.parent().context("missing package binary directory")?;
     let same_version = same_version(&state, name, version)?;
     if same_version {
         check_content(root, name, version, &package.binary_sha256)?;
@@ -132,8 +132,8 @@ pub(super) fn commit_install(
         None
     };
     state.extensions.insert(
-        name.to_string(),
-        InstalledExtension { version: version.to_string(), description: description.to_string() },
+        name.clone(),
+        InstalledExtension { version: version.clone(), description: description.to_string() },
     );
     save_installed_state(root, &state)?;
     if let Some(file) = pending {

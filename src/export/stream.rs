@@ -172,7 +172,7 @@ fn preview_sql(store: &Store) -> Result<String> {
 pub(super) fn write_streamed_session(
     store: &Store,
     writer: &mut impl Write,
-    session: Session,
+    session: &Session,
     includes: ExportIncludes,
     counted: &HashSet<String>,
     reject_secrets: bool,
@@ -182,13 +182,13 @@ pub(super) fn write_streamed_session(
     let shaper = Shaper::new(transform, session.directory.as_deref());
     if reject_secrets {
         crate::share::secrets::refuse(
-            &crate::share::secrets::scan_session(&session, &[], &[], None),
+            &crate::share::secrets::scan_session(session, &[], &[], None),
             None,
         )?;
         if !includes.messages {
             visit_export_messages(store, &id, |message| {
                 crate::share::secrets::refuse(
-                    &crate::share::secrets::scan_session(&session, &[message], &[], None),
+                    &crate::share::secrets::scan_session(session, &[message], &[], None),
                     None,
                 )
             })?;
@@ -196,7 +196,7 @@ pub(super) fn write_streamed_session(
         if !includes.events {
             visit_export_events(store, &id, false, |event| {
                 crate::share::secrets::refuse(
-                    &crate::share::secrets::scan_session(&session, &[], &[event], None),
+                    &crate::share::secrets::scan_session(session, &[], &[event], None),
                     None,
                 )
             })?;
@@ -265,7 +265,7 @@ pub(super) fn write_streamed_session(
             if reject_secrets {
                 crate::share::secrets::refuse(
                     &crate::share::secrets::scan_session(
-                        &session,
+                        session,
                         std::slice::from_ref(&message),
                         &[],
                         None,
@@ -300,7 +300,7 @@ pub(super) fn write_streamed_session(
             if reject_secrets {
                 crate::share::secrets::refuse(
                     &crate::share::secrets::scan_session(
-                        &session,
+                        session,
                         &[],
                         std::slice::from_ref(&event),
                         None,

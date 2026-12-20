@@ -24,7 +24,7 @@ pub(crate) struct ViewingData {
 }
 
 impl ViewingData {
-    fn load_team(session: Session) -> anyhow::Result<Self> {
+    fn load_team(session: Session) -> Self {
         let (session, messages) = match crate::team_federation::get_session(&session.id) {
             Some((hit, _)) => (hit.to_session(), hit.to_messages()),
             None => {
@@ -44,7 +44,7 @@ impl ViewingData {
         };
         let summary = ViewingSessionSummary::from_session(&messages, session.duration_minutes, 0);
         let lines = build_viewing_caches(&messages);
-        Ok(Self {
+        Self {
             session,
             messages,
             events: Vec::new(),
@@ -53,14 +53,14 @@ impl ViewingData {
             lineage: ViewingLineage { role: None, parents: Vec::new() },
             children: Vec::new(),
             lines,
-        })
+        }
     }
 
     pub(crate) fn load(store: &Store, session: Session) -> anyhow::Result<Self> {
         if session.locations.iter().any(|location| location.host.id == "team")
             && store.get_session_by_id(&session.id)?.is_none()
         {
-            return Self::load_team(session);
+            return Ok(Self::load_team(session));
         }
         let tx = store.conn.unchecked_transaction()?;
         let session = store.get_session_by_id(&session.id)?.unwrap_or(session);

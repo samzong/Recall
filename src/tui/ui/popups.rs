@@ -33,8 +33,10 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App, icon_slots: &mut Vec
     f.render_widget(input, popup_area);
 
     if popup_area.width > 2 && popup_area.height > 2 {
-        let cursor_offset = UnicodeWidthStr::width(&app.export.path[..app.export.cursor])
-            .min(popup_area.width.saturating_sub(2) as usize) as u16;
+        let cursor_offset = super::terminal_size(
+            UnicodeWidthStr::width(&app.export.path[..app.export.cursor])
+                .min(popup_area.width.saturating_sub(2) as usize),
+        );
         let cursor_x = (popup_area.x + 1 + cursor_offset).min(popup_area.right().saturating_sub(2));
         f.set_cursor_position((cursor_x, y + 1));
     }
@@ -43,12 +45,13 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App, icon_slots: &mut Vec
 pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<IconSlot>) {
     let area = f.area();
     let width = area.width.min(70);
-    let height = app
-        .all_sources
-        .len()
-        .saturating_add(7)
-        .min(area.height.saturating_sub(2).max(6) as usize)
-        .min(area.height as usize) as u16;
+    let height = super::terminal_size(
+        app.all_sources
+            .len()
+            .saturating_add(7)
+            .min(area.height.saturating_sub(2).max(6) as usize)
+            .min(area.height as usize),
+    );
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
     let popup = Rect::new(x, y, width, height);
@@ -75,7 +78,8 @@ pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<Ico
 
     let visible_lines = height.saturating_sub(2) as usize;
     let selected_line = app.settings_selected + usize::from(app.settings_selected >= 1);
-    let scroll = selected_line.saturating_sub(visible_lines.saturating_sub(1)) as u16;
+    let scroll =
+        super::terminal_size(selected_line.saturating_sub(visible_lines.saturating_sub(1)));
 
     for (index, (source_id, label)) in app.all_sources.iter().enumerate() {
         let enabled = app.config.is_source_enabled(source_id);

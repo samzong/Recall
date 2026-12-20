@@ -267,12 +267,12 @@ fn show(root: &Path, name: &str, version: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run(action: Action) -> Result<()> {
+pub(crate) fn run(action: &Action) -> Result<()> {
     let root = extension_root()?;
     let _lock = source::lock(&root)?;
     let installed = load_installed_state(&root)?;
     let header = "Name              Version      Sign-in  State      PID";
-    let name = match &action {
+    let name = match action {
         Action::List => {
             println!("{header}");
             for (name, ext) in installed.extensions {

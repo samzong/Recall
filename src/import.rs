@@ -205,7 +205,7 @@ pub(crate) fn import_jsonl<R: BufRead>(
             continue;
         }
 
-        persist_record(store, data)?;
+        persist_record(store, &data)?;
     }
 
     Ok(summary)
@@ -298,7 +298,7 @@ pub(crate) fn decode_remote(
     Ok(data)
 }
 
-fn persist_record(store: &Store, data: DecodedSession) -> Result<()> {
+fn persist_record(store: &Store, data: &DecodedSession) -> Result<()> {
     store.persist_session_with_usage_and_events_with_topology(
         &data.session,
         &data.messages,
@@ -322,7 +322,7 @@ fn decode_record(
     let s = record.session;
 
     let session = Session {
-        id: session_uuid.clone(),
+        id: session_uuid,
         source: s.source,
         source_id: s.source_id,
         title: s.title,
@@ -332,7 +332,7 @@ fn decode_record(
         repo_name: s.repo_name,
         started_at: s.started_at,
         updated_at: s.updated_at,
-        message_count: record.messages.len() as u32,
+        message_count: u32::try_from(record.messages.len())?,
         entrypoint: s.entrypoint,
         custom_title: s.custom_title,
         summary: s.summary,
@@ -352,7 +352,7 @@ fn decode_record(
                 .parse()
                 .map_err(|()| anyhow!("line {line_no}: invalid message role '{}'", m.role))?;
             Ok(Message {
-                session_id: session_uuid.clone(),
+                session_id: session.id.clone(),
                 role,
                 content: m.content,
                 timestamp: m.timestamp,

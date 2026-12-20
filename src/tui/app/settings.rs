@@ -78,7 +78,7 @@ impl App {
         self.usage.tab = UsageTab::Tokens;
         self.usage.breakdown_scroll = 0;
         self.usage.skill_selected = 0;
-        if !self.usage.try_apply_cached(self.source_filter_ids()) {
+        if !self.usage.try_apply_cached(self.source_filter_ids().as_deref()) {
             self.usage.request_refresh();
         }
     }
@@ -92,7 +92,7 @@ impl App {
         self.usage.breakdown_scroll = 0;
         self.usage.skill_selected = 0;
         self.usage.reanchor_project_selection();
-        if !self.usage.try_apply_cached(self.source_filter_ids()) {
+        if !self.usage.try_apply_cached(self.source_filter_ids().as_deref()) {
             self.usage.request_refresh();
         }
     }

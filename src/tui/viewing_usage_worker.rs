@@ -68,11 +68,12 @@ fn tokens_for_request(
         .conn
         .pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))
         .map_err(|error| error.to_string())?;
-    let reset = cache.as_ref().is_none_or(|(cached_version, _)| *cached_version != version);
-    if reset {
-        *cache = Some((version, std::collections::HashMap::new()));
+    let (cached_version, map) =
+        cache.get_or_insert_with(|| (version, std::collections::HashMap::new()));
+    if *cached_version != version {
+        *cached_version = version;
+        map.clear();
     }
-    let (_, map) = cache.as_mut().expect("cache initialized above");
     if let Some(existing) = map.get(session_id) {
         return Ok(existing.clone());
     }

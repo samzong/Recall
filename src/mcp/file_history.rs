@@ -212,7 +212,7 @@ fn target_history(
         list.events = events;
         list.has_more = Some(page.next_cursor.is_some());
         list.next_cursor = page.next_cursor;
-        return team::attach_team_candidates(list, team_candidates, budget);
+        return Ok(team::attach_team_candidates(list, team_candidates, budget));
     }
     let reserve = team::serialized_len(&team_candidates).min(budget / 3);
     let reserved = (reserve > 0).then_some(budget - reserve);
@@ -226,7 +226,7 @@ fn target_history(
             list.has_more = Some(list.next_cursor.is_some());
             list.events = events[..kept].to_vec();
             if fit_event_list(&mut list, local_budget) {
-                return team::attach_team_candidates(list, team_candidates, budget);
+                return Ok(team::attach_team_candidates(list, team_candidates, budget));
             }
         }
     }
@@ -242,7 +242,11 @@ fn federated_file_events(
     sources: Option<&[String]>,
     kinds: Option<&[String]>,
 ) -> (Vec<EventHit>, Option<String>) {
-    let answer = crate::team_federation::file_history(path, repo_remote, limit as u32);
+    let answer = crate::team_federation::file_history(
+        path,
+        repo_remote,
+        u32::try_from(limit).unwrap_or(u32::MAX),
+    );
     let filtered = answer
         .hits
         .into_iter()

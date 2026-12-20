@@ -338,7 +338,7 @@ fn legacy_delta_base_requires_fallback_without_listing_in_incremental_discovery(
         &writer,
         &mut crate::sync_progress::SyncProgress::disabled(),
         &|op| cloud.invoke(op),
-        keys[..2].to_vec(),
+        &keys[..2],
         &HashSet::new(),
         directory.path(),
     )

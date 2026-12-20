@@ -25,7 +25,7 @@ fn loading_view_is_clean_and_can_be_left_without_exporting_empty_content() {
     let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
     terminal.draw(|frame| crate::tui::ui::render(frame, &app)).unwrap();
     let buffer = terminal.backend().buffer();
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+    let text: String = buffer.content.iter().map(ratatui::buffer::Cell::symbol).collect();
     assert!(text.contains("Loading session..."));
     assert!(!text.contains("stale content"));
     app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE), &store);
@@ -49,7 +49,7 @@ fn preview_dispatch_leaves_input_responsive_while_worker_waits() {
     let started = Instant::now();
     app.dispatch_preview(PreviewTarget::SharePicker, move || {
         entered_tx.send(()).unwrap();
-        let _ = release_rx.recv_timeout(Duration::from_millis(800));
+        let _released = release_rx.recv_timeout(Duration::from_millis(800));
         Err("render failed".to_string())
     });
     assert!(started.elapsed() < Duration::from_millis(300));

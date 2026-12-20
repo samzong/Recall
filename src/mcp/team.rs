@@ -237,9 +237,9 @@ pub(super) fn attach_team_candidates(
     mut list: EventList,
     candidates: Vec<EventHit>,
     budget: usize,
-) -> Result<EventList, String> {
+) -> EventList {
     if candidates.is_empty() {
-        return Ok(list);
+        return list;
     }
     let had_no_local = list.events.is_empty();
     let original_message = list.message.clone();
@@ -253,7 +253,7 @@ pub(super) fn attach_team_candidates(
     if had_no_local && list.team_candidates.is_empty() {
         list.message = original_message;
     }
-    Ok(list)
+    list
 }
 
 #[cfg(test)]
@@ -332,7 +332,7 @@ mod tests {
             next_cursor: Some("cursor-1".into()),
             ..Default::default()
         };
-        let attached = attach_team_candidates(target_list, team_a, MCP_INLINE_MAX_BYTES).unwrap();
+        let attached = attach_team_candidates(target_list, team_a, MCP_INLINE_MAX_BYTES);
         assert_eq!(attached.events.len(), 1);
         assert_eq!(attached.next_cursor.as_deref(), Some("cursor-1"));
         assert_eq!(attached.team_candidates.len(), 2);

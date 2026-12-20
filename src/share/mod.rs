@@ -15,6 +15,13 @@ pub(crate) use publish::{
 };
 pub(crate) use render::{BundledSessionInput, MAX_BUNDLE_SESSIONS, ShareRenderOptions};
 
+fn write_asset(path: impl AsRef<std::path::Path>, content: impl AsRef<[u8]>) -> anyhow::Result<()> {
+    use std::io::Write;
+    crate::session::write_file_atomically(path.as_ref(), |file| {
+        Ok(file.write_all(content.as_ref())?)
+    })
+}
+
 #[cfg(test)]
 fn test_session(source_id: &str) -> crate::types::Session {
     crate::types::Session {

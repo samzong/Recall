@@ -47,8 +47,7 @@ impl WrappedPeriod {
         let start = now
             .date_naive()
             .checked_sub_days(Days::new(lookback_days))?
-            .and_hms_opt(0, 0, 0)
-            .expect("midnight is a valid wall-clock value");
+            .and_time(chrono::NaiveTime::MIN);
         Some(first_valid_local_millis(start, |candidate| {
             Local.from_local_datetime(&candidate).earliest().map(|value| value.timestamp_millis())
         }))
@@ -121,7 +120,7 @@ impl WrappedAcc {
         let dt = Local
             .timestamp_millis_opt(slice.timestamp)
             .single()
-            .unwrap_or_else(|| Local.timestamp_millis_opt(0).single().expect("epoch is valid"));
+            .unwrap_or_else(|| chrono::DateTime::UNIX_EPOCH.with_timezone(&Local));
         self.days.insert(dt.date_naive());
 
         let source = self.by_source.entry(slice.source.clone()).or_default();
@@ -354,7 +353,7 @@ fn busiest_slot(tokens: &[[i64; 24]; 7], events: &[[usize; 24]; 7]) -> Option<(S
             .then(events[left_day][left_hour].cmp(&events[right_day][right_hour]))
             .then(right.cmp(&left))
     })?;
-    Some((WEEKDAYS[index / 24].to_string(), u8::try_from(index % 24).expect("hour fits u8")))
+    Some((WEEKDAYS[index / 24].to_string(), u8::try_from(index % 24).ok()?))
 }
 
 pub(super) fn sanitize_label(input: &str) -> String {

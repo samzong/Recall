@@ -70,7 +70,7 @@ fn offline_revisions_publish_parents_before_children() {
             published.insert(name.canonical, raw);
             Ok(Reply::Published)
         },
-        keys,
+        &keys,
         &HashSet::new(),
         directory.path(),
     )
@@ -99,7 +99,7 @@ fn failed_parent_upload_never_publishes_a_child_delta() {
             }
             Ok(Reply::Published)
         },
-        keys,
+        &keys,
         &HashSet::new(),
         directory.path(),
     );
@@ -132,7 +132,7 @@ fn revision_with_missing_local_parent_uploads_a_full_snapshot() {
             );
             Ok(Reply::Published)
         },
-        vec![key],
+        &[key],
         &HashSet::new(),
         directory.path(),
     )

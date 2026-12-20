@@ -58,11 +58,11 @@ enum HostAction {
 pub(crate) fn install(agents: &[String], dry_run: bool, bin: Option<PathBuf>) -> Result<()> {
     let hosts = resolve_hosts(agents)?;
     let bin = resolve_bin(bin)?;
-    run_hosts(hosts, dry_run, HostAction::Install { bin })
+    run_hosts(&hosts, dry_run, &HostAction::Install { bin })
 }
 
 pub(crate) fn uninstall(agents: &[String], dry_run: bool) -> Result<()> {
-    run_hosts(resolve_hosts(agents)?, dry_run, HostAction::Uninstall)
+    run_hosts(&resolve_hosts(agents)?, dry_run, &HostAction::Uninstall)
 }
 
 fn resolve_hosts(agents: &[String]) -> Result<Vec<Host>> {
@@ -130,16 +130,16 @@ fn remove_args(host: Host) -> Option<Vec<String>> {
     Some(args.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
-fn run_hosts(hosts: Vec<Host>, dry_run: bool, action: HostAction) -> Result<()> {
+fn run_hosts(hosts: &[Host], dry_run: bool, action: &HostAction) -> Result<()> {
     let mut changed = 0usize;
     let mut errors = Vec::new();
 
-    for host in hosts {
+    for &host in hosts {
         if !binary_on_path(host.id()) {
             eprintln!("skipped {}: `{}` is not on PATH", host.id(), host.id());
             continue;
         }
-        match apply_host(host, dry_run, &action) {
+        match apply_host(host, dry_run, action) {
             Ok(()) => changed += 1,
             Err(error) => errors.push(error),
         }

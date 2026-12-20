@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -202,9 +203,9 @@ fn format_installed_help(state: InstalledState) -> String {
         if name == "services" {
             out.push_str("  -- services  Run the installed services extension\n");
         } else if extension.description.is_empty() {
-            out.push_str(&format!("  {name}\n"));
+            let _formatted = writeln!(out, "  {name}");
         } else {
-            out.push_str(&format!("  {name:<12} {}\n", extension.description));
+            let _formatted = writeln!(out, "  {name:<12} {}", extension.description);
         }
     }
     out
@@ -476,6 +477,7 @@ fn extension_root() -> Result<PathBuf> {
 }
 
 #[cfg(test)]
+#[expect(clippy::unnecessary_wraps, reason = "Match the fallible production lookup")]
 fn extension_root() -> Result<PathBuf> {
     Ok(std::env::temp_dir().join(format!("recall-test-isolated-extensions-{}", std::process::id())))
 }

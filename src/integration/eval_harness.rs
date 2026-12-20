@@ -33,7 +33,7 @@ fn expected(source: &str, source_id: &str) -> ExpectedSession {
 }
 
 fn entry(query: &str, expected: Vec<ExpectedSession>) -> EvalEntry {
-    EvalEntry { query: query.to_string(), expected, notes: None }
+    EvalEntry { query: query.to_string(), expected }
 }
 
 fn seed_corpus(store: &Store) {

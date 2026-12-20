@@ -18,7 +18,7 @@ pub(super) fn expected_contract(source: &str, raw: &RawSession) -> Value {
         .enumerate()
         .map(|(seq, message)| {
             json!({
-                "seq": seq as u32,
+                "seq": u32::try_from(seq).unwrap(),
                 "role": message.role.as_str(),
                 "timestamp": message.timestamp,
                 "content": message.content,
@@ -92,7 +92,7 @@ pub(super) fn expected_contract(source: &str, raw: &RawSession) -> Value {
             "directory": raw.directory,
             "started_at": raw.started_at,
             "updated_at": raw.updated_at,
-            "message_count": raw.messages.len() as u32,
+            "message_count": u32::try_from(raw.messages.len()).unwrap(),
             "entrypoint": raw.entrypoint,
             "custom_title": raw.custom_title,
             "summary": raw.summary,

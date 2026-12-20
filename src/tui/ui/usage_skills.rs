@@ -120,7 +120,7 @@ pub(super) fn render_skill_audit_list(f: &mut Frame, app: &App, area: Rect) {
     let visible_height = inner.height as usize;
     let max_scroll = lines.len().saturating_sub(visible_height);
     let scroll = selected_line.saturating_sub(visible_height.saturating_sub(1)).min(max_scroll);
-    f.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), inner);
+    f.render_widget(Paragraph::new(lines).scroll((super::terminal_size(scroll), 0)), inner);
 }
 
 fn build_skill_audit_lines(

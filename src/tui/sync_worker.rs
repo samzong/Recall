@@ -21,7 +21,7 @@ impl SyncWorker {
     pub(crate) fn spawn() -> Self {
         let (request_tx, request_rx) = mpsc::channel();
         let (response_tx, response_rx) = mpsc::channel();
-        thread::spawn(move || run_worker(request_rx, response_tx));
+        thread::spawn(move || run_worker(&request_rx, &response_tx));
         Self { request_tx, response_rx }
     }
 
@@ -66,7 +66,7 @@ fn drain_pending_maintenance() {
     }
 }
 
-fn run_worker(request_rx: Receiver<SyncRequest>, response_tx: Sender<Result<(), String>>) {
+fn run_worker(request_rx: &Receiver<SyncRequest>, response_tx: &Sender<Result<(), String>>) {
     drain_pending_maintenance();
     while let Ok(request) = request_rx.recv() {
         let result = match request {

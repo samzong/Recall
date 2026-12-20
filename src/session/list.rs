@@ -102,7 +102,8 @@ fn merge_team_rows(
         return rows;
     }
     let repo_hint = crate::team_federation::scope_repo_remote(scope);
-    let team_limit = effective_limit.map_or(200, |limit| limit.min(200)) as u32;
+    let team_limit =
+        effective_limit.and_then(|limit| u32::try_from(limit).ok()).unwrap_or(200).min(200);
     let answer = match query {
         Some(query) => {
             crate::team_federation::search_sessions(query, source_filter, repo_hint, team_limit)
@@ -190,7 +191,7 @@ fn print_session_list_json(
                 "value": scope.value()
             },
             "time": args.time.as_deref().unwrap_or("all"),
-            "thread_role": args.thread_role.map(|role| role.as_str()),
+            "thread_role": args.thread_role.map(super::super::db::search::ThreadRoleFilter::as_str),
             "limit": if args.all { serde_json::Value::Null } else { serde_json::json!(args.limit) },
             "offset": args.offset,
             "sort": args.sort.map(session_sort_label)

@@ -222,7 +222,7 @@ fn project_entry_line(
         let series: Vec<i64> = match metric {
             ChartMetric::Tokens => entry.trend_tokens.clone(),
             ChartMetric::Sessions => {
-                entry.trend_sessions.iter().map(|count| *count as i64).collect()
+                entry.trend_sessions.iter().map(|count| super::chart_value(*count)).collect()
             }
         };
         let spark = sparkline_string(&series, trend_w);
@@ -286,7 +286,13 @@ mod tests {
 
     fn sample_projects_report(count: usize) -> ProjectUsageReport {
         let projects: Vec<ProjectUsageEntry> = (0..count)
-            .map(|i| project_entry(&format!("owner/repo-{i:02}"), (100 - i as i64) * 1000, 5))
+            .map(|i| {
+                project_entry(
+                    &format!("owner/repo-{i:02}"),
+                    (100 - i64::try_from(i).unwrap()) * 1000,
+                    5,
+                )
+            })
             .collect();
         ProjectUsageReport {
             scope: None,

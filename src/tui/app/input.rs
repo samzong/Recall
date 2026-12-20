@@ -335,7 +335,7 @@ impl App {
                 self.retraction_rx = Some(rx);
                 std::thread::spawn(move || {
                     let (_, outcome) = crate::team_federation::retract_session(index_id, record);
-                    let _ = tx.send(outcome);
+                    let _sent = tx.send(outcome);
                 });
                 self.status_message = Some("Excluded from Team uploads. Contacting Team...".into());
             }

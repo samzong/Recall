@@ -65,7 +65,7 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
     Ok((meta.dev(), meta.ino()))
 }
 
-pub(crate) fn run(selectors: Vec<String>, after: Option<&str>, timeout: Duration) -> Result<()> {
+pub(crate) fn run(selectors: &[String], after: Option<&str>, timeout: Duration) -> Result<()> {
     let start = Instant::now();
     let path = Store::default_db_path()?;
     let projects = selectors.iter().map(|s| keys(s)).collect::<Result<Vec<_>>>()?;

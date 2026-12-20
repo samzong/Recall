@@ -215,7 +215,7 @@ impl App {
                 let prior_missing = std::mem::take(&mut self.export.skipped_missing);
                 self.export.cursor = 0;
                 self.restore_mode_from_export_origin();
-                self.spawn_export(path, sessions, origin, prior_missing, store);
+                self.spawn_export(&path, sessions, origin, prior_missing, store);
             }
             KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Left | KeyCode::Right => {
                 edit_text(&mut self.export.path, &mut self.export.cursor, key.code);
@@ -236,7 +236,7 @@ impl App {
 
     fn spawn_export(
         &mut self,
-        path: String,
+        path: &str,
         sessions: Vec<Session>,
         origin: ExportOrigin,
         prior_missing: usize,
@@ -314,7 +314,7 @@ impl App {
                     })
                     .map(|()| path)
                     .map_err(|error| error.to_string());
-                let _ = tx.send(ExportResponse { skipped_missing, result });
+                drop(tx.send(ExportResponse { skipped_missing, result }));
             });
             return;
         }
@@ -339,7 +339,7 @@ impl App {
                 })
                 .map(|()| path)
                 .map_err(|error| error.to_string());
-            let _ = tx.send(ExportResponse { skipped_missing, result });
+            drop(tx.send(ExportResponse { skipped_missing, result }));
         });
     }
 

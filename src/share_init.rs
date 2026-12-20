@@ -46,7 +46,7 @@ pub(crate) fn run(project_name: Option<String>, publish_dir: Option<PathBuf>) ->
     };
 
     println!("Configuring Cloudflare Pages share target...");
-    crate::share::init_cloudflare_pages(&mut config, project_name.clone(), publish_dir.clone())?;
+    crate::share::init_cloudflare_pages(&mut config, project_name.clone(), &publish_dir)?;
     println!("Share initialized");
     println!("  Project      {project_name}");
     println!("  Publish dir  {}", publish_dir.display());

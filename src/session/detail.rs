@@ -29,13 +29,13 @@ struct RelatedSessionJson {
     started_at: i64,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
 pub(super) fn cmd_session_show(
     local_only: bool,
     selector: &SessionSelector,
     messages_flag: bool,
     include: Option<&str>,
-    window: MessageWindow,
+    window: &MessageWindow,
     max_chars: Option<u32>,
     cursor: Option<&str>,
     role: SessionRoleFilter,
@@ -52,7 +52,7 @@ pub(super) fn cmd_session_show(
                 error,
                 messages_flag,
                 include,
-                &window,
+                window,
                 role,
                 format,
             );
@@ -75,7 +75,7 @@ pub(super) fn cmd_session_show(
         let page = store.read_message_page(
             &session.id,
             &MessageRead {
-                window: &window,
+                window,
                 role,
                 max_messages: 1000,
                 max_chars: crate::db::message_store::message_page_max_chars(
@@ -87,7 +87,7 @@ pub(super) fn cmd_session_show(
         )?;
         (page.messages, page.next_cursor, Some(page.first_message_byte_offset))
     } else if includes.messages {
-        (store.get_messages_in_window(&session.id, &window, role, usize::MAX, false)?, None, None)
+        (store.get_messages_in_window(&session.id, window, role, usize::MAX, false)?, None, None)
     } else {
         (Vec::new(), None, None)
     };
@@ -134,7 +134,7 @@ pub(super) fn cmd_session_show(
                 events,
                 revisions,
                 paging,
-                next_cursor,
+                next_cursor.as_deref(),
                 first_message_byte_offset,
             )?;
             let output = if matches!(format, SessionDetailFormat::Json) {
@@ -157,11 +157,11 @@ fn show_team_session(
     role: SessionRoleFilter,
     format: SessionDetailFormat,
 ) -> Result<()> {
-    let id =
-        match (selector.id.as_deref(), selector.source.as_deref(), selector.source_id.as_deref()) {
-            (Some(id), None, None) => id,
-            _ => return Err(error),
-        };
+    let (Some(id), None, None) =
+        (selector.id.as_deref(), selector.source.as_deref(), selector.source_id.as_deref())
+    else {
+        return Err(error);
+    };
     let Some((hit, answer)) = crate::team_federation::get_session(id) else {
         return Err(error);
     };
@@ -232,7 +232,7 @@ fn build_team_session_show_value(
     Ok(value)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
 fn build_session_show_value(
     store: &Store,
     session: Session,
@@ -241,7 +241,7 @@ fn build_session_show_value(
     events: Vec<crate::types::SessionEventRecord>,
     revisions: Vec<serde_json::Value>,
     paging: bool,
-    next_cursor: Option<String>,
+    next_cursor: Option<&str>,
     first_message_byte_offset: Option<usize>,
 ) -> Result<serde_json::Value> {
     let target_id = session.id.clone();

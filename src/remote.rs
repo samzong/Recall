@@ -238,7 +238,7 @@ fn list_prefix(
     pages: &std::sync::mpsc::Sender<Result<Vec<crate::extension::transport::Object>>>,
 ) {
     if let Err(error) = list_pages(transport, prefix, pages) {
-        let _ = pages.send(Err(error));
+        drop(pages.send(Err(error)));
     }
 }
 
@@ -411,7 +411,7 @@ fn exchange(
                 store,
                 progress,
                 transport,
-                downloads.into_values().collect(),
+                &downloads.into_values().collect::<Vec<_>>(),
                 temporary.path(),
             )?;
             store.reconcile_remote_presence(&epoch, &presence)?;
@@ -449,7 +449,7 @@ fn exchange(
     store.queue_remote_uploads(&epoch, &uploads)?;
     progress.phase("Uploading objects");
     summary.uploaded =
-        upload_objects(store, progress, transport, uploads, &remote_keys, temporary.path())?;
+        upload_objects(store, progress, transport, &uploads, &remote_keys, temporary.path())?;
     journal::publish(store, &epoch, &observed_writers, transport, temporary.path())?;
     Ok(summary)
 }
