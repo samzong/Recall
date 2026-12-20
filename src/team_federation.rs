@@ -447,6 +447,7 @@ mod tests {
         path
     }
 
+    #[cfg(unix)]
     fn search() -> TeamQueryRequest {
         TeamQueryRequest::SearchSessions {
             query: "idempotency".into(),

@@ -396,8 +396,7 @@ fn find_git_dir() -> Option<PathBuf> {
         let candidate = dir.join("git");
         if candidate.is_file() {
             use std::os::unix::fs::PermissionsExt;
-            if candidate.metadata().ok().is_some_and(|meta| meta.permissions().mode() & 0o111 != 0)
-            {
+            if candidate.metadata().is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0) {
                 return std::path::absolute(dir).ok();
             }
         }

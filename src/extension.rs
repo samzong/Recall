@@ -20,7 +20,7 @@ mod upgrade;
 use source::{Source, commit_install};
 pub(crate) use upgrade::run_upgrade;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use archive::install_from_archive_with_root;
 pub(crate) use archive::run_install_from_archive;
 use archive::{find_unpacked_binary, unpack_archive, verify_sha256};

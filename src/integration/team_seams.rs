@@ -1,5 +1,3 @@
-use std::io::Cursor;
-
 use crate::db::search::TimeRange;
 use crate::db::store::Store;
 use crate::export::{ExportIncludes, ExportOptions, ExportTransform, write_jsonl_with_transform};
@@ -204,6 +202,7 @@ fn transform_redacts_strips_paths_and_keeps_project_files_only() {
     assert!(events.iter().all(|item| item["attrs_json"].is_null()));
 }
 
+#[cfg(unix)]
 fn tar_gz(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
     let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     let mut archive = tar::Builder::new(encoder);
@@ -218,6 +217,7 @@ fn tar_gz(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
     archive.into_inner().unwrap().finish().unwrap()
 }
 
+#[cfg(unix)]
 fn team_script(version: &str) -> String {
     let manifest = serde_json::json!({
         "name": "team", "version": version, "protocol": 2, "min_recall": "1.0.0"
@@ -325,7 +325,7 @@ fn archive_install_rejects_path_traversal_and_links() {
         crate::extension::install_from_archive_with_root(root.path(), "team", &link, None).is_err()
     );
 
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     zip.start_file("../escaped-zip", zip::write::SimpleFileOptions::default()).unwrap();
     std::io::Write::write_all(&mut zip, b"owned").unwrap();
     let zip_path = work.path().join("evil.zip");

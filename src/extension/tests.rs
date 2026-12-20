@@ -1,12 +1,17 @@
 use super::{
     Catalog, CatalogExtension, CatalogTarget, CatalogVersion, ExtensionManifest,
-    InstalledExtension, InstalledState, load_installed_state, managed_binary_path,
-    run_external_with_root, save_installed_state, select_latest, unpack_archive, validate_manifest,
+    InstalledExtension, InstalledState, load_installed_state, save_installed_state, select_latest,
+    unpack_archive, validate_manifest,
 };
+#[cfg(unix)]
+use super::{managed_binary_path, run_external_with_root};
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[test]
 fn unpack_zip_extension_preserves_binary_and_safe_permissions() {

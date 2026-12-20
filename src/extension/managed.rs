@@ -44,10 +44,13 @@ fn run_managed_subcommand_with_root(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extension::installed_path;
+    #[cfg(unix)]
     use crate::extension::{
-        InstalledExtension, InstalledState, installed_path, managed_binary_path,
-        run_remove_with_root, save_installed_state,
+        InstalledExtension, InstalledState, managed_binary_path, run_remove_with_root,
+        save_installed_state,
     };
+    #[cfg(unix)]
     use std::collections::BTreeMap;
     use std::fs;
 
