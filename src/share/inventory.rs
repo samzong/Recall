@@ -100,6 +100,7 @@ pub(crate) fn find_share_page(share: &ShareConfig, id: &str) -> Result<SharePage
 }
 
 pub(crate) fn unpublish_share_page(share: &ShareConfig, id: &str) -> Result<SharePage> {
+    let _lock = super::publish::lock_deployment(&share.project_name)?;
     unpublish_share_page_with(share, id, deploy_pages)
 }
 
@@ -109,23 +110,39 @@ where
 {
     let page = find_share_page(share, id)?;
     let publish_dir = expand_path(&share.publish_dir);
-    let root = publish_dir.canonicalize()?;
-    let parent = root.parent().context("publish directory has no parent")?;
-    let backup = tempfile::Builder::new().prefix(".recall-unpublish-").tempdir_in(parent)?;
-    let saved = backup.path().join("page.html");
-    fs::rename(&page.file_path, &saved)
-        .with_context(|| format!("failed to remove {}", page.file_path.display()))?;
-    if let Err(error) = deploy(&publish_dir, &share.project_name) {
-        if let Err(restore) = fs::hard_link(&saved, &page.file_path) {
-            let recovery = backup.keep().join("page.html");
-            bail!(
-                "failed to restore {} after deploy error: {error}. Original file: {} ({restore})",
-                page.file_path.display(),
-                recovery.display()
-            );
-        }
-        return Err(error);
+    let target = page.file_path.canonicalize()?;
+    let original = fs::read(&target)?;
+    let mut staging = tempfile::Builder::new();
+    staging.prefix("recall-unpublish-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        staging.permissions(fs::Permissions::from_mode(0o700));
     }
+    let staging = staging.tempdir()?;
+    for entry in fs::read_dir(&publish_dir)? {
+        let entry = entry?;
+        anyhow::ensure!(
+            entry.file_type()?.is_file(),
+            "unexpected entry in {}",
+            publish_dir.display()
+        );
+        if entry.path().canonicalize()? == target {
+            continue;
+        }
+        let destination = staging.path().join(entry.file_name());
+        if fs::hard_link(entry.path(), &destination).is_err() {
+            fs::copy(entry.path(), destination)?;
+        }
+    }
+    deploy(staging.path(), &share.project_name)?;
+    anyhow::ensure!(
+        fs::read(&page.file_path)? == original,
+        "share page changed during deployment: {}",
+        page.file_path.display()
+    );
+    fs::remove_file(&page.file_path)
+        .with_context(|| format!("failed to remove {}", page.file_path.display()))?;
     Ok(page)
 }
 

@@ -277,11 +277,25 @@ pub(crate) fn prepare_bundle_publish(
     Ok(PreparedBundlePublish { preview, html })
 }
 
+pub(super) fn lock_deployment(project: &str) -> Result<fs::File> {
+    validate_project_name(project)?;
+    let path = wrangler_work_dir()?.join(format!("deploy-{project}.lock"));
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    lock.lock().with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(lock)
+}
+
 pub(crate) fn publish_prepared_bundle(
     prepared: PreparedBundlePublish,
     session_count: usize,
 ) -> Result<PublishBundleResult> {
     let PreparedBundlePublish { preview, html } = prepared;
+    let _lock = lock_deployment(&preview.project_name)?;
     init_publish_dir(&preview.publish_dir)?;
     super::write_asset(&preview.file_path, html)
         .with_context(|| format!("failed to write {}", preview.file_path.display()))?;
