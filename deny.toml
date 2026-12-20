@@ -1,0 +1,29 @@
+[advisories]
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[licenses]
+confidence-threshold = 0.9
+allow = ["Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "MIT", "Unicode-3.0", "Zlib"]
+
+[[licenses.exceptions]]
+crate = "option-ext@0.2.0"
+allow = ["MPL-2.0"]
+
+[bans]
+wildcards = "deny"
+multiple-versions = "deny"
+skip = [
+    { crate = "getrandom@0.2.17", reason = "ring requires 0.2 and uuid requires 0.4." },
+    { crate = "syn@2.0.117", reason = "clap_derive requires 2 and darling requires 3." },
+    { crate = "ureq@2.12.1", reason = "kitup requires 2 and Recall requires 3." },
+    { crate = "webpki-roots@0.26.11", reason = "ureq 2 requires 0.26 and ureq 3 requires 1." },
+    { crate = "windows-sys@0.52.0", reason = "ring requires 0.52 and mio requires 0.61." },
+]

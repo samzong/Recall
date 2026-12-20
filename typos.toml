@@ -1,0 +1,27 @@
+[files]
+extend-exclude = ["tests/fixtures/**", "scripts/contract_v1_surface.json", ".git", ".local", ".serena", "target"]
+ignore-hidden = false
+
+[default.extend-identifiers]
+Ratatui = "Ratatui"
+metaSurLabel = "metaSurLabel"
+metaSurVal = "metaSurVal"
+FPR = "FPR"
+
+[type.rust.extend-identifiers]
+ue = "ue"
+FO = "FO"
+fo = "fo"
+
+[type.demo]
+extend-glob = ["session-text.js"]
+
+[type.demo.extend-identifiers]
+scrol = "scrol"
+retrie = "retrie"
+curso = "curso"
+cach = "cach"
+fo = "fo"
+
+[type.rust.extend-words]
+excluder = "excluder"

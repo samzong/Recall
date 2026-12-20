@@ -21,11 +21,13 @@ release: ## Release build (LTO + strip)
 
 # ── Quality ──────────────────────────────────────────────────────────────────
 
-.PHONY: check audit test lint fmt
+.PHONY: check audit test lint fmt workflows
 
 check: ## Full quality gate — dependency audit, format, lint, test
 	$(CARGO) metadata --locked --format-version 1 > /dev/null
 	$(MAKE) audit
+	typos
+	$(MAKE) workflows
 	$(CARGO) fmt --all -- --check
 	$(MAKE) lint
 	$(MAKE) doc
@@ -34,8 +36,14 @@ check: ## Full quality gate — dependency audit, format, lint, test
 	python3 scripts/check-contracts target/debug/recall
 	@printf '\n$(GREEN)  ✓ All checks passed$(RESET)\n\n'
 
-audit: ## Check locked Rust dependencies for known vulnerabilities
-	$(CARGO) audit --file Cargo.lock
+audit: ## Check dependency policy and usage
+	python3 -c 'import sys, tomllib; sys.exit("Remove advisory exceptions from deny.toml") if tomllib.load(open("deny.toml", "rb"))["advisories"]["ignore"] else None'
+	$(CARGO) deny --locked check -D warnings
+	$(CARGO) shear
+
+workflows:
+	actionlint .github/workflows/*.yml
+	zizmor --offline .github
 
 test: ## Run tests
 	$(CARGO) test --locked --workspace

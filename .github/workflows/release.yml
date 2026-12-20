@@ -11,7 +11,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,8 +30,9 @@ jobs:
       sha: ${{ steps.release.outputs.sha }}
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          persist-credentials: false
           ref: ${{ env.RELEASE_REF }}
 
       - name: Validate release tag
@@ -80,11 +81,7 @@ jobs:
           echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
 
       - run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: check
-          save-if: false
-      - run: cargo install cargo-audit --locked --version 0.22.2
+      - uses: ./.github/actions/quality-tools
       - name: Enable systemd user manager
         run: |
           sudo loginctl enable-linger "$USER"
@@ -102,13 +99,16 @@ jobs:
       upload: true
 
   release:
+    permissions:
+      contents: write
     needs: [check, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          persist-credentials: false
           ref: ${{ env.RELEASE_REF }}
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
           merge-multiple: true
       - name: Verify release commit

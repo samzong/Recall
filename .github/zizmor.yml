@@ -1,0 +1,12 @@
+rules:
+  dangerous-triggers:
+    ignore:
+      - contribution-gate.yml:4:3
+      - contribution-gate.yml:6:3
+  self-repository:
+    ignore:
+      - build-cache.yml:17:11
+      - ci.yml:32:15
+      - dependency-report.yml:20:15
+      - release.yml:84:15
+      - release.yml:96:11

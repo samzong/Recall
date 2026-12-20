@@ -25,7 +25,7 @@ jobs:
     outputs:
       artifact_name: ${{ steps.site.outputs.artifact_name }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           sparse-checkout: website
@@ -47,7 +47,7 @@ jobs:
           assert catalog["schema"] == 1
           assert isinstance(catalog["extensions"], dict) and len(catalog["extensions"]) > 0
           PYTHON
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
           name: ${{ steps.site.outputs.artifact_name }}
           path: _site
@@ -63,6 +63,6 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
         with:
           artifact_name: ${{ needs.build.outputs.artifact_name }}

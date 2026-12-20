@@ -44,13 +44,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
       - run: rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: inputs.save-cache && !inputs.upload
         id: rust-cache
         with:
           shared-key: release-${{ matrix.target }}
@@ -89,7 +90,7 @@ jobs:
           & $py scripts/release-smoke archive "${{ matrix.artifact }}.zip" --target "${{ matrix.target }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload
         with:
           name: ${{ matrix.artifact }}
