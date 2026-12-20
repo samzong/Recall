@@ -5,9 +5,10 @@ use rusqlite::{OptionalExtension, Transaction};
 
 use super::super::schema::USAGE_INDEX_JOB;
 use super::{
-    OwnershipSourceRow, PersistedUsage, codex_mirror_row_suppressed, dedup_group_key_from_parts,
+    PersistedUsage, codex_mirror_row_suppressed, dedup_group_key_from_parts,
     normalize_persisted_usage, validate_usage_amounts,
 };
+
 pub(super) fn has_dirty_usage(conn: &rusqlite::Connection) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM usage_dirty_sessions) OR EXISTS(SELECT 1 FROM usage_dirty_groups)",
@@ -59,6 +60,118 @@ pub(in super::super) fn flush_dirty_usage_tx(tx: &Transaction<'_>) -> Result<()>
     Ok(())
 }
 
+pub(super) type RollupKey = (i64, String, String, String, String);
+
+#[derive(Default)]
+pub(super) struct UsageRollup {
+    events: i64,
+    tokens: [i64; 5],
+}
+
+impl UsageRollup {
+    pub(super) fn add(&mut self, usage: PersistedUsage) {
+        self.events = self.events.saturating_add(1);
+        for (sum, count) in self.tokens.iter_mut().zip(usage.amounts()) {
+            *sum = sum.saturating_add(count);
+        }
+    }
+
+    pub(super) fn insert(
+        self,
+        stmt: &mut rusqlite::Statement<'_>,
+        (bucket, source, provider, model, token_source): RollupKey,
+        session_id: &str,
+    ) -> Result<()> {
+        let [input, output, read, write, reasoning] = self.tokens;
+        stmt.execute(rusqlite::params![
+            bucket,
+            source,
+            provider,
+            model,
+            token_source,
+            session_id,
+            self.events,
+            input,
+            output,
+            read,
+            write,
+            reasoning
+        ])?;
+        Ok(())
+    }
+}
+
+pub(super) struct OwnershipSourceRow {
+    pub(super) event_id: i64,
+    pub(super) source: String,
+    source_id: String,
+    event_seq: i64,
+    pub(super) timestamp: i64,
+    event_key: String,
+    pub(super) model: String,
+    pub(super) provider: String,
+    usage: PersistedUsage,
+    raw_usage_json: Option<String>,
+}
+
+impl OwnershipSourceRow {
+    pub(super) fn read(
+        row: &rusqlite::Row<'_>,
+        source: usize,
+        version: usize,
+    ) -> rusqlite::Result<Self> {
+        Ok(Self {
+            event_id: row.get(0)?,
+            source: row.get(source)?,
+            source_id: row.get(source + 1)?,
+            event_seq: row.get(source + 2)?,
+            timestamp: row.get(source + 3)?,
+            event_key: row.get(source + 4)?,
+            model: row.get(source + 5)?,
+            provider: row.get(source + 6)?,
+            usage: PersistedUsage::read(row, source + 7, version)?,
+            raw_usage_json: row.get(version + 1)?,
+        })
+    }
+
+    pub(super) fn insert(
+        &self,
+        tx: &Transaction<'_>,
+        stmt: &mut rusqlite::Statement<'_>,
+        session_id: &str,
+    ) -> Result<(Option<String>, Option<PersistedUsage>)> {
+        let raw = self.raw_usage_json.as_deref();
+        let usage = normalize_persisted_usage(&self.source, self.usage, raw);
+        validate_usage_amounts(self.timestamp, self.usage.amounts())?;
+        let group = dedup_group_key_from_parts(
+            &self.source,
+            &self.event_key,
+            self.timestamp,
+            &self.provider,
+            &self.model,
+            usage.amounts(),
+        );
+        let suppressed = codex_mirror_row_suppressed(
+            tx,
+            session_id,
+            &self.source,
+            &self.source_id,
+            self.timestamp,
+            raw,
+        )?;
+        stmt.execute(rusqlite::params![
+            self.event_id,
+            session_id,
+            group,
+            self.timestamp,
+            self.event_seq,
+            self.event_key,
+            if suppressed { 3 } else { 1 }
+        ])?;
+        Ok((group, (!suppressed).then_some(usage)))
+    }
+}
+
 pub(super) fn rebuild_session_ownership_tx(
     tx: &Transaction<'_>,
     session_id: &str,
@@ -86,26 +199,8 @@ pub(super) fn rebuild_session_ownership_tx(
              JOIN sessions s ON s.id = ue.session_id
              WHERE ue.session_id = ?1",
         )?;
-        stmt.query_map([session_id], |row| {
-            Ok(OwnershipSourceRow {
-                event_id: row.get(0)?,
-                source: row.get(1)?,
-                source_id: row.get(2)?,
-                event_seq: row.get(3)?,
-                timestamp: row.get(4)?,
-                event_key: row.get(5)?,
-                model: row.get(6)?,
-                provider: row.get(7)?,
-                input_tokens: row.get(8)?,
-                output_tokens: row.get(9)?,
-                cache_read_tokens: row.get(10)?,
-                cache_write_tokens: row.get(11)?,
-                reasoning_tokens: row.get(12)?,
-                parser_version: row.get(13)?,
-                raw_usage_json: row.get(14)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?
+        stmt.query_map([session_id], |row| OwnershipSourceRow::read(row, 1, 13))?
+            .collect::<rusqlite::Result<_>>()?
     };
 
     let mut insert = tx.prepare(
@@ -114,64 +209,9 @@ pub(super) fn rebuild_session_ownership_tx(
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
     for row in rows {
-        let usage = normalize_persisted_usage(
-            &row.source,
-            PersistedUsage {
-                input_tokens: row.input_tokens,
-                output_tokens: row.output_tokens,
-                cache_read_tokens: row.cache_read_tokens,
-                cache_write_tokens: row.cache_write_tokens,
-                reasoning_tokens: row.reasoning_tokens,
-                parser_version: row.parser_version,
-            },
-            row.raw_usage_json.as_deref(),
-        );
-        validate_usage_amounts(
-            row.timestamp,
-            [
-                row.input_tokens,
-                row.output_tokens,
-                row.cache_read_tokens,
-                row.cache_write_tokens,
-                row.reasoning_tokens,
-            ],
-        )?;
-        let group = dedup_group_key_from_parts(
-            &row.source,
-            &row.event_key,
-            row.timestamp,
-            &row.provider,
-            &row.model,
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cache_read_tokens,
-            usage.cache_write_tokens,
-            usage.reasoning_tokens,
-        );
-        if let Some(group_key) = group.as_ref() {
-            dirty_groups.insert(group_key.clone());
+        if let (Some(group), _) = row.insert(tx, &mut insert, session_id)? {
+            dirty_groups.insert(group);
         }
-        let ownership = if codex_mirror_row_suppressed(
-            tx,
-            session_id,
-            &row.source,
-            &row.source_id,
-            row.timestamp,
-            row.raw_usage_json.as_deref(),
-        )? {
-            3
-        } else {
-            1
-        };
-        insert.execute(rusqlite::params![
-            row.event_id,
-            session_id,
-            group,
-            row.timestamp,
-            row.event_seq,
-            row.event_key,
-            ownership,
-        ])?;
     }
     Ok(())
 }
@@ -256,12 +296,9 @@ pub(super) fn recompute_dedup_group_tx(
     Ok(())
 }
 
-pub(super) type RollupKey = (i64, String, String, String, String);
-pub(super) type RollupAccum = (i64, i64, i64, i64, i64, i64);
-
 pub(super) fn rebuild_session_rollups_tx(tx: &Transaction<'_>, session_id: &str) -> Result<()> {
     tx.execute("DELETE FROM usage_rollups WHERE session_id = ?1", [session_id])?;
-    let mut buckets: BTreeMap<RollupKey, RollupAccum> = BTreeMap::new();
+    let mut buckets: BTreeMap<RollupKey, UsageRollup> = BTreeMap::new();
     {
         let mut stmt = tx.prepare(
             "SELECT u.source, u.timestamp, u.model, u.provider,
@@ -279,14 +316,7 @@ pub(super) fn rebuild_session_rollups_tx(tx: &Transaction<'_>, session_id: &str)
             let raw_usage_json = row.get::<_, Option<String>>(11)?;
             let usage = normalize_persisted_usage(
                 &source,
-                PersistedUsage {
-                    input_tokens: row.get(4)?,
-                    output_tokens: row.get(5)?,
-                    cache_read_tokens: row.get(6)?,
-                    cache_write_tokens: row.get(7)?,
-                    reasoning_tokens: row.get(8)?,
-                    parser_version: row.get(10)?,
-                },
+                PersistedUsage::read(row, 4, 10)?,
                 raw_usage_json.as_deref(),
             );
             let token_source = row.get::<_, String>(9)?;
@@ -294,25 +324,11 @@ pub(super) fn rebuild_session_rollups_tx(tx: &Transaction<'_>, session_id: &str)
         })?;
         for row in rows {
             let (source, timestamp, provider, model, token_source, usage) = row?;
-            let bucket_ms = validate_usage_amounts(
-                timestamp,
-                [
-                    usage.input_tokens,
-                    usage.output_tokens,
-                    usage.cache_read_tokens,
-                    usage.cache_write_tokens,
-                    usage.reasoning_tokens,
-                ],
-            )?;
-            let entry = buckets
+            let bucket_ms = validate_usage_amounts(timestamp, usage.amounts())?;
+            buckets
                 .entry((bucket_ms, source, provider, model, token_source))
-                .or_insert((0, 0, 0, 0, 0, 0));
-            entry.0 = entry.0.saturating_add(1);
-            entry.1 = entry.1.saturating_add(usage.input_tokens);
-            entry.2 = entry.2.saturating_add(usage.output_tokens);
-            entry.3 = entry.3.saturating_add(usage.cache_read_tokens);
-            entry.4 = entry.4.saturating_add(usage.cache_write_tokens);
-            entry.5 = entry.5.saturating_add(usage.reasoning_tokens);
+                .or_default()
+                .add(usage);
         }
     }
     let mut insert = tx.prepare(
@@ -321,21 +337,8 @@ pub(super) fn rebuild_session_rollups_tx(tx: &Transaction<'_>, session_id: &str)
             events, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
-    for ((bucket_ms, source, provider, model, token_source), sums) in buckets {
-        insert.execute(rusqlite::params![
-            bucket_ms,
-            source,
-            provider,
-            model,
-            token_source,
-            session_id,
-            sums.0,
-            sums.1,
-            sums.2,
-            sums.3,
-            sums.4,
-            sums.5,
-        ])?;
+    for (key, rollup) in buckets {
+        rollup.insert(&mut insert, key, session_id)?;
     }
     Ok(())
 }
