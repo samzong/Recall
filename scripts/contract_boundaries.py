@@ -87,7 +87,7 @@ def check_isolated_boundaries(binary, root, inherited, profile):
             home, env, database, config = environment(f"index-{state}-{configured}")
             configuration = config / "recall" / "config.json"
             if configured:
-                configuration.parent.mkdir(parents=True)
+                configuration.parent.mkdir(parents=True, exist_ok=True)
                 configuration.write_text('{"semantic_enabled":false}\n')
             database.parent.mkdir(parents=True, exist_ok=True)
             if state == "future":

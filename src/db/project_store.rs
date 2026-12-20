@@ -297,7 +297,7 @@ pub(crate) fn join_lexical_segments(base: &Path, raw: &str) -> String {
         }
     }
 
-    let sep = if prefix.contains('\\') || (!has_root && raw.contains('\\')) { '\\' } else { '/' };
+    let sep = if !prefix.is_empty() || (!has_root && raw.contains('\\')) { '\\' } else { '/' };
     if parts.is_empty() {
         if has_root {
             return format!("{prefix}{sep}");
