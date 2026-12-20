@@ -689,19 +689,20 @@ mod tests {
         assert_eq!(raw.usage_events[0].input_tokens, 80);
     }
 
+    fn subagents(entry: &FileScanEntry) -> PathBuf {
+        let dir = entry.stat_target.parent().unwrap().join(SESSION).join("subagents");
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn discovers_subagents_and_namespaces_china_edition() {
         let root = tempfile::tempdir().unwrap();
         let entry = fixture(root.path());
-        let child = entry
-            .stat_target
-            .parent()
-            .unwrap()
-            .join(SESSION)
-            .join("subagents/agent-a1b2c3d4.jsonl");
-        fs::create_dir_all(child.parent().unwrap()).unwrap();
+        let dir = entry.stat_target.parent().unwrap();
+        let child = subagents(&entry).join("agent-a1b2c3d4.jsonl");
         fs::write(&child, r#"{"type":"user","isSidechain":true,"sessionId":"11111111-1111-4111-8111-111111111111","message":{"content":"inspect file"}}"#).unwrap();
-        fs::write(entry.stat_target.parent().unwrap().join("agent-orphan.jsonl"), FIXTURE).unwrap();
+        fs::write(dir.join("agent-orphan.jsonl"), FIXTURE).unwrap();
         let entries = collect_entries(&[(root.path().to_path_buf(), "cn:")]);
         assert_eq!(entries.len(), 2);
         let child = entries.iter().find(|e| e.session_id.contains(":agent-")).unwrap();
@@ -719,13 +720,13 @@ mod tests {
     fn discovers_plugin_and_custom_subagent_names_without_losing_parent() {
         let root = tempfile::tempdir().unwrap();
         let entry = fixture(root.path());
-        let children = entry.stat_target.parent().unwrap().join(SESSION).join("subagents");
-        fs::create_dir_all(&children).unwrap();
+        let children = subagents(&entry);
         for name in [
             "agent-aplugin:namespace:name-abcd",
             "agent-aCustom agent.v2-abcd",
             "agent-aplugin:agent-helper-abcd",
         ] {
+            let name = if cfg!(windows) { name.replace(':', "_") } else { name.into() };
             fs::write(children.join(format!("{name}.jsonl")), r#"{"type":"user","isSidechain":true,"message":{"content":"plugin subagent result"}}"#).unwrap();
         }
         let entries = collect_entries(&[(root.path().to_path_buf(), "cn:")]);

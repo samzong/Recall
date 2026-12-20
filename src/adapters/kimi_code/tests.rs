@@ -1,3 +1,4 @@
+use crate::adapters::test_support::set_modified;
 use std::io::Write;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -320,14 +321,8 @@ fn incremental_scan_reparses_when_only_state_changes() {
 
     let wire_mtime = 1_700_000_002_000;
     let state_mtime = wire_mtime + 1_000;
-    fs::File::open(&wire_path)
-        .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_millis(wire_mtime as u64))
-        .unwrap();
-    fs::File::open(&state_path)
-        .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_millis(state_mtime as u64))
-        .unwrap();
+    set_modified(&wire_path, UNIX_EPOCH + Duration::from_millis(wire_mtime as u64));
+    set_modified(&state_path, UNIX_EPOCH + Duration::from_millis(state_mtime as u64));
 
     let store = Store::open_in_memory().unwrap();
     store

@@ -1601,12 +1601,13 @@ mod tests {
     use crate::adapters::test_support::{seed_empty_usage_state, store as setup_store};
     use std::io::Cursor;
 
+    fn assert_unified(event: &RawUsageEvent) {
+        assert!(Path::new(event.source_path.as_deref().unwrap()).ends_with("logs/unified.jsonl"));
+    }
+
     fn temp_grok_root(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "recall-grok-test-{}-{}",
-            label,
-            uuid::Uuid::new_v4()
-        ));
+        let id = uuid::Uuid::new_v4();
+        let root = std::env::temp_dir().join(format!("recall-grok-test-{label}-{id}"));
         fs::create_dir_all(&root).unwrap();
         root
     }
@@ -2282,7 +2283,7 @@ mod tests {
         assert_eq!(obs1.reasoning_tokens, 471);
         assert_eq!(obs1.cache_write_tokens, 0);
         assert_eq!(obs1.parser_version, USAGE_PARSER_VERSION);
-        assert!(obs1.source_path.as_deref().unwrap().ends_with("logs/unified.jsonl"));
+        assert_unified(obs1);
 
         let obs2 = &session.usage_events[3];
         assert_eq!(obs2.token_source, TokenSource::Observed);
@@ -2292,7 +2293,7 @@ mod tests {
         assert_eq!(obs2.output_tokens, 102);
         assert_eq!(obs2.reasoning_tokens, 46);
         assert_eq!(obs2.cache_write_tokens, 0);
-        assert!(obs2.source_path.as_deref().unwrap().ends_with("logs/unified.jsonl"));
+        assert_unified(obs2);
     }
 
     #[test]
@@ -2638,7 +2639,7 @@ mod tests {
         assert_eq!(e2.cache_read_tokens, 800);
         assert_eq!(e2.output_tokens, 50);
         assert_eq!(e2.reasoning_tokens, 25);
-        assert!(e2.source_path.as_deref().unwrap().ends_with("logs/unified.jsonl"));
+        assert_unified(e2);
 
         let e3 = &session.usage_events[3];
         assert_eq!(e3.event_key, "prompt:p-legacy-after");
@@ -2648,7 +2649,7 @@ mod tests {
         let e4 = &session.usage_events[4];
         assert_eq!(e4.token_source, TokenSource::Observed);
         assert_eq!(e4.input_tokens, 400);
-        assert!(e4.source_path.as_deref().unwrap().ends_with("logs/unified.jsonl"));
+        assert_unified(e4);
 
         let _ = fs::remove_dir_all(&root);
     }

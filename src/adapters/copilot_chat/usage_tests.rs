@@ -1,4 +1,5 @@
 use super::*;
+use crate::adapters::test_support::set_modified;
 use crate::adapters::test_support::{seed_empty_usage_state, store as setup_store};
 use crate::types::Session;
 
@@ -100,9 +101,9 @@ fn workspace_copy_and_newer_mtime_win_and_usage_only_backfills() {
 
     let t_new = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3_000_000);
     let t_old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-    fs::File::options().write(true).open(&empty_file).unwrap().set_modified(t_new).unwrap();
-    fs::File::options().write(true).open(&ws1_file).unwrap().set_modified(t_old).unwrap();
-    fs::File::options().write(true).open(&ws2_file).unwrap().set_modified(t_new).unwrap();
+    set_modified(&empty_file, t_new);
+    set_modified(&ws1_file, t_old);
+    set_modified(&ws2_file, t_new);
 
     let entries = collect_chat_entries(std::slice::from_ref(&user));
     assert_eq!(entries.len(), 1);
@@ -201,10 +202,7 @@ fn scan_for_sync_skips_unchanged_and_reparses_grown_response() {
         lines[3],
     ];
     fs::write(&path, grown.join("\n") + "\n").unwrap();
-    fs::File::open(&path)
-        .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_millis(later_mtime as u64))
-        .unwrap();
+    set_modified(&path, UNIX_EPOCH + Duration::from_millis(later_mtime as u64));
     let result = file_scan::run_file_scan_with_options(
         &AdapterSyncContext::from_store_for_test(&store, "copilot-chat").unwrap(),
         None,

@@ -2979,7 +2979,7 @@ mod tests {
         fs::copy(&archive, &second).unwrap();
         let newer = archives.join(format!("rollout-newer-{other}.jsonl.zst"));
         fs::copy(&archive, &newer).unwrap();
-        fs::File::open(&second).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        crate::adapters::test_support::set_modified(&second, std::time::UNIX_EPOCH);
 
         let entries = collect_codex_entries(&[&sessions, &archives]);
         assert_eq!(entries.len(), 2);
