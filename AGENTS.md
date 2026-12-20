@@ -56,10 +56,10 @@ Before opening a breaking pull request, follow these rules:
 
 ## Build and verify
 
-- `make check` is required before push and is the CI gate: lockfile validation,
-  dependency audit, format check, workspace Clippy on all targets with default
-  and all features, rustdoc, workspace tests, build, and contract checks. Install the cargo-audit version pinned in
-  `.github/workflows/ci.yml`.
+- Before you push, run `make check`. Ubuntu CI runs the same command.
+  Install the tools in the [CI guide](docs/ci.md).
+  Keep `Cargo.lock` unchanged during checks. Reject RustSec exceptions.
+  If you change a dependency, review the license and version rules in `deny.toml`.
 - `make build` builds core. `cargo test <filter>` runs focused core tests.
 - Core integration tests belong in `src/integration/`, enabled by `src/lib.rs`;
   `tests/fixtures/` holds data. Do not add root `tests/*.rs` targets.
@@ -72,6 +72,8 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Property | Local | CI |
 | --- | --- | --- |
 | Lockfile consistency, dependency vulnerabilities, Rust formatting, Clippy on all targets with default and all features, rustdoc warnings, and workspace tests | `make check` | `ci.yml`: `check` (Ubuntu) |
+| RustSec advisories, yanked crates, sources, licenses, duplicate versions, wildcards and unused dependencies | `make audit` | `ci.yml` runs `make check` on Ubuntu |
+| Spelling outside historical fixtures and the frozen CLI contract, workflow syntax and static security rules | `typos` and `make workflows` | `ci.yml` runs `make check` on Ubuntu |
 | Clippy on all targets with all features on Windows | `make lint` on Windows with GNU Make | `ci.yml`: `windows-schedule` (Windows) |
 | Minimum Rust version with default and all features | Use the Rust version in `Cargo.toml` | `ci.yml`: `msrv` (Ubuntu) |
 | Historical adapter fixtures, database migrations, usage ownership and parser-to-export round trips | `make check` on macOS | `ci.yml` runs the Rust tests in `check` on Ubuntu and `windows-schedule` on Windows. Both jobs log test binary hashes. |
@@ -90,6 +92,9 @@ Not covered by any check:
 - Interactive TUI visual layout and browser rendering of shared HTML bundles.
 - Native third-party CLI execution for individual sources outside local adapter acceptance (#426). CI runs fixture and CLI contract checks only.
 - Legacy Mistral Vibe 2.x sessions imported into Vibe 3.x while the legacy directory stays on disk (#425), and legacy Vibe 2.x fork-versus-continuation counter ambiguity or retained deleted parent sessions (#430). Revisit if a user reports duplicate Vibe search results or legacy usage mismatches.
+
+Review the two trusted triggers in `contribution-gate.yml` when you change the workflow.
+Keep both jobs on the trusted event commit. Never run code from a pull request in these jobs.
 
 Human review owns intent, scope, product semantics, and compatibility decisions. Reviewers must also make sure that:
 

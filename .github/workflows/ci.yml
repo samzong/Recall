@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -18,13 +21,15 @@ jobs:
       CARGO_BUILD_WARNINGS: deny
       RUSTDOCFLAGS: -Dwarnings
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: check
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo install cargo-audit --locked --version 0.22.2
+      - uses: ./.github/actions/quality-tools
       - name: Enable systemd user manager
         run: |
           sudo loginctl enable-linger "$USER"
@@ -48,9 +53,11 @@ jobs:
       RUSTFLAGS: -Dwarnings
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: windows-schedule
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -72,7 +79,7 @@ jobs:
       CARGO_BUILD_WARNINGS: deny
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - name: Install the minimum Rust version

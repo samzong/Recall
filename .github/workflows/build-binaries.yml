@@ -7,11 +7,6 @@ on:
         description: Commit or tag ref to build
         required: true
         type: string
-      save-cache:
-        description: Warm and save the per-target rust-cache
-        required: false
-        default: false
-        type: boolean
       upload:
         description: Package and upload release artifacts
         required: false
@@ -44,20 +39,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
       - run: rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        id: rust-cache
-        with:
-          shared-key: release-${{ matrix.target }}
-          save-if: ${{ inputs.save-cache }}
 
       - name: Build
-        if: ${{ inputs.upload || !inputs.save-cache || steps.rust-cache.outputs.cache-hit != 'true' }}
         run: cargo build --locked --release --target ${{ matrix.target }} -p recall
 
       - name: Record built commit
@@ -89,7 +78,7 @@ jobs:
           & $py scripts/release-smoke archive "${{ matrix.artifact }}.zip" --target "${{ matrix.target }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload
         with:
           name: ${{ matrix.artifact }}

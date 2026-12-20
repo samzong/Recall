@@ -1,0 +1,46 @@
+name: Dependency report
+
+on:
+  schedule:
+    - cron: "41 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - uses: ./.github/actions/quality-tools
+      - name: List compatible updates and audit the current lockfile
+        shell: bash
+        run: |
+          result=0
+          {
+            echo '# Dependency report'
+            printf 'Commit %s\n' "$GITHUB_SHA"
+            for command in 'cargo update --dry-run --verbose' 'cargo deny --locked check -D warnings' 'cargo shear --locked'; do
+              printf '\n## %s\n\n```text\n' "$command"
+              read -r -a args <<< "$command"
+              if "${args[@]}" 2>&1; then
+                printf '```\n\nPassed.\n'
+              else
+                printf '```\n\nFailed (exit %d).\n' "$?"
+                result=1
+              fi
+            done
+          } > dependency-report.md
+          cat dependency-report.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        if: success() || failure()
+        with:
+          name: dependency-report
+          path: dependency-report.md
+          if-no-files-found: error

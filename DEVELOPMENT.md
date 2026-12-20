@@ -319,16 +319,7 @@ Native resume returned `KIMCHI_RECALL_INPUT=42`. Other platforms, interactive la
 
 ## CI
 
-Run `rustup toolchain install` at the repository root. Development, CI, and releases use `rust-toolchain.toml`.
-The weekly and manual canary tests stable and beta. CI also compiles all targets with default and all features on Rust 1.98.0, the minimum in `Cargo.toml`.
-
-Before you push, run `make check` as Ubuntu CI does. It checks the lockfile, dependencies, formatting, docs, tests, builds, and contracts.
-It runs Clippy on all targets with default and all features. Windows CI runs Clippy with all features.
-Make uses `--locked` where supported, `CARGO_BUILD_WARNINGS=deny`, and `RUSTDOCFLAGS=-Dwarnings`.
-
-Set `rust-analyzer.check.command` to `clippy` for the rules in `Cargo.toml`. `clippy.toml` permits `unwrap`, `expect`, and `panic!` in tests.
-
-`build-cache.yml` warms the per-target release caches on a periodic schedule or by manual dispatch. Exact cache hits skip rebuilding the binaries, and tag-triggered release runs restore caches saved from `main`.
+Follow the [CI guide](docs/ci.md) to install the tools. Before you push, run `make check`.
 
 Regression and eval harness tests live in `src/integration/` inside the library crate. Run them with:
 
@@ -397,7 +388,6 @@ current application release boundary, not a package metadata bug.
 
 ```bash
 cargo install cargo-release
-cargo install cargo-audit --locked --version 0.22.2
 git config core.hooksPath .githooks   # enables repository commit hooks
 ```
 
