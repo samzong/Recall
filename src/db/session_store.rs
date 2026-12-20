@@ -142,15 +142,7 @@ impl Store {
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        tx.execute(
-            "UPDATE sessions SET is_import = 0 WHERE id =
-             (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
-            rusqlite::params![source, source_id],
-        )?;
-        tx.execute(
-            "UPDATE native_bindings SET confirmed = 1 WHERE source = ?1 AND source_id = ?2",
-            rusqlite::params![source, source_id],
-        )?;
+        Self::confirm_imports_tx(&tx, source, [source_id])?;
         tx.commit()?;
         Ok(())
     }

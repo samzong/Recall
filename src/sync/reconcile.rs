@@ -70,23 +70,16 @@ impl SyncJob {
                 &self.store.conn,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            for (observation, source_file_path, clear_import, location) in batch {
+            let imports = batch.iter().filter_map(|(observation, _, clear, _)| {
+                clear.then_some(observation.source_id.as_str())
+            });
+            super::Store::confirm_imports_tx(&tx, source_id, imports)?;
+            for (observation, source_file_path, _, location) in batch {
                 if let Some(path) = source_file_path {
                     tx.execute(
                         "UPDATE sessions SET source_file_path = ?3 WHERE id =
                          (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
                         rusqlite::params![source_id, observation.source_id, path],
-                    )?;
-                }
-                if *clear_import {
-                    tx.execute(
-                        "UPDATE sessions SET is_import = 0 WHERE id =
-                         (SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
-                        rusqlite::params![source_id, observation.source_id],
-                    )?;
-                    tx.execute(
-                        "UPDATE native_bindings SET confirmed = 1 WHERE source = ?1 AND source_id = ?2",
-                        rusqlite::params![source_id, observation.source_id],
                     )?;
                 }
                 if let Some((session_id, location)) = location {

@@ -13,7 +13,6 @@ use serde::Serialize;
 use super::purge::purge_session_tx;
 use crate::db::store::Store;
 use crate::db::{skill_audit_store, usage_store};
-use unforget::unforget_tx;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ForgetTarget {
@@ -56,9 +55,6 @@ pub(crate) struct ForgetOutcome {
 pub(crate) struct UnforgetOutcome {
     pub(crate) removed_native: bool,
     pub(crate) removed_sync_ids: Vec<String>,
-    pub(crate) original_session_id: Option<String>,
-    pub(crate) primary_sync_id: Option<String>,
-    pub(crate) team_retracted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -88,22 +84,6 @@ impl Store {
         skill_audit_store::flush_dirty_skill_tx(&tx)?;
         tx.commit()?;
         Ok(outcomes)
-    }
-
-    pub(crate) fn unforget_session(
-        &self,
-        source: Option<&str>,
-        source_id: Option<&str>,
-        sync_id: Option<&str>,
-    ) -> Result<UnforgetOutcome> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let outcome = unforget_tx(&tx, source, source_id, sync_id)?;
-        if !outcome.removed_native && outcome.removed_sync_ids.is_empty() {
-            bail!("session is not forgotten");
-        }
-        tx.execute("DELETE FROM sync_state WHERE key = 'remote_full_scan'", [])?;
-        tx.commit()?;
-        Ok(outcome)
     }
 
     pub(crate) fn ignored_native_source_ids(&self, source: &str) -> Result<HashSet<String>> {
