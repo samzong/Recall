@@ -263,7 +263,7 @@ fn session_ref_json(session: &Session) -> serde_json::Value {
 }
 
 fn source_label_for<'a>(source: &'a str, sources: &'a [(String, String)]) -> &'a str {
-    sources.iter().find(|(id, _)| id == source).map(|(_, label)| label.as_str()).unwrap_or(source)
+    sources.iter().find(|(id, _)| id == source).map_or(source, |(_, label)| label.as_str())
 }
 #[cfg(test)]
 mod tests {

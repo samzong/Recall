@@ -46,8 +46,8 @@ impl SyncJob {
                 (Some(host), Some(state)) => state.changed_location(
                     host,
                     &observation.source_id,
-                    &stored.directory,
-                    observed_path,
+                    stored.directory.as_deref(),
+                    observed_path.as_deref(),
                     clear_import,
                 )?,
                 _ => None,

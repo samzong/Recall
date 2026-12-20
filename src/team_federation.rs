@@ -255,13 +255,12 @@ async fn run_child(
         let status = child.wait().await;
         (!delivery || status.ok()?.success()).then_some(output)
     };
-    match tokio::time::timeout(timeout, completed).await {
-        Ok(Some(output)) => Some(output),
-        Ok(None) | Err(_) => {
-            drop(child.kill().await);
-            drop(child.wait().await);
-            None
-        }
+    if let Ok(Some(output)) = tokio::time::timeout(timeout, completed).await {
+        Some(output)
+    } else {
+        drop(child.kill().await);
+        drop(child.wait().await);
+        None
     }
 }
 

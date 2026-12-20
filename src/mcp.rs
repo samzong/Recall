@@ -318,8 +318,9 @@ fn render_capabilities(report: &McpCapabilities) -> String {
     let capabilities = serde_json::to_value(&report.server.capabilities)
         .ok()
         .and_then(|value| value.as_object().cloned())
-        .map(|values| values.into_iter().map(|(key, _)| key).collect::<Vec<_>>().join(", "))
-        .unwrap_or_default();
+        .map_or_default(|values| {
+            values.into_iter().map(|(key, _)| key).collect::<Vec<_>>().join(", ")
+        });
     if !capabilities.is_empty() {
         output.push_str("Capabilities: ");
         output.push_str(&capabilities);
@@ -337,8 +338,7 @@ fn render_capabilities(report: &McpCapabilities) -> String {
             .input_schema
             .get("properties")
             .and_then(serde_json::Value::as_object)
-            .map(|values| values.keys().cloned().collect::<Vec<_>>().join(", "))
-            .unwrap_or_default();
+            .map_or_default(|values| values.keys().cloned().collect::<Vec<_>>().join(", "));
         if !inputs.is_empty() {
             output.push_str("Inputs: ");
             output.push_str(&inputs);
@@ -645,7 +645,7 @@ fn resolve_filters(
 }
 
 fn store_is_empty(store: &Store) -> bool {
-    store.stats().ok().is_some_and(|(sessions, _)| sessions == 0)
+    store.stats().is_ok_and(|(sessions, _)| sessions == 0)
 }
 
 fn session_hit(session: &Session, excerpt: Option<String>) -> SessionHit {
@@ -673,9 +673,10 @@ fn session_title(session: &Session) -> String {
 }
 
 fn iso8601(millis: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(millis)
-        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Millis, true))
-        .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string())
+    chrono::DateTime::from_timestamp_millis(millis).map_or_else(
+        || "1970-01-01T00:00:00.000Z".to_string(),
+        |dt| dt.to_rfc3339_opts(SecondsFormat::Millis, true),
+    )
 }
 
 fn clamp_limit(limit: Option<u32>, default: u32, max: u32) -> usize {

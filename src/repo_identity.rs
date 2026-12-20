@@ -67,16 +67,15 @@ impl RepoIdentityCache {
         else {
             return Ok(None);
         };
-        let root = match self.file_roots.get(parent) {
-            Some(root) => root.clone(),
-            None => {
-                let root = match parent.to_str() {
-                    Some(parent) => git_toplevel(parent)?,
-                    None => None,
-                };
-                self.file_roots.insert(parent.to_path_buf(), root.clone());
-                root
-            }
+        let root = if let Some(root) = self.file_roots.get(parent) {
+            root.clone()
+        } else {
+            let root = match parent.to_str() {
+                Some(parent) => git_toplevel(parent)?,
+                None => None,
+            };
+            self.file_roots.insert(parent.to_path_buf(), root.clone());
+            root
         };
         let identity =
             root.as_deref().map(|root| self.resolve_toplevel(root)).transpose()?.flatten();
@@ -308,7 +307,7 @@ fn split_host_and_path(url: &str) -> Option<(String, &str)> {
 }
 
 fn strip_userinfo(value: &str) -> &str {
-    value.split_once('@').map(|(_, rest)| rest).unwrap_or(value)
+    value.split_once('@').map_or(value, |(_, rest)| rest)
 }
 
 fn normalize_host(authority: &str) -> Option<String> {

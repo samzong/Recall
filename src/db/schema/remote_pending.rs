@@ -6,6 +6,10 @@ const MARK: &str = "INSERT INTO sync_pending_snapshots(session_id) VALUES";
 const HEAD: &str = "INSERT INTO sync_pending_heads(session_id) VALUES";
 
 fn session_triggers(table: &str, event: &str, guard: &str, rows: &[&str]) -> String {
+    #[expect(
+        clippy::format_collect,
+        reason = "Keep the shipped trigger SQL generator intact for at most two rows"
+    )]
     let body: String =
         rows.iter().map(|row| format!("{MARK} ({row}) ON CONFLICT DO NOTHING;")).collect();
     let name = event.split_whitespace().next().unwrap_or(event).to_ascii_lowercase();
@@ -71,6 +75,7 @@ fn snapshot_sql() -> Vec<(&'static str, String)> {
     for (event, rows) in
         [("INSERT", &["NEW"][..]), ("DELETE", &["OLD"]), ("UPDATE", &["OLD", "NEW"])]
     {
+        #[expect(clippy::format_collect, reason = "Keep the shipped trigger SQL generator intact for at most two rows")]
         let body: String = rows
             .iter()
             .map(|row| {
@@ -90,6 +95,7 @@ fn snapshot_sql() -> Vec<(&'static str, String)> {
                 name = event.to_ascii_lowercase()
             ),
         ));
+        #[expect(clippy::format_collect, reason = "Keep the shipped trigger SQL generator intact for at most two rows")]
         let body: String = rows
             .iter()
             .map(|row| {
@@ -202,6 +208,10 @@ pub(super) fn install_event_payload_triggers(conn: &Connection) -> anyhow::Resul
         ("UPDATE", vec!["OLD", "NEW"], ""),
         ("DELETE", vec!["OLD"], ""),
     ] {
+        #[expect(
+            clippy::format_collect,
+            reason = "Keep the shipped trigger SQL generator intact for at most two rows"
+        )]
         let body = references
             .iter()
             .map(|reference| {

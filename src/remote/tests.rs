@@ -362,11 +362,19 @@ fn remote_incremental_passes_match_a_forced_full_pass() {
     };
     let edited_payload =
         crate::db::event_store::payload::encode(Some("{}"), Some("edited event")).unwrap();
+    let hex = |bytes: &[u8]| {
+        use std::fmt::Write;
+        let mut text = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            write!(text, "{byte:02x}").unwrap();
+        }
+        text
+    };
     let event_edit = format!(
         "UPDATE session_event_payloads SET body=X'{}',raw_bytes={},raw_digest=X'{}' WHERE event_id IN (SELECT id FROM session_events WHERE session_id=?1)",
-        edited_payload.body.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        hex(&edited_payload.body),
         edited_payload.raw_bytes,
-        edited_payload.raw_digest.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        hex(&edited_payload.raw_digest),
     );
     let edits = [
         "UPDATE usage_events SET output_tokens = output_tokens + 1 WHERE session_id = ?1",

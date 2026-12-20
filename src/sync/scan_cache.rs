@@ -96,8 +96,7 @@ impl SyncJob {
             };
             let old_files: HashMap<_, _> = cached
                 .as_ref()
-                .map(|r| r.files.iter().map(|f| (f.path.clone(), f)).collect())
-                .unwrap_or_default();
+                .map_or_default(|r| r.files.iter().map(|f| (f.path.clone(), f)).collect());
             if let (Some(events), Some(cached)) = (events, cached.as_ref()) {
                 if let Some(partitions) = partitions(&path, events) {
                     root.last_full_scan_ms = cached.last_full_scan_ms;

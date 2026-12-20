@@ -82,7 +82,7 @@ fn compact_database_if_bloated() -> Result<()> {
     let started = std::time::Instant::now();
     match store.vacuum() {
         Ok(()) => {
-            eprintln!("Database compacted in {}.", format_elapsed(started.elapsed().as_millis()))
+            eprintln!("Database compacted in {}.", format_elapsed(started.elapsed().as_millis()));
         }
         Err(err) => eprintln!("Compaction skipped ({err}); it will be retried on the next sync."),
     }

@@ -142,14 +142,10 @@ impl FilterState {
     }
     pub(crate) fn cycle_time_filter(&mut self, forward: bool) {
         let next = match (self.draft.time, forward) {
-            (TimeRange::All, true) => TimeRange::Today,
-            (TimeRange::Today, true) => TimeRange::Week,
-            (TimeRange::Week, true) => TimeRange::Month,
-            (TimeRange::Month, true) => TimeRange::All,
-            (TimeRange::All, false) => TimeRange::Month,
-            (TimeRange::Month, false) => TimeRange::Week,
-            (TimeRange::Week, false) => TimeRange::Today,
-            (TimeRange::Today, false) => TimeRange::All,
+            (TimeRange::All, true) | (TimeRange::Week, false) => TimeRange::Today,
+            (TimeRange::Today, true) | (TimeRange::Month, false) => TimeRange::Week,
+            (TimeRange::Week, true) | (TimeRange::All, false) => TimeRange::Month,
+            (TimeRange::Month, true) | (TimeRange::Today, false) => TimeRange::All,
         };
         self.set_time_filter(next);
     }

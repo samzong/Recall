@@ -310,7 +310,7 @@ pub(crate) fn run() -> Result<()> {
         }
         Some(Commands::BenchSearch { query }) => crate::bench::run_search(&query)?,
         Some(Commands::BenchEval { dataset, verbose }) => {
-            crate::bench::run_eval(dataset.as_deref(), verbose)?
+            crate::bench::run_eval(dataset.as_deref(), verbose)?;
         }
         Some(Commands::BenchDumpSessions) => crate::bench::dump_sessions()?,
         Some(Commands::ScheduledRun(args)) => schedule::run_scheduled(args)?,
@@ -341,7 +341,7 @@ pub(crate) fn run() -> Result<()> {
                     time.as_deref(),
                     project.as_deref(),
                     format,
-                )?
+                )?;
             }
         }
         Some(Commands::Usage(args)) => crate::usage::run_cli(args)?,
@@ -349,18 +349,18 @@ pub(crate) fn run() -> Result<()> {
         Some(Commands::Import { file, dry_run }) => crate::import::run_cli(&file, dry_run)?,
         Some(Commands::Share { command }) => match command {
             ShareCommands::Init { project_name, publish_dir } => {
-                crate::share_init::run(project_name, publish_dir)?
+                crate::share_init::run(project_name, publish_dir)?;
             }
             ShareCommands::List { format } => crate::share::run_list(format)?,
             ShareCommands::Unpublish { id, dry_run, yes, format } => {
-                crate::share::run_unpublish(&id, dry_run, yes, format)?
+                crate::share::run_unpublish(&id, dry_run, yes, format)?;
             }
         },
         Some(Commands::Skill {
             command: SkillCommands::Install { scope, agents, dry_run, yes },
         }) => run_skill_install(scope, agents, dry_run, yes)?,
         Some(Commands::Extension { command: ExtensionCommands::List { available } }) => {
-            crate::extension::run_list(available)?
+            crate::extension::run_list(available)?;
         }
         Some(Commands::Extension {
             command: ExtensionCommands::Install { name, from_archive: Some(archive), sha256 },
@@ -369,10 +369,10 @@ pub(crate) fn run() -> Result<()> {
             command: ExtensionCommands::Install { name, from_archive: None, .. },
         }) => crate::extension::run_install(&name)?,
         Some(Commands::Extension { command: ExtensionCommands::Remove { name } }) => {
-            crate::extension::run_remove(&name)?
+            crate::extension::run_remove(&name)?;
         }
         Some(Commands::Extension { command: ExtensionCommands::Upgrade { name } }) => {
-            crate::extension::run_upgrade(name)?
+            crate::extension::run_upgrade(name)?;
         }
         Some(Commands::Session { command }) => session::cmd_session(command)?,
         Some(Commands::Remote { command }) => crate::remote::run(command)?,
@@ -384,7 +384,7 @@ pub(crate) fn run() -> Result<()> {
         }
         Some(Commands::Mcp { db, command: None }) => crate::mcp::run(db)?,
         Some(Commands::Mcp { command: Some(McpCommands::Capabilities { format }), .. }) => {
-            crate::mcp::run_capabilities(format)?
+            crate::mcp::run_capabilities(format)?;
         }
         Some(Commands::Mcp {
             command: Some(McpCommands::Install { agents, dry_run, bin }),

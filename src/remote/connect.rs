@@ -23,12 +23,11 @@ pub(super) fn connect(
     let existing = load_settings()?;
     let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     eprintln!("Storage: {provider}");
-    let project = match project {
-        Some(project) => project,
-        None => {
-            ensure!(interactive, "non-interactive connect requires --project");
-            prompt("Upload scope (path, owner/repo, remote URL, or all)", None)?
-        }
+    let project = if let Some(project) = project {
+        project
+    } else {
+        ensure!(interactive, "non-interactive connect requires --project");
+        prompt("Upload scope (path, owner/repo, remote URL, or all)", None)?
     };
     ensure!(!project.trim().is_empty(), "choose an explicit upload scope");
     let store = Store::open()?;
@@ -37,22 +36,19 @@ pub(super) fn connect(
         *path = std::path::absolute(&*path)?.to_string_lossy().into_owned();
     }
     validate_scope(&scope)?;
-    let name = match host_name {
-        Some(name) => name,
-        None => {
-            ensure!(interactive, "non-interactive connect requires --host-name");
-            let suggested = existing
-                .as_ref()
-                .map(|settings| settings.host.name.clone())
-                .unwrap_or_else(suggested_host_name);
-            prompt("This machine's name", Some(&suggested))?
-        }
+    let name = if let Some(name) = host_name {
+        name
+    } else {
+        ensure!(interactive, "non-interactive connect requires --host-name");
+        let suggested = existing
+            .as_ref()
+            .map_or_else(suggested_host_name, |settings| settings.host.name.clone());
+        prompt("This machine's name", Some(&suggested))?
     };
-    let mut host = existing.map(|settings| settings.host).unwrap_or_else(|| Host {
-        id: uuid::Uuid::new_v4().to_string(),
-        name: name.clone(),
-        revision: 1,
-    });
+    let mut host = existing.map_or_else(
+        || Host { id: uuid::Uuid::new_v4().to_string(), name: name.clone(), revision: 1 },
+        |settings| settings.host,
+    );
     if host.name != name {
         host.revision = host.revision.checked_add(1).context("host revision overflow")?;
         host.name = name;

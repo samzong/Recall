@@ -42,23 +42,19 @@ fn lineage_suffix(app: &App) -> String {
 pub(super) fn render_viewing(f: &mut Frame, app: &App) {
     let layout = viewing_layout(f.area());
     if app.viewing.loading || app.viewing.load_error.is_some() {
-        let text = app
-            .viewing
-            .load_error
-            .as_ref()
-            .map(|error| format!("Session load failed: {error}"))
-            .unwrap_or_else(|| "Loading session...".to_string());
+        let text = app.viewing.load_error.as_ref().map_or_else(
+            || "Loading session...".to_string(),
+            |error| format!("Session load failed: {error}"),
+        );
         let block = Block::default().title(" Conversation ").borders(Borders::ALL);
         f.render_widget(Paragraph::new(text).block(block), layout.content);
         f.render_widget(Paragraph::new(" Esc/q back"), layout.help);
         return;
     }
 
-    let session_info = app
-        .viewing
-        .session
-        .as_ref()
-        .map(|s| {
+    let session_info = app.viewing.session.as_ref().map_or_else(
+        || " Conversation ".to_string(),
+        |s| {
             let dir = s.directory.as_deref().unwrap_or("");
             let count = app.viewing.messages.len();
             let pos = app.viewing.selected_msg + 1;
@@ -67,8 +63,7 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
                 .lineage
                 .as_ref()
                 .and_then(|lineage| lineage.role)
-                .map(|role| format!(" [{}]", role.as_str()))
-                .unwrap_or_default();
+                .map_or_default(|role| format!(" [{}]", role.as_str()));
             let subs = if app.viewing.children.is_empty() {
                 String::new()
             } else {
@@ -85,8 +80,8 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
                 s.title,
                 lineage_suffix(app)
             )
-        })
-        .unwrap_or_else(|| " Conversation ".to_string());
+        },
+    );
 
     let mut block = Block::default()
         .title(session_info)
@@ -242,7 +237,7 @@ pub(super) fn render_viewing(f: &mut Frame, app: &App) {
         let matches = &app.viewing.matches;
         let total = matches.len();
         let current_pos =
-            matches.iter().position(|&i| i == app.viewing.selected_msg).map(|n| n + 1).unwrap_or(0);
+            matches.iter().position(|&i| i == app.viewing.selected_msg).map_or(0, |n| n + 1);
         let mut spans = help_spans.clone();
         spans.push(Span::styled(
             format!("  [{current_pos}/{total} \"{}\"]", app.viewing.search_query),

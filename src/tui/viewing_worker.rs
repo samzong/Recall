@@ -25,9 +25,10 @@ pub(crate) struct ViewingData {
 
 impl ViewingData {
     fn load_team(session: Session) -> Self {
-        let (session, messages) = match crate::team_federation::get_session(&session.id) {
-            Some((hit, _)) => (hit.to_session(), hit.to_messages()),
-            None => {
+        let (session, messages) =
+            if let Some((hit, _)) = crate::team_federation::get_session(&session.id) {
+                (hit.to_session(), hit.to_messages())
+            } else {
                 let messages = session
                     .summary
                     .iter()
@@ -40,8 +41,7 @@ impl ViewingData {
                     })
                     .collect();
                 (session, messages)
-            }
-        };
+            };
         let summary = ViewingSessionSummary::from_session(&messages, session.duration_minutes, 0);
         let lines = build_viewing_caches(&messages);
         Self {

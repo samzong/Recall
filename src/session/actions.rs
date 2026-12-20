@@ -139,6 +139,17 @@ fn resolve_share_bundle_inputs(
     include_related: bool,
     exclude_ids: Vec<String>,
 ) -> Result<Vec<BundledSessionInput>> {
+    struct SelectedMeta {
+        session: Session,
+        parent_id: Option<String>,
+        depth: usize,
+        relation: Option<crate::session::related::RelatedRelation>,
+        via: Option<String>,
+        role_label: Option<String>,
+        display_title: String,
+        spawn_anchor: Option<u32>,
+    }
+
     if !ids.is_empty() && (source.is_some() || source_id.is_some()) {
         anyhow::bail!("use either --id or --source with --source-id, not both");
     }
@@ -151,18 +162,7 @@ fn resolve_share_bundle_inputs(
 
     let mut seeds: Vec<Session> = Vec::new();
     let mut seed_ids: HashSet<String> = HashSet::new();
-    if !ids.is_empty() {
-        for id in ids {
-            let session = resolve_session_ref(
-                store,
-                sources,
-                &SessionSelector { id: Some(id), source: None, source_id: None },
-            )?;
-            if seed_ids.insert(session.id.clone()) {
-                seeds.push(session);
-            }
-        }
-    } else {
+    if ids.is_empty() {
         let session = resolve_session_ref(
             store,
             sources,
@@ -173,21 +173,21 @@ fn resolve_share_bundle_inputs(
             },
         )?;
         seeds.push(session);
+    } else {
+        for id in ids {
+            let session = resolve_session_ref(
+                store,
+                sources,
+                &SessionSelector { id: Some(id), source: None, source_id: None },
+            )?;
+            if seed_ids.insert(session.id.clone()) {
+                seeds.push(session);
+            }
+        }
     }
 
     let exclude_set: HashSet<String> = exclude_ids.into_iter().collect();
     let graph = RelatedSessionGraph::for_session(store, &seeds[0])?;
-
-    struct SelectedMeta {
-        session: Session,
-        parent_id: Option<String>,
-        depth: usize,
-        relation: Option<crate::session::related::RelatedRelation>,
-        via: Option<String>,
-        role_label: Option<String>,
-        display_title: String,
-        spawn_anchor: Option<u32>,
-    }
 
     let mut selected: Vec<SelectedMeta> = Vec::new();
     let mut selected_ids: HashSet<String> = HashSet::new();

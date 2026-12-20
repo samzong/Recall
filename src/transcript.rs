@@ -3,8 +3,7 @@ use std::fmt::Write as _;
 
 fn format_session_date(started_at: i64) -> String {
     chrono::DateTime::from_timestamp_millis(started_at)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default()
+        .map_or_default(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
 }
 
 fn markdown_table_cell(raw: &str) -> String {

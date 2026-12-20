@@ -22,25 +22,25 @@ impl App {
             KeyCode::Enter | KeyCode::Char(' ') => {
                 self.activate_filter_row(store);
             }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
+            KeyCode::Char('c' | 'C') => {
                 self.filters.clear_filters();
             }
-            KeyCode::Char('d') | KeyCode::Char('D') => {
+            KeyCode::Char('d' | 'D') => {
                 self.filters.set_time_filter(TimeRange::Today);
             }
-            KeyCode::Char('w') | KeyCode::Char('W') => {
+            KeyCode::Char('w' | 'W') => {
                 self.filters.set_time_filter(TimeRange::Week);
             }
-            KeyCode::Char('m') | KeyCode::Char('M') => {
+            KeyCode::Char('m' | 'M') => {
                 self.filters.set_time_filter(TimeRange::Month);
             }
-            KeyCode::Char('l') | KeyCode::Char('L') => {
+            KeyCode::Char('l' | 'L') => {
                 self.filters.set_time_filter(TimeRange::All);
             }
-            KeyCode::Char('r') | KeyCode::Char('R') => {
+            KeyCode::Char('r' | 'R') => {
                 self.filters.set_sort_order(SortOrder::Relevance);
             }
-            KeyCode::Char('n') | KeyCode::Char('N') => {
+            KeyCode::Char('n' | 'N') => {
                 self.filters.set_sort_order(SortOrder::Newest);
             }
             _ => {}
@@ -97,7 +97,7 @@ impl App {
         }
         match key.code {
             KeyCode::Esc if self.filters.picker().typing => {
-                self.filters.picker_mut().typing = false
+                self.filters.picker_mut().typing = false;
             }
             KeyCode::Esc => {
                 if project {
@@ -121,7 +121,7 @@ impl App {
                 }
             }
             KeyCode::Char('/') if !self.filters.picker().typing => {
-                self.filters.picker_mut().typing = true
+                self.filters.picker_mut().typing = true;
             }
             KeyCode::Up => self.handle_scroll_up(store),
             KeyCode::Down => self.handle_scroll_down(store),
@@ -148,8 +148,7 @@ impl App {
                     SourcePickerRow::Source(index) => self
                         .all_sources
                         .get(*index)
-                        .map(|(source_id, _)| source_id == selected_source)
-                        .unwrap_or(false),
+                        .is_some_and(|(source_id, _)| source_id == selected_source),
                 })
                 .unwrap_or(0);
         }
@@ -179,8 +178,7 @@ impl App {
                     ProjectPickerRow::Project(index) => self
                         .project_directories
                         .get(*index)
-                        .map(|project| &project.directory == selected_project)
-                        .unwrap_or(false),
+                        .is_some_and(|project| &project.directory == selected_project),
                 })
                 .unwrap_or(0);
         }

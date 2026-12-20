@@ -307,7 +307,7 @@ fn projection_steady_state_reads_no_cached_bodies_even_when_heads_are_dirty() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "Requires an isolated database in RECALL_W3A_PROBE_DB"]
 fn projection_real_scale_backfill_probe() {
     let path = std::env::var("RECALL_W3A_PROBE_DB").expect("isolated probe database required");
     let source =

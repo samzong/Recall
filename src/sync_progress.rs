@@ -80,7 +80,7 @@ impl SyncProgress {
     }
 
     pub(crate) fn indexing(&mut self, label: &str, done: usize, total: Option<usize>) {
-        let total = total.map(|total| format!("/{total}")).unwrap_or_default();
+        let total = total.map_or_default(|total| format!("/{total}"));
         let text = format!("[{}/{}] {label}: indexing {done}{total}", self.index, self.total);
         self.with_line(|line| line.set_transient(text, false));
     }

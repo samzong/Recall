@@ -281,10 +281,10 @@ pub(crate) fn resolve_spawn_anchors(
     let call_seq_by_id: HashMap<&str, u32> = parent_events
         .iter()
         .filter_map(|event| {
-            if event.kind != "tool_result" {
-                Some((event.tool_call_id.as_deref()?, event.message_seq?))
-            } else {
+            if event.kind == "tool_result" {
                 None
+            } else {
+                Some((event.tool_call_id.as_deref()?, event.message_seq?))
             }
         })
         .collect();

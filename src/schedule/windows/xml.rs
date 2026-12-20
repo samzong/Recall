@@ -140,7 +140,7 @@ pub(super) fn quote_windows_argv(args: &[String]) -> Result<String> {
             if ch == '\\' {
                 backslashes += 1;
             } else if ch == '"' {
-                for _ in 0..(backslashes * 2 + 1) {
+                for _ in 0..=(backslashes * 2) {
                     out.push('\\');
                 }
                 out.push('"');
@@ -377,12 +377,10 @@ fn extract_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
 pub(super) fn parse_task_xml(raw: &[u8]) -> Result<ParsedTask> {
     let xml = decode_xml_bytes(raw)?;
     let settings = extract_tag(&xml, "Settings").context("task XML missing Settings section")?;
-    let settings_enabled =
-        extract_tag(settings, "Enabled").map(|v| v.trim() != "false").unwrap_or(true);
+    let settings_enabled = extract_tag(settings, "Enabled").is_none_or(|v| v.trim() != "false");
     let trigger_enabled = extract_tag(&xml, "TimeTrigger")
         .and_then(|section| extract_tag(section, "Enabled"))
-        .map(|v| v.trim() != "false")
-        .unwrap_or(true);
+        .is_none_or(|v| v.trim() != "false");
     let interval_raw = extract_tag(&xml, "Interval").context("task XML missing Interval")?;
     let interval = parse_iso_duration(interval_raw)?;
     let args_raw = extract_tag(&xml, "Arguments").context("task XML missing Arguments")?;

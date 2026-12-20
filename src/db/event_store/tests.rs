@@ -126,7 +126,7 @@ fn native_replacement_clears_truncated_events_and_obsolete_parser_state() {
                         event_parser_version: parser,
                         ..SessionWrite::for_test(&session)
                     })
-                    .unwrap()
+                    .unwrap();
             };
             replace(&initial, Some(1));
             let old_ids = ids(&store);

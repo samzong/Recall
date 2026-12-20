@@ -160,8 +160,7 @@ pub(crate) fn run_search(
         let source_label = sources
             .iter()
             .find(|(id, _)| id == &s.source)
-            .map(|(_, l)| l.as_str())
-            .unwrap_or(&s.source);
+            .map_or(s.source.as_str(), |(_, l)| l.as_str());
         println!("{:>2}. [{source_label}] {age:>5}  {}", i + 1, s.title);
         if let Some(snippet) = &result.snippet {
             let short: String = snippet.chars().take(120).collect();

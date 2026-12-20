@@ -88,9 +88,8 @@ fn build_skill_audit_report_with_installed(
 ) -> Result<SkillAuditReport> {
     let installed_ids: HashSet<String> = installed.iter().map(|skill| skill.id.clone()).collect();
     let scope_ids = match &filters.target {
-        UsageTarget::Scope(ProjectScope::Global) => None,
+        UsageTarget::Scope(ProjectScope::Global) | UsageTarget::Partition { .. } => None,
         UsageTarget::Scope(scope) => Some(store.session_ids_in_scope(scope)?),
-        UsageTarget::Partition { .. } => None,
     };
     let session_meta = match &filters.target {
         UsageTarget::Partition { .. } => {
@@ -184,13 +183,13 @@ fn build_skill_audit_report_with_installed(
         dormant: dormant.len(),
     };
 
-    let coverage_note = if !has_any_events {
+    let coverage_note = if has_any_events {
+        None
+    } else {
         Some(
             "No skill activity in index. Run `recall sync --force` on codex/claude/cursor sources."
                 .to_string(),
         )
-    } else {
-        None
     };
 
     Ok(SkillAuditReport { summary, core, occasional, dormant, coverage_note })
@@ -367,8 +366,7 @@ fn skill_from_attrs(attrs_json: Option<&str>) -> Option<String> {
     let value = value.get("part").unwrap_or(&value);
     let args = match value.get("type").and_then(Value::as_str) {
         Some("tool") => value.pointer("/state/input")?,
-        Some("tool-invocation") => value.get("input")?,
-        Some("tool_use") => value.get("input")?,
+        Some("tool-invocation" | "tool_use") => value.get("input")?,
         Some("tool-call") => value.get("args")?,
         Some("function_call" | "custom_tool_call") => {
             value.get("arguments").or_else(|| value.get("input"))?

@@ -25,17 +25,6 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     use crate::tui::source_brand::{IconMode, IconStyle};
     use crate::tui::ui;
 
-    let usage_mode = usage_start.is_some();
-    let known_sources = adapters::source_labels();
-    let sources = if usage_start.is_some() {
-        adapters::dashboard_source_labels()
-    } else {
-        known_sources.clone()
-    };
-    let mut config = AppConfig::load()?;
-    config.normalize_sources(&known_sources);
-    let store = Store::open_at(&Store::default_db_path()?)?;
-
     fn restore_terminal() {
         drop(disable_raw_mode());
         drop(execute!(
@@ -52,6 +41,17 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
             restore_terminal();
         }
     }
+
+    let usage_mode = usage_start.is_some();
+    let known_sources = adapters::source_labels();
+    let sources = if usage_start.is_some() {
+        adapters::dashboard_source_labels()
+    } else {
+        known_sources.clone()
+    };
+    let mut config = AppConfig::load()?;
+    config.normalize_sources(&known_sources);
+    let store = Store::open_at(&Store::default_db_path()?)?;
 
     let previous_panic_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -171,7 +171,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
                     continue;
                 }
                 ProbeEvent::Input if idle && start.elapsed() > Duration::from_secs(1) => {
-                    query = None
+                    query = None;
                 }
                 ProbeEvent::Input => {}
             }

@@ -51,6 +51,10 @@ pub(crate) fn decode_stored(body: Vec<u8>) -> Result<Vec<u8>> {
     if body.starts_with(&ZSTD_MAGIC) { decode_zstd(&body, None) } else { Ok(body) }
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Serde passes a reference to skip_serializing_if"
+)]
 pub(crate) fn is_zero(value: &u32) -> bool {
     *value == 0
 }

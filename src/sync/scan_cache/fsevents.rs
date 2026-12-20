@@ -153,7 +153,7 @@ impl Drop for ActiveStream {
 pub(super) fn replay(path: &Path, since: u64) -> Result<Vec<(PathBuf, bool)>> {
     let name = CString::new(path.as_os_str().as_bytes())?;
     let string = Owned::string(&name)?;
-    let array = Owned::new(unsafe { CFArrayCreate(null(), &string.0, 1, null()) })?;
+    let array = Owned::new(unsafe { CFArrayCreate(null(), &raw const string.0, 1, null()) })?;
     let mode = Owned::string(c"RecallScanReplay")?;
     let mut state = Box::<Replay>::default();
     let mut context = StreamContext {
@@ -169,7 +169,7 @@ pub(super) fn replay(path: &Path, since: u64) -> Result<Vec<(PathBuf, bool)>> {
         FSEventStreamCreate(
             null(),
             callback,
-            &mut context,
+            &raw mut context,
             array.0,
             since,
             0.01,

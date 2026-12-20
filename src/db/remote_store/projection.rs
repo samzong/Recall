@@ -185,13 +185,13 @@ impl Store {
     }
 
     pub(crate) fn backfill_sync_projection_batch(&self) -> Result<bool> {
-        ensure!(self.conn.is_autocommit(), "sync projection requires no active transaction");
-        if !self.sync_projection_pending()? {
-            return Ok(false);
-        }
         enum Row {
             Revision(String, RevisionSummary),
             Metadata(String, Metadata),
+        }
+        ensure!(self.conn.is_autocommit(), "sync projection requires no active transaction");
+        if !self.sync_projection_pending()? {
+            return Ok(false);
         }
         let mut batch = Vec::new();
         let mut bytes = 0usize;

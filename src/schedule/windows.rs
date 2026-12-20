@@ -49,8 +49,7 @@ impl TaskManager {
     fn new(job: Job) -> Result<Self> {
         let system_root = std::env::var_os("SystemRoot")
             .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
         let system32 = system_root.join("System32");
         let sid = current_user_sid(&system32.join("whoami.exe"))?;
         let base =
@@ -86,10 +85,7 @@ impl TaskManager {
         }
         let expected = format!("\\{}", self.task_name);
         let listed = String::from_utf8_lossy(&csv_output.stdout).lines().any(|line| {
-            line.split(',')
-                .next()
-                .map(|field| field.trim().trim_matches('"') == expected)
-                .unwrap_or(false)
+            line.split(',').next().is_some_and(|field| field.trim().trim_matches('"') == expected)
         });
         if listed { command_error("schtasks /Query /TN", &output) } else { Ok(false) }
     }
@@ -187,8 +183,7 @@ impl TaskManager {
     fn status(&self) -> Result<()> {
         let installed = self.task_exists()?;
         let parsed = if installed { self.query_task_xml().ok() } else { None };
-        let loaded =
-            if installed { parsed.as_ref().map(|t| t.enabled).unwrap_or(true) } else { false };
+        let loaded = installed && parsed.as_ref().is_none_or(|t| t.enabled);
         println!(
             "{}: {}\nLoaded: {}",
             if installed { "Installed" } else { "Not installed" },
@@ -197,9 +192,10 @@ impl TaskManager {
         );
         if installed {
             let last_exit = match fs::read_to_string(&self.state_path) {
-                Ok(text) => serde_json::from_str::<RunState>(&text)
-                    .map(|state| state.last_exit_code.to_string())
-                    .unwrap_or_else(|_| "unavailable".to_string()),
+                Ok(text) => serde_json::from_str::<RunState>(&text).map_or_else(
+                    |_| "unavailable".to_string(),
+                    |state| state.last_exit_code.to_string(),
+                ),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     "(never exited)".to_string()
                 }
@@ -229,7 +225,7 @@ fn current_logon_type() -> &'static str {
         fn ProcessIdToSessionId(dwProcessId: u32, pSessionId: *mut u32) -> i32;
     }
     let mut session_id = 1u32;
-    let ok = unsafe { ProcessIdToSessionId(std::process::id(), &mut session_id) };
+    let ok = unsafe { ProcessIdToSessionId(std::process::id(), &raw mut session_id) };
     if ok != 0 && session_id == 0 { "S4U" } else { "InteractiveToken" }
 }
 

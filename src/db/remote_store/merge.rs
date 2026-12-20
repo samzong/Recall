@@ -134,7 +134,7 @@ impl Store {
             let Some(hash) = hash else {
                 return Ok(());
             };
-            cursor = hash.clone();
+            cursor.clone_from(&hash);
             let mut retries = 0;
             loop {
                 let read = self.conn.unchecked_transaction()?;
@@ -226,7 +226,7 @@ impl Store {
                      )",
                     params![cursor,legacy], |r|r.get(0))?;
                 let Some(hash) = next else { break };
-                cursor = hash.clone();
+                cursor.clone_from(&hash);
                 match self.metadata_selection(&hash)? {
                     Metadata::Association { left, right, .. } if associations => {
                         let read = self.conn.unchecked_transaction()?;

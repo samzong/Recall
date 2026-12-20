@@ -75,18 +75,14 @@ impl App {
                 let restored = previous
                     .as_deref()
                     .and_then(|id| self.results.iter().position(|result| result.session.id == id));
-                match restored {
-                    Some(index) => {
-                        self.selected_index = index;
-                        self.result_scroll_offset =
-                            scroll.min(self.results.len().saturating_sub(1));
-                    }
-                    None => {
-                        self.selected_index = 0;
-                        self.result_scroll_offset = 0;
-                        self.panel_focus = PanelFocus::SessionList;
-                        self.load_preview(store);
-                    }
+                if let Some(index) = restored {
+                    self.selected_index = index;
+                    self.result_scroll_offset = scroll.min(self.results.len().saturating_sub(1));
+                } else {
+                    self.selected_index = 0;
+                    self.result_scroll_offset = 0;
+                    self.panel_focus = PanelFocus::SessionList;
+                    self.load_preview(store);
                 }
                 self.search_feedback = None;
             }

@@ -139,7 +139,7 @@ fn remote_prepare_only_hydrates_pending_candidates_and_keeps_scope() {
     let mut prepared = 0;
     store
         .prepare_remote(&ProjectScope::Directory("/synthetic/".into()), &[], &mut |_, _| {
-            prepared += 1
+            prepared += 1;
         })
         .unwrap();
     assert_eq!(prepared, 2);

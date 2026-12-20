@@ -107,7 +107,9 @@ pub(crate) fn run_cli(
         thread_role,
         limit: if limit == 0 { None } else { Some(limit) },
         includes: {
-            let mut includes = if !matches!(messages, MessageMode::All) {
+            let mut includes = if matches!(messages, MessageMode::All) {
+                parse_export_includes(include_filter)?
+            } else {
                 match include_filter {
                     Some(include) => apply_include_filter(
                         ExportIncludes {
@@ -120,8 +122,6 @@ pub(crate) fn run_cli(
                     )?,
                     None => ExportIncludes::full(),
                 }
-            } else {
-                parse_export_includes(include_filter)?
             };
             if !matches!(messages, MessageMode::All) {
                 includes.messages = false;
@@ -322,8 +322,7 @@ pub(crate) fn write_jsonl_with_transform<W: Write>(
         let keys = counted.remove(&session.id).unwrap_or_default();
         write!(
             spool,
-            "{{\"schema_version\":{},\"record_type\":\"{}\"",
-            RECORD_SCHEMA_VERSION, RECORD_TYPE
+            "{{\"schema_version\":{RECORD_SCHEMA_VERSION},\"record_type\":\"{RECORD_TYPE}\""
         )?;
         write_streamed_session(
             store,

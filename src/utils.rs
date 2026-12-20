@@ -34,8 +34,7 @@ fn binary_in(dir: &Path, name: &str) -> bool {
 #[cfg(unix)]
 fn is_unix_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    path.is_file()
-        && path.metadata().ok().is_some_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    path.is_file() && path.metadata().is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
 }
 
 pub(crate) fn text_needs_trigram(text: &str) -> bool {
@@ -262,8 +261,7 @@ pub(crate) fn format_message_time(ts: Option<i64>) -> String {
         return String::new();
     };
     chrono::DateTime::from_timestamp_millis(ts)
-        .map(|dt| dt.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
-        .unwrap_or_default()
+        .map_or_default(|dt| dt.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
 }
 
 const TITLE_MAX_CHARS: usize = 80;

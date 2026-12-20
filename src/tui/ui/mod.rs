@@ -45,23 +45,20 @@ pub(super) fn highlight_spans(
             .filter(|n| !n.is_empty())
             .filter_map(|n| hay[cursor..].find(n.as_str()).map(|rel| (cursor + rel, n.len())))
             .min_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-        match hit {
-            Some((start, len)) => {
-                let end = start + len;
-                if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-                    spans.push(Span::styled(text[cursor..].to_string(), base));
-                    break;
-                }
-                if start > cursor {
-                    spans.push(Span::styled(text[cursor..start].to_string(), base));
-                }
-                spans.push(Span::styled(text[start..end].to_string(), match_style));
-                cursor = end;
-            }
-            None => {
+        if let Some((start, len)) = hit {
+            let end = start + len;
+            if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
                 spans.push(Span::styled(text[cursor..].to_string(), base));
                 break;
             }
+            if start > cursor {
+                spans.push(Span::styled(text[cursor..start].to_string(), base));
+            }
+            spans.push(Span::styled(text[start..end].to_string(), match_style));
+            cursor = end;
+        } else {
+            spans.push(Span::styled(text[cursor..].to_string(), base));
+            break;
         }
     }
     if spans.is_empty() {

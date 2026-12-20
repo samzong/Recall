@@ -107,9 +107,8 @@ pub(super) fn render_usage_header(
             .iter()
             .filter(|day| day.sessions > 0 || day.events > 0 || day.tokens.total_tokens > 0)
             .count();
-        let top_source =
-            report.by_source.first().map(|source| source.source.as_str()).unwrap_or("-");
-        let top_model = report.by_model.first().map(|model| model.model.as_str()).unwrap_or("-");
+        let top_source = report.by_source.first().map_or("-", |source| source.source.as_str());
+        let top_model = report.by_model.first().map_or("-", |model| model.model.as_str());
 
         lines.push(Line::from(vec![
             Span::styled(" tokens ", muted),

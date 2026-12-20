@@ -7,8 +7,8 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
 use super::{
-    binary_name, commit_install, extension_root, make_executable, semver_key, services,
-    validate_compatibility, validate_extension_name,
+    binary_name, commit_install, extension_root, semver_key, services, validate_compatibility,
+    validate_extension_name,
 };
 
 const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
@@ -47,7 +47,8 @@ pub(crate) fn install_from_archive_with_root(
         .context("failed to create extension install temp dir")?;
     unpack_archive(&bytes, &archive.to_string_lossy(), temp.path())?;
     let unpacked_binary = find_unpacked_binary(temp.path(), &binary_name(name))?;
-    make_executable(&unpacked_binary)?;
+    #[cfg(unix)]
+    super::make_executable(&unpacked_binary)?;
     let manifest = services::install_manifest(root, name, &unpacked_binary)?;
     if manifest.name != name {
         bail!("manifest name '{}' does not match extension '{name}'", manifest.name);
@@ -109,6 +110,10 @@ fn write_archive_file(
 
 pub(super) fn unpack_archive(bytes: &[u8], url: &str, destination: &Path) -> Result<()> {
     let mut total = 0u64;
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "Archive URLs use exact suffixes for both zip and tar.gz"
+    )]
     if url.ends_with(".zip") {
         let mut archive =
             zip::ZipArchive::new(Cursor::new(bytes)).context("invalid zip archive")?;

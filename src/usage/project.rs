@@ -473,9 +473,8 @@ pub(crate) fn build_dashboard_bundle_at(
     now: DateTime<Local>,
 ) -> Result<DashboardUsageBundle> {
     let scope_ids = match target {
-        UsageTarget::Scope(ProjectScope::Global) => None,
+        UsageTarget::Scope(ProjectScope::Global) | UsageTarget::Partition { .. } => None,
         UsageTarget::Scope(scope) => Some(store.session_ids_in_scope(scope)?),
-        UsageTarget::Partition { .. } => None,
     };
     let session_meta = store.session_usage_meta_map(sources)?;
     let cutoff = time_range.cutoff_millis_at(now);

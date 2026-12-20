@@ -187,25 +187,23 @@ impl App {
             KeyCode::Char('q') | KeyCode::Esc => {
                 self.should_quit = true;
             }
-            KeyCode::Char('m') | KeyCode::Char('M') => {
+            KeyCode::Char('m' | 'M') => {
                 self.usage.cycle_tab();
             }
-            KeyCode::Char('t') | KeyCode::Char('T') => {
+            KeyCode::Char('t' | 'T') => {
                 self.usage.cycle_time();
             }
-            KeyCode::Char('s') | KeyCode::Char('S')
-                if !key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
+            KeyCode::Char('s' | 'S') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.cycle_usage_source();
                 self.usage.request_refresh();
             }
-            KeyCode::Char('v') | KeyCode::Char('V') => {
+            KeyCode::Char('v' | 'V') => {
                 self.usage.toggle_chart_metric();
             }
             KeyCode::Char('g') if self.usage.tab == UsageTab::Tokens => {
                 self.usage.toggle_granularity();
             }
-            KeyCode::Char('r') | KeyCode::Char('R') => {
+            KeyCode::Char('r' | 'R') => {
                 self.filters.active.sources.clear();
                 self.usage.reset();
             }
@@ -288,10 +286,10 @@ impl App {
             KeyCode::End | KeyCode::Char('G') if !self.viewing.messages.is_empty() => {
                 self.viewing.selected_msg = self.viewing.messages.len() - 1;
             }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
+            KeyCode::Char('c' | 'C') => {
                 self.copy_current_message();
             }
-            KeyCode::Char('y') | KeyCode::Char('Y') => {
+            KeyCode::Char('y' | 'Y') => {
                 self.copy_current_viewing_session_ref();
             }
             KeyCode::Tab => {
@@ -374,7 +372,7 @@ impl App {
                     ResumeOrigin::Viewing => AppMode::Viewing,
                 };
             }
-            KeyCode::Char('o') | KeyCode::Char('O') => {
+            KeyCode::Char('o' | 'O') => {
                 if let Some(url) = self.share_popup.as_ref().and_then(|popup| popup.url.clone()) {
                     match crate::utils::open_url_in_default_browser(&url) {
                         Ok(()) => {
@@ -388,7 +386,7 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
+            KeyCode::Char('c' | 'C') => {
                 if let Some(url) = self.share_popup.as_ref().and_then(|popup| popup.url.clone()) {
                     self.copy_to_clipboard(&url);
                     if let Some(popup) = self.share_popup.as_mut() {

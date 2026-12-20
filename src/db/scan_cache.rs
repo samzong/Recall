@@ -70,8 +70,7 @@ impl Store {
             let files: std::collections::HashMap<_, _> =
                 root.files.iter().map(|file| (&file.path, file)).collect();
             let old_files: std::collections::HashMap<_, _> = old
-                .map(|root| root.files.iter().map(|file| (&file.path, file)).collect())
-                .unwrap_or_default();
+                .map_or_default(|root| root.files.iter().map(|file| (&file.path, file)).collect());
             for path in old_files.keys().filter(|path| !files.contains_key(*path)) {
                 tx.execute(
                     "DELETE FROM scan_file_sessions WHERE root_id=?1 AND rel_or_abs_path=?2",

@@ -80,8 +80,7 @@ impl Store {
         Ok(slugs
             .into_iter()
             .next()
-            .map(RepoFilter::Slug)
-            .unwrap_or_else(|| RepoFilter::Name(value.to_string())))
+            .map_or_else(|| RepoFilter::Name(value.to_string()), RepoFilter::Slug))
     }
 
     pub(crate) fn resolve_scope(&self, project_filter: Option<&str>) -> Result<ScopeResolution> {

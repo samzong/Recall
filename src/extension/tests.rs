@@ -192,7 +192,7 @@ fn remote_provider_requires_matching_identity_and_compatible_transport() {
     let base = serde_json::json!({"name":"opendal","version":"0.1.0","protocol":2,
         "min_recall":"0.6.4","transport_version":1});
     let write = |manifest: &serde_json::Value| {
-        write_executable(&binary, &format!("#!/bin/sh\nprintf '%s' '{}'\n", manifest));
+        write_executable(&binary, &format!("#!/bin/sh\nprintf '%s' '{manifest}'\n"));
     };
     fs::write(
         root.path().join("installed.json"),

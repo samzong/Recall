@@ -230,7 +230,7 @@ impl SyncJob {
             }
             ExistingSessionAction::Skip => self.stats.skipped += 1,
             ExistingSessionAction::BackfillOnly(plan) => {
-                self.apply_backfill(source, raw, plan, existing)?
+                self.apply_backfill(source, raw, plan, existing)?;
             }
         }
         if was_imported {
@@ -343,10 +343,9 @@ impl SessionWrite {
         let source_updated_at = raw.source_updated_at();
         let (repo_remote, repo_slug, repo_name) = match repo {
             Some(repo) => (Some(repo.remote), Some(repo.slug), Some(repo.name)),
-            None => old
-                .filter(|p| p.directory == raw.directory)
-                .map(|p| (p.repo_remote.clone(), p.repo_slug.clone(), p.repo_name.clone()))
-                .unwrap_or_default(),
+            None => old.filter(|p| p.directory == raw.directory).map_or_default(|p| {
+                (p.repo_remote.clone(), p.repo_slug.clone(), p.repo_name.clone())
+            }),
         };
         for message in &mut raw.messages {
             message.content = clean(std::mem::take(&mut message.content));

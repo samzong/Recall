@@ -250,7 +250,7 @@ fn wrapped_project_label(scope: &ProjectScope) -> Option<String> {
         ProjectScope::Repository { filter, .. } => {
             let label = match filter {
                 RepoFilter::Remote(remote) => {
-                    remote.split_once('/').map(|(_, slug)| slug).unwrap_or(remote)
+                    remote.split_once('/').map_or(remote.as_str(), |(_, slug)| slug)
                 }
                 RepoFilter::Slug(slug) => slug.as_str(),
                 RepoFilter::Name(name) => name.as_str(),
