@@ -135,7 +135,7 @@ fn scan_for_sync_impl(
     force: bool,
 ) -> anyhow::Result<SyncScanOutput> {
     let (entries, reconcile) = collect_grok_entries(sessions_dir);
-    let unified_index = load_unified_log_index(sessions_dir)?;
+    let unified_index = load_unified_log_index(sessions_dir);
     let result = if force {
         let mut sessions = Vec::new();
         let mut stats = SyncScanStats::default();
@@ -155,7 +155,7 @@ fn scan_for_sync_impl(
                 include_events,
                 Some(&unified_index),
                 None,
-            )? {
+            ) {
                 sessions.push(raw);
             }
         }
@@ -173,13 +173,13 @@ fn scan_for_sync_impl(
             entries,
             |entry| grok_session_snapshot_with_unified(entry, Some(&unified_index), Some(context)),
             |entry, mtime_ms| {
-                parse_grok_session_for_entry_with_unified(
+                Ok(parse_grok_session_for_entry_with_unified(
                     &entry,
                     mtime_ms,
                     include_events,
                     Some(&unified_index),
                     Some(context),
-                )
+                ))
             },
         )?
     };
@@ -258,22 +258,22 @@ fn entry_unified_log_path(entry: &FileScanEntry) -> Option<PathBuf> {
     unified_log_path(sessions_dir)
 }
 
-fn load_unified_log_index(sessions_dir: &Path) -> anyhow::Result<UnifiedLogIndex> {
+fn load_unified_log_index(sessions_dir: &Path) -> UnifiedLogIndex {
     let Some(path) = unified_log_path(sessions_dir) else {
-        return Ok(UnifiedLogIndex::default());
+        return UnifiedLogIndex::default();
     };
     load_unified_log_index_from_path(&path)
 }
 
-fn load_unified_log_index_from_path(path: &Path) -> anyhow::Result<UnifiedLogIndex> {
+fn load_unified_log_index_from_path(path: &Path) -> UnifiedLogIndex {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(UnifiedLogIndex::default());
+            return UnifiedLogIndex::default();
         }
         Err(err) => {
             tracing::warn!("cannot read Grok unified log {}: {err}", path.display());
-            return Ok(UnifiedLogIndex { unavailable: true, ..Default::default() });
+            return UnifiedLogIndex { unavailable: true, ..Default::default() };
         }
     };
     let mut index = UnifiedLogIndex {
@@ -363,7 +363,7 @@ fn load_unified_log_index_from_path(path: &Path) -> anyhow::Result<UnifiedLogInd
     if index.unavailable {
         index.sessions.clear();
     }
-    Ok(index)
+    index
 }
 
 fn parse_unified_inference_event(
@@ -470,7 +470,7 @@ fn collect_grok_entries(sessions_dir: &Path) -> (Vec<FileScanEntry>, ReconcilePl
         let fallback_directory = decode_grok_workspace_dir(workspace_name);
         collect_grok_workspace(
             &workspace_path,
-            fallback_directory,
+            fallback_directory.as_deref(),
             &mut entries,
             &mut subagent_ids,
             &mut issues,
@@ -487,7 +487,7 @@ fn collect_grok_entries(sessions_dir: &Path) -> (Vec<FileScanEntry>, ReconcilePl
 
 fn collect_grok_workspace(
     workspace_path: &Path,
-    fallback_directory: Option<String>,
+    fallback_directory: Option<&str>,
     entries: &mut Vec<FileScanEntry>,
     subagent_ids: &mut Vec<String>,
     issues: &mut Vec<InventoryIssue>,
@@ -551,7 +551,7 @@ fn collect_grok_workspace(
             continue;
         }
 
-        let directory = summary_directory.or(fallback_directory.clone());
+        let directory = summary_directory.or_else(|| fallback_directory.map(str::to_owned));
         entries.push(FileScanEntry { session_id, stat_target, directory });
     }
 }
@@ -604,11 +604,10 @@ fn parse_grok_session_for_entry(
     entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
+) -> Option<RawSession> {
     let loaded = entry_unified_log_path(entry)
         .filter(|path| path.is_file())
-        .map(|path| load_unified_log_index_from_path(&path))
-        .transpose()?;
+        .map(|path| load_unified_log_index_from_path(&path));
     parse_grok_session_for_entry_with_unified(
         entry,
         mtime_ms,
@@ -624,17 +623,17 @@ fn parse_grok_session_for_entry_with_unified(
     include_events: bool,
     unified_index: Option<&UnifiedLogIndex>,
     context: Option<&AdapterSyncContext>,
-) -> anyhow::Result<Option<RawSession>> {
+) -> Option<RawSession> {
     match parse_grok_session_for_entry_impl(entry, mtime_ms, include_events, unified_index, context)
     {
-        Ok(session) => Ok(session),
+        Ok(session) => session,
         Err(err) => {
             tracing::warn!(
                 "skipping Grok session {} at {}: {err}",
                 entry.session_id,
                 entry.stat_target.display()
             );
-            Ok(None)
+            None
         }
     }
 }
@@ -664,7 +663,7 @@ fn parse_grok_session_for_entry_impl(
             if file_scan::file_metadata_snapshot(path).as_ref()
                 != unified_index.and_then(|index| index.file_snapshot.as_ref()) =>
         {
-            Some(load_unified_log_index_from_path(path)?)
+            Some(load_unified_log_index_from_path(path))
         }
         _ => None,
     };
@@ -682,8 +681,7 @@ fn parse_grok_session_for_entry_impl(
     let fallback_model = summary.current_model_id.clone().unwrap_or_else(|| "grok".to_string());
     let unified_events = active_unified
         .and_then(|index| index.sessions.get(&entry.session_id))
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+        .map_or_default(Vec::as_slice);
     let unified_source_path = active_unified
         .and_then(|index| index.source_path.as_deref())
         .and_then(|path| path.to_str())
@@ -742,7 +740,7 @@ fn parse_grok_session_for_entry_impl(
                 event.message_seq = None;
             }
             for mut event in history_events {
-                event.event_seq = session_events.len() as u32;
+                event.event_seq = u32::try_from(session_events.len())?;
                 session_events.push(event);
             }
             source_path = chat_history_path.to_str().map(str::to_string);
@@ -797,8 +795,7 @@ fn load_grok_summary(session_dir: &Path, fallback_id: &str) -> anyhow::Result<Gr
         .and_then(|info| info.get("id"))
         .and_then(|id| id.as_str())
         .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| fallback_id.to_string());
+        .map_or_else(|| fallback_id.to_string(), str::to_string);
 
     let directory = doc
         .get("info")
@@ -867,11 +864,14 @@ fn parse_chat_history_fallback(
                             &val,
                             &update,
                             EventContext {
-                                event_seq: session_events.len() as u32,
+                                event_seq: u32::try_from(session_events.len())?,
                                 timestamp: None,
                                 source_path: path.to_str().map(str::to_string),
                                 source_event_id: Some(format!("history:{line}:tool:{index}")),
-                                message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                                message_seq: messages
+                                    .len()
+                                    .checked_sub(1)
+                                    .and_then(|n| u32::try_from(n).ok()),
                                 parser_version: EVENT_PARSER_VERSION,
                             },
                             cwd,
@@ -882,11 +882,14 @@ fn parse_chat_history_fallback(
             "tool_result" if include_events => {
                 let mut event = events::tool_result_event(
                     EventContext {
-                        event_seq: session_events.len() as u32,
+                        event_seq: u32::try_from(session_events.len())?,
                         timestamp: None,
                         source_path: path.to_str().map(str::to_string),
                         source_event_id: Some(format!("history:{line}")),
-                        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: messages
+                            .len()
+                            .checked_sub(1)
+                            .and_then(|n| u32::try_from(n).ok()),
                         parser_version: EVENT_PARSER_VERSION,
                     },
                     None,
@@ -988,14 +991,8 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
     for item in jsonl_indexed(reader.lines()) {
         let (line_index, doc) = item?;
 
-        let params = match doc.get("params") {
-            Some(params) => params,
-            None => continue,
-        };
-        let update = match params.get("update") {
-            Some(update) => update,
-            None => continue,
-        };
+        let Some(params) = doc.get("params") else { continue };
+        let Some(update) = params.get("update") else { continue };
         let session_update =
             update.get("sessionUpdate").and_then(|value| value.as_str()).unwrap_or("");
         let timestamp_ms = json_i64(doc.get("timestamp")).and_then(|ts| ts.checked_mul(1000));
@@ -1036,11 +1033,14 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
                 pending_agent = None;
                 if include_events {
                     let context = EventContext {
-                        event_seq: session_events.len() as u32,
+                        event_seq: u32::try_from(session_events.len())?,
                         timestamp: timestamp_ms,
                         source_path: source_path.map(str::to_string),
                         source_event_id: Some(line_index.to_string()),
-                        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: messages
+                            .len()
+                            .checked_sub(1)
+                            .and_then(|n| u32::try_from(n).ok()),
                         parser_version: EVENT_PARSER_VERSION,
                     };
                     session_events.push(parse_grok_tool_event(&doc, update, context, cwd));
@@ -1061,7 +1061,6 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
                         .push(TurnCompletedUsage { timestamp: tc_timestamp, usage: usage.clone() });
                 }
             }
-            "agent_thought_chunk" | "available_commands_update" => {}
             _ => {}
         }
     }
@@ -1095,23 +1094,22 @@ fn track_prompt_tokens(
                 .filter(|id| !id.is_empty())
         })?;
     let total_tokens = meta.and_then(|m| usage_json_i64(m.get("totalTokens"))).filter(|n| *n >= 0);
-    let index = match prompt_index.get(prompt_id) {
-        Some(index) => *index,
-        None => {
-            prompts.push(PromptTokenState {
-                prompt_id: prompt_id.to_string(),
-                peak_total_tokens: 0,
-                timestamp: None,
-                first_timestamp: None,
-                turn_start_ms: None,
-                min_agent_ms: None,
-                max_agent_ms: None,
-                model: None,
-                turn_completed_usages: Vec::new(),
-            });
-            prompt_index.insert(prompt_id.to_string(), prompts.len() - 1);
-            prompts.len() - 1
-        }
+    let index = if let Some(index) = prompt_index.get(prompt_id) {
+        *index
+    } else {
+        prompts.push(PromptTokenState {
+            prompt_id: prompt_id.to_string(),
+            peak_total_tokens: 0,
+            timestamp: None,
+            first_timestamp: None,
+            turn_start_ms: None,
+            min_agent_ms: None,
+            max_agent_ms: None,
+            model: None,
+            turn_completed_usages: Vec::new(),
+        });
+        prompt_index.insert(prompt_id.to_string(), prompts.len() - 1);
+        prompts.len() - 1
     };
     let prompt = &mut prompts[index];
     if let Some(total_tokens) = total_tokens {
@@ -1129,7 +1127,7 @@ fn track_prompt_tokens(
         prompt.max_agent_ms = Some(prompt.max_agent_ms.map_or(agent_ms, |prev| prev.max(agent_ms)));
     }
     if prompt.model.is_none() {
-        prompt.model = last_model.clone();
+        prompt.model.clone_from(last_model);
     }
     Some(index)
 }
@@ -1214,11 +1212,8 @@ fn turn_completed_usage_events(
         .unwrap_or(fallback_model);
     let mut events = Vec::new();
     for tc in &prompt.turn_completed_usages {
-        let mut model_entries: Vec<(&str, &Value)> = tc
-            .usage
-            .get("modelUsage")
-            .and_then(Value::as_object)
-            .map(|map| {
+        let mut model_entries: Vec<(&str, &Value)> =
+            tc.usage.get("modelUsage").and_then(Value::as_object).map_or_default(|map| {
                 let mut entries: Vec<(&str, &Value)> = map
                     .iter()
                     .filter_map(|(model, value)| {
@@ -1228,8 +1223,7 @@ fn turn_completed_usage_events(
                     .collect();
                 entries.sort_by(|left, right| left.0.cmp(right.0));
                 entries
-            })
-            .unwrap_or_default();
+            });
         if model_entries.is_empty() {
             model_entries.push((prompt_model, &tc.usage));
         }
@@ -1334,12 +1328,12 @@ fn merge_grok_usage_events(
             continue;
         }
         let prompt_model = prompt_idx.and_then(|idx| prompt_models.get(idx).cloned().flatten());
-        let model = if !event.model.is_empty() {
-            event.model.clone()
-        } else {
+        let model = if event.model.is_empty() {
             prompt_model
                 .filter(|model| !model.is_empty())
                 .unwrap_or_else(|| fallback_model.to_string())
+        } else {
+            event.model.clone()
         };
         combined.push(RawUsageEvent {
             model,
@@ -1360,7 +1354,7 @@ fn merge_grok_usage_events(
     }
     combined.sort_by_key(|event| event.timestamp);
     for (seq, event) in combined.iter_mut().enumerate() {
-        event.event_seq = seq as u32;
+        event.event_seq = u32::try_from(seq).unwrap_or(u32::MAX);
     }
     combined
 }
@@ -1397,7 +1391,7 @@ fn prompt_usage_events(
             raw_usage_json: Some(format!("{{\"totalTokens\":{cur}}}")),
             ..RawUsageEvent::derived(
                 format!("prompt:{}", prompt.prompt_id),
-                events.len() as u32,
+                u32::try_from(events.len()).unwrap_or(u32::MAX),
                 prompt.timestamp.unwrap_or_default(),
                 USAGE_PARSER_VERSION,
             )
@@ -1793,7 +1787,6 @@ mod tests {
             1,
             true,
         )
-        .unwrap()
         .unwrap();
         assert_eq!(session.messages.len(), 2);
         assert_eq!(session.event_parser_version, Some(EVENT_PARSER_VERSION));
@@ -1821,7 +1814,6 @@ mod tests {
             2,
             true,
         )
-        .unwrap()
         .unwrap();
         assert_eq!(combined.events.len(), 3);
         assert_eq!(combined.events[0].actor, "tool");
@@ -1842,7 +1834,7 @@ mod tests {
         assert_eq!(session.source_file_path.as_deref(), chat_history_path.to_str());
         assert_eq!(session.usage_events.len(), 1);
         assert_eq!(session.usage_events[0].source_path.as_deref(), updates_path.to_str());
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -1866,7 +1858,7 @@ mod tests {
             ReconcilePlan::ExactTombstones(ids) if ids.is_empty()
         ));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -1906,7 +1898,7 @@ mod tests {
                 if ids == HashSet::from([subagent_id.to_string(), resume_id.to_string()])
         ));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -1991,7 +1983,7 @@ mod tests {
         assert!(result.scan.sessions.is_empty());
         assert_eq!(result.scan.stats.skipped_sessions, 0);
         assert!(store.session_meta("grok", session_id).unwrap().is_some());
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2033,7 +2025,7 @@ mod tests {
             Some(ReconcilePlan::ExactTombstones(ids)) if ids == HashSet::from([subagent_id.to_string()])
         ));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2125,7 +2117,7 @@ mod tests {
             Some(ReconcilePlan::ExactTombstones(ids)) if ids.is_empty()
         ));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2179,7 +2171,8 @@ mod tests {
             .open(&chat_history_path)
             .unwrap()
             .set_modified(
-                std::time::UNIX_EPOCH + std::time::Duration::from_millis((mtime + 60_000) as u64),
+                std::time::UNIX_EPOCH
+                    + std::time::Duration::from_millis(u64::try_from(mtime + 60_000).unwrap()),
             )
             .unwrap();
 
@@ -2197,7 +2190,7 @@ mod tests {
             "appending to chat_history.jsonl must re-parse the session"
         );
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2219,7 +2212,7 @@ mod tests {
             directory: None,
         };
 
-        let session = parse_grok_session_for_entry(&entry, mtime, true).unwrap().unwrap();
+        let session = parse_grok_session_for_entry(&entry, mtime, true).unwrap();
 
         assert_eq!(session.event_parser_version, Some(EVENT_PARSER_VERSION));
         assert_eq!(session.usage_parser_version, Some(USAGE_PARSER_VERSION));
@@ -2228,7 +2221,7 @@ mod tests {
         assert_eq!(session.usage_events[0].model, "grok-composer-2.5-fast");
         assert_eq!(session.usage_events[0].source_path.as_deref(), updates_path.to_str());
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2368,7 +2361,8 @@ mod tests {
             .open(&unified_path)
             .unwrap()
             .set_modified(
-                std::time::UNIX_EPOCH + std::time::Duration::from_millis(bumped_mtime as u64),
+                std::time::UNIX_EPOCH
+                    + std::time::Duration::from_millis(u64::try_from(bumped_mtime).unwrap()),
             )
             .unwrap();
 
@@ -2449,7 +2443,7 @@ mod tests {
         assert!(rotated_full_again.scan.sessions.is_empty());
         assert_eq!(rotated_full_again.scan.stats.skipped_sessions, 2);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2485,7 +2479,7 @@ mod tests {
             stat_target: updates_path,
             directory: None,
         };
-        let session = parse_grok_session_for_entry(&entry, mtime, false).unwrap().unwrap();
+        let session = parse_grok_session_for_entry(&entry, mtime, false).unwrap();
         assert_eq!(session.usage_events.len(), 3);
         assert_eq!(session.usage_events[0].event_key, "prompt:p1");
         assert_eq!(session.usage_events[0].token_source, TokenSource::Derived);
@@ -2497,7 +2491,7 @@ mod tests {
             session.usage_events.iter().map(|event| event.event_key.as_str()).collect();
         assert_eq!(keys.len(), 3);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2525,7 +2519,7 @@ mod tests {
             stat_target: updates_path.clone(),
             directory: None,
         };
-        let session = parse_grok_session_for_entry(&entry, mtime, false).unwrap().unwrap();
+        let session = parse_grok_session_for_entry(&entry, mtime, false).unwrap();
         assert_eq!(session.usage_parser_version, Some(USAGE_PARSER_VERSION));
         assert_eq!(session.usage_events.len(), 4);
 
@@ -2564,7 +2558,7 @@ mod tests {
         assert_eq!(dup.input_tokens, 10);
         assert_eq!(dup.output_tokens, 2);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2606,7 +2600,7 @@ mod tests {
             stat_target: updates_path.clone(),
             directory: None,
         };
-        let session = parse_grok_session_for_entry(&entry, mtime, false).unwrap().unwrap();
+        let session = parse_grok_session_for_entry(&entry, mtime, false).unwrap();
         assert_eq!(session.usage_events.len(), 5);
 
         let e0 = &session.usage_events[0];
@@ -2651,6 +2645,6 @@ mod tests {
         assert_eq!(e4.input_tokens, 400);
         assert_unified(e4);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 }

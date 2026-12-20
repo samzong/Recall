@@ -23,8 +23,10 @@ pub(super) fn resolve_pi_session_dirs_for_sync() -> anyhow::Result<(Vec<PathBuf>
     let agent_dir = std::env::var("PI_CODING_AGENT_DIR")
         .ok()
         .filter(|path| !path.trim().is_empty())
-        .map(|path| expand_home_path(path.trim(), &home))
-        .unwrap_or_else(|| home.join(".pi").join("agent"));
+        .map_or_else(
+            || home.join(".pi").join("agent"),
+            |path| expand_home_path(path.trim(), &home),
+        );
 
     if let Some(session_dir) = env_session_dir.as_deref() {
         let candidate = expand_home_path(session_dir.trim(), &home);

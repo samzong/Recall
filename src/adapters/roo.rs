@@ -73,7 +73,7 @@ mod tests {
         root
     }
 
-    fn write_ui(root: &Path, task_id: &str, records: serde_json::Value) {
+    fn write_ui(root: &Path, task_id: &str, records: &serde_json::Value) {
         let dir = root.join(task_id);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("ui_messages.json"), records.to_string()).unwrap();
@@ -93,7 +93,7 @@ mod tests {
         write_ui(
             &root,
             "1762041500000",
-            serde_json::json!([
+            &serde_json::json!([
                 {
                     "type": "say",
                     "say": "api_req_started",
@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(usage[2].cache_read_tokens, 1000);
         assert_eq!(usage[2].cache_write_tokens, 200);
 
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -161,7 +161,7 @@ mod tests {
         write_ui(
             &root,
             "1765000000000",
-            serde_json::json!([
+            &serde_json::json!([
                 {
                     "type": "say",
                     "say": "api_req_started",
@@ -209,6 +209,6 @@ mod tests {
         .unwrap();
         assert_eq!(skipped.sessions.len(), 0);
         assert_eq!(skipped.stats.skipped_sessions, 1);
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 }

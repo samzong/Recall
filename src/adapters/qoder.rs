@@ -56,7 +56,7 @@ impl SourceAdapter for QoderAdapter {
             let mut sessions = Vec::new();
             for entry in collect_entries(&config_dirs()) {
                 let Some(before) = snapshot(&entry) else { continue };
-                let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true)?;
+                let raw = parse_entry(&entry, before.effective_mtime_ms(), true);
                 if snapshot(&entry).as_ref() == Some(&before) {
                     sessions.extend(raw);
                 }
@@ -74,7 +74,7 @@ impl SourceAdapter for QoderAdapter {
             },
             collect_entries(&config_dirs()),
             snapshot,
-            |entry, mtime| parse_entry(entry, mtime, include_events),
+            |entry, mtime| Ok(parse_entry(&entry, mtime, include_events)),
         )?
         .into())
     }
@@ -168,16 +168,12 @@ fn snapshot(entry: &FileScanEntry) -> Option<FileScanSnapshot<file_scan::FileMet
     Some(FileScanSnapshot::new(transcript.mtime_ms()?, transcript))
 }
 
-fn parse_entry(
-    entry: FileScanEntry,
-    mtime: i64,
-    include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
-    match parse_transcript(&entry, mtime, include_events) {
-        Ok(session) => Ok(session),
+fn parse_entry(entry: &FileScanEntry, mtime: i64, include_events: bool) -> Option<RawSession> {
+    match parse_transcript(entry, mtime, include_events) {
+        Ok(session) => session,
         Err(error) => {
             warn!("failed to parse {}: {error}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }
@@ -230,7 +226,7 @@ fn parse_transcript(
             }
             "worktree-state" => {
                 if record.get("worktreeSession").is_some_and(Value::is_null) {
-                    worktree_cwd = original_cwd.clone();
+                    worktree_cwd.clone_from(&original_cwd);
                 } else {
                     original_cwd = nonempty(record.pointer("/worktreeSession/originalCwd"));
                     worktree_cwd = nonempty(record.pointer("/worktreeSession/worktreeCwd"))
@@ -280,11 +276,12 @@ fn parse_transcript(
             .any(|key| record.get(*key).and_then(Value::as_bool) == Some(true));
         let content = record.pointer("/message/content");
         let text = visible_text(content);
-        let message_seq = (!hidden && !text.is_empty()).then_some(messages.len() as u32);
+        let message_seq =
+            (!hidden && !text.is_empty()).then(|| u32::try_from(messages.len()).ok()).flatten();
         if role == Role::Assistant
             && let Some(mut event) = usage_event(
                 &record,
-                line as u32,
+                u32::try_from(line)?,
                 timestamp.unwrap_or(mtime),
                 &source_path,
                 message_seq,
@@ -300,7 +297,7 @@ fn parse_transcript(
                     existing.cache_write_tokens.max(event.cache_write_tokens);
                 existing.message_seq = existing.message_seq.or(event.message_seq);
             } else {
-                event.event_seq = usage.len() as u32;
+                event.event_seq = u32::try_from(usage.len())?;
                 usage_index.insert(event.event_key.clone(), usage.len());
                 usage.push(event);
             }
@@ -311,17 +308,16 @@ fn parse_transcript(
         {
             for (index, item) in items.iter().enumerate() {
                 let context = EventContext {
-                    event_seq: events.len() as u32,
+                    event_seq: u32::try_from(events.len())?,
                     timestamp,
                     source_path: Some(source_path.clone()),
                     source_event_id: Some(format!(
                         "{}:{index}",
-                        uuid.as_deref()
-                            .map(str::to_string)
-                            .unwrap_or_else(|| format!("line:{line}"))
+                        uuid.as_deref().map_or_else(|| format!("line:{line}"), str::to_string)
                     )),
-                    message_seq: message_seq
-                        .or_else(|| messages.len().checked_sub(1).map(|s| s as u32)),
+                    message_seq: message_seq.or_else(|| {
+                        messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok())
+                    }),
                     parser_version: EVENT_PARSER_VERSION,
                 };
                 let event = match item.get("type").and_then(Value::as_str) {
@@ -394,12 +390,12 @@ fn parse_transcript(
     if rewound {
         let mut active = HashSet::new();
         let complete = loop {
-            let Some(id) = active_leaf else { break !active.is_empty() };
+            let Some(id) = active_leaf.take() else { break !active.is_empty() };
             let Some(parent) = parents.get(&id) else { break false };
             if !active.insert(id) {
                 break false;
             }
-            active_leaf = parent.clone();
+            active_leaf.clone_from(parent);
         };
         if complete {
             for (event, uuid) in events.iter_mut().zip(event_uuids) {
@@ -548,8 +544,15 @@ mod tests {
     }
 
     fn write_records(entry: &FileScanEntry, records: &[Value]) {
-        fs::write(&entry.stat_target, records.iter().map(|r| format!("{r}\n")).collect::<String>())
-            .unwrap();
+        fs::write(
+            &entry.stat_target,
+            records.iter().fold(String::new(), |mut text, r| {
+                use std::fmt::Write;
+                writeln!(text, "{r}").unwrap();
+                text
+            }),
+        )
+        .unwrap();
     }
 
     #[test]

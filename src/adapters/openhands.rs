@@ -66,7 +66,7 @@ impl SourceAdapter for OpenHandsAdapter {
             return Ok(SyncScanOutput::default());
         };
         if force {
-            return Ok(SyncScanOutput::from_sessions(scan_conversations(&root)?));
+            return Ok(SyncScanOutput::from_sessions(scan_conversations(&root)));
         }
         Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
@@ -79,7 +79,7 @@ impl SourceAdapter for OpenHandsAdapter {
             },
             collect_conversation_entries(&root),
             conversation_snapshot,
-            |entry, mtime_ms| parse_conversation_entry(entry, Some(mtime_ms), include_events),
+            |entry, mtime_ms| Ok(parse_conversation_entry(&entry, Some(mtime_ms), include_events)),
         )?
         .into())
     }
@@ -87,7 +87,7 @@ impl SourceAdapter for OpenHandsAdapter {
 
 fn conversations_dir() -> Option<PathBuf> {
     conversations_dir_from(
-        std::env::var("OPENHANDS_CONVERSATIONS_DIR").ok(),
+        std::env::var("OPENHANDS_CONVERSATIONS_DIR").ok().as_deref(),
         std::env::var("OPENHANDS_PERSISTENCE_DIR").ok(),
         std::env::var("OH_PERSISTENCE_DIR").ok(),
         std::env::var("FILE_STORE_PATH").ok(),
@@ -95,12 +95,12 @@ fn conversations_dir() -> Option<PathBuf> {
     )
 }
 
-fn nonempty_path(value: Option<String>) -> Option<PathBuf> {
-    value.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(PathBuf::from)
+fn nonempty_path(value: Option<&str>) -> Option<PathBuf> {
+    value.map(str::trim).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 fn conversations_dir_from(
-    conversations: Option<String>,
+    conversations: Option<&str>,
     persistence: Option<String>,
     oh_persistence: Option<String>,
     file_store: Option<String>,
@@ -112,7 +112,9 @@ fn conversations_dir_from(
     [persistence, oh_persistence, file_store]
         .into_iter()
         .find_map(|root| {
-            nonempty_path(root).map(|path| path.join("conversations")).filter(|dir| dir.is_dir())
+            nonempty_path(root.as_deref())
+                .map(|path| path.join("conversations"))
+                .filter(|dir| dir.is_dir())
         })
         .or_else(|| {
             home.map(|home| home.join(".openhands").join("conversations"))
@@ -120,15 +122,15 @@ fn conversations_dir_from(
         })
 }
 
-fn scan_conversations(root: &Path) -> anyhow::Result<Vec<RawSession>> {
+fn scan_conversations(root: &Path) -> Vec<RawSession> {
     let mut sessions = Vec::new();
     for entry in collect_conversation_entries(root) {
         let mtime_ms = conversation_snapshot(&entry).map(|snapshot| snapshot.effective_mtime_ms());
-        if let Some(raw) = parse_conversation_entry(entry, mtime_ms, true)? {
+        if let Some(raw) = parse_conversation_entry(&entry, mtime_ms, true) {
             sessions.push(raw);
         }
     }
-    Ok(sessions)
+    sessions
 }
 
 fn collect_conversation_entries(root: &Path) -> Vec<FileScanEntry> {
@@ -183,18 +185,16 @@ fn conversation_snapshot(
 }
 
 fn parse_conversation_entry(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: Option<i64>,
     include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
-    let Some(dir) = entry.stat_target.parent().map(Path::to_path_buf) else {
-        return Ok(None);
-    };
-    match parse_conversation_dir(&dir, &entry.session_id, mtime_ms, include_events) {
-        Ok(raw) => Ok(raw),
+) -> Option<RawSession> {
+    let dir = entry.stat_target.parent()?;
+    match parse_conversation_dir(dir, &entry.session_id, mtime_ms, include_events) {
+        Ok(raw) => raw,
         Err(err) => {
             warn!("failed to parse OpenHands conversation {}: {err}", dir.display());
-            Ok(None)
+            None
         }
     }
 }
@@ -211,7 +211,7 @@ fn parse_conversation_dir(
     }
     let conversation_json = dir.join("conversation.json");
     if conversation_json.is_file() {
-        return Ok(parse_docs_layout(&conversation_json, source_id, mtime_ms)?.map(|raw| {
+        return Ok(parse_docs_layout(&conversation_json, source_id, mtime_ms).map(|raw| {
             if include_events { raw.with_events(Vec::new(), EVENT_PARSER_VERSION) } else { raw }
         }));
     }
@@ -245,12 +245,14 @@ fn parse_sdk_layout(
         {
             messages.push(RawMessage { role, content, timestamp: event_timestamp(&value) });
         }
-        active_anchors.insert(index, messages.len().checked_sub(1).map(|seq| seq as u32));
+        active_anchors
+            .insert(index, messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok()));
     }
     if include_events {
         for (index, (path, _)) in stored_events.iter().enumerate() {
             let Some(value) = read_json(path) else { continue };
-            let context = event_context(&value, event_timestamp(&value), events.len() as u32, path);
+            let context =
+                event_context(&value, event_timestamp(&value), u32::try_from(events.len())?, path);
             let event = match event_kind(&value) {
                 "ActionEvent" => action_event(&value, context, directory.as_deref()),
                 "ObservationEvent" | "UserRejectObservation" | "AgentErrorEvent" => {
@@ -291,19 +293,13 @@ fn parse_sdk_layout(
     Ok(Some(raw))
 }
 
-fn parse_docs_layout(
-    path: &Path,
-    source_id: &str,
-    mtime_ms: Option<i64>,
-) -> anyhow::Result<Option<RawSession>> {
-    let Some(value) = read_json(path) else {
-        return Ok(None);
-    };
+fn parse_docs_layout(path: &Path, source_id: &str, mtime_ms: Option<i64>) -> Option<RawSession> {
+    let value = read_json(path)?;
     let id =
         json_string(&value, &["id", "conversation_id"]).unwrap_or_else(|| source_id.to_string());
     let messages = parse_docs_messages(&value);
     if messages.is_empty() {
-        return Ok(None);
+        return None;
     }
     let started_at = first_timestamp(event_timestamp(&value), &messages, &[], &[])
         .unwrap_or(mtime_ms.unwrap_or(0));
@@ -317,7 +313,7 @@ fn parse_docs_layout(
     );
     raw.source_file_path = path.to_str().map(str::to_string);
     raw.custom_title = json_string(&value, &["title", "name"]);
-    Ok(Some(raw))
+    Some(raw)
 }
 
 fn parse_docs_messages(value: &Value) -> Vec<RawMessage> {
@@ -413,8 +409,7 @@ fn indexed_event_kind(event: &EventIndexEntry) -> &str {
     [&event.kind, &event.type_name, &event.event_type]
         .into_iter()
         .find(|kind| !kind.is_empty())
-        .map(String::as_str)
-        .unwrap_or("")
+        .map_or("", String::as_str)
 }
 
 fn event_ordinal(name: &str) -> Option<u64> {
@@ -443,8 +438,8 @@ fn timestamp_field(value: Option<&Value>) -> Option<i64> {
 }
 
 fn naive_iso8601_ms<Tz: TimeZone>(value: Option<&Value>, timezone: &Tz) -> Option<i64> {
-    let text = value?.as_str()?.trim();
     const FMTS: &[&str] = &["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f"];
+    let text = value?.as_str()?.trim();
     for fmt in FMTS {
         if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(text, fmt) {
             return timezone
@@ -634,10 +629,7 @@ fn json_string(value: &Value, keys: &[&str]) -> Option<String> {
 }
 
 fn read_json(path: &Path) -> Option<Value> {
-    let raw = match fs::read_to_string(path) {
-        Ok(raw) => raw,
-        Err(_) => return None,
-    };
+    let Ok(raw) = fs::read_to_string(path) else { return None };
     match serde_json::from_str(&raw) {
         Ok(value) => Some(value),
         Err(err) => {
@@ -648,10 +640,7 @@ fn read_json(path: &Path) -> Option<Value> {
 }
 
 fn read_event_index(path: &Path) -> Option<EventIndexEntry> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(_) => return None,
-    };
+    let Ok(file) = fs::File::open(path) else { return None };
     match serde_json::from_reader(BufReader::new(file)) {
         Ok(event) => Some(event),
         Err(err) => {
@@ -694,7 +683,7 @@ mod tests {
         fs::create_dir_all(root.path().join("legacy/conversations")).unwrap();
         fs::create_dir_all(root.path().join("home/.openhands/conversations")).unwrap();
         let resolved = conversations_dir_from(
-            Some(conversations.to_string_lossy().into_owned()),
+            Some(&conversations.to_string_lossy()),
             Some(root.path().join("persist").to_string_lossy().into_owned()),
             Some(root.path().join("oh").to_string_lossy().into_owned()),
             Some(root.path().join("legacy").to_string_lossy().into_owned()),
@@ -920,7 +909,7 @@ mod tests {
 
     #[test]
     fn scan_uses_stat_target_mtime() {
-        let sessions = scan_conversations(&fixtures_dir()).unwrap();
+        let sessions = scan_conversations(&fixtures_dir());
         let sdk =
             sessions.iter().find(|session| session.source_id == "sdk-layout").expect("sdk-layout");
         assert_ne!(sdk.updated_at, Some(0));

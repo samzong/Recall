@@ -82,14 +82,12 @@ fn default_db_paths() -> Vec<PathBuf> {
             .collect::<Vec<_>>()
     } else if cfg!(target_os = "windows") {
         let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData/Local"));
+            .map_or_else(|| home.join("AppData/Local"), PathBuf::from);
         ["Warp", "WarpPreview"].map(|app| base.join("warp").join(app).join("data")).to_vec()
     } else {
         let base = std::env::var_os("XDG_STATE_HOME")
             .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/state"));
+            .map_or_else(|| home.join(".local/state"), PathBuf::from);
         ["warp-terminal", "warp-terminal-preview"].map(|app| base.join(app)).to_vec()
     };
     dirs.into_iter()
@@ -366,7 +364,7 @@ fn parse_conversation(
             }
         } else if include_events {
             let context = EventContext {
-                event_seq: session_events.len() as u32,
+                event_seq: u32::try_from(session_events.len())?,
                 timestamp,
                 source_path: Some(source_path.clone()),
                 source_event_id: Some(key.clone()),
@@ -412,7 +410,7 @@ fn call_name(call: &proto::ToolCall) -> &str {
     } else if call.apply_file_diffs.is_some() {
         "apply_file_diffs"
     } else {
-        call.other.as_ref().map(proto::OtherTool::name).unwrap_or("unknown")
+        call.other.as_ref().map_or("unknown", proto::OtherTool::name)
     }
 }
 
@@ -466,9 +464,8 @@ fn call_event(call: &proto::ToolCall, context: EventContext, cwd: Option<&str>) 
     };
     let mut event = events::tool_call_event(context, name.into(), args.as_ref());
     event.tool_call_id = Some(call.tool_call_id.clone()).filter(|id| !id.is_empty());
-    if name == "run_shell_command" {
-        let (evidence, status) =
-            events::shell_file_evidence(&call.run_shell_command.as_ref().unwrap().command, cwd);
+    if let Some(shell) = &call.run_shell_command {
+        let (evidence, status) = events::shell_file_evidence(&shell.command, cwd);
         files = evidence;
         event.command_evidence_status = Some(status);
     } else if name == "read_files" || name == "apply_file_diffs" {
@@ -492,11 +489,8 @@ fn result_event(
         event.name = Some("run_shell_command".into());
         let exit_code =
             shell.command_finished.as_ref().map(|finished| finished.exit_code).or(shell.exit_code);
-        let output = shell
-            .command_finished
-            .as_ref()
-            .map(|finished| &finished.output)
-            .unwrap_or(&shell.output);
+        let output =
+            shell.command_finished.as_ref().map_or(&shell.output, |finished| &finished.output);
         event.summary =
             Some(events::bounded_summary(output.clone())).filter(|text| !text.is_empty());
         event.status = if shell.permission_denied.is_some() {
@@ -551,11 +545,11 @@ fn parse_usage(
                 };
                 let mut event = RawUsageEvent::observed(
                     json!([message_id, category, origin, model]).to_string(),
-                    events.len() as u32,
+                    u32::try_from(events.len())?,
                     timestamp,
                     USAGE_PARSER_VERSION,
                 );
-                event.model = model.clone();
+                event.model.clone_from(model);
                 event.input_tokens = tokens.input.try_into()?;
                 event.output_tokens = tokens.output.try_into()?;
                 event.cache_read_tokens = tokens.input_cache_read.try_into()?;

@@ -217,7 +217,7 @@ mod tests {
         assert!(dirs.iter().any(|dir| dir == &default_sessions));
         assert!(dirs.iter().any(|dir| dir == &profile_sessions));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -232,7 +232,7 @@ mod tests {
 
         assert_eq!(resolve_omp_session_dirs_from(&root, None, None), vec![omp_sessions]);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -246,7 +246,7 @@ mod tests {
         let dirs = resolve_omp_session_dirs_from(&root, Some(xdg), None);
         assert!(dirs.iter().any(|dir| dir == &xdg_sessions));
         assert!(dirs.iter().any(|dir| dir == &profile_sessions));
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(event.parser_version, USAGE_PARSER_VERSION);
         assert_eq!(event.source_path.as_deref(), Some(path.to_string_lossy().as_ref()));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]

@@ -42,7 +42,7 @@ impl SourceAdapter for RxAgentAdapter {
             let mut sessions = Vec::new();
             for entry in entries()? {
                 if let Some(mtime) = file_scan::stat_mtime_ms(&entry.stat_target)
-                    && let Some(raw) = parse_entry(entry, mtime, true)?
+                    && let Some(raw) = parse_entry(&entry, mtime, true)
                 {
                     sessions.push(raw);
                 }
@@ -59,7 +59,7 @@ impl SourceAdapter for RxAgentAdapter {
                 metadata_parser_version: Some(METADATA_PARSER_VERSION),
             },
             entries()?,
-            |entry, mtime| parse_entry(entry, mtime, include_events),
+            |entry, mtime| Ok(parse_entry(&entry, mtime, include_events)),
         )?
         .into())
     }
@@ -74,16 +74,12 @@ fn entries() -> anyhow::Result<Vec<FileScanEntry>> {
     Ok(pi_session::collect_entries(&[home.join("sessions")], Format::Pi))
 }
 
-fn parse_entry(
-    entry: FileScanEntry,
-    mtime: i64,
-    include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
-    match parse_session(&entry, mtime, include_events) {
-        Ok(raw) => Ok(raw),
+fn parse_entry(entry: &FileScanEntry, mtime: i64, include_events: bool) -> Option<RawSession> {
+    match parse_session(entry, mtime, include_events) {
+        Ok(raw) => raw,
         Err(error) => {
             warn!("failed to parse rx-agent session {}: {error}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }
@@ -113,13 +109,15 @@ pub(crate) fn parse_session(
     let id = header["id"].as_str().filter(|id| uuid::Uuid::try_parse(id).is_ok());
     let cwd = header["cwd"].as_str().filter(|cwd| !cwd.is_empty());
     let started_at = rfc3339_ms(header.get("createdAt"));
-    ensure!(id.is_some() && cwd.is_some() && started_at.is_some(), "invalid session header");
-    ensure!(id == Some(entry.session_id.as_str()), "session id does not match filename");
+    let (Some(id), Some(cwd), Some(started_at)) = (id, cwd, started_at) else {
+        anyhow::bail!("invalid session header");
+    };
+    ensure!(id == entry.session_id, "session id does not match filename");
     let path = entry.stat_target.to_string_lossy().to_string();
     let mut raw = RawSession::search_only(
-        id.unwrap().to_string(),
-        cwd.map(str::to_string),
-        started_at.unwrap(),
+        id.to_string(),
+        Some(cwd.to_string()),
+        started_at,
         Some(mtime),
         None,
         Vec::new(),
@@ -138,8 +136,8 @@ pub(crate) fn parse_session(
                 &record,
                 line,
                 timestamp,
-                (&path, raw.messages.len().checked_sub(1).map(|seq| seq as u32)),
-                cwd,
+                (&path, raw.messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok())),
+                Some(cwd),
                 Format::Pi,
                 &mut raw.events,
             );
@@ -147,7 +145,7 @@ pub(crate) fn parse_session(
         pi_session::parse_message(
             &record,
             message,
-            line as u32,
+            u32::try_from(line)?,
             timestamp,
             None,
             None,

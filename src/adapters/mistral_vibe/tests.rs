@@ -115,7 +115,15 @@ fn journal_replays_edits_removals_and_envelopes_after_the_snapshot() {
             {"op":"replace_entry","id":"last","entry":replacement},
             {"op":"set_envelope","state":{"history":{"entries":[]},"session":{"id":ID,"updatedAt":1796054392649_i64,"tokenUsage":{"inputTokens":120,"outputTokens":5,"cachedInputTokens":20}}}}
         ]}})];
-        fs::write(&path, records.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
+        fs::write(
+            &path,
+            records.iter().fold(String::new(), |mut text, v| {
+                use std::fmt::Write;
+                writeln!(text, "{v}").unwrap();
+                text
+            }),
+        )
+        .unwrap();
         let result = scan(root.path(), true);
         let raw = &result.sessions[0];
         assert_eq!(raw.messages.len(), 1);
@@ -159,7 +167,11 @@ fn legacy_jsonl_excludes_tool_payloads_and_injected_messages() {
     ];
     fs::write(
         session.join("messages.jsonl"),
-        messages.iter().map(|v| format!("{v}\ninvalid JSON\n")).collect::<String>(),
+        messages.iter().fold(String::new(), |mut text, v| {
+            use std::fmt::Write;
+            writeln!(text, "{v}\ninvalid JSON").unwrap();
+            text
+        }),
     )
     .unwrap();
     let result = scan(root.path(), true);
@@ -213,7 +225,7 @@ fn incremental_scan_skips_current_state_and_reloads_journal_changes() {
     let path = dir.join("journal/0000000000000044.jsonl");
     fs::write(&path, "{\"sequence\":44,\"type\":\"command_reserved\"}\n").unwrap();
     let stamp = std::time::SystemTime::UNIX_EPOCH
-        + std::time::Duration::from_millis(raw.updated_at.unwrap() as u64 + 1000);
+        + std::time::Duration::from_millis(u64::try_from(raw.updated_at.unwrap()).unwrap() + 1000);
     fs::File::options().write(true).open(path).unwrap().set_modified(stamp).unwrap();
     assert_eq!(scan_at(root.path(), &context, None, true).unwrap().stats.parsed, 1);
 }
@@ -305,7 +317,9 @@ fn legacy_lineage_counts_only_new_tokens_and_tracks_parent_changes() {
     meta["stats"]["session_prompt_tokens"] = json!(1100);
     write_json(&parent, &meta);
     let stamp = std::time::SystemTime::UNIX_EPOCH
-        + std::time::Duration::from_millis(child.updated_at.unwrap() as u64 + 1000);
+        + std::time::Duration::from_millis(
+            u64::try_from(child.updated_at.unwrap()).unwrap() + 1000,
+        );
     fs::File::options().write(true).open(&parent).unwrap().set_modified(stamp).unwrap();
     let updated = scan_at(root.path(), &context, None, true).unwrap();
     let child = updated.sessions.iter().find(|raw| raw.source_id == "child").unwrap();

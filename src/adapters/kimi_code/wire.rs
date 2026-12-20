@@ -57,7 +57,7 @@ pub(super) fn parse_kimi_wire(
                         &v,
                         event,
                         EventContext {
-                            event_seq: events.len() as u32,
+                            event_seq: u32::try_from(events.len())?,
                             timestamp: time,
                             source_path: source_path.clone(),
                             source_event_id: Some(
@@ -65,10 +65,12 @@ pub(super) fn parse_kimi_wire(
                                     .get("uuid")
                                     .and_then(Value::as_str)
                                     .filter(|id| !id.is_empty())
-                                    .map(str::to_string)
-                                    .unwrap_or_else(|| format!("wire:{line_index}")),
+                                    .map_or_else(|| format!("wire:{line_index}"), str::to_string),
                             ),
-                            message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                            message_seq: messages
+                                .len()
+                                .checked_sub(1)
+                                .and_then(|n| u32::try_from(n).ok()),
                             parser_version: EVENT_PARSER_VERSION,
                         },
                         directory.as_deref(),
@@ -81,11 +83,8 @@ pub(super) fn parse_kimi_wire(
                 if event_type != Some("content.part") || part_type != Some("text") {
                     continue;
                 }
-                let text = part
-                    .and_then(|p| p.get("text"))
-                    .and_then(|t| t.as_str())
-                    .map(str::trim)
-                    .unwrap_or("");
+                let text =
+                    part.and_then(|p| p.get("text")).and_then(|t| t.as_str()).map_or("", str::trim);
                 if text.is_empty() {
                     continue;
                 }
@@ -120,7 +119,9 @@ pub(super) fn parse_kimi_wire(
         first_timestamp(None, &messages, &usage_events, &events),
         crate::adapters::last_timestamp(None, &messages, &usage_events, &events),
     ) {
-        (Some(first), Some(last)) if last >= first => Some(((last - first) / 60_000) as u32),
+        (Some(first), Some(last)) if last >= first => {
+            u32::try_from(last.abs_diff(first) / 60_000).ok()
+        }
         _ => None,
     };
     let (custom_title, summary) =
@@ -202,7 +203,7 @@ fn extract_tool_event(
                 context,
                 None,
                 result.and_then(|result| result.get("output")).map(|output| match output {
-                    Value::String(text) => text.to_string(),
+                    Value::String(text) => text.clone(),
                     value => value.to_string(),
                 }),
             );
@@ -270,7 +271,7 @@ fn extract_usage_event(
         raw_usage_json: Some(usage.to_string()),
         ..RawUsageEvent::observed(
             format!("wire:{line_index}"),
-            line_index as u32,
+            u32::try_from(line_index).ok()?,
             timestamp,
             USAGE_PARSER_VERSION,
         )

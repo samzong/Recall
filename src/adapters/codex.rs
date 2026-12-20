@@ -101,7 +101,7 @@ impl SourceAdapter for CodexAdapter {
             return Ok(SyncScanOutput { scan, reconcile: Some(reconcile) });
         }
         if force {
-            return Ok(SyncScanOutput::from_sessions(scan_rollouts(&root, RolloutDialect::Codex)?));
+            return Ok(SyncScanOutput::from_sessions(scan_rollouts(&root, RolloutDialect::Codex)));
         }
         Ok(scan_for_sync_impl(&root, context, since_ts, include_events)?.into())
     }
@@ -312,7 +312,7 @@ fn rollout_titles(root: &Path, dialect: RolloutDialect) -> HashMap<String, Strin
         match read_thread_names(&db) {
             Ok(names) => titles = names,
             Err(error) => {
-                debug!("failed to read Codex thread names from {}: {error}", db.display())
+                debug!("failed to read Codex thread names from {}: {error}", db.display());
             }
         }
     }
@@ -341,10 +341,7 @@ fn rollout_titles(root: &Path, dialect: RolloutDialect) -> HashMap<String, Strin
     titles
 }
 
-pub(crate) fn scan_rollouts(
-    root: &Path,
-    dialect: RolloutDialect,
-) -> anyhow::Result<Vec<RawSession>> {
+pub(crate) fn scan_rollouts(root: &Path, dialect: RolloutDialect) -> Vec<RawSession> {
     let titles = rollout_titles(root, dialect);
     let mut sessions = Vec::new();
     let (entries, groups) =
@@ -358,11 +355,11 @@ pub(crate) fn scan_rollouts(
         };
         if let Some(raw) = parse_codex_session_for_components(
             &entry, components, mtime_ms, true, dialect, None, &titles,
-        )? {
+        ) {
             sessions.push(raw);
         }
     }
-    Ok(sessions)
+    sessions
 }
 
 fn scan_for_sync_impl(
@@ -452,8 +449,7 @@ pub(crate) fn scan_rollouts_for_sync(
                 dialect,
                 context.scan_plan(),
                 &titles,
-            )?
-            else {
+            ) else {
                 return Ok(None);
             };
             session.refresh_session_metadata = renamed(&entry.session_id);
@@ -505,7 +501,7 @@ fn collect_rollout_groups(
         if !dir.exists() {
             continue;
         }
-        for walk_entry in WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
+        for walk_entry in WalkDir::new(dir).into_iter().filter_map(std::result::Result::ok) {
             let path = walk_entry.path();
             let Some((stem, priority)) = rollout_filename_parts(path) else {
                 continue;
@@ -592,11 +588,11 @@ fn parse_codex_session_for_components(
     dialect: RolloutDialect,
     scan_plan: Option<&super::scan_cache::ScanPlan>,
     titles: &HashMap<String, String>,
-) -> anyhow::Result<Option<RawSession>> {
+) -> Option<RawSession> {
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
     let mut raw = match parse_rollout_components(components, include_events, dialect) {
         Ok(Some(raw)) => raw,
-        Ok(None) => return Ok(None),
+        Ok(None) => return None,
         Err(e) => {
             tracing::warn!(
                 "failed to parse {} session {}: {e}",
@@ -606,16 +602,16 @@ fn parse_codex_session_for_components(
             if let Some(plan) = scan_plan {
                 plan.record_dirty_source(&entry.session_id);
             }
-            return Ok(None);
+            return None;
         }
     };
-    raw.source_id = entry.session_id.clone();
+    raw.source_id.clone_from(&entry.session_id);
     if let Some(title) = titles.get(&entry.session_id) {
         raw.custom_title = Some(title.clone());
     }
     raw.updated_at = Some(mtime_ms);
     raw.source_file_path = source_file_path;
-    Ok(Some(raw))
+    Some(raw)
 }
 
 pub(crate) fn scan_parser_signature() -> String {
@@ -627,8 +623,7 @@ pub(crate) fn scan_parser_signature() -> String {
 pub(crate) fn scan_source_ids(path: &Path) -> Vec<String> {
     rollout_filename_parts(path)
         .and_then(|(stem, _)| extract_rollout_ids(stem, RolloutDialect::Codex))
-        .map(|(id, _)| vec![id])
-        .unwrap_or_default()
+        .map_or_default(|(id, _)| vec![id])
 }
 
 fn rollout_filename_parts(path: &Path) -> Option<(&str, u8)> {
@@ -927,7 +922,7 @@ fn parse_rollout_components(
             }
 
             let context = |seq, timestamp, message_seq, item: Option<usize>| events::EventContext {
-                event_seq: seq as u32,
+                event_seq: u32::try_from(seq).unwrap_or(u32::MAX),
                 timestamp,
                 source_path: Some(source_path.clone()),
                 source_event_id: Some(match item {
@@ -1054,7 +1049,7 @@ fn parse_rollout_components(
                             if let Some((role, text, stream)) =
                                 rollout_message(payload, payload_type, dialect)
                                 && !text.is_empty()
-                                && admits(&mut trae_ledger, role.clone(), &text)
+                                && admits(&mut trae_ledger, &role, &text)
                             {
                                 last_visible_message_seq = match role {
                                     Role::User => push_codex_user(
@@ -1114,8 +1109,7 @@ fn parse_rollout_components(
                                 if let Some(event) = compaction_usage_event(
                                     compaction,
                                     provider.as_deref().unwrap_or("openai"),
-                                    usage.model.as_deref(),
-                                    usage.effort.as_deref(),
+                                    &usage,
                                 ) {
                                     usage.push(event);
                                 }
@@ -1126,13 +1120,15 @@ fn parse_rollout_components(
                                 namespaced_usage_key("token_count", segment_id, line_index);
                             if let Some(event) = extract_codex_usage_event(
                                 payload,
-                                line_index as u32,
-                                usage_key,
+                                RawUsageEvent::derived(
+                                    usage_key,
+                                    u32::try_from(line_index)?,
+                                    parse_timestamp(&v).unwrap_or(fallback_timestamp),
+                                    usage_parser_version_for_dialect(dialect),
+                                ),
                                 &mut previous_totals,
-                                parse_timestamp(&v).unwrap_or(fallback_timestamp),
                                 provider.as_deref().unwrap_or("openai"),
-                                usage.model.as_deref(),
-                                usage.effort.as_deref(),
+                                &usage,
                                 &source_path,
                                 dialect,
                             ) {
@@ -1185,7 +1181,7 @@ fn parse_rollout_components(
                     } else if payload_type == "message" && role == Some("assistant") {
                         let text = extract_content_array(payload.get("content"));
                         let message_seq = if text.is_empty()
-                            || !admits(&mut trae_ledger, Role::Assistant, &text)
+                            || !admits(&mut trae_ledger, &Role::Assistant, &text)
                         {
                             None
                         } else {
@@ -1247,7 +1243,7 @@ fn parse_rollout_components(
                             continue;
                         };
                         let text = trae_item_text(item);
-                        if !text.is_empty() && admits(&mut trae_ledger, Role::User, &text) {
+                        if !text.is_empty() && admits(&mut trae_ledger, &Role::User, &text) {
                             last_visible_message_seq = push_codex_user(
                                 &mut messages,
                                 &mut user_dedup,
@@ -1271,7 +1267,7 @@ fn parse_rollout_components(
                             (Some("message"), Some("assistant")) => {
                                 let text = extract_content_array(item.get("content"));
                                 if !text.is_empty()
-                                    && admits(&mut trae_ledger, Role::Assistant, &text)
+                                    && admits(&mut trae_ledger, &Role::Assistant, &text)
                                 {
                                     last_visible_message_seq = push_codex_message(
                                         &mut messages,
@@ -1459,7 +1455,7 @@ fn collect_codex_response_item_event(
             command_evidence_status = Some(status);
             files
         } else if matches!(name.as_str(), "apply_patch" | "functions.apply_patch") {
-            args.and_then(Value::as_str).map(events::patch_file_evidence).unwrap_or_default()
+            args.and_then(Value::as_str).map_or_default(events::patch_file_evidence)
         } else {
             let operation = match name.as_str() {
                 "read_file" => Some(FileOperation::Read),
@@ -1472,8 +1468,9 @@ fn collect_codex_response_item_event(
                         .and_then(Value::as_str),
                 )
                 .filter(|(_, path)| !path.trim().is_empty())
-                .map(|(operation, path)| vec![FileEvidence::call(path.into(), operation, None)])
-                .unwrap_or_default()
+                .map_or_default(|(operation, path)| {
+                    vec![FileEvidence::call(path.into(), operation, None)]
+                })
         };
         let mut event = if matches!(name.as_str(), "apply_patch" | "functions.apply_patch")
             && !files.is_empty()
@@ -1522,14 +1519,14 @@ struct TraeMessageLedger {
     seen: HashSet<(bool, String, String)>,
 }
 
-fn admits(ledger: &mut Option<TraeMessageLedger>, role: Role, text: &str) -> bool {
+fn admits(ledger: &mut Option<TraeMessageLedger>, role: &Role, text: &str) -> bool {
     let Some(ledger) = ledger else {
         return true;
     };
     let Some(turn) = ledger.turn.clone() else {
         return true;
     };
-    ledger.seen.insert((role == Role::User, turn, text.to_string()))
+    ledger.seen.insert((*role == Role::User, turn, text.to_string()))
 }
 
 fn trae_tool_item_key(item: &Value) -> Option<(String, String)> {
@@ -1607,12 +1604,13 @@ fn codex_tool_call_id(payload: &Value) -> Option<String> {
 }
 
 fn codex_call_name(payload_type: &str, payload: &Value) -> String {
-    payload.get("name").and_then(|name| name.as_str()).map(String::from).unwrap_or_else(|| {
-        match payload_type {
+    payload.get("name").and_then(|name| name.as_str()).map_or_else(
+        || match payload_type {
             "function_call" | "custom_tool_call" => "tool".to_string(),
             _ => payload_type.strip_suffix("_call").unwrap_or(payload_type).to_string(),
-        }
-    })
+        },
+        String::from,
+    )
 }
 
 fn codex_call_args(payload: &Value) -> Option<&Value> {
@@ -1631,7 +1629,7 @@ fn codex_output_summary(payload: &Value) -> Option<String> {
 }
 
 fn codex_value_summary(value: &Value) -> String {
-    value.as_str().map(String::from).unwrap_or_else(|| value.to_string())
+    value.as_str().map_or_else(|| value.to_string(), String::from)
 }
 
 fn collect_codex_content_events(
@@ -1655,7 +1653,7 @@ fn collect_codex_content_events(
                 collect_codex_response_item_event(
                     item,
                     events::EventContext {
-                        event_seq: events_out.len() as u32,
+                        event_seq: u32::try_from(events_out.len()).unwrap_or(u32::MAX),
                         timestamp: context.timestamp,
                         source_path: context.source_path.clone(),
                         source_event_id: context
@@ -1705,7 +1703,7 @@ fn collect_codex_meta_event(
         summary: Some(events::bounded_summary(summary)),
         is_meta: Some(true),
         ..events::EventContext {
-            event_seq: events_out.len() as u32,
+            event_seq: u32::try_from(events_out.len()).unwrap_or(u32::MAX),
             timestamp,
             source_path: Some(source_path.to_string()),
             source_event_id: Some(namespaced_line_id(segment_id, line_index)),
@@ -1819,23 +1817,35 @@ impl CodexUsageTotals {
     fn from_usage(value: &Value) -> Option<Self> {
         let [input, cached, cache_write, output, reasoning] =
             extract_strict_five_buckets_from_obj(value).unwrap_or_else(|| {
-                let input = value.get("input_tokens").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
-                let output =
-                    value.get("output_tokens").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+                let input = value
+                    .get("input_tokens")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0)
+                    .max(0);
+                let output = value
+                    .get("output_tokens")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0)
+                    .max(0);
                 let cached = value
                     .get("cached_input_tokens")
-                    .and_then(|v| v.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0)
-                    .max(value.get("cache_read_input_tokens").and_then(|v| v.as_i64()).unwrap_or(0))
+                    .max(
+                        value
+                            .get("cache_read_input_tokens")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0),
+                    )
                     .max(0);
                 let cache_write = value
                     .get("cache_write_input_tokens")
-                    .and_then(|v| v.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0)
                     .max(0);
                 let reasoning = value
                     .get("reasoning_output_tokens")
-                    .and_then(|v| v.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0)
                     .max(0);
                 [input, cached, cache_write, output, reasoning]
@@ -1919,7 +1929,7 @@ impl CodexUsageTotals {
 }
 
 fn reported_total_tokens(usage: &Value) -> Option<i64> {
-    usage.get("total_tokens").and_then(|v| v.as_i64()).filter(|total| *total >= 0)
+    usage.get("total_tokens").and_then(serde_json::Value::as_i64).filter(|total| *total >= 0)
 }
 
 fn remember_forked_child_inherited_baseline(
@@ -1983,16 +1993,13 @@ fn is_unchanged_zero_delta_token_count(
 fn compaction_usage_event(
     compaction: PendingCompactionUsage,
     provider: &str,
-    current_model: Option<&str>,
-    current_effort: Option<&str>,
+    usage: &RolloutUsage,
 ) -> Option<RawUsageEvent> {
     let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens) =
         compaction.totals.disjoint_buckets()?;
-    let model = compaction
-        .model
-        .or_else(|| current_model.map(str::to_string))
-        .unwrap_or_else(|| "unknown".to_string());
-    let effort = compaction.effort.or_else(|| current_effort.map(str::to_string));
+    let model =
+        compaction.model.or_else(|| usage.model.clone()).unwrap_or_else(|| "unknown".to_string());
+    let effort = compaction.effort.or_else(|| usage.effort.clone());
     Some(RawUsageEvent {
         model,
         provider: provider.to_string(),
@@ -2006,23 +2013,19 @@ fn compaction_usage_event(
         raw_usage_json: Some(compaction.usage_json.to_string()),
         ..RawUsageEvent::observed(
             compaction.event_key,
-            compaction.line_index as u32,
+            u32::try_from(compaction.line_index).ok()?,
             compaction.timestamp,
             usage_parser_version_for_dialect(RolloutDialect::Codex),
         )
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn extract_codex_usage_event(
     payload: &Value,
-    event_seq: u32,
-    event_key: String,
+    event: RawUsageEvent,
     previous_totals: &mut Option<CodexUsageTotals>,
-    timestamp: i64,
     provider: &str,
-    current_model: Option<&str>,
-    current_effort: Option<&str>,
+    usage: &RolloutUsage,
     source_path: &str,
     dialect: RolloutDialect,
 ) -> Option<RawUsageEvent> {
@@ -2074,11 +2077,11 @@ fn extract_codex_usage_event(
 
     let model = extract_codex_model(payload)
         .or_else(|| extract_codex_model(info))
-        .or_else(|| current_model.map(str::to_string))
+        .or_else(|| usage.model.clone())
         .unwrap_or_else(|| "unknown".to_string());
     let effort = extract_codex_effort(payload)
         .or_else(|| extract_codex_effort(info))
-        .or_else(|| current_effort.map(str::to_string));
+        .or_else(|| usage.effort.clone());
 
     Some(RawUsageEvent {
         model,
@@ -2091,12 +2094,7 @@ fn extract_codex_usage_event(
         reasoning_tokens,
         source_path: Some(source_path.to_string()),
         raw_usage_json: Some(info.to_string()),
-        ..RawUsageEvent::derived(
-            event_key,
-            event_seq,
-            timestamp,
-            usage_parser_version_for_dialect(dialect),
-        )
+        ..event
     })
 }
 
@@ -2194,7 +2192,7 @@ fn push_codex_user(
         dedup.streams_seen |= stream_bit;
         return Some(seq);
     }
-    let seq = push_codex_message(messages, Role::User, content.clone(), timestamp);
+    let seq = push_codex_message(messages, Role::User, content, timestamp);
     dedup.last_seq = seq;
     dedup.streams_seen = stream_bit;
     seq
@@ -2209,9 +2207,9 @@ fn push_codex_message(
     if role == Role::Assistant
         && messages.last().is_some_and(|m| m.role == Role::Assistant && m.content == content)
     {
-        return messages.len().checked_sub(1).map(|seq| seq as u32);
+        return messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
     }
-    let seq = messages.len() as u32;
+    let seq = u32::try_from(messages.len()).ok()?;
     messages.push(RawMessage { role, content, timestamp });
     Some(seq)
 }
@@ -2432,7 +2430,7 @@ mod tests {
             serde_json::from_str::<Value>(raw.events[8].attrs_json.as_deref().unwrap()).unwrap(),
             observation["payload"]
         );
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2470,7 +2468,7 @@ mod tests {
         assert_eq!(raw.events[0].kind, "command");
         assert_eq!(raw.events[0].target.as_deref(), Some("cd /tmp/foo && git status -sb"));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2511,7 +2509,9 @@ mod tests {
                 "content": [{"type": "input_text", "text": "fix the parser"}]
             }
         }));
-        let body = lines.iter().map(|line| line.to_string()).collect::<Vec<_>>().join("\n") + "\n";
+        let body =
+            lines.iter().map(std::string::ToString::to_string).collect::<Vec<_>>().join("\n")
+                + "\n";
         fs::write(&path, body).unwrap();
 
         let raw = parse_codex_session(&path).unwrap().unwrap();
@@ -2523,7 +2523,7 @@ mod tests {
             .collect();
         assert_eq!(users, vec!["fix the parser"]);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2576,7 +2576,7 @@ mod tests {
             .collect();
         assert_eq!(users, vec!["continue", "continue", "continue"]);
         assert_eq!(raw.messages.len(), 6);
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2709,7 +2709,7 @@ mod tests {
         assert!(summary.ends_with('…'));
         assert!(summary.len() <= 4099);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -2790,7 +2790,7 @@ mod tests {
         assert_eq!(raw.events[2].tool_call_id.as_deref(), Some("tool_search_123"));
         assert!(raw.events[2].summary.as_deref().unwrap_or("").contains("mcp__serena"));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     fn write_codex_usage_rollout(sessions_dir: &Path, session_uuid: &str) -> PathBuf {
@@ -2988,7 +2988,7 @@ mod tests {
         assert_eq!(entries[1].session_id, other);
         assert_eq!(entries[1].stat_target, newer);
         for dialect in [RolloutDialect::Codex, RolloutDialect::Trae] {
-            let scanned = scan_rollouts(root.path(), dialect).unwrap();
+            let scanned = scan_rollouts(root.path(), dialect);
             assert_eq!(scanned.len(), 2);
             assert_eq!(scanned[0].source_id, id);
             assert_eq!(scanned[1].source_id, other);
@@ -3028,7 +3028,7 @@ mod tests {
         }
         write_codex_rollout(&sessions, "019a4c01-e8f4-7270-bdab-7f19273b2381", "valid");
         for dialect in [RolloutDialect::Codex, RolloutDialect::Trae] {
-            let scanned = scan_rollouts(root.path(), dialect).unwrap();
+            let scanned = scan_rollouts(root.path(), dialect);
             assert_eq!(scanned.len(), 1);
             assert_eq!(scanned[0].messages[0].content, "valid");
         }
@@ -3069,7 +3069,7 @@ mod tests {
         assert_eq!(raw.usage_events[1].output_tokens, 2);
         assert_eq!(raw.usage_events[1].reasoning_tokens, 0);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3120,10 +3120,10 @@ mod tests {
         );
         assert_eq!(raw.metadata_parser_version, Some(METADATA_PARSER_VERSION));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
-    fn write_codex_topology_rollout(sessions_dir: &Path, uuid: &str, payload: Value) -> PathBuf {
+    fn write_codex_topology_rollout(sessions_dir: &Path, uuid: &str, payload: &Value) -> PathBuf {
         fs::create_dir_all(sessions_dir).unwrap();
         let path = sessions_dir.join(format!("rollout-2026-04-13T10-00-00-{uuid}.jsonl"));
         let meta = serde_json::json!({ "type": "session_meta", "payload": payload });
@@ -3153,7 +3153,7 @@ mod tests {
         let path = write_codex_topology_rollout(
             &root.join("sessions"),
             uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": uuid,
                 "thread_source": "user",
                 "forked_from_id": "parent-abc",
@@ -3173,7 +3173,7 @@ mod tests {
             }]
         );
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3183,7 +3183,7 @@ mod tests {
         let path = write_codex_topology_rollout(
             &root.join("sessions"),
             uuid,
-            serde_json::json!({ "id": uuid, "thread_source": "subagent", "cwd": "/repo" }),
+            &serde_json::json!({ "id": uuid, "thread_source": "subagent", "cwd": "/repo" }),
         );
 
         let raw = parse_codex_session(&path).unwrap().unwrap();
@@ -3191,7 +3191,7 @@ mod tests {
         assert_eq!(raw.thread_role, Some(ThreadRole::Subagent));
         assert!(raw.parent_links.is_empty());
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3203,7 +3203,7 @@ mod tests {
         let both_path = write_codex_topology_rollout(
             &sessions_dir,
             both_uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": both_uuid,
                 "agent_path": "/root/snp1263_final_review",
                 "agent_nickname": "Chandrasekhar",
@@ -3227,7 +3227,7 @@ mod tests {
         let nested_path = write_codex_topology_rollout(
             &sessions_dir,
             nested_uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": nested_uuid,
                 "source": {
                     "subagent": {
@@ -3249,7 +3249,7 @@ mod tests {
         let path_only = parse_codex_session(&write_codex_topology_rollout(
             &sessions_dir,
             path_only_uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": path_only_uuid,
                 "thread_source": "subagent",
                 "agent_path": "/root/verifier",
@@ -3265,7 +3265,7 @@ mod tests {
         let nick_only = parse_codex_session(&write_codex_topology_rollout(
             &sessions_dir,
             nick_only_uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": nick_only_uuid,
                 "thread_source": "subagent",
                 "agent_nickname": "Curie",
@@ -3281,7 +3281,7 @@ mod tests {
         let primary = parse_codex_session(&write_codex_topology_rollout(
             &sessions_dir,
             primary_uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": primary_uuid,
                 "thread_source": "user",
                 "agent_path": "/root/ignored",
@@ -3299,7 +3299,7 @@ mod tests {
         let null_top_path = write_codex_topology_rollout(
             &sessions_dir,
             null_top_uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": null_top_uuid,
                 "agent_path": null,
                 "agent_nickname": "  ",
@@ -3323,7 +3323,7 @@ mod tests {
         let backfill_path = write_codex_topology_rollout(
             &backfill_root.join("sessions"),
             null_top_uuid,
-            serde_json::json!({
+            &serde_json::json!({
                 "id": null_top_uuid,
                 "agent_path": null,
                 "agent_nickname": "  ",
@@ -3384,8 +3384,8 @@ mod tests {
         assert_eq!(backfill.sessions[0].custom_title.as_deref(), Some("fallback_worker (Noether)"));
         assert!(backfill.sessions[0].refresh_session_on_metadata_backfill);
 
-        let _ = fs::remove_dir_all(&backfill_root);
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&backfill_root));
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3411,7 +3411,7 @@ mod tests {
         assert_eq!(raw.usage_events[0].model, "unknown");
         assert_eq!(raw.usage_events[1].model, "gpt-5-codex");
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3443,7 +3443,7 @@ mod tests {
         assert_eq!(result.sessions[0].messages[0].content, "hello");
         assert!(result.sessions[0].usage_events.is_empty());
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3475,7 +3475,7 @@ mod tests {
         assert!(full_result.sessions[0].usage_events.is_empty());
         assert!(full_result.sessions[0].events.iter().any(|event| event.kind == "search"));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3506,7 +3506,7 @@ mod tests {
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].source_id, good_uuid);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3563,7 +3563,7 @@ mod tests {
         assert!(normal.complete);
         assert!(normal.source_ids.is_empty());
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3590,7 +3590,7 @@ mod tests {
         assert!(result.complete);
         assert_eq!(result.source_ids.len(), 2);
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]
@@ -3623,7 +3623,7 @@ mod tests {
             "nonce-wrapper"
         ));
 
-        let _ = fs::remove_dir_all(&root);
+        drop(fs::remove_dir_all(&root));
     }
 
     #[test]

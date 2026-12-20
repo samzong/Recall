@@ -28,11 +28,7 @@ pub(super) fn scan_for_sync(
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
     let Some(chats_dir) = resolve_chats_dir()? else {
-        return Ok(SyncScanResult {
-            sessions: vec![],
-            stats: Default::default(),
-            observations: Vec::new(),
-        });
+        return Ok(SyncScanResult::default());
     };
     let entries = collect_store_entries(&chats_dir, covered);
     file_scan::run_file_scan_with_options_and_snapshot(
@@ -66,7 +62,11 @@ fn scan_snapshot(
         file_scan::file_metadata_snapshot(&store_db.parent()?.join("meta.json")),
     ];
     files[0].as_ref()?;
-    let mtime = files.iter().flatten().filter_map(|file| file.mtime_ms()).max()?;
+    let mtime = files
+        .iter()
+        .flatten()
+        .filter_map(super::super::file_scan::FileMetadataSnapshot::mtime_ms)
+        .max()?;
     let updated = read_sidecar_meta(store_db).and_then(|value| json_i64(value.get("updatedAtMs")));
     Some(file_scan::FileScanSnapshot::new(updated.map_or(mtime, |value| value.max(mtime)), files))
 }
@@ -195,7 +195,7 @@ fn parse_store_db(
         };
         let Ok(value) = serde_json::from_slice::<Value>(&blob) else { continue };
         let message = parse_message_blob(&value);
-        let current_message_seq = message.as_ref().map(|_| messages.len() as u32);
+        let current_message_seq = message.as_ref().and_then(|_| u32::try_from(messages.len()).ok());
         if include_events && let Some(items) = value.get("content").and_then(Value::as_array) {
             super::collect_transcript_content_events(
                 items,
@@ -242,7 +242,7 @@ fn parse_store_db(
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map(str::to_string);
-    apply_topology(&mut session, &store_meta, &sidecar, session_id);
+    apply_topology(&mut session, &store_meta, sidecar.as_ref(), session_id);
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
     Ok(Some(session))
@@ -251,15 +251,12 @@ fn parse_store_db(
 fn apply_topology(
     session: &mut RawSession,
     store_meta: &Value,
-    sidecar: &Option<Value>,
+    sidecar: Option<&Value>,
     session_id: &str,
 ) {
     let subagent_info = store_meta.get("subagentInfo").filter(|info| !info.is_null());
-    let sidecar_is_subagent = sidecar
-        .as_ref()
-        .and_then(|value| value.get("isSubagent"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let sidecar_is_subagent =
+        sidecar.and_then(|value| value.get("isSubagent")).and_then(Value::as_bool).unwrap_or(false);
     if subagent_info.is_none() && !sidecar_is_subagent {
         session.thread_role = Some(ThreadRole::Primary);
         return;
@@ -269,14 +266,13 @@ fn apply_topology(
         .and_then(|info| info.get("parentAgentId"))
         .and_then(Value::as_str)
         .filter(|parent| !parent.is_empty() && *parent != session_id)
-        .map(|parent| {
+        .map_or_default(|parent| {
             vec![ParentLink {
                 relation: ParentRelation::Spawn,
                 source: "cursor".to_string(),
                 source_id: parent.to_string(),
             }]
-        })
-        .unwrap_or_default();
+        });
 }
 
 fn read_store_meta(conn: &Connection) -> Option<Value> {
@@ -316,16 +312,11 @@ fn render_message_content(content: Option<&Value>, is_user: bool) -> Option<Stri
         Value::Array(items) => {
             let mut parts = Vec::new();
             for item in items {
-                match item.get("type").and_then(Value::as_str) {
-                    Some("text") => {
-                        if let Some(text) = item.get("text").and_then(Value::as_str)
-                            && let Some(visible) = extract_visible_text(text, is_user)
-                        {
-                            parts.push(visible);
-                        }
-                    }
-                    Some("tool-call" | "tool_use" | "redacted-reasoning" | "reasoning") => {}
-                    _ => {}
+                if item.get("type").and_then(Value::as_str) == Some("text")
+                    && let Some(text) = item.get("text").and_then(Value::as_str)
+                    && let Some(visible) = extract_visible_text(text, is_user)
+                {
+                    parts.push(visible);
                 }
             }
             parts.join("\n")
@@ -408,7 +399,10 @@ fn decode_protobuf_fields(data: &[u8]) -> Vec<ProtoField<'_>> {
                     break;
                 };
                 offset = next;
-                let end = offset.saturating_add(len as usize);
+                let Some(end) = usize::try_from(len).ok().and_then(|n| offset.checked_add(n))
+                else {
+                    break;
+                };
                 if end > data.len() {
                     break;
                 }
@@ -437,6 +431,9 @@ fn read_varint(data: &[u8], mut offset: usize) -> Option<(u64, usize)> {
     while offset < data.len() {
         let byte = data[offset];
         offset += 1;
+        if shift == 63 && byte > 1 {
+            return None;
+        }
         value |= u64::from(byte & 0x7f) << shift;
         if byte & 0x80 == 0 {
             return Some((value, offset));
@@ -656,7 +653,7 @@ mod tests {
         assert!(raw.parent_links.is_empty());
         assert_eq!(raw.metadata_parser_version, Some(METADATA_PARSER_VERSION));
         assert!(raw.refresh_session_on_metadata_backfill);
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -680,7 +677,7 @@ mod tests {
         assert_eq!(raw.parent_links[0].source_id, parent_id);
         assert_eq!(raw.parent_links[0].source, "cursor");
         assert!(raw.custom_title.is_none());
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -771,7 +768,7 @@ mod tests {
         assert_ne!(before, after);
         assert!(after.effective_mtime_ms() > before.effective_mtime_ms());
         drop(conn);
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -797,7 +794,7 @@ mod tests {
         let entries = collect_store_entries(&root, &covered);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].session_id, keep);
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]

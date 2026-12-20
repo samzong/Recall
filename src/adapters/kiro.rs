@@ -61,7 +61,7 @@ impl SourceAdapter for KiroAdapter {
                 },
                 collect_file_entries(&sessions_dir),
                 kiro_file_snapshot,
-                parse_kiro_file_entry,
+                |entry, mtime| parse_kiro_file_entry(&entry, mtime),
             )?
         } else {
             SyncScanResult::default()
@@ -117,9 +117,8 @@ fn scan_file_sessions() -> Vec<RawSession> {
         let Some(snapshot) = kiro_file_snapshot(&entry) else {
             continue;
         };
-        let observed = entry.clone();
-        let parsed = parse_kiro_file_entry(entry, snapshot.effective_mtime_ms());
-        if kiro_file_snapshot(&observed).as_ref() != Some(&snapshot) {
+        let parsed = parse_kiro_file_entry(&entry, snapshot.effective_mtime_ms());
+        if kiro_file_snapshot(&entry).as_ref() != Some(&snapshot) {
             continue;
         }
         match parsed {
@@ -228,7 +227,7 @@ fn kiro_file_snapshot(
 }
 
 fn parse_kiro_file_entry(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
 ) -> anyhow::Result<Option<RawSession>> {
     let is_v3 =
@@ -309,19 +308,18 @@ pub(crate) fn parse_kiro_v2_session(
                 let Some(tool) = block.get("data") else {
                     continue;
                 };
-                let context = EventContext {
-                    event_seq: events.len() as u32,
+                let context = event_context(
+                    events.len(),
+                    messages.len(),
                     timestamp,
-                    source_path: source_path.clone(),
-                    source_event_id: Some(format!(
+                    source_path.clone(),
+                    Some(format!(
                         "{}:{line}:{index}",
                         data.and_then(|data| data.get("message_id"))
                             .and_then(Value::as_str)
                             .unwrap_or("record")
                     )),
-                    message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
-                    parser_version: EVENT_PARSER_VERSION,
-                };
+                )?;
                 let mut event = match (kind, block.get("kind").and_then(Value::as_str)) {
                     ("AssistantMessage", Some("toolUse")) => {
                         let name = tool.get("name").and_then(Value::as_str).unwrap_or("tool");
@@ -381,13 +379,13 @@ pub(crate) fn parse_kiro_v2_session(
         }
     }
 
-    finish_session(
+    Ok(finish_session(
         FileMeta { session_id, directory, title, started_at: meta_started },
         mtime_ms,
         source_path,
         messages,
         events,
-    )
+    ))
 }
 
 pub(crate) fn parse_kiro_v3_session(
@@ -433,18 +431,17 @@ pub(crate) fn parse_kiro_v3_session(
         let timestamp = rfc3339_ms(record.get("timestamp"))
             .or_else(|| json_i64(record.get("timestamp")).map(unix_ts_to_ms));
         if matches!(kind, "tool_call" | "tool_result") {
-            let context = EventContext {
-                event_seq: events.len() as u32,
+            let context = event_context(
+                events.len(),
+                messages.len(),
                 timestamp,
-                source_path: source_path.clone(),
-                source_event_id: record
+                source_path.clone(),
+                record
                     .get("id")
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .or_else(|| Some(format!("line:{line}"))),
-                message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
-                parser_version: EVENT_PARSER_VERSION,
-            };
+            )?;
             let mut event = if kind == "tool_call" {
                 kiro_tool_call(
                     context,
@@ -457,7 +454,7 @@ pub(crate) fn parse_kiro_v3_session(
                     context,
                     None,
                     payload.get("content").map(|value| {
-                        value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())
+                        value.as_str().map_or_else(|| value.to_string(), str::to_string)
                     }),
                 );
                 event.status = payload
@@ -491,13 +488,30 @@ pub(crate) fn parse_kiro_v3_session(
         }
     }
 
-    finish_session(
+    Ok(finish_session(
         FileMeta { session_id, directory, title, started_at: meta_started },
         mtime_ms,
         source_path,
         messages,
         events,
-    )
+    ))
+}
+
+fn event_context(
+    events: usize,
+    messages: usize,
+    timestamp: Option<i64>,
+    source_path: Option<String>,
+    source_event_id: Option<String>,
+) -> anyhow::Result<EventContext> {
+    Ok(EventContext {
+        event_seq: u32::try_from(events)?,
+        timestamp,
+        source_path,
+        source_event_id,
+        message_seq: messages.checked_sub(1).map(u32::try_from).transpose()?,
+        parser_version: EVENT_PARSER_VERSION,
+    })
 }
 
 fn kiro_tool_call(
@@ -578,9 +592,9 @@ fn finish_session(
     source_path: Option<String>,
     messages: Vec<RawMessage>,
     events: Vec<RawSessionEvent>,
-) -> anyhow::Result<Option<RawSession>> {
+) -> Option<RawSession> {
     if messages.is_empty() && events.is_empty() {
-        return Ok(None);
+        return None;
     }
     let started_at = first_timestamp(meta.started_at, &messages, &[], &events).unwrap_or(mtime_ms);
     let mut session = RawSession::search_only(
@@ -596,7 +610,7 @@ fn finish_session(
     session.refresh_session_on_metadata_backfill = true;
     session.source_file_path = source_path;
     session.custom_title = meta.title;
-    Ok(Some(session))
+    Some(session)
 }
 
 fn extract_v2_text(content: Option<&Value>) -> String {
@@ -667,7 +681,7 @@ fn first_path(value: Option<&Value>) -> Option<String> {
 }
 
 fn unix_ts_to_ms(value: i64) -> i64 {
-    if value.abs() >= 1_000_000_000_000 { value } else { value.saturating_mul(1000) }
+    if value.unsigned_abs() >= 1_000_000_000_000 { value } else { value.saturating_mul(1000) }
 }
 
 fn covered_ids(sessions: &[RawSession]) -> HashSet<String> {
@@ -893,16 +907,13 @@ pub(crate) fn parse_kiro_conversation(
             {
                 for (index, result) in results.iter().enumerate() {
                     let mut event = events::tool_result_event(
-                        EventContext {
-                            event_seq: events.len() as u32,
+                        event_context(
+                            events.len(),
+                            messages.len(),
                             timestamp,
-                            source_path: None,
-                            source_event_id: Some(format!(
-                                "{conversation_id}:history:{turn_index}:result:{index}"
-                            )),
-                            message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
-                            parser_version: EVENT_PARSER_VERSION,
-                        },
+                            None,
+                            Some(format!("{conversation_id}:history:{turn_index}:result:{index}")),
+                        )?,
                         None,
                         result.get("content").map(Value::to_string),
                     );
@@ -939,20 +950,19 @@ pub(crate) fn parse_kiro_conversation(
                 for (index, tool) in tools.iter().enumerate() {
                     let name = tool.get("name").and_then(Value::as_str).unwrap_or("tool");
                     let mut event = kiro_tool_call(
-                        EventContext {
-                            event_seq: events.len() as u32,
+                        event_context(
+                            events.len(),
+                            messages.len(),
                             timestamp,
-                            source_path: None,
-                            source_event_id: Some(format!(
+                            None,
+                            Some(format!(
                                 "{conversation_id}:history:{turn_index}:{}:{index}",
                                 tool_use
                                     .get("message_id")
                                     .and_then(Value::as_str)
                                     .unwrap_or("assistant")
                             )),
-                            message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
-                            parser_version: EVENT_PARSER_VERSION,
-                        },
+                        )?,
                         name,
                         tool.get("args"),
                         Some(cwd),
@@ -1039,9 +1049,9 @@ mod tests {
             .find(|entry| entry.stat_target == v3.join("messages.jsonl"))
             .unwrap()
             .clone();
-        assert!(parse_kiro_file_entry(entry.clone(), 100).unwrap().is_some());
+        assert!(parse_kiro_file_entry(&entry, 100).unwrap().is_some());
         fs::write(v3.join("session.json"), "{broken").unwrap();
-        assert!(parse_kiro_file_entry(entry, 100).unwrap().is_none());
+        assert!(parse_kiro_file_entry(&entry, 100).unwrap().is_none());
     }
 
     fn session_path(source_id: &str, file: Option<&str>) -> SessionPath {

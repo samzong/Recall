@@ -119,7 +119,8 @@ fn scan_for_sync(
         .collect::<HashSet<_>>();
     if global_unavailable {
         covered.extend(context.session_meta().keys().cloned());
-        result.stats.candidates += context.session_meta().len() as u32;
+        result.stats.candidates =
+            result.stats.candidates.saturating_add(u32::try_from(context.session_meta().len())?);
     }
     let store_result = cli_store::scan_for_sync(
         context,
@@ -350,8 +351,7 @@ fn parse_composer_session(
     let headers = data
         .get("fullConversationHeadersOnly")
         .and_then(|value| value.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or_default(Vec::as_slice);
     let conversation_map = data.get("conversationMap").and_then(|value| value.as_object());
 
     let mut messages = Vec::new();
@@ -362,7 +362,7 @@ fn parse_composer_session(
 
     for (index, header) in headers.iter().enumerate() {
         let bubble_id = header.get("bubbleId").and_then(|value| value.as_str());
-        let header_type = header.get("type").and_then(|value| value.as_i64());
+        let header_type = header.get("type").and_then(serde_json::Value::as_i64);
         let role = bubble_role(header_type);
         let Some(role) = role else {
             continue;
@@ -375,7 +375,7 @@ fn parse_composer_session(
             .or_else(|| conversation_map.and_then(|map| bubble_id.and_then(|id| map.get(id))));
         has_tool_records |=
             bubble.and_then(|bubble| bubble.get("toolFormerData")).is_some_and(Value::is_object);
-        let content = bubble.map(|bubble| render_bubble_content(bubble, &role)).unwrap_or_default();
+        let content = bubble.map_or_default(|bubble| render_bubble_content(bubble, &role));
 
         let timestamp = bubble.and_then(|value| json_i64(value.get("createdAt"))).or_else(|| {
             conversation_map
@@ -386,7 +386,7 @@ fn parse_composer_session(
         if !content.is_empty() {
             messages.push(RawMessage { role: role.clone(), content, timestamp });
         }
-        let message_seq = messages.len().checked_sub(1).map(|seq| seq as u32);
+        let message_seq = messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
 
         if include_events
             && matches!(role, Role::Assistant)
@@ -406,7 +406,7 @@ fn parse_composer_session(
             && let Some(event) = extract_bubble_usage_event(
                 composer_id,
                 bubble_id.unwrap_or("unknown"),
-                index as u32,
+                u32::try_from(index)?,
                 message_seq,
                 timestamp.unwrap_or(0),
                 bubble,
@@ -679,20 +679,20 @@ fn render_bubble_content(bubble: &Value, role: &Role) -> String {
 
 fn cursor_tool_call(
     context: events::EventContext,
-    name: String,
+    name: &str,
     args: Option<&Value>,
 ) -> RawSessionEvent {
     let decoded =
         args.and_then(Value::as_str).and_then(|text| serde_json::from_str::<Value>(text).ok());
     let args = decoded.as_ref().or(args);
     let mut event = if let Some(text) = args.and_then(Value::as_str) {
-        let mut event = events::tool_call_event_from_text(context, name.clone(), Some(text));
+        let mut event = events::tool_call_event_from_text(context, name.to_owned(), Some(text));
         event.attrs_json = args.map(Value::to_string);
         event
     } else {
-        events::tool_call_event(context, name.clone(), args)
+        events::tool_call_event(context, name.to_owned(), args)
     };
-    if matches!(name.as_str(), "Shell" | "run_terminal_command_v2") {
+    if matches!(name, "Shell" | "run_terminal_command_v2") {
         let cwd_key = if name == "Shell" { "working_directory" } else { "cwd" };
         let native_cwd = args.and_then(|args| args.get(cwd_key));
         let cwd = native_cwd
@@ -714,15 +714,14 @@ fn cursor_tool_call(
         return event;
     }
     if name == "ApplyPatch" {
-        event.files =
-            args.and_then(Value::as_str).map(events::patch_file_evidence).unwrap_or_default();
+        event.files = args.and_then(Value::as_str).map_or_default(events::patch_file_evidence);
         event.target = event.files.first().map(|file| file.path.clone());
         if !event.files.is_empty() {
             event.kind = "file_write".into();
         }
         return event;
     }
-    let operation = match name.as_str() {
+    let operation = match name {
         "StrReplace" | "Write" | "edit_file" | "edit_file_v2" | "write_file" => {
             FileOperation::Write
         }
@@ -786,15 +785,18 @@ fn collect_bubble_tool_events(
         parser_version: EVENT_PARSER_VERSION,
     };
     let mut call = cursor_tool_call(
-        context(events_out.len() as u32),
-        name.clone(),
+        context(u32::try_from(events_out.len()).unwrap_or(u32::MAX)),
+        &name,
         tool_data.get("params").or_else(|| tool_data.get("rawArgs")),
     );
-    call.tool_call_id = native_id.clone();
+    call.tool_call_id.clone_from(&native_id);
     events_out.push(call);
     if let Some(result) = tool_data.get("result") {
-        let mut event =
-            cursor_tool_result(context(events_out.len() as u32), Some(name), Some(result));
+        let mut event = cursor_tool_result(
+            context(u32::try_from(events_out.len()).unwrap_or(u32::MAX)),
+            Some(name),
+            Some(result),
+        );
         event.tool_call_id = native_id;
         event.status = tool_data.get("status").and_then(Value::as_str).map(str::to_string);
         events_out.push(event);
@@ -876,7 +878,7 @@ fn map_context_breakdown(breakdown: &Value, total_used: i64) -> (i64, i64) {
             let estimated = usage_json_i64(category.get("estimatedTokens")).unwrap_or(0).max(0);
             match id {
                 "conversation" | "summarized_conversation" => {
-                    conversation_tokens = conversation_tokens.saturating_add(estimated)
+                    conversation_tokens = conversation_tokens.saturating_add(estimated);
                 }
                 _ => prompt_tokens = prompt_tokens.saturating_add(estimated),
             }
@@ -925,8 +927,7 @@ fn model_from_composer(composer_data: &Value) -> String {
         .and_then(|value| value.get("modelName"))
         .and_then(|value| value.as_str())
         .filter(|value| !value.trim().is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "unknown".to_string())
+        .map_or_else(|| "unknown".to_string(), str::to_string)
 }
 
 fn infer_cursor_provider(model: &str) -> String {
@@ -988,7 +989,7 @@ fn parse_agent_transcript(path: &Path, include_events: bool) -> anyhow::Result<O
         let is_user = matches!(role, Role::User);
         let content = render_transcript_content_items(items, is_user);
         let current_message_seq =
-            if content.is_empty() { None } else { Some(messages.len() as u32) };
+            if content.is_empty() { None } else { u32::try_from(messages.len()).ok() };
         if include_events {
             collect_transcript_content_events(
                 items,
@@ -1047,7 +1048,7 @@ fn collect_transcript_content_events(
     let mut message_seq = prior_message_seq;
     for (item_index, item) in items.iter().enumerate() {
         let context = events::EventContext {
-            event_seq: events_out.len() as u32,
+            event_seq: u32::try_from(events_out.len()).unwrap_or(u32::MAX),
             timestamp: None,
             source_path: Some(source_path.into()),
             source_event_id: Some(format!("{record_id}:{item_index}")),
@@ -1071,11 +1072,8 @@ fn collect_transcript_content_events(
                     .or_else(|| item.get("toolName"))
                     .and_then(Value::as_str)
                     .unwrap_or("tool");
-                let mut event = cursor_tool_call(
-                    context,
-                    name.into(),
-                    item.get("input").or_else(|| item.get("args")),
-                );
+                let mut event =
+                    cursor_tool_call(context, name, item.get("input").or_else(|| item.get("args")));
                 event.tool_call_id = cursor_native_id(
                     item.get("id").or_else(|| item.get("toolCallId")).and_then(Value::as_str),
                 );
@@ -1151,7 +1149,7 @@ fn collect_agent_transcript_paths() -> HashMap<String, AgentTranscriptPath> {
 
 fn collect_agent_transcript_paths_from_dir(projects_dir: &Path) -> Vec<AgentTranscriptPath> {
     let mut entries = Vec::new();
-    for walk_entry in WalkDir::new(projects_dir).into_iter().filter_map(|e| e.ok()) {
+    for walk_entry in WalkDir::new(projects_dir).into_iter().filter_map(std::result::Result::ok) {
         let path = walk_entry.path();
         if !path.is_file() {
             continue;
@@ -1467,12 +1465,12 @@ fn stat_birth_ms(path: &Path) -> Option<i64> {
     let meta = fs::metadata(path).ok()?;
     let created = meta.created().ok()?;
     let duration = created.duration_since(UNIX_EPOCH).ok()?;
-    Some(duration.as_millis() as i64)
+    i64::try_from(duration.as_millis()).ok()
 }
 
 fn stat_mtime_ms(path: &Path) -> Option<i64> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
-    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
+    i64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
 fn non_empty_str(value: Option<&Value>) -> Option<&str> {
@@ -1631,7 +1629,7 @@ mod tests {
         assert_eq!(parsed.usage_events[0].cache_read_tokens, 300);
         assert_eq!(parsed.usage_events[0].output_tokens, 0);
         assert_eq!(parsed.directory.as_deref(), Some("/Users/x/project"));
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -1685,7 +1683,7 @@ mod tests {
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].source_file_path.as_deref(), transcript_path.to_str());
         assert_eq!(store.session_paths_for_source("cursor").unwrap()[0].source_file_path, None);
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -1780,7 +1778,7 @@ mod tests {
         assert!(current.sessions.is_empty());
         assert_eq!(current.stats.skipped_sessions, 1);
 
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -1826,7 +1824,7 @@ mod tests {
         assert_eq!(parsed.usage_events[0].token_source, TokenSource::Observed);
         assert_eq!(parsed.usage_events[0].input_tokens, 12);
         assert_eq!(parsed.usage_events[0].output_tokens, 34);
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -1915,7 +1913,7 @@ mod tests {
         assert!(
             empty.messages.is_empty() && empty.events.is_empty() && empty.usage_events.is_empty()
         );
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -2155,7 +2153,7 @@ mod tests {
             .unwrap();
         assert!(unknown.events[0].files[0].cwd.is_none());
 
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -2208,7 +2206,7 @@ mod tests {
             unknown.events[0].command_evidence_status,
             Some(crate::types::CommandEvidenceStatus::Unsupported)
         );
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -2238,7 +2236,7 @@ mod tests {
             .ok()
             .map(|relative| Path::new("/").join(relative));
         assert_eq!(entries[0].directory.as_deref().map(Path::new), expected.as_deref());
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 
     #[test]
@@ -2562,6 +2560,6 @@ mod tests {
 
         drop(ro_conn);
         drop(conn);
-        let _ = fs::remove_dir_all(root);
+        drop(fs::remove_dir_all(root));
     }
 }
