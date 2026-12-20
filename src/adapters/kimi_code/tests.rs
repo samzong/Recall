@@ -80,15 +80,15 @@ fn run_kimi_snapshot_scan(
                         &state_path,
                         r#"{"id":"session_abc","cwd":"/repo","createdAt":1700000000000,"title":"changed while parsing","isCustomTitle":true}"#,
                     )?;
-                    parse_kimi_session_file(entry, mtime_ms, true)
+                    Ok(parse_kimi_session_file(&entry, mtime_ms, true))
                 }
                 Some(SnapshotMutation::AppendWire) => {
-                    let raw = parse_kimi_session_file(entry.clone(), mtime_ms, true)?;
+                    let raw = parse_kimi_session_file(&entry, mtime_ms, true);
                     append_wire_change(&entry.stat_target)?;
                     Ok(raw)
                 }
                 Some(SnapshotMutation::ReplaceState) => {
-                    let raw = parse_kimi_session_file(entry, mtime_ms, true)?;
+                    let raw = parse_kimi_session_file(&entry, mtime_ms, true);
                     let replacement = state_path.with_extension("replacement");
                     fs::write(
                         &replacement,
@@ -98,7 +98,7 @@ fn run_kimi_snapshot_scan(
                     fs::rename(replacement, state_path)?;
                     Ok(raw)
                 }
-                None => parse_kimi_session_file(entry, mtime_ms, true),
+                None => Ok(parse_kimi_session_file(&entry, mtime_ms, true)),
             }
         },
     )
@@ -191,7 +191,7 @@ fn incremental_snapshot_preserves_usage_backfill_and_stable_skip() {
         kimi_scan_options(false),
         collect_session_entries(root.path()),
         kimi_session_snapshot,
-        |entry, mtime_ms| parse_kimi_session_file(entry, mtime_ms, false),
+        |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, false)),
     )
     .unwrap();
     assert_eq!(backfill.sessions.len(), 1);
@@ -256,7 +256,7 @@ fn full_scan_withholds_candidate_changed_during_parse() {
     let sessions = scan_kimi_session_entries_with_parser(
         collect_session_entries(root.path()),
         |entry, mtime_ms| {
-            let raw = parse_kimi_session_file(entry.clone(), mtime_ms, true)?;
+            let raw = parse_kimi_session_file(&entry, mtime_ms, true);
             append_wire_change(&entry.stat_target)?;
             Ok(raw)
         },
@@ -267,7 +267,7 @@ fn full_scan_withholds_candidate_changed_during_parse() {
     assert_eq!(
         scan_kimi_session_entries_with_parser(
             collect_session_entries(root.path()),
-            |entry, mtime_ms| parse_kimi_session_file(entry, mtime_ms, true),
+            |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, true)),
         )
         .unwrap()
         .len(),
@@ -321,8 +321,14 @@ fn incremental_scan_reparses_when_only_state_changes() {
 
     let wire_mtime = 1_700_000_002_000;
     let state_mtime = wire_mtime + 1_000;
-    set_modified(&wire_path, UNIX_EPOCH + Duration::from_millis(wire_mtime as u64));
-    set_modified(&state_path, UNIX_EPOCH + Duration::from_millis(state_mtime as u64));
+    set_modified(
+        &wire_path,
+        UNIX_EPOCH + Duration::from_millis(u64::try_from(wire_mtime).unwrap()),
+    );
+    set_modified(
+        &state_path,
+        UNIX_EPOCH + Duration::from_millis(u64::try_from(state_mtime).unwrap()),
+    );
 
     let store = Store::open_in_memory().unwrap();
     store
@@ -355,7 +361,7 @@ fn incremental_scan_reparses_when_only_state_changes() {
         kimi_scan_options(true),
         collect_session_entries(root.path()),
         kimi_session_snapshot,
-        |entry, mtime_ms| parse_kimi_session_file(entry, mtime_ms, true),
+        |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, true)),
     )
     .unwrap();
 
@@ -366,7 +372,7 @@ fn incremental_scan_reparses_when_only_state_changes() {
 
     let sessions = scan_kimi_session_entries_with_parser(
         collect_session_entries(root.path()),
-        |entry, mtime_ms| parse_kimi_session_file(entry, mtime_ms, true),
+        |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, true)),
     )
     .unwrap();
     assert_eq!(sessions[0].updated_at, Some(state_mtime));

@@ -177,11 +177,12 @@ impl Plan {
             match record["type"].as_str() {
                 Some("projection_advanced") => {
                     state = record["payload"]["snapshot"].clone();
-                    entries = state
-                        .pointer("/history/entries")
-                        .and_then(Value::as_array)
-                        .context("missing journal history")?
-                        .clone();
+                    entries.clone_from(
+                        state
+                            .pointer("/history/entries")
+                            .and_then(Value::as_array)
+                            .context("missing journal history")?,
+                    );
                 }
                 Some("projection_delta" | "session_relocated") => {
                     for op in
@@ -215,7 +216,7 @@ fn apply_op(state: &mut Value, entries: &mut Vec<Value>, op: &Value) -> anyhow::
         Some("remove_entry") => entries.retain(|entry| entry["id"] != op["id"]),
         Some("set_envelope") => *state = op.get("state").context("missing envelope")?.clone(),
         Some("set_history_entries") => {
-            *entries = op["entries"].as_array().context("missing history entries")?.clone()
+            entries.clone_from(op["entries"].as_array().context("missing history entries")?);
         }
         _ => bail!("unknown Vibe projection operation"),
     }

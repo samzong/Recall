@@ -51,7 +51,7 @@ fn session_dir_from_settings_resolves_relative_paths_from_settings_scope() {
         Some(home.join("pi-sessions").as_path())
     );
 
-    let _ = fs::remove_dir_all(&root);
+    drop(fs::remove_dir_all(&root));
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn settings_session_dir_keeps_global_when_current_dir_is_unavailable() {
         Some(global_session_dir.as_path())
     );
 
-    let _ = fs::remove_dir_all(&root);
+    drop(fs::remove_dir_all(&root));
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn parse_pi_session_file_extracts_messages_and_usage() {
     assert_eq!(event.parser_version, USAGE_PARSER_VERSION);
     assert_eq!(event.source_path.as_deref(), Some(path.to_string_lossy().as_ref()));
 
-    let _ = fs::remove_dir_all(&root);
+    drop(fs::remove_dir_all(&root));
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn parse_pi_session_file_uses_model_change_for_usage_only_assistant_message() {
     assert_eq!(raw.usage_events[0].cache_read_tokens, 11);
     assert_eq!(raw.usage_events[0].cache_write_tokens, 13);
 
-    let _ = fs::remove_dir_all(&root);
+    drop(fs::remove_dir_all(&root));
 }
 
 #[test]
@@ -387,5 +387,5 @@ fn parse_pi_session_extracts_thinking_level_effort() {
     assert_eq!(raw.usage_events.len(), 1);
     assert_eq!(raw.usage_events[0].effort.as_deref(), Some("high"));
 
-    let _ = fs::remove_dir_all(&root);
+    drop(fs::remove_dir_all(&root));
 }

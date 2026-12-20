@@ -61,10 +61,9 @@ impl SourceAdapter for MuseCodeAdapter {
                     continue;
                 };
                 let mtime_ms = snapshot.effective_mtime_ms();
-                let path = entry.clone();
-                let raw = parse_entry(entry, mtime_ms, true)?;
-                if session_snapshot(&path).as_ref() != Some(&snapshot) {
-                    debug!("skipping unstable Muse session {}", path.stat_target.display());
+                let raw = parse_entry(&entry, mtime_ms, true);
+                if session_snapshot(&entry).as_ref() != Some(&snapshot) {
+                    debug!("skipping unstable Muse session {}", entry.stat_target.display());
                     continue;
                 }
                 sessions.extend(raw);
@@ -82,7 +81,7 @@ impl SourceAdapter for MuseCodeAdapter {
             },
             collect_entries(&root),
             session_snapshot,
-            |entry, mtime_ms| parse_entry(entry, mtime_ms, include_events),
+            |entry, mtime_ms| Ok(parse_entry(&entry, mtime_ms, include_events)),
         )?
         .into())
     }
@@ -132,7 +131,7 @@ fn subagent_logs(session_log: &Path) -> Vec<PathBuf> {
         .into_iter()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file() && entry.file_name() == SESSION_LOG)
-        .map(|entry| entry.into_path())
+        .map(walkdir::DirEntry::into_path)
         .collect();
     logs.sort();
     logs
@@ -159,16 +158,12 @@ fn session_snapshot(
     Some(file_scan::FileScanSnapshot::new(effective_mtime_ms?, fingerprint))
 }
 
-fn parse_entry(
-    entry: FileScanEntry,
-    mtime_ms: i64,
-    include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
+fn parse_entry(entry: &FileScanEntry, mtime_ms: i64, include_events: bool) -> Option<RawSession> {
     match parse_session(&entry.stat_target, &entry.session_id, mtime_ms, include_events) {
-        Ok(raw) => Ok(raw),
+        Ok(raw) => raw,
         Err(error) => {
             warn!("failed to parse {}: {error}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }
@@ -181,12 +176,13 @@ struct Record {
 
 impl Record {
     fn source_event_id(&self) -> String {
-        self.value.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| {
-            match self.child_index {
+        self.value.get("id").and_then(Value::as_str).map_or_else(
+            || match self.child_index {
                 Some(child) => format!("line:{}:{child}", self.line_index),
                 None => format!("line:{}", self.line_index),
-            }
-        })
+            },
+            str::to_string,
+        )
     }
 
     fn timestamp(&self) -> Option<i64> {
@@ -321,6 +317,15 @@ fn parse_session(
             continue;
         };
         let timestamp = record.timestamp();
+        let message_seq = messages.len().checked_sub(1).map(u32::try_from).transpose()?;
+        let context = |index: usize, event_seq| EventContext {
+            event_seq,
+            timestamp,
+            source_path: source_path.clone(),
+            source_event_id: Some(format!("{}:{index}", record.source_event_id())),
+            message_seq,
+            parser_version: EVENT_PARSER_VERSION,
+        };
         let text = |key: &str| {
             event
                 .get(key)
@@ -346,11 +351,11 @@ fn parse_session(
                     record,
                     event,
                     &facts,
-                    usage_events.len() as u32,
+                    u32::try_from(usage_events.len())?,
                     mtime_ms,
                     source_path.as_deref(),
                 ) {
-                    usage.message_seq = messages.len().checked_sub(1).map(|seq| seq as u32);
+                    usage.message_seq = message_seq;
                     usage_events.push(usage);
                 }
             }
@@ -364,7 +369,7 @@ fn parse_session(
                 {
                     events.extend(tool_call_event(
                         call,
-                        event_context(record, index, &events, &messages, &source_path),
+                        context(index, u32::try_from(events.len())?),
                         directory.as_deref(),
                     ));
                 }
@@ -375,7 +380,7 @@ fn parse_session(
                 {
                     events.push(tool_result_event(
                         result,
-                        event_context(record, index, &events, &messages, &source_path),
+                        context(index, u32::try_from(events.len())?),
                     ));
                 }
             }
@@ -403,7 +408,7 @@ fn parse_session(
                     record,
                     event,
                     &facts,
-                    usage_events.len() as u32,
+                    u32::try_from(usage_events.len())?,
                     mtime_ms,
                     log_path.as_deref(),
                 )
@@ -555,23 +560,6 @@ fn usage_event(
     })
 }
 
-fn event_context(
-    record: &Record,
-    index: usize,
-    events: &[RawSessionEvent],
-    messages: &[RawMessage],
-    source_path: &Option<String>,
-) -> EventContext {
-    EventContext {
-        event_seq: events.len() as u32,
-        timestamp: record.timestamp(),
-        source_path: source_path.clone(),
-        source_event_id: Some(format!("{}:{index}", record.source_event_id())),
-        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
-        parser_version: EVENT_PARSER_VERSION,
-    }
-}
-
 fn tool_call_event(
     call: &Value,
     context: EventContext,
@@ -656,7 +644,7 @@ mod tests {
     const SESSION: &str = "01a11229-4e55-75d0-b7c7-79be450adef7";
     const CHILD: &str = "ea396c61-f788-4cbb-92bf-e531b6c1c098";
 
-    fn record(stream: &str, id: &str, micros: i64, payload_type: &str, payload: Value) -> Value {
+    fn record(stream: &str, id: &str, micros: i64, payload_type: &str, payload: &Value) -> Value {
         json!({
             "schema_version": 1,
             "id": id,
@@ -668,8 +656,8 @@ mod tests {
         })
     }
 
-    fn run(stream: &str, id: &str, micros: i64, event: Value) -> Value {
-        record(stream, id, micros, "runtime.session", json!({"kind": "run", "event": event}))
+    fn run(stream: &str, id: &str, micros: i64, event: &Value) -> Value {
+        record(stream, id, micros, "runtime.session", &json!({"kind": "run", "event": event}))
     }
 
     fn intent(id: &str, micros: i64, text: &str) -> Value {
@@ -678,7 +666,7 @@ mod tests {
             &format!("accepted-{id}"),
             micros,
             "runtime.user_intent.accepted",
-            json!({"intent_id": id, "surface": "main", "refill_blocks": [{"kind": "text", "text": text}]}),
+            &json!({"intent_id": id, "surface": "main", "refill_blocks": [{"kind": "text", "text": text}]}),
         )
     }
 
@@ -688,14 +676,17 @@ mod tests {
             &format!("materialized-{id}"),
             micros,
             "runtime.user_intent.materialized",
-            json!({"intent_id": id, "outcome": {"kind": outcome, "run_id": format!("run-of-{id}")}}),
+            &json!({"intent_id": id, "outcome": {"kind": outcome, "run_id": format!("run-of-{id}")}}),
         )
     }
 
     fn write_log(path: &Path, records: &[Value]) {
+        use std::io::Write;
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let body: String = records.iter().map(|record| format!("{record}\n")).collect();
-        fs::write(path, body).unwrap();
+        let mut file = fs::File::create(path).unwrap();
+        for record in records {
+            writeln!(file, "{record}").unwrap();
+        }
     }
 
     fn session_log(root: &Path) -> PathBuf {
@@ -709,7 +700,7 @@ mod tests {
             "r-frame",
             1_791_306_059_000_000,
             "runtime.session.permission_format_declared",
-            json!({"format": "profile_v1"}),
+            &json!({"format": "profile_v1"}),
         );
         write_log(
             &path,
@@ -723,7 +714,7 @@ mod tests {
                     "r-meta",
                     1_791_306_059_489_558,
                     "runtime.session.metadata",
-                    json!({"kind": "metadata", "record": {"workspace_root": "/w/pool", "provider_id": "meta"}}),
+                    &json!({"kind": "metadata", "record": {"workspace_root": "/w/pool", "provider_id": "meta"}}),
                 ),
                 intent("intent-1", 1_791_306_059_682_263, "find the pool leak"),
                 record(
@@ -731,26 +722,26 @@ mod tests {
                     "r-start",
                     1_791_306_059_689_712,
                     "runtime.session",
-                    json!({"kind": "run", "run_id": "run-of-intent-1", "event": {"kind": "started", "prompt": "find the pool leak"}}),
+                    &json!({"kind": "run", "run_id": "run-of-intent-1", "event": {"kind": "started", "prompt": "find the pool leak"}}),
                 ),
                 materialized("intent-1", 1_791_306_059_701_800, "top_level_turn_started"),
                 run(
                     SESSION,
                     "r-task",
                     1_791_306_059_700_000,
-                    json!({"kind": "started", "task_id": "t-1"}),
+                    &json!({"kind": "started", "task_id": "t-1"}),
                 ),
                 run(
                     "task-stream",
                     "r-foreign",
                     1_791_306_059_710_000,
-                    json!({"kind": "started", "prompt": "delegated objective"}),
+                    &json!({"kind": "started", "prompt": "delegated objective"}),
                 ),
                 run(
                     SESSION,
                     "r-calls",
                     1_791_306_060_000_000,
-                    json!({"kind": "assistant_tool_calls_committed", "tool_calls": [
+                    &json!({"kind": "assistant_tool_calls_committed", "tool_calls": [
                         {"call_id": "call-1", "name": "bash", "args": "{\"command\":\"go test ./pool\",\"workdir\":\"/w/pool\"}"},
                         {"call_id": "call-2", "name": "read_file", "args": "{\"path\":\"/w/pool/acquire.go\"}"},
                     ]}),
@@ -759,7 +750,7 @@ mod tests {
                     SESSION,
                     "r-results",
                     1_791_306_061_000_000,
-                    json!({"kind": "tool_result_batch_committed", "results": [
+                    &json!({"kind": "tool_result_batch_committed", "results": [
                         {"tool_call_id": "call-1", "text": "{\"command\":\"go test ./pool\",\"exit_code\":1,\"output\":\"leaked 4 connections\"}"},
                         {"tool_call_id": "call-2", "text": "package pool"},
                     ]}),
@@ -772,7 +763,7 @@ mod tests {
                     SESSION,
                     "r-model",
                     1_791_306_062_000_000,
-                    json!({"kind": "model_completed", "model": "muse-spark-1.3", "usage": {
+                    &json!({"kind": "model_completed", "model": "muse-spark-1.3", "usage": {
                         "input_tokens": 1000, "output_tokens": 300, "cached_tokens": 800,
                         "cache_read_tokens": 800, "cache_write_tokens": 50, "reasoning_tokens": 120,
                     }}),
@@ -781,20 +772,20 @@ mod tests {
                     SESSION,
                     "r-attribution",
                     1_791_306_062_100_000,
-                    json!({"kind": "goal_usage_attribution", "record": {"quantity": {"input_tokens": 1000}}}),
+                    &json!({"kind": "goal_usage_attribution", "record": {"quantity": {"input_tokens": 1000}}}),
                 ),
                 run(
                     SESSION,
                     "r-reply",
                     1_791_306_063_000_000,
-                    json!({"kind": "assistant_message_committed", "text": "The defer closes instead of returning."}),
+                    &json!({"kind": "assistant_message_committed", "text": "The defer closes instead of returning."}),
                 ),
                 record(
                     SESSION,
                     "r-name",
                     1_791_306_063_100_000,
                     "session.name.changed",
-                    json!({"new_name": "smooth-coma", "source": "automatic"}),
+                    &json!({"new_name": "smooth-coma", "source": "automatic"}),
                 ),
             ],
         );
@@ -805,13 +796,13 @@ mod tests {
                     CHILD,
                     "c-start",
                     1_791_306_059_998_046,
-                    json!({"kind": "started", "prompt": "You are a reminder observer."}),
+                    &json!({"kind": "started", "prompt": "You are a reminder observer."}),
                 ),
                 run(
                     CHILD,
                     "c-model",
                     1_791_306_060_500_000,
-                    json!({"kind": "model_completed", "model": "muse-spark-1.3", "usage": {"input_tokens": 400, "output_tokens": 10, "cached_tokens": 0}}),
+                    &json!({"kind": "model_completed", "model": "muse-spark-1.3", "usage": {"input_tokens": 400, "output_tokens": 10, "cached_tokens": 0}}),
                 ),
             ],
         );

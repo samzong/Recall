@@ -50,7 +50,7 @@ impl Transcript {
 
     fn context(&self, timestamp: Option<i64>, path: &Path, id: String) -> EventContext {
         EventContext {
-            event_seq: self.events.len() as u32,
+            event_seq: u32::try_from(self.events.len()).unwrap_or(u32::MAX),
             timestamp,
             source_path: path.to_str().map(str::to_string),
             source_event_id: Some(id),
@@ -77,8 +77,7 @@ impl Transcript {
                     let Some(name) = text(entry.pointer("/detail/toolName")) else { continue };
                     let id = text(entry.get("id")).unwrap_or_else(|| format!("entry:{index}"));
                     let context = self.context(timestamp, path, format!("{id}:call"));
-                    let mut call =
-                        tool_call(context, name.clone(), entry.pointer("/detail/input"), cwd);
+                    let mut call = tool_call(context, &name, entry.pointer("/detail/input"), cwd);
                     call.tool_call_id = text(entry.get("toolCallId"));
                     let call_id = call.tool_call_id.clone();
                     call.attrs_json = Some(entry.to_string());
@@ -129,7 +128,7 @@ impl Transcript {
                     let parsed = args
                         .and_then(Value::as_str)
                         .and_then(|s| serde_json::from_str::<Value>(s).ok());
-                    let mut event = tool_call(context, name.clone(), parsed.as_ref().or(args), cwd);
+                    let mut event = tool_call(context, &name, parsed.as_ref().or(args), cwd);
                     event.tool_call_id = text(call.get("id"));
                     if let Some(id) = &event.tool_call_id {
                         names.insert(id.clone(), name);
@@ -159,12 +158,12 @@ impl Transcript {
 
 fn tool_call(
     context: EventContext,
-    name: String,
+    name: &str,
     args: Option<&Value>,
     cwd: Option<&str>,
 ) -> RawSessionEvent {
-    let mut event = events::tool_call_event(context, name.clone(), args);
-    let native_name = name.strip_prefix("file_system.").unwrap_or(&name);
+    let mut event = events::tool_call_event(context, name.to_owned(), args);
+    let native_name = name.strip_prefix("file_system.").unwrap_or(name);
     let operation = match native_name {
         "read_file" => Some(FileOperation::Read),
         "write_file" | "edit" | "search_replace" => Some(FileOperation::Write),

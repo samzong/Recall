@@ -188,7 +188,7 @@ fn scan_database(
             }
             Ok(None) => {}
             Err(error) => {
-                tracing::warn!(thread_id = %meta.id, path = %path.display(), "failed to parse Zed thread: {error}")
+                tracing::warn!(thread_id = %meta.id, path = %path.display(), "failed to parse Zed thread: {error}");
             }
         }
     }
@@ -256,7 +256,9 @@ fn parse_thread(
         } else {
             message.get("text").and_then(Value::as_str).unwrap_or_default().to_string()
         };
-        let message_seq = (!hidden && !content.trim().is_empty()).then_some(messages.len() as u32);
+        let message_seq = (!hidden && !content.trim().is_empty())
+            .then(|| u32::try_from(messages.len()).ok())
+            .flatten();
         if message_seq.is_some() {
             messages.push(RawMessage { role, content, timestamp: None });
         }
@@ -298,10 +300,10 @@ fn parse_thread(
                 name,
                 Some(text_parts(result.get("content"))),
             );
-            event.tool_call_id = Some(
-                tool.map(|(_, scoped_id)| scoped_id.clone())
-                    .unwrap_or_else(|| format!("message:{index}:{id}")),
-            );
+            event.tool_call_id = Some(tool.map_or_else(
+                || format!("message:{index}:{id}"),
+                |(_, scoped_id)| scoped_id.clone(),
+            ));
             event.status = result
                 .get("is_error")
                 .and_then(Value::as_bool)
@@ -467,7 +469,7 @@ fn mention_label(uri: Option<&Value>) -> Option<String> {
 
 fn event_context(seq: usize, index: usize, message_seq: Option<u32>, path: &Path) -> EventContext {
     EventContext {
-        event_seq: seq as u32,
+        event_seq: u32::try_from(seq).unwrap_or(u32::MAX),
         timestamp: None,
         source_path: Some(path.to_string_lossy().into_owned()),
         source_event_id: Some(format!("message:{index}:event:{seq}")),
@@ -745,9 +747,10 @@ mod tests {
             let raw = parse_thread(&thread, &metadata(), Path::new("threads.db"), false)
                 .unwrap()
                 .unwrap();
-            let expected = label
-                .map(|label| format!("Inspect reference\n{label}"))
-                .unwrap_or_else(|| "Inspect reference".into());
+            let expected = label.map_or_else(
+                || "Inspect reference".into(),
+                |label| format!("Inspect reference\n{label}"),
+            );
             assert_eq!(raw.messages[0].content.len(), expected.len());
             assert_eq!(raw.messages[0].content, expected);
             assert!(!raw.messages[0].content.contains("attachment_payload"));

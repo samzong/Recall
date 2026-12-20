@@ -63,7 +63,7 @@ impl SourceAdapter for MistralVibeAdapter {
             for entry in entries {
                 let parent = parents.get(&entry.session_id).map(|(_, path)| path.as_path());
                 let Some(before) = snapshot(&entry, parent, 0) else { continue };
-                let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true, parent)?;
+                let raw = parse_entry(&entry, before.effective_mtime_ms(), true, parent);
                 if snapshot(&entry, parent, 0).as_ref() == Some(&before) {
                     sessions.extend(raw);
                 }
@@ -111,7 +111,7 @@ fn collect_entries(root: &Path) -> anyhow::Result<Vec<FileScanEntry>> {
                     }
                 }
                 Err(error) => {
-                    warn!("failed to read Mistral Vibe metadata {}: {error}", path.display())
+                    warn!("failed to read Mistral Vibe metadata {}: {error}", path.display());
                 }
             }
         }
@@ -152,7 +152,7 @@ fn scan_at(
                 && linked
                     .is_some_and(|(parent_id, _)| !context.session_meta().contains_key(parent_id));
             let mut raw =
-                parse_entry(entry, mtime, include_events, linked.map(|(_, p)| p.as_path()))?;
+                parse_entry(&entry, mtime, include_events, linked.map(|(_, p)| p.as_path()));
             if late_parent && let Some(session) = raw.as_mut() {
                 session.refresh_session_metadata = true;
             }
@@ -199,16 +199,16 @@ fn snapshot(
 }
 
 fn parse_entry(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime: i64,
     include_events: bool,
     parent: Option<&Path>,
-) -> anyhow::Result<Option<RawSession>> {
-    match parse_session(&entry, mtime, include_events, parent) {
-        Ok(raw) => Ok(raw),
+) -> Option<RawSession> {
+    match parse_session(entry, mtime, include_events, parent) {
+        Ok(raw) => raw,
         Err(error) => {
             warn!("failed to parse Mistral Vibe session {}: {error}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }

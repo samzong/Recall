@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tracing::debug;
 
@@ -30,7 +30,7 @@ impl SourceAdapter for ZcodeAdapter {
     }
 
     fn app_command(&self, _source_id: &str) -> Option<ResumeCommand> {
-        open_zcode_app()
+        cfg!(target_os = "macos").then(|| ResumeCommand::new("open", &["-a", "ZCode"]))
     }
 
     fn scan(
@@ -58,11 +58,14 @@ fn open_zcode_db() -> anyhow::Result<Option<rusqlite::Connection>> {
 }
 
 fn resolve_zcode_db_path() -> Option<PathBuf> {
-    resolve_zcode_db_path_from(std::env::var("ZCODE_STORAGE_DIR").ok(), dirs::home_dir()?)
+    resolve_zcode_db_path_from(
+        std::env::var("ZCODE_STORAGE_DIR").ok().as_deref(),
+        &dirs::home_dir()?,
+    )
 }
 
-fn resolve_zcode_db_path_from(storage_dir: Option<String>, home: PathBuf) -> Option<PathBuf> {
-    let root = match storage_dir.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+fn resolve_zcode_db_path_from(storage_dir: Option<&str>, home: &Path) -> Option<PathBuf> {
+    let root = match storage_dir.map(str::trim).filter(|value| !value.is_empty()) {
         Some(raw) => PathBuf::from(raw),
         None => home.join(".zcode"),
     };
@@ -70,31 +73,20 @@ fn resolve_zcode_db_path_from(storage_dir: Option<String>, home: PathBuf) -> Opt
     path.exists().then_some(path)
 }
 
-#[cfg(target_os = "macos")]
-fn open_zcode_app() -> Option<ResumeCommand> {
-    Some(ResumeCommand::new("open", &["-a", "ZCode"]))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn open_zcode_app() -> Option<ResumeCommand> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
 
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn default_path_is_home_zcode_cli_db() {
         let empty_home = tempfile::tempdir().unwrap();
-        assert!(resolve_zcode_db_path_from(None, empty_home.path().to_path_buf()).is_none());
+        assert!(resolve_zcode_db_path_from(None, empty_home.path()).is_none());
 
         let root = tempfile::tempdir().unwrap();
         let db = root.path().join(".zcode/cli/db/db.sqlite");
         fs_write_empty(&db);
-        let resolved = resolve_zcode_db_path_from(None, root.path().to_path_buf()).unwrap();
+        let resolved = resolve_zcode_db_path_from(None, root.path()).unwrap();
         assert_eq!(resolved, db);
     }
 
@@ -104,11 +96,9 @@ mod tests {
         let storage = root.path().join("custom-zcode");
         let db = storage.join("cli/db/db.sqlite");
         fs_write_empty(&db);
-        let resolved = resolve_zcode_db_path_from(
-            Some(storage.to_string_lossy().into_owned()),
-            PathBuf::from("/unused"),
-        )
-        .unwrap();
+        let resolved =
+            resolve_zcode_db_path_from(Some(&storage.to_string_lossy()), Path::new("/unused"))
+                .unwrap();
         assert_eq!(resolved, db);
     }
 
@@ -117,8 +107,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let db = root.path().join(".zcode/cli/db/db.sqlite");
         fs_write_empty(&db);
-        let resolved =
-            resolve_zcode_db_path_from(Some("   ".to_string()), root.path().to_path_buf()).unwrap();
+        let resolved = resolve_zcode_db_path_from(Some("   "), root.path()).unwrap();
         assert_eq!(resolved, db);
     }
 
@@ -215,7 +204,7 @@ mod tests {
         for (index, part) in native_parts.iter().enumerate() {
             conn.execute(
                 "INSERT INTO part(id,message_id,session_id,time_created,data,sequence) VALUES (?1,'msg_asst','sess_123',?2,?3,?4)",
-                rusqlite::params![format!("native-{index}"), 123 + index as i64, part.to_string(), 4 + index as i64],
+                rusqlite::params![format!("native-{index}"), 123 + i64::try_from(index).unwrap(), part.to_string(), 4 + i64::try_from(index).unwrap()],
             ).unwrap();
         }
         drop(conn);

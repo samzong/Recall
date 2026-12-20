@@ -42,7 +42,7 @@ impl SourceAdapter for TraeCliAdapter {
             return Ok(SyncScanOutput::from_sessions(codex::scan_rollouts(
                 &root,
                 RolloutDialect::Trae,
-            )?));
+            )));
         }
         Ok(codex::scan_rollouts_for_sync(
             &root,
@@ -85,7 +85,7 @@ mod tests {
 
     const SESSION: &str = "019fbcca-0000-7000-8000-000000000001";
 
-    fn line(at: &str, kind: &str, payload: Value) -> Value {
+    fn line(at: &str, kind: &str, payload: &Value) -> Value {
         json!({"timestamp": at, "type": kind, "payload": payload})
     }
 
@@ -95,10 +95,14 @@ mod tests {
         let meta = line(
             "2026-10-06T09:00:00.000Z",
             "session_meta",
-            json!({"id": SESSION, "timestamp": "2026-10-06T09:00:00.000Z", "cwd": "/w/api", "thread_source": "user", "model_provider": "trae"}),
+            &json!({"id": SESSION, "timestamp": "2026-10-06T09:00:00.000Z", "cwd": "/w/api", "thread_source": "user", "model_provider": "trae"}),
         );
         let body: String =
-            std::iter::once(&meta).chain(lines).map(|line| format!("{line}\n")).collect();
+            std::iter::once(&meta).chain(lines).fold(String::new(), |mut text, line| {
+                use std::fmt::Write;
+                writeln!(text, "{line}").unwrap();
+                text
+            });
         fs::write(&path, body).unwrap();
         path
     }
@@ -122,27 +126,27 @@ mod tests {
                 line(
                     "2026-10-06T09:00:01.000Z",
                     "response_item",
-                    json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Warning: process limit notice"}]}),
+                    &json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Warning: process limit notice"}]}),
                 ),
                 line(
                     "2026-10-06T09:00:01.100Z",
                     "event_msg",
-                    json!({"type": "item_completed", "turn_id": "turn-1", "item": {"type": "UserMessage", "id": "u1", "content": [{"type": "text", "text": "rename the "}, {"type": "text", "text": "config loader"}]}}),
+                    &json!({"type": "item_completed", "turn_id": "turn-1", "item": {"type": "UserMessage", "id": "u1", "content": [{"type": "text", "text": "rename the "}, {"type": "text", "text": "config loader"}]}}),
                 ),
                 line(
                     "2026-10-06T09:00:01.101Z",
                     "event_msg",
-                    json!({"type": "user_message", "turn_id": "turn-1", "message": "rename the config loader"}),
+                    &json!({"type": "user_message", "turn_id": "turn-1", "message": "rename the config loader"}),
                 ),
                 line(
                     "2026-10-06T09:00:02.000Z",
                     "event_msg",
-                    json!({"type": "item_completed", "turn_id": "turn-1", "item": {"type": "AgentMessage", "id": "a1", "content": [{"type": "Text", "text": "Renamed it to LoadConfig."}]}}),
+                    &json!({"type": "item_completed", "turn_id": "turn-1", "item": {"type": "AgentMessage", "id": "a1", "content": [{"type": "Text", "text": "Renamed it to LoadConfig."}]}}),
                 ),
                 line(
                     "2026-10-06T09:00:02.010Z",
                     "event_msg",
-                    json!({"type": "agent_message", "message": "Renamed it to LoadConfig."}),
+                    &json!({"type": "agent_message", "message": "Renamed it to LoadConfig."}),
                 ),
             ],
         );
@@ -177,15 +181,15 @@ mod tests {
                 line(
                     "2026-10-06T09:00:00.500Z",
                     "event_msg",
-                    json!({"type": "user_message", "turn_id": "turn-1", "message": "clean up retry"}),
+                    &json!({"type": "user_message", "turn_id": "turn-1", "message": "clean up retry"}),
                 ),
-                line("2026-10-06T09:00:00.600Z", "response_item", first_reply.clone()),
-                line("2026-10-06T09:00:00.700Z", "response_item", exec_call.clone()),
-                line("2026-10-06T09:00:00.800Z", "response_item", last_reply.clone()),
+                line("2026-10-06T09:00:00.600Z", "response_item", &first_reply),
+                line("2026-10-06T09:00:00.700Z", "response_item", &exec_call),
+                line("2026-10-06T09:00:00.800Z", "response_item", &last_reply),
                 line(
                     "2026-10-06T09:00:01.000Z",
                     "history_mutation",
-                    json!({"turn_id": "turn-1", "operation": "append", "display_completions": [
+                    &json!({"turn_id": "turn-1", "operation": "append", "display_completions": [
                         {"turn_id": "turn-1", "item": {"type": "UserMessage", "id": "u1", "content": [{"type": "text", "text": "clean up retry"}]}}
                     ], "items": [
                         {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>cwd</environment_context>"}]},
@@ -198,13 +202,13 @@ mod tests {
                 line(
                     "2026-10-06T09:00:01.100Z",
                     "event_msg",
-                    json!({"type": "item_completed", "turn_id": "turn-1", "item": {"type": "FileChange", "id": "fc-1", "status": "completed",
+                    &json!({"type": "item_completed", "turn_id": "turn-1", "item": {"type": "FileChange", "id": "fc-1", "status": "completed",
                         "changes": {"/w/api/internal/stale.go": {"type": "delete"}}}}),
                 ),
                 line(
                     "2026-10-06T09:00:01.200Z",
                     "history_mutation",
-                    json!({"turn_id": "turn-1", "operation": "replace", "items": [
+                    &json!({"turn_id": "turn-1", "operation": "replace", "items": [
                         {"type": "function_call", "call_id": "call-9", "name": "exec", "arguments": "{\"command\":[\"bash\",\"-lc\",\"go vet ./...\"]}"}
                     ]}),
                 ),

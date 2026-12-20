@@ -85,7 +85,7 @@ fn scan_kimi_dirs_with_context(
                 collect_session_entries_with_context(sessions_dir, context),
                 &mut claimed,
             ),
-            |entry, mtime_ms| parse_kimi_session_file(entry, mtime_ms, true),
+            |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, true)),
         )?);
     }
     Ok(sessions)
@@ -109,7 +109,7 @@ fn scan_kimi_dirs_for_sync(
                 &mut claimed,
             ),
             kimi_session_snapshot,
-            |entry, mtime_ms| parse_kimi_session_file(entry, mtime_ms, include_events),
+            |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, include_events)),
         )?);
     }
     Ok(combined)
@@ -188,7 +188,10 @@ fn parse_state_json(content: &str) -> anyhow::Result<StateMeta> {
         cwd: v.get("cwd").and_then(|s| s.as_str()).map(str::to_string),
         created_at: json_i64(v.get("createdAt")),
         title: v.get("title").and_then(|s| s.as_str()).map(str::to_string),
-        is_custom_title: v.get("isCustomTitle").and_then(|b| b.as_bool()).unwrap_or(false),
+        is_custom_title: v
+            .get("isCustomTitle")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -217,7 +220,9 @@ fn collect_session_entries_with_context(
         return entries;
     }
 
-    for dir_entry in WalkDir::new(sessions_dir).max_depth(3).into_iter().filter_map(|e| e.ok()) {
+    for dir_entry in
+        WalkDir::new(sessions_dir).max_depth(3).into_iter().filter_map(std::result::Result::ok)
+    {
         let path = dir_entry.path();
         if !path.is_dir() {
             continue;
@@ -256,15 +261,15 @@ fn collect_session_entries_with_context(
 }
 
 fn parse_kimi_session_file(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
-    match parse_kimi_session_file_impl(&entry, mtime_ms, include_events) {
-        Ok(raw) => Ok(raw),
+) -> Option<RawSession> {
+    match parse_kimi_session_file_impl(entry, mtime_ms, include_events) {
+        Ok(raw) => raw,
         Err(e) => {
             warn!("failed to parse {}: {e}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }

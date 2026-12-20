@@ -80,7 +80,7 @@ impl SourceAdapter for MinimaxCodeAdapter {
             minimax_scan_options(include_events),
             unchanged,
             minimax_session_snapshot,
-            |entry, mtime_ms| parse_minimax_session(entry, mtime_ms, include_events),
+            |entry, mtime_ms| Ok(parse_minimax_session(&entry, mtime_ms, include_events)),
         )?);
         Ok(result.into())
     }
@@ -127,8 +127,8 @@ fn rescan_moved_sessions(
     entries: Vec<FileScanEntry>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
-    let candidates = entries.len() as u32;
-    let parsed = parse_stable_sessions(entries, include_events)?;
+    let candidates = u32::try_from(entries.len())?;
+    let parsed = parse_stable_sessions(entries, include_events);
     let observations = parsed
         .sessions
         .iter()
@@ -156,10 +156,7 @@ struct ParsedSessions {
     missing: u32,
 }
 
-fn parse_stable_sessions(
-    entries: Vec<FileScanEntry>,
-    include_events: bool,
-) -> anyhow::Result<ParsedSessions> {
+fn parse_stable_sessions(entries: Vec<FileScanEntry>, include_events: bool) -> ParsedSessions {
     let mut sessions = Vec::new();
     let mut unstable = 0;
     let mut missing = 0;
@@ -168,8 +165,7 @@ fn parse_stable_sessions(
             missing += 1;
             continue;
         };
-        let raw =
-            parse_minimax_session(entry.clone(), snapshot.effective_mtime_ms(), include_events)?;
+        let raw = parse_minimax_session(&entry, snapshot.effective_mtime_ms(), include_events);
         if minimax_session_snapshot(&entry).as_ref() != Some(&snapshot) {
             debug!(
                 "skipping unstable MiniMax Code session {}: source files changed while parsing ({})",
@@ -181,7 +177,7 @@ fn parse_stable_sessions(
         }
         sessions.extend(raw);
     }
-    Ok(ParsedSessions { sessions, unstable, missing })
+    ParsedSessions { sessions, unstable, missing }
 }
 
 fn read_workspace_dirs(db_path: &Path) -> HashMap<String, String> {
@@ -238,7 +234,9 @@ fn collect_session_entries(
         .filter_map(|session| Some((session.source_file_path.as_deref()?, session)))
         .collect();
     let mut entries = Vec::new();
-    for dir_entry in WalkDir::new(sessions_dir).max_depth(5).into_iter().filter_map(|e| e.ok()) {
+    for dir_entry in
+        WalkDir::new(sessions_dir).max_depth(5).into_iter().filter_map(std::result::Result::ok)
+    {
         let path = dir_entry.path();
         if !path.is_file() || path.file_name().and_then(|n| n.to_str()) != Some("messages.jsonl") {
             continue;
@@ -246,13 +244,13 @@ fn collect_session_entries(
         let Some(session_dir) = path.parent() else {
             continue;
         };
-        if !session_dir
+        let Some(dir_name) = session_dir
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.contains("-session_"))
-        {
+            .filter(|name| name.contains("-session_"))
+        else {
             continue;
-        }
+        };
         let mut indexed_directory = None;
         let session_id = match read_manifest(session_dir) {
             Ok(manifest) => manifest.session_id,
@@ -260,9 +258,7 @@ fn collect_session_entries(
                 warn!("{error}");
                 let indexed = path.to_str().and_then(|path| indexed_paths.get(path));
                 indexed_directory = indexed.and_then(|session| session.directory.clone());
-                indexed.map(|session| session.source_id.clone()).unwrap_or_else(|| {
-                    session_dir.file_name().unwrap().to_string_lossy().into_owned()
-                })
+                indexed.map_or_else(|| dir_name.to_owned(), |session| session.source_id.clone())
             }
         };
         entries.push(FileScanEntry {
@@ -317,15 +313,15 @@ fn read_manifest(session_dir: &Path) -> anyhow::Result<MinimaxManifest> {
 }
 
 fn parse_minimax_session(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
-    match parse_minimax_session_impl(&entry, mtime_ms, include_events) {
-        Ok(raw) => Ok(raw),
+) -> Option<RawSession> {
+    match parse_minimax_session_impl(entry, mtime_ms, include_events) {
+        Ok(raw) => raw,
         Err(error) => {
             warn!("failed to parse {}: {error}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }
@@ -396,11 +392,11 @@ fn parse_minimax_messages(
                 if role != "assistant" {
                     continue;
                 }
-                let message_seq = messages.len().checked_sub(1).map(|seq| seq as u32);
+                let message_seq = messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
                 if let Some(event) = usage_event(
                     message,
                     line_index,
-                    usage_events.len() as u32,
+                    u32::try_from(usage_events.len())?,
                     message_seq,
                     timestamp.unwrap_or(mtime_ms),
                     source_path.as_deref(),
@@ -418,7 +414,7 @@ fn parse_minimax_messages(
                     if let Some(event) = tool_call_from_part(
                         part,
                         EventContext {
-                            event_seq: events.len() as u32,
+                            event_seq: u32::try_from(events.len())?,
                             timestamp,
                             source_path: source_path.clone(),
                             source_event_id: Some(format!("minimax:{line_index}:{part_index}")),
@@ -435,11 +431,14 @@ fn parse_minimax_messages(
                 events.push(tool_result_from_message(
                     message,
                     EventContext {
-                        event_seq: events.len() as u32,
+                        event_seq: u32::try_from(events.len())?,
                         timestamp,
                         source_path: source_path.clone(),
                         source_event_id: Some(format!("minimax:{line_index}")),
-                        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: messages
+                            .len()
+                            .checked_sub(1)
+                            .and_then(|n| u32::try_from(n).ok()),
                         parser_version: EVENT_PARSER_VERSION,
                     },
                 ));
@@ -455,7 +454,9 @@ fn parse_minimax_messages(
     let first = first_timestamp(None, &messages, &usage_events, &events);
     let started_at = manifest.created_at_ms.or(first).unwrap_or(0);
     let duration_minutes = match (first, last_timestamp(None, &messages, &usage_events, &events)) {
-        (Some(first), Some(last)) if last >= first => Some(((last - first) / 60_000) as u32),
+        (Some(first), Some(last)) if last >= first => {
+            u32::try_from(last.abs_diff(first) / 60_000).ok()
+        }
         _ => None,
     };
 
@@ -525,7 +526,7 @@ fn tool_result_from_message(message: &Value, context: EventContext) -> RawSessio
         .filter(|name| !name.trim().is_empty())
         .map(str::to_string);
     let output = message.get("content").map(|content| match content {
-        Value::String(text) => text.to_string(),
+        Value::String(text) => text.clone(),
         Value::Array(_) => visible_text(Some(content)),
         other => other.to_string(),
     });
@@ -563,8 +564,7 @@ fn usage_event(
         .get("responseId")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("minimax:{line_index}"));
+        .map_or_else(|| format!("minimax:{line_index}"), str::to_string);
     Some(RawUsageEvent {
         message_seq,
         model: message
@@ -604,12 +604,13 @@ fn user_text(message: &Value, content: Option<&Value>) -> String {
 }
 
 fn utf16_byte_offset(text: &str, offset: i64) -> Option<usize> {
+    let offset = usize::try_from(offset).ok()?;
     let mut units = 0;
     for (byte_offset, character) in text.char_indices() {
         if units == offset {
             return Some(byte_offset);
         }
-        units += character.len_utf16() as i64;
+        units += character.len_utf16();
     }
     (units == offset).then_some(text.len())
 }

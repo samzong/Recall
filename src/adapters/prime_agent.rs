@@ -9,8 +9,7 @@ pub(super) fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
     let agent_dir = std::env::var("PRIME_AGENT_CODING_AGENT_DIR")
         .ok()
         .filter(|value| !value.is_empty())
-        .map(|value| expand_home_path(&value, &home))
-        .unwrap_or_else(|| home.join(".prime/agent"));
+        .map_or_else(|| home.join(".prime/agent"), |value| expand_home_path(&value, &home));
     let session_dir = std::env::var("PRIME_AGENT_SESSION_DIR")
         .ok()
         .or_else(|| std::env::var("PRIME_AGENT_CODING_AGENT_SESSION_DIR").ok())

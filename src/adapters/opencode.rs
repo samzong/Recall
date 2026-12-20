@@ -264,7 +264,7 @@ fn load_session_rows(
     };
     let before = sessions.len();
     sessions.retain(|row| row.time_updated.unwrap_or(row.time_created) >= cutoff);
-    let filtered = (before - sessions.len()) as u32;
+    let filtered = u32::try_from(before - sessions.len())?;
     Ok((sessions, filtered))
 }
 
@@ -283,14 +283,15 @@ fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
 
 fn sqlite_millis(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Option<i64>> {
     match row.get_ref(idx)? {
-        ValueRef::Null => Ok(None),
+        ValueRef::Null | ValueRef::Blob(_) => Ok(None),
         ValueRef::Integer(value) => Ok(Some(normalize_opencode_ts(value))),
-        ValueRef::Real(value) => Ok(Some(normalize_opencode_ts(value as i64))),
+        ValueRef::Real(value) => {
+            Ok(format!("{:.0}", value.trunc()).parse().ok().map(normalize_opencode_ts))
+        }
         ValueRef::Text(bytes) => {
             let text = std::str::from_utf8(bytes).unwrap_or("").trim();
             Ok(parse_opencode_text_millis(text))
         }
-        _ => Ok(None),
     }
 }
 
@@ -308,7 +309,7 @@ fn parse_opencode_text_millis(text: &str) -> Option<i64> {
 }
 
 fn normalize_opencode_ts(value: i64) -> i64 {
-    if (1_000_000_000..1_000_000_000_000).contains(&value.abs()) {
+    if (1_000_000_000..1_000_000_000_000).contains(&value.unsigned_abs()) {
         value.saturating_mul(1000)
     } else {
         value
@@ -325,8 +326,6 @@ fn scan_session_messages(
         return Ok(vec![]);
     }
 
-    // Legacy loaders run for pure-legacy sessions and for mixed sessions, where
-    // the legacy rows hold history (tokens, patch events) the V2 copy lost.
     let session_ids: Vec<String> = sessions
         .iter()
         .filter(|s| !s.v2 || s.legacy_tail.is_some())
@@ -369,7 +368,7 @@ fn scan_session_messages(
         }
         let fallback = legacy && !options.zcode_tools && !session.directory.trim().is_empty();
         for (seq, event) in events.iter_mut().enumerate() {
-            event.event_seq = seq as u32;
+            event.event_seq = u32::try_from(seq)?;
             if fallback {
                 for file in &mut event.files {
                     if file.kind != FileEvidenceKind::Command && file.cwd.is_none() {
@@ -461,11 +460,13 @@ fn load_event_chunk(
             .and_then(Value::as_str)
             .filter(|cwd| !cwd.trim().is_empty());
         let events = session_events.entry(session_id).or_default();
+        let Ok(part) = serde_json::from_str::<Value>(&part_data) else {
+            continue;
+        };
         let part_events = parse_part_events(
-            &part_id,
-            &part_data,
+            (&part_id, &part),
             timestamp,
-            events.len() as u32,
+            u32::try_from(events.len())?,
             conn.path().filter(|path| !path.is_empty()),
             &message_id,
             cwd,
@@ -477,10 +478,8 @@ fn load_event_chunk(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn parse_part_events(
-    part_id: &str,
-    part_data: &str,
+    (part_id, part): (&str, &Value),
     timestamp: Option<i64>,
     event_seq: u32,
     source_path: Option<&str>,
@@ -488,9 +487,6 @@ fn parse_part_events(
     cwd: Option<&str>,
     options: ScanOptions,
 ) -> Vec<RawSessionEvent> {
-    let Some(part) = serde_json::from_str::<Value>(part_data).ok() else {
-        return Vec::new();
-    };
     let context = |event_seq, source_event_id| events::EventContext {
         event_seq,
         timestamp,
@@ -511,11 +507,11 @@ fn parse_part_events(
         }
         Some("tool-result") => {
             let name = part.get("toolName").and_then(Value::as_str).map(String::from);
-            let summary = part.get("result").map(|result| result.to_string());
+            let summary = part.get("result").map(ToString::to_string);
             vec![events::tool_result_event(context(event_seq, part_id.to_string()), name, summary)]
         }
         Some("tool") => {
-            let name = opencode_tool_name(&part);
+            let name = opencode_tool_name(part);
             let Some(state) = part.get("state") else {
                 return Vec::new();
             };
@@ -535,7 +531,10 @@ fn parse_part_events(
             let output = state.get("output").or_else(|| state.get("error"));
             if output.is_some() || status.is_some() {
                 let mut event = events::tool_result_event(
-                    context(event_seq + part_events.len() as u32, format!("{part_id}:output")),
+                    context(
+                        event_seq.saturating_add(u32::from(!part_events.is_empty())),
+                        format!("{part_id}:output"),
+                    ),
                     Some(name),
                     output.map(display_json_value),
                 );
@@ -545,7 +544,7 @@ fn parse_part_events(
             part_events
         }
         Some("patch") => {
-            let files = patch_files(&part)
+            let files = patch_files(part)
                 .into_iter()
                 .map(|path| FileEvidence {
                     path,
@@ -579,7 +578,7 @@ fn parse_part_events(
         event.attrs_json = if i + 1 == len { attrs.take() } else { attrs.clone() };
         event.tool_call_id = call_id.map(str::to_string);
         match event.actor.as_str() {
-            "tool" if options.zcode_tools => observe_zcode_file(event, &part),
+            "tool" if options.zcode_tools => observe_zcode_file(event, part),
             "assistant" if matches!(kind, Some("tool" | "tool-invocation")) => {
                 let input = part.get("input").unwrap_or(&part["state"]["input"]);
                 apply_tool_input(event, input, cwd, options.zcode_tools);
@@ -737,7 +736,9 @@ fn load_usage_chunk(
     for row in rows {
         let (message_id, session_id, data, timestamp) = row;
         let events = session_usage_events.entry(session_id).or_default();
-        if let Some(event) = parse_usage_event(&message_id, &data, timestamp, events.len() as u32) {
+        if let Some(event) =
+            parse_usage_event(&message_id, &data, timestamp, u32::try_from(events.len())?)
+        {
             events.push(event);
         }
     }
@@ -790,16 +791,11 @@ fn parse_usage_event(
 }
 
 fn token_count(tokens: &Value, key: &str) -> i64 {
-    tokens.get(key).and_then(|value| value.as_i64()).unwrap_or(0).max(0)
+    tokens.get(key).and_then(Value::as_i64).unwrap_or(0).max(0)
 }
 
 fn cache_token_count(tokens: &Value, key: &str) -> i64 {
-    tokens
-        .get("cache")
-        .and_then(|cache| cache.get(key))
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0)
-        .max(0)
+    tokens.get("cache").and_then(|cache| cache.get(key)).and_then(Value::as_i64).unwrap_or(0).max(0)
 }
 
 fn load_message_counts(
@@ -824,7 +820,7 @@ fn load_message_counts(
 
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u32))
+            Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
         })?;
 
         for row in rows {
@@ -878,7 +874,7 @@ fn patch_files(part: &Value) -> Vec<String> {
 
 fn display_json_value(value: &Value) -> String {
     match value {
-        Value::String(text) => text.to_string(),
+        Value::String(text) => text.clone(),
         other => other.to_string(),
     }
 }
@@ -1253,7 +1249,7 @@ mod tests {
             scan_with_options(&conn, true, ScanOptions::OPENCODE_NATIVE).unwrap().pop().unwrap();
         // The merged list must carry strictly increasing event_seq values.
         let seqs: Vec<u32> = raw.events.iter().map(|event| event.event_seq).collect();
-        assert_eq!(seqs, (0..seqs.len() as u32).collect::<Vec<_>>());
+        assert_eq!(seqs, (0..u32::try_from(seqs.len()).unwrap()).collect::<Vec<_>>());
         let store =
             crate::sync::persist_raw_session_for_conformance(setup_store(), "opencode", raw)
                 .unwrap();
@@ -1663,7 +1659,7 @@ mod tests {
             rfc3339_ms(Some(&Value::String("2026-04-13T10:00:30Z".into())))
         );
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1679,7 +1675,7 @@ mod tests {
         assert_eq!(filtered, 1);
 
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1790,7 +1786,7 @@ mod tests {
         assert_eq!(store.get_messages(&session.id).unwrap()[0].timestamp, Some(1_800_000_000_000));
 
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1840,7 +1836,7 @@ mod tests {
             assert_eq!(result.stats.skipped_sessions, 1);
         }
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1867,7 +1863,7 @@ mod tests {
         assert_eq!(result.sessions[0].source_id, "s1");
         assert_eq!(result.sessions[0].messages.len(), 2);
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1895,7 +1891,7 @@ mod tests {
         assert_eq!(result.sessions[0].source_id, "s1");
         assert_eq!(result.sessions[0].messages.len(), 1);
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1917,7 +1913,7 @@ mod tests {
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].source_id, "new");
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1956,7 +1952,7 @@ mod tests {
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].source_id, "good");
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -1974,7 +1970,7 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, "good");
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -2030,7 +2026,7 @@ mod tests {
         assert!(raw[0].events[1].files.is_empty());
         assert_eq!(raw[0].events[1].status, None);
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 
     #[test]
@@ -2131,8 +2127,7 @@ mod tests {
         }
         let shell = serde_json::json!({"type":"tool","tool":"bash","callID":"shell-1","state":{"status":"running","input":{"command":"git restore -- src/lib.rs","workdir":"nested"}}});
         let parsed = parse_part_events(
-            "shell-part",
-            &shell.to_string(),
+            ("shell-part", &shell),
             None,
             0,
             conn.path(),
@@ -2148,6 +2143,6 @@ mod tests {
         assert_eq!(attrs["part"], parts[4]);
         assert_eq!(observation.source_event_id.as_deref(), Some(part_ids[4].as_str()));
         drop(conn);
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 }

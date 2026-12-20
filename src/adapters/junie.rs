@@ -56,8 +56,7 @@ impl SourceAdapter for JunieAdapter {
                 let Some(before) = session_snapshot(&entry, &index) else {
                     continue;
                 };
-                let session =
-                    parse_entry(entry.clone(), before.effective_mtime_ms(), true, &index)?;
+                let session = parse_entry(&entry, before.effective_mtime_ms(), true, &index);
                 if session_snapshot(&entry, &index).as_ref() == Some(&before) {
                     sessions.extend(session);
                 }
@@ -98,7 +97,7 @@ fn scan_for_sync_at(
                 index.values.get(&entry.session_id),
                 context.session_meta().get(&entry.session_id),
             );
-            let raw = parse_entry(entry, mtime, include_events, &index)?;
+            let raw = parse_entry(&entry, mtime, include_events, &index);
             Ok(raw.map(|mut raw| {
                 raw.refresh_session_metadata = changed;
                 raw
@@ -189,15 +188,15 @@ fn read_index(root: &Path) -> anyhow::Result<SessionIndex> {
 }
 
 fn parse_entry(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime: i64,
     include_events: bool,
     index: &SessionIndex,
-) -> anyhow::Result<Option<RawSession>> {
+) -> Option<RawSession> {
     let index_path =
         entry.stat_target.parent().and_then(Path::parent).map(|root| root.join("index.jsonl"));
     if index_path.as_deref().and_then(file_scan::file_metadata_snapshot) != index.snapshot {
-        return Ok(None);
+        return None;
     }
     match parse_session(
         &entry.stat_target,
@@ -206,10 +205,10 @@ fn parse_entry(
         include_events,
         index.values.get(&entry.session_id),
     ) {
-        Ok(session) => Ok(session),
+        Ok(session) => session,
         Err(error) => {
             warn!("failed to parse {}: {error}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }
@@ -292,10 +291,8 @@ fn parse_session(
                 });
             }
             "UserAsyncResponseEvent" => {
-                let content = value
-                    .get("entries")
-                    .and_then(Value::as_array)
-                    .map(|entries| {
+                let content =
+                    value.get("entries").and_then(Value::as_array).map_or_default(|entries| {
                         entries
                             .iter()
                             .map(|entry| {
@@ -307,8 +304,7 @@ fn parse_session(
                             })
                             .collect::<Vec<_>>()
                             .join("\n\n")
-                    })
-                    .unwrap_or_default();
+                    });
                 messages.push(Message {
                     raw: RawMessage { role: Role::User, content, timestamp: ts },
                     active: true,
@@ -458,8 +454,8 @@ fn parse_session(
     let session_events = blocks
         .into_iter()
         .enumerate()
-        .map(|(seq, block)| parse_block(block, seq as u32, path))
-        .collect();
+        .map(|(seq, block)| Ok(parse_block(&block, u32::try_from(seq)?, path)))
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let mut session = RawSession::search_only(
         id,
         directory,
@@ -510,14 +506,13 @@ fn state_prompts(state: &Value) -> Vec<String> {
     let mut prompts = state
         .get("previousPromptDescriptions")
         .and_then(Value::as_array)
-        .map(|values| {
+        .map_or_default(|values| {
             values
                 .iter()
                 .filter_map(Value::as_str)
                 .map(|prompt| prompt.strip_prefix("## Issue Task\n").unwrap_or(prompt).to_string())
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
     if let Some(issue) = state.pointer("/lastAgentState/issue")
         && let Some(prompt) = text(issue, "description")
     {
@@ -542,7 +537,7 @@ fn parse_usage(
     }
     let mut event = RawUsageEvent::observed(
         format!("line:{line}:{row}"),
-        line as u32,
+        u32::try_from(line).ok()?,
         ts,
         USAGE_PARSER_VERSION,
     );
@@ -557,7 +552,7 @@ fn parse_usage(
     Some(event)
 }
 
-fn parse_block(block: Block, seq: u32, path: &Path) -> RawSessionEvent {
+fn parse_block(block: &Block, seq: u32, path: &Path) -> RawSessionEvent {
     let value = &block.value;
     let kind = value["kind"].as_str().unwrap_or("");
     let (event_kind, name) = match kind {
@@ -688,10 +683,18 @@ mod tests {
     }
 
     fn write_records(path: &Path, records: &[Value]) {
-        fs::write(path, records.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
+        fs::write(
+            path,
+            records.iter().fold(String::new(), |mut text, v| {
+                use std::fmt::Write;
+                writeln!(text, "{v}").unwrap();
+                text
+            }),
+        )
+        .unwrap();
     }
 
-    fn agent(at: i64, value: Value) -> Value {
+    fn agent(at: i64, value: &Value) -> Value {
         json!({"kind":"SessionA2uxEvent","timestampMs":at,"event":{"agentEvent":value}})
     }
 
@@ -701,7 +704,7 @@ mod tests {
         let path = root.path().join("events.jsonl");
         let mut usage = agent(
             2000,
-            json!({
+            &json!({
                 "kind":"LlmResponseMetadataEvent",
                 "modelUsage":[{"model":"test","inputTokens":10,"outputTokens":5}]
             }),
@@ -832,15 +835,15 @@ mod tests {
                 json!({"kind":"UserPromptEvent","timestampMs":1003,"requestId":"three","prompt":"failed","delivery":"Failed"}),
                 agent(
                     1004,
-                    json!({"kind":"MarkdownBlockUpdatedEvent","stepId":"reply","text":"partial"}),
+                    &json!({"kind":"MarkdownBlockUpdatedEvent","stepId":"reply","text":"partial"}),
                 ),
                 agent(
                     1005,
-                    json!({"kind":"MarkdownBlockUpdatedEvent","stepId":"reply","text":"complete"}),
+                    &json!({"kind":"MarkdownBlockUpdatedEvent","stepId":"reply","text":"complete"}),
                 ),
                 agent(
                     1006,
-                    json!({"kind":"MarkdownBlockUpdatedEvent","agent":{"kind":"SubAgent"},"stepId":"child","text":"private child reply"}),
+                    &json!({"kind":"MarkdownBlockUpdatedEvent","agent":{"kind":"SubAgent"},"stepId":"child","text":"private child reply"}),
                 ),
                 json!({"kind":"UserResponseEvent","timestampMs":1007,"prompt":"yes"}),
                 json!({"kind":"UserAsyncResponseEvent","timestampMs":1008,"entries":[{"question":"which?","answer":"first"}]}),
@@ -860,7 +863,7 @@ mod tests {
         let path = root.path().join("events.jsonl");
         let usage = agent(
             2000,
-            json!({"kind":"LlmResponseMetadataEvent","modelUsage":[{"model":"test","inputTokens":10,"outputTokens":5},{"model":"test","inputTokens":10,"outputTokens":5}]}),
+            &json!({"kind":"LlmResponseMetadataEvent","modelUsage":[{"model":"test","inputTokens":10,"outputTokens":5},{"model":"test","inputTokens":10,"outputTokens":5}]}),
         );
         write_records(
             &path,
@@ -870,7 +873,7 @@ mod tests {
                 usage,
                 agent(
                     3000,
-                    json!({"kind":"LlmResponseMetadataEvent","modelUsage":[{"model":"test","cost":1.2},{"model":"test","inputTokens":-3,"outputTokens":0}]}),
+                    &json!({"kind":"LlmResponseMetadataEvent","modelUsage":[{"model":"test","cost":1.2},{"model":"test","inputTokens":-3,"outputTokens":0}]}),
                 ),
             ],
         );
@@ -912,15 +915,15 @@ mod tests {
                 json!({"kind":"UserPromptEvent","timestampMs":1000,"prompt":"hello"}),
                 agent(
                     1100,
-                    json!({"kind":"CurrentDirectoryUpdatedEvent","currentDirectory":"/repo/sub"}),
+                    &json!({"kind":"CurrentDirectoryUpdatedEvent","currentDirectory":"/repo/sub"}),
                 ),
                 agent(
                     1200,
-                    json!({"kind":"TerminalBlockUpdatedEvent","stepId":"run","command":"git restore -- missing","status":"COMPLETED","exitCode":1}),
+                    &json!({"kind":"TerminalBlockUpdatedEvent","stepId":"run","command":"git restore -- missing","status":"COMPLETED","exitCode":1}),
                 ),
                 agent(
                     1300,
-                    json!({"kind":"FileChangesBlockUpdatedEvent","stepId":"move","changes":[{"beforeRelativePath":"old","afterRelativePath":"new"},{"beforeRelativePath":"deleted"},{"afterRelativePath":"added"}]}),
+                    &json!({"kind":"FileChangesBlockUpdatedEvent","stepId":"move","changes":[{"beforeRelativePath":"old","afterRelativePath":"new"},{"beforeRelativePath":"deleted"},{"afterRelativePath":"added"}]}),
                 ),
             ],
         );
@@ -958,7 +961,7 @@ mod tests {
         session.updated_at = raw.updated_at;
         session.directory = raw.directory.clone();
         session.custom_title = raw.custom_title.clone();
-        session.message_count = raw.messages.len() as u32;
+        session.message_count = u32::try_from(raw.messages.len()).unwrap();
         let store = crate::adapters::test_support::store();
         store.insert_session(&session).unwrap();
         crate::adapters::test_support::seed_empty_usage_state(
@@ -991,11 +994,7 @@ mod tests {
         assert_eq!(other_changed.stats.parsed, 0);
         assert_eq!(other_changed.stats.skipped_sessions, 1);
         assert!(other_changed.sessions.is_empty());
-        assert!(
-            parse_entry(entries[0].clone(), before.effective_mtime_ms(), true, &old_index)
-                .unwrap()
-                .is_none()
-        );
+        assert!(parse_entry(&entries[0], before.effective_mtime_ms(), true, &old_index).is_none());
         let mut own = current.values[&raw.source_id].clone();
         own["taskName"] = "Renamed task".into();
         own["projectDir"] = "/changed".into();

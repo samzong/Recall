@@ -1,4 +1,3 @@
-//! OpenCode 2.x projected transcripts. Native table ownership is chosen by opencode.rs.
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params_from_iter};
@@ -100,7 +99,7 @@ pub(super) fn load_chunk(
                 &id,
                 &normalized.to_string(),
                 timestamp.unwrap_or(0),
-                usage.len() as u32,
+                u32::try_from(usage.len())?,
             ) {
                 usage.push(event);
             }
@@ -138,10 +137,9 @@ pub(super) fn load_chunk(
                 // Include the message identity: tool-call IDs are not session-global.
                 let part_id = format!("v2:{id}:{index}");
                 events.extend(super::parse_part_events(
-                    &part_id,
-                    &part.to_string(),
+                    (&part_id, &part),
                     timestamp,
-                    events.len() as u32,
+                    u32::try_from(events.len())?,
                     conn.path().filter(|path| !path.is_empty()),
                     &id,
                     directory,
@@ -197,7 +195,10 @@ pub(super) fn message_counts(
             continue;
         }
         if let Ok(data) = serde_json::from_str::<Value>(&encoded) {
-            *counts.entry(sid).or_insert(0) += visible_text(&kind, &data).len() as u32;
+            let count = counts.entry(sid).or_insert(0u32);
+            *count = count
+                .checked_add(u32::try_from(visible_text(&kind, &data).len())?)
+                .ok_or_else(|| anyhow::anyhow!("OpenCode message count exceeds u32"))?;
         }
     }
     Ok(counts)

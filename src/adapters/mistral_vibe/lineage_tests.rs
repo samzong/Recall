@@ -116,7 +116,9 @@ fn late_parent_discovery_recomputes_legacy_child_usage() {
     fs::write(parent_dir.join("messages.jsonl"), "{\"role\":\"user\",\"content\":\"p\"}\n")
         .unwrap();
     let older = std::time::SystemTime::UNIX_EPOCH
-        + std::time::Duration::from_millis(child.updated_at.unwrap().saturating_sub(1000) as u64);
+        + std::time::Duration::from_millis(
+            u64::try_from(child.updated_at.unwrap().saturating_sub(1000)).unwrap(),
+        );
     for name in ["meta.json", "messages.jsonl"] {
         fs::File::options()
             .write(true)

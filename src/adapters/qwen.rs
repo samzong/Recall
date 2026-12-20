@@ -55,7 +55,7 @@ impl SourceAdapter for QwenAdapter {
             return Ok(SyncScanOutput::default());
         };
         if force {
-            return Ok(SyncScanOutput::from_sessions(scan_qwen_sessions(&runtime_dir)?));
+            return Ok(SyncScanOutput::from_sessions(scan_qwen_sessions(&runtime_dir)));
         }
         Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
@@ -71,7 +71,7 @@ impl SourceAdapter for QwenAdapter {
                 let snapshot = file_scan::file_metadata_snapshot(&entry.stat_target)?;
                 Some(file_scan::FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot))
             },
-            |entry, mtime_ms| parse_qwen_session_file(entry, mtime_ms, include_events),
+            |entry, mtime_ms| Ok(parse_qwen_session_file(&entry, mtime_ms, include_events)),
         )?
         .into())
     }
@@ -79,23 +79,23 @@ impl SourceAdapter for QwenAdapter {
 
 fn resolve_qwen_runtime_dir() -> anyhow::Result<Option<PathBuf>> {
     if let Some(dir) = paths::env_path_dir("QWEN_RUNTIME_DIR") {
-        return existing_dir(dir, "QWEN_RUNTIME_DIR not found, skipping Qwen Code");
+        return Ok(existing_dir(dir, "QWEN_RUNTIME_DIR not found, skipping Qwen Code"));
     }
     if let Some(dir) = paths::env_path_dir("QWEN_HOME") {
-        return existing_dir(dir, "QWEN_HOME not found, skipping Qwen Code");
+        return Ok(existing_dir(dir, "QWEN_HOME not found, skipping Qwen Code"));
     }
     resolve_home_dir(".qwen", "~/.qwen not found, skipping Qwen Code")
 }
 
-fn existing_dir(dir: PathBuf, missing_message: &str) -> anyhow::Result<Option<PathBuf>> {
+fn existing_dir(dir: PathBuf, missing_message: &str) -> Option<PathBuf> {
     if !dir.exists() {
         tracing::debug!("{missing_message}");
-        return Ok(None);
+        return None;
     }
-    Ok(Some(dir))
+    Some(dir)
 }
 
-fn scan_qwen_sessions(runtime_dir: &Path) -> anyhow::Result<Vec<RawSession>> {
+fn scan_qwen_sessions(runtime_dir: &Path) -> Vec<RawSession> {
     let mut sessions = Vec::new();
     for entry in collect_session_entries(runtime_dir) {
         let Some(snapshot) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
@@ -104,17 +104,16 @@ fn scan_qwen_sessions(runtime_dir: &Path) -> anyhow::Result<Vec<RawSession>> {
         let Some(mtime_ms) = snapshot.mtime_ms() else {
             continue;
         };
-        let path = entry.stat_target.clone();
-        let raw = parse_qwen_session_file(entry, mtime_ms, true)?;
-        if file_scan::file_metadata_snapshot(&path).as_ref() != Some(&snapshot) {
-            debug!("skipping unstable Qwen session {}", path.display());
+        let raw = parse_qwen_session_file(&entry, mtime_ms, true);
+        if file_scan::file_metadata_snapshot(&entry.stat_target).as_ref() != Some(&snapshot) {
+            debug!("skipping unstable Qwen session {}", entry.stat_target.display());
             continue;
         }
         if let Some(raw) = raw {
             sessions.push(raw);
         }
     }
-    Ok(sessions)
+    sessions
 }
 
 fn collect_session_entries(runtime_dir: &Path) -> Vec<FileScanEntry> {
@@ -162,15 +161,15 @@ fn is_qwen_session_file(name: &str) -> bool {
 }
 
 fn parse_qwen_session_file(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
-) -> anyhow::Result<Option<RawSession>> {
-    match parse_qwen_session_file_impl(&entry, mtime_ms, include_events) {
-        Ok(raw) => Ok(raw),
+) -> Option<RawSession> {
+    match parse_qwen_session_file_impl(entry, mtime_ms, include_events) {
+        Ok(raw) => raw,
         Err(error) => {
             warn!("failed to parse {}: {error}", entry.stat_target.display());
-            Ok(None)
+            None
         }
     }
 }
@@ -255,20 +254,20 @@ fn parse_qwen_jsonl(
             let first_event = events.len();
             extract_qwen_events(
                 &record,
-                EventContext {
-                    event_seq: events.len() as u32,
+                |event_seq, index| EventContext {
+                    event_seq,
                     timestamp,
                     source_path: source_path.clone(),
                     source_event_id: Some(format!(
-                        "{}:line:{line_index}",
+                        "{}:line:{line_index}:part:{index}",
                         record.get("uuid").and_then(Value::as_str).unwrap_or("record")
                     )),
-                    message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                    message_seq: messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok()),
                     parser_version: EVENT_PARSER_VERSION,
                 },
                 record.get("cwd").and_then(Value::as_str).or(directory.as_deref()),
                 &mut events,
-            );
+            )?;
             if let Some(uuid) = record.get("uuid").and_then(Value::as_str) {
                 event_records
                     .extend((first_event..events.len()).map(|index| (index, uuid.to_string())));
@@ -284,7 +283,7 @@ fn parse_qwen_jsonl(
         let message_seq = if content.is_empty() {
             None
         } else {
-            let message_seq = messages.len() as u32;
+            let message_seq = u32::try_from(messages.len())?;
             messages.push(RawMessage { role, content, timestamp });
             Some(message_seq)
         };
@@ -305,7 +304,7 @@ fn parse_qwen_jsonl(
     if has_rewind {
         let mut active = HashSet::new();
         let mut complete = true;
-        while let Some(uuid) = leaf {
+        while let Some(uuid) = leaf.take() {
             if !active.insert(uuid.clone()) {
                 complete = false;
                 break;
@@ -314,7 +313,7 @@ fn parse_qwen_jsonl(
                 complete = false;
                 break;
             };
-            leaf = parent.clone();
+            leaf.clone_from(parent);
         }
         if complete {
             for (index, uuid) in event_records {
@@ -343,25 +342,15 @@ fn parse_qwen_jsonl(
 
 fn extract_qwen_events(
     record: &Value,
-    context: EventContext,
+    context: impl Fn(u32, usize) -> EventContext,
     cwd: Option<&str>,
     events: &mut Vec<RawSessionEvent>,
-) {
+) -> anyhow::Result<()> {
     let Some(parts) = record.pointer("/message/parts").and_then(Value::as_array) else {
-        return;
+        return Ok(());
     };
     for (index, part) in parts.iter().enumerate() {
-        let context = EventContext {
-            event_seq: events.len() as u32,
-            timestamp: context.timestamp,
-            source_path: context.source_path.clone(),
-            source_event_id: context
-                .source_event_id
-                .as_ref()
-                .map(|id| format!("{id}:part:{index}")),
-            message_seq: context.message_seq,
-            parser_version: EVENT_PARSER_VERSION,
-        };
+        let context = context(u32::try_from(events.len())?, index);
         let mut event = if let Some(call) = part.get("functionCall")
             && record.get("type").and_then(Value::as_str) == Some("assistant")
         {
@@ -463,6 +452,7 @@ fn extract_qwen_events(
         event.attrs_json = Some(record.to_string());
         events.push(event);
     }
+    Ok(())
 }
 
 fn custom_title_from(record: &Value) -> Option<(String, Option<&str>)> {
@@ -492,7 +482,7 @@ fn extract_text_parts(parts: Option<&Value>) -> String {
     };
     let text = parts
         .iter()
-        .filter(|part| part.get("thought").and_then(|value| value.as_bool()) != Some(true))
+        .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
         .filter(|part| part.get("functionCall").is_none() && part.get("functionResponse").is_none())
         .filter_map(|part| part.get("text").and_then(|value| value.as_str()))
         .collect::<Vec<_>>()
@@ -527,8 +517,7 @@ fn extract_usage_event(
         .get("uuid")
         .and_then(|value| value.as_str())
         .filter(|value| !value.is_empty())
-        .map(|uuid| format!("message:{uuid}"))
-        .unwrap_or_else(|| format!("line:{event_seq}"));
+        .map_or_else(|| format!("line:{event_seq}"), |uuid| format!("message:{uuid}"));
 
     Some(RawUsageEvent {
         message_seq,
@@ -540,7 +529,12 @@ fn extract_usage_event(
         reasoning_tokens,
         source_path: source_path.map(str::to_string),
         raw_usage_json: Some(usage.to_string()),
-        ..RawUsageEvent::observed(event_key, event_seq as u32, timestamp, USAGE_PARSER_VERSION)
+        ..RawUsageEvent::observed(
+            event_key,
+            u32::try_from(event_seq).ok()?,
+            timestamp,
+            USAGE_PARSER_VERSION,
+        )
     })
 }
 
@@ -682,7 +676,7 @@ mod tests {
         fs::write(chats.join(format!("{SESSION_ID}.runtime.json")), "{}").unwrap();
         fs::write(chats.join("notes.jsonl"), r#"{"type":"user"}"#).unwrap();
 
-        let sessions = scan_qwen_sessions(root.path()).unwrap();
+        let sessions = scan_qwen_sessions(root.path());
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].source_id, SESSION_ID);
         assert_eq!(
@@ -710,7 +704,7 @@ mod tests {
                 metadata_parser_version: None,
             },
             collect_session_entries(root.path()),
-            |entry, mtime_ms| parse_qwen_session_file(entry, mtime_ms, true),
+            |entry, mtime_ms| Ok(parse_qwen_session_file(&entry, mtime_ms, true)),
         )
         .unwrap();
         assert_eq!(first.stats.parsed, 1);
@@ -758,7 +752,7 @@ mod tests {
                     ..Default::default()
                 },
                 collect_session_entries(root.path()),
-                |entry, mtime_ms| parse_qwen_session_file(entry, mtime_ms, true),
+                |entry, mtime_ms| Ok(parse_qwen_session_file(&entry, mtime_ms, true)),
             )
             .unwrap();
             assert_eq!(backfill.sessions.len(), 1);
@@ -781,7 +775,7 @@ mod tests {
                 metadata_parser_version: None,
             },
             collect_session_entries(root.path()),
-            |entry, mtime_ms| parse_qwen_session_file(entry, mtime_ms, true),
+            |entry, mtime_ms| Ok(parse_qwen_session_file(&entry, mtime_ms, true)),
         )
         .unwrap();
         assert_eq!(second.stats.parsed, 0);
