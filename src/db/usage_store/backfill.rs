@@ -112,7 +112,7 @@ pub(super) fn backfill_usage_dedup_batch(
              ORDER BY dedup_group
              LIMIT ?2",
         )?;
-        stmt.query_map(rusqlite::params![group_cursor, USAGE_DEDUP_BATCH as i64], |row| row.get(0))?
+        stmt.query_map(rusqlite::params![group_cursor, USAGE_DEDUP_BATCH], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
 
@@ -146,7 +146,7 @@ pub(super) fn backfill_usage_dedup_batch(
 pub(super) fn backfill_usage_finalize_batch(tx: &Transaction<'_>) -> Result<bool> {
     let dirty_sessions: Vec<String> = {
         let mut stmt = tx.prepare("SELECT session_id FROM usage_dirty_sessions LIMIT ?1")?;
-        stmt.query_map([USAGE_FINALIZE_SESSION_BATCH as i64], |row| row.get(0))?
+        stmt.query_map([USAGE_FINALIZE_SESSION_BATCH], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
     if !dirty_sessions.is_empty() {
@@ -169,7 +169,7 @@ pub(super) fn backfill_usage_finalize_batch(tx: &Transaction<'_>) -> Result<bool
 
     let dirty_groups: Vec<String> = {
         let mut stmt = tx.prepare("SELECT dedup_group FROM usage_dirty_groups LIMIT ?1")?;
-        stmt.query_map([USAGE_FINALIZE_GROUP_BATCH as i64], |row| row.get(0))?
+        stmt.query_map([USAGE_FINALIZE_GROUP_BATCH], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
     if !dirty_groups.is_empty() {

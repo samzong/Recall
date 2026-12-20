@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
@@ -124,7 +125,7 @@ impl Store {
                 if i > 0 {
                     sql.push_str(", ");
                 }
-                sql.push_str(&format!("?{}", i + 1));
+                write!(sql, "?{}", i + 1)?;
                 params.push(Box::new(source_id.clone()));
             }
             sql.push(')');
@@ -132,7 +133,7 @@ impl Store {
         sql.push_str(" ORDER BY u.session_id ASC, u.raw_skill ASC, u.signal ASC");
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             Ok(IndexedSkillUsageRow {
@@ -166,9 +167,7 @@ impl Store {
         let mut param_idx = 1;
 
         if let Some(cutoff) = time_range.millis_ago() {
-            sql.push_str(&format!(
-                " AND COALESCE(e.timestamp, s.updated_at, s.started_at) >= ?{param_idx}"
-            ));
+            write!(sql, " AND COALESCE(e.timestamp, s.updated_at, s.started_at) >= ?{param_idx}")?;
             params.push(Box::new(cutoff));
             param_idx += 1;
         }
@@ -181,7 +180,7 @@ impl Store {
                 if i > 0 {
                     sql.push_str(", ");
                 }
-                sql.push_str(&format!("?{param_idx}"));
+                write!(sql, "?{param_idx}")?;
                 params.push(Box::new(source_id.clone()));
                 param_idx += 1;
             }
@@ -193,7 +192,7 @@ impl Store {
         );
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             Ok(SkillAuditEventRow {
@@ -392,7 +391,7 @@ fn backfill_skill_scan_batch(tx: &Transaction<'_>, detail: Option<&str>) -> Resu
 fn backfill_skill_finalize_batch(tx: &Transaction<'_>) -> Result<bool> {
     let dirty_sessions: Vec<String> = {
         let mut stmt = tx.prepare("SELECT session_id FROM skill_dirty_sessions LIMIT ?1")?;
-        stmt.query_map([SKILL_FINALIZE_BATCH as i64], |row| row.get(0))?
+        stmt.query_map([SKILL_FINALIZE_BATCH], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
     if !dirty_sessions.is_empty() {

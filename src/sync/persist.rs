@@ -90,7 +90,7 @@ impl SyncJob {
             raw.event_parser_version = None;
         }
         let old = existing.paths.get(&raw.source_id);
-        let mut data = SessionWrite::from_native(source_id, uuid, raw, repo_identity, old);
+        let mut data = SessionWrite::from_native(source_id, uuid, raw, repo_identity, old)?;
         self.store.replace_native_session(&data)?;
         data.resolve_git_head(&mut self.repo_cache)?;
         data.save_git_head(&self.store)?;
@@ -212,7 +212,7 @@ impl SyncJob {
             metadata: needs(raw.metadata_parser_version, existing.metadata_meta.get(id)),
         };
         let changed = raw.refresh_session_metadata
-            || old.message_count != raw.messages.len() as u32
+            || old.message_count != u32::try_from(raw.messages.len())?
             || existing.paths.get(id).is_some_and(|p| raw_session_metadata_changed(raw, repo, p))
             || (raw.updated_at.is_some() && raw.updated_at != old.updated_at)
             || (raw.refresh_session_on_metadata_backfill && plan.metadata);
@@ -339,7 +339,7 @@ impl SessionWrite {
         mut raw: adapters::RawSession,
         repo: Option<RepoIdentity>,
         old: Option<&SessionPath>,
-    ) -> Self {
+    ) -> Result<Self> {
         let source_updated_at = raw.source_updated_at();
         let (repo_remote, repo_slug, repo_name) = match repo {
             Some(repo) => (Some(repo.remote), Some(repo.slug), Some(repo.name)),
@@ -369,7 +369,7 @@ impl SessionWrite {
             repo_name,
             started_at: raw.started_at,
             updated_at: raw.updated_at,
-            message_count: raw.messages.len() as u32,
+            message_count: u32::try_from(raw.messages.len())?,
             entrypoint: raw.entrypoint,
             custom_title,
             summary: raw.summary.map(clean),
@@ -383,17 +383,17 @@ impl SessionWrite {
         let messages: Vec<Message> = raw
             .messages
             .into_iter()
-            .enumerate()
-            .map(|(i, m)| Message {
+            .zip(0..session.message_count)
+            .map(|(m, seq)| Message {
                 session_id: session.id.clone(),
                 role: m.role,
                 content: m.content,
                 timestamp: m.timestamp,
-                seq: i as u32,
+                seq,
             })
             .collect();
 
-        Self {
+        Ok(Self {
             session,
             messages,
             usage_events: raw.usage_events,
@@ -406,7 +406,7 @@ impl SessionWrite {
             source_updated_at,
             git_branch: None,
             head_commit: None,
-        }
+        })
     }
 
     pub(super) fn resolve_git_head(&mut self, cache: &mut RepoIdentityCache) -> Result<()> {

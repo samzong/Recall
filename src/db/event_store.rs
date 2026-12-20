@@ -230,7 +230,7 @@ pub(crate) fn replace_session_events(
             anyhow::ensure!(!file.path.trim().is_empty(), "file evidence requires a path");
             file_stmt.execute(rusqlite::params![
                 event_id,
-                position as i64,
+                i64::try_from(position)?,
                 file.path,
                 serde_json::to_string(file)?,
             ])?;
@@ -258,7 +258,7 @@ pub(crate) fn replace_session_events(
                 source_id,
                 parser_version,
                 source_updated_at,
-                session_events.len() as u32,
+                u32::try_from(session_events.len())?,
                 Utc::now().timestamp_millis(),
             ],
         )?;
@@ -381,7 +381,7 @@ fn files_match(
     let mut rows = stmt.query([event_id])?;
     for (position, file) in files.iter().enumerate() {
         let Some(row) = rows.next()? else { return Ok(false) };
-        if row.get::<_, i64>(0)? != position as i64
+        if row.get::<_, i64>(0)? != i64::try_from(position)?
             || row.get_ref(1)?.as_str()? != file.path
             || serde_json::from_str::<crate::types::FileEvidence>(row.get_ref(2)?.as_str()?)?
                 != *file

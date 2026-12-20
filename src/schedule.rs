@@ -23,7 +23,7 @@ pub(crate) enum SyncCommands {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Clone, Copy, Subcommand)]
 pub(crate) enum ScheduleCommands {
     #[command(about = "Install or reload the scheduled sync job for this command")]
     Install {
@@ -48,7 +48,6 @@ pub(crate) enum Job {
 }
 
 #[derive(Args)]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct ScheduledRunArgs {
     #[arg(long)]
     pub(crate) job: String,
@@ -203,7 +202,7 @@ pub(crate) fn run_scheduled(args: ScheduledRunArgs) -> Result<()> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = args;
+        drop(args);
         anyhow::bail!("internal scheduled runner is only supported on Windows")
     }
 }

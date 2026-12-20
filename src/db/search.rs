@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 mod file_history;
 mod fts;
 mod query;
@@ -135,6 +136,10 @@ impl TimeRange {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "Both callers resolve local midnight with a 48-hour window for skipped civil dates"
+)]
 pub(crate) fn first_valid_local_millis(
     start: chrono::NaiveDateTime,
     mut resolve: impl FnMut(chrono::NaiveDateTime) -> Option<i64>,
@@ -206,7 +211,7 @@ impl<'a> SearchEngine<'a> {
         {
             let placeholders: Vec<String> =
                 (0..kinds.len()).map(|offset| format!("?{}", param_idx + offset)).collect();
-            sql.push_str(&format!(" AND e.kind IN ({})", placeholders.join(", ")));
+            write!(sql, " AND e.kind IN ({})", placeholders.join(", "))?;
             for kind in kinds {
                 params.push(Box::new(kind.clone()));
             }
@@ -220,14 +225,15 @@ impl<'a> SearchEngine<'a> {
         };
         apply_filters(&mut sql, &mut params, &mut param_idx, &filters);
 
-        sql.push_str(&format!(
+        write!(
+            sql,
             " ORDER BY COALESCE(e.timestamp, s.updated_at, s.started_at) DESC, e.event_seq DESC
               LIMIT ?{param_idx}"
-        ));
+        )?;
         params.push(Box::new(i64::try_from(query.limit).unwrap_or(i64::MAX)));
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|param| param.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             Ok(SessionEventHit {

@@ -1,6 +1,7 @@
 use super::super::Job;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 pub(super) const MAX_WINDOWS_INTERVAL_SECONDS: u32 = 31 * 24 * 3600;
@@ -49,18 +50,18 @@ pub(super) fn format_iso_duration(seconds: u32) -> Result<String> {
     let secs = rem % 60;
     let mut out = String::from("P");
     if days > 0 {
-        out.push_str(&format!("{days}D"));
+        write!(out, "{days}D")?;
     }
     if hours > 0 || minutes > 0 || secs > 0 {
         out.push('T');
         if hours > 0 {
-            out.push_str(&format!("{hours}H"));
+            write!(out, "{hours}H")?;
         }
         if minutes > 0 {
-            out.push_str(&format!("{minutes}M"));
+            write!(out, "{minutes}M")?;
         }
         if secs > 0 {
-            out.push_str(&format!("{secs}S"));
+            write!(out, "{secs}S")?;
         }
     }
     Ok(out)
@@ -353,11 +354,11 @@ fn decode_windows_console_bytes(raw: &[u8]) -> Option<String> {
         if needed <= 0 {
             continue;
         }
-        let mut wide = vec![0u16; needed as usize];
+        let mut wide = vec![0u16; usize::try_from(needed).ok()?];
         let written =
             unsafe { MultiByteToWideChar(cp, flags, raw.as_ptr(), len, wide.as_mut_ptr(), needed) };
-        if written > 0
-            && let Ok(text) = String::from_utf16(&wide[..written as usize])
+        if written == needed
+            && let Ok(text) = String::from_utf16(&wide)
         {
             return Some(text);
         }

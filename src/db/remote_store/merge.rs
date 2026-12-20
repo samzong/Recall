@@ -70,10 +70,8 @@ impl Store {
             tx,
             &data.session,
             &data.messages,
-            &data.usage_events,
-            None,
-            &data.events,
-            None,
+            (&data.usage_events, None),
+            (&data.events, None),
             &SessionTopologyWrite {
                 thread_role: data.topology.thread_role,
                 parents: &data.topology.parents,
@@ -257,7 +255,7 @@ impl Store {
                         }
                         let Metadata::Locations { locations, .. } = self.metadata_body(&hash)?
                         else {
-                            unreachable!()
+                            anyhow::bail!("expected location metadata for {hash}")
                         };
                         let tx =
                             Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
@@ -298,12 +296,12 @@ impl Store {
                 heads.push(head);
             }
             read.commit()?;
-            if heads.is_empty() {
+            let Some(last) = heads.last() else {
                 if work.finish_scan(self, &mut upgrade)? {
                     return Ok(());
                 }
                 continue;
-            }
+            };
             let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
             if !work.current(self, &upgrade)? {
                 return Err(busy());
@@ -315,7 +313,7 @@ impl Store {
                 }
                 continue;
             }
-            let last = heads.last().unwrap().id.clone();
+            let last = last.id.clone();
             for head in heads {
                 tx.execute("UPDATE session_sync SET alternative_versions = ?2, head_count = ?3 WHERE session_id = ?1", params![head.id, head.alternatives, head.count])?;
                 if let Some((chosen, projection)) = head.chosen {

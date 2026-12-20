@@ -322,7 +322,7 @@ fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_
             session_id: session_id.clone(),
             role: crate::types::Role::User,
             content: format!("短词会话 {seq}"),
-            timestamp: Some(100 + seq as i64),
+            timestamp: Some(100 + i64::from(seq)),
             seq,
         })
         .collect();
@@ -381,7 +381,7 @@ fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_
     BODY_READS.with(|reads| reads.set((0, 0)));
     let _ = store.metadata_selection(projected_obj).unwrap();
     assert!(store.revision_summary(&projected_rev).unwrap().is_some());
-    assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
+    assert_eq!(BODY_READS.with(std::cell::Cell::get), (0, 0));
 
     for _ in 0..4 {
         assert!(store.run_pending_maintenance_step_locked().unwrap());
@@ -422,7 +422,7 @@ fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_
     assert!(store.sync_projection_pending().unwrap());
     BODY_READS.with(|reads| reads.set((0, 0)));
     store.merge_remote().unwrap();
-    assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
+    assert_eq!(BODY_READS.with(std::cell::Cell::get), (0, 0));
 }
 
 fn seed_remote(store: &Store, source_id: &str, remote: &str) {

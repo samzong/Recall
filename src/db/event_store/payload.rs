@@ -55,15 +55,14 @@ fn read_checked(conn: &Connection, id: i64) -> Result<(Option<String>, Option<St
         1 => {
             let codec: Option<i64> = row.get(3)?;
             ensure!(codec == Some(1), "missing payload or unsupported codec version {codec:?}");
-            let raw_bytes: i64 = row.get(4)?;
-            ensure!(raw_bytes >= 0, "invalid payload raw_bytes");
+            let raw_bytes: u64 = row.get(4)?;
             let digest: Vec<u8> = row.get(5)?;
             let body = row.get_ref(6)?.as_blob()?;
             let mut decoder = zstd::stream::read::Decoder::new(body)?;
             decoder.window_log_max(23)?;
             let mut raw = Vec::new();
-            decoder.take(raw_bytes as u64 + 1).read_to_end(&mut raw)?;
-            ensure!(raw.len() as u64 == raw_bytes as u64, "payload length mismatch");
+            decoder.take(raw_bytes + 1).read_to_end(&mut raw)?;
+            ensure!(raw.len() as u64 == raw_bytes, "payload length mismatch");
             ensure!(Sha256::digest(&raw).as_slice() == digest, "payload digest mismatch");
             Ok(serde_json::from_slice(&raw)?)
         }

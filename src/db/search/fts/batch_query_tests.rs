@@ -66,7 +66,7 @@ fn aggregate_join_matches_legacy_ties_filters_orphans_and_pages() {
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new("\"needle\"*")];
         apply_filters(&mut sql, &mut params, &mut 2, &filter);
         sql.push_str(" GROUP BY m.session_id ORDER BY best_rank,m.session_id");
-        let refs: Vec<_> = params.iter().map(|p| p.as_ref()).collect();
+        let refs: Vec<_> = params.iter().map(AsRef::as_ref).collect();
         let expected = store
             .conn
             .prepare(&sql)

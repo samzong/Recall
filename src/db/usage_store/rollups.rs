@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
@@ -168,7 +169,7 @@ impl Store {
         push_source_filter(&mut sql, &mut params, 3, "u.source", sources);
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), map_usage_event_row)?;
         for row in rows {
@@ -195,19 +196,19 @@ impl Store {
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         let mut idx = 1;
         if let Some(min_b) = min_bucket_inclusive {
-            sql.push_str(&format!(" AND bucket_ms >= ?{idx}"));
+            write!(sql, " AND bucket_ms >= ?{idx}")?;
             params.push(Box::new(min_b));
             idx += 1;
         }
         if let Some(max_b) = max_bucket_exclusive {
-            sql.push_str(&format!(" AND bucket_ms < ?{idx}"));
+            write!(sql, " AND bucket_ms < ?{idx}")?;
             params.push(Box::new(max_b));
             idx += 1;
         }
         push_source_filter(&mut sql, &mut params, idx, "source", sources);
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             Ok(UsageSlice {
@@ -222,7 +223,7 @@ impl Store {
                 cache_write_tokens: row.get(8)?,
                 reasoning_tokens: row.get(9)?,
                 token_source: row.get(10)?,
-                events: row.get::<_, i64>(11)? as usize,
+                events: row.get(11)?,
             })
         })?;
         for row in rows {

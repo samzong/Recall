@@ -1,38 +1,51 @@
 use super::*;
 
+std::thread_local! {
+    static AUXILIARY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 unsafe extern "C" fn trace_sql(
     _: std::ffi::c_uint,
-    context: *mut std::ffi::c_void,
+    _: *mut std::ffi::c_void,
     statement: *mut std::ffi::c_void,
     _: *mut std::ffi::c_void,
 ) -> std::ffi::c_int {
+    if statement.is_null() {
+        return 0;
+    }
     let sql = unsafe { rusqlite::ffi::sqlite3_sql(statement.cast()) };
     if !sql.is_null() {
-        let sql = unsafe { std::ffi::CStr::from_ptr(sql) }.to_string_lossy();
-        if sql.contains("FROM session_locations") || sql.contains("FROM session_sync") {
-            unsafe {
-                *context.cast::<usize>() += 1;
-            }
+        let bytes = unsafe { std::ffi::CStr::from_ptr(sql) }.to_bytes();
+        if [b"FROM session_locations".as_slice(), b"FROM session_sync"]
+            .iter()
+            .any(|needle| bytes.windows(needle.len()).any(|part| part == *needle))
+        {
+            let _access =
+                AUXILIARY_READS.try_with(|count| count.set(count.get().saturating_add(1)));
         }
     }
     0
 }
 
 fn count_auxiliary(conn: &Connection, action: impl FnOnce()) -> usize {
-    let mut count = 0usize;
-    unsafe {
+    AUXILIARY_READS.with(|count| count.set(0));
+    let status = unsafe {
         rusqlite::ffi::sqlite3_trace_v2(
             conn.handle(),
             rusqlite::ffi::SQLITE_TRACE_STMT,
             Some(trace_sql),
-            (&mut count as *mut usize).cast(),
-        );
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(status, rusqlite::ffi::SQLITE_OK);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action));
+    let status =
+        unsafe { rusqlite::ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut()) };
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
     }
-    action();
-    unsafe {
-        rusqlite::ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut());
-    }
-    count
+    assert_eq!(status, rusqlite::ffi::SQLITE_OK);
+    AUXILIARY_READS.with(std::cell::Cell::get)
 }
 
 fn session_bytes(sessions: &[Session]) -> Vec<u8> {

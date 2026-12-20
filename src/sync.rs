@@ -399,7 +399,7 @@ impl SyncJob {
             self.process_raw_session(source_id, raw, &mut existing, &mut purged_excluded_ids)?;
         }
         self.write_repo_backfill(source_id, repo_backfill, &existing)?;
-        self.apply_source_observations(source_id, observations, &mut existing)?;
+        self.apply_source_observations(source_id, &observations, &mut existing)?;
         if let Some(matcher) = &self.path_excluder {
             let n = delete_excluded_sessions_for_source(
                 &self.store,

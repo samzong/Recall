@@ -153,7 +153,7 @@ pub(crate) fn scan_native_for_restore(
     let mut cache = crate::repo_identity::RepoIdentityCache::default();
     let repo = cache.resolve(raw.directory.as_deref())?;
     super::persist::resolve_files(&mut cache, &mut raw.events)?;
-    let mut data = SessionWrite::from_native(source, session_uuid, raw, repo, None);
+    let mut data = SessionWrite::from_native(source, session_uuid, raw, repo, None)?;
     data.resolve_git_head(&mut cache)?;
     Ok(Some(data))
 }

@@ -297,13 +297,13 @@ fn projection_steady_state_reads_no_cached_bodies_even_when_heads_are_dirty() {
     store.merge_remote().unwrap();
     store.revision_summaries(&id).unwrap();
     store.remote_uploads(&ProjectScope::Global, &[], &HashSet::new()).unwrap();
-    assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
+    assert_eq!(BODY_READS.with(std::cell::Cell::get), (0, 0));
     store
         .conn
         .execute("UPDATE sync_revisions SET record_fingerprint=NULL WHERE digest=?1", [&root.0])
         .unwrap();
     store.revision_summaries(&id).unwrap();
-    assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 1));
+    assert_eq!(BODY_READS.with(std::cell::Cell::get), (0, 1));
 }
 
 #[test]
@@ -363,7 +363,7 @@ fn projection_real_scale_backfill_probe() {
     store.merge_remote().unwrap();
     BODY_READS.with(|reads| reads.set((0, 0)));
     store.merge_remote().unwrap();
-    assert_eq!(BODY_READS.with(|reads| reads.get()), (0, 0));
+    assert_eq!(BODY_READS.with(std::cell::Cell::get), (0, 0));
     assert_eq!(before, retained(&store));
     println!(
         "objects={objects} revisions={revisions} batches={batches} metadata_body_reads=0 revision_body_reads=0 body_retention=100%"

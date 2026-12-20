@@ -122,7 +122,7 @@ impl Agent {
         println!(
             "Not installed: {}\nLogs retained: {}",
             self.job.label(),
-            self.stdout.parent().unwrap().display()
+            self.stdout.parent().context("log path has no parent")?.display()
         );
         Ok(())
     }

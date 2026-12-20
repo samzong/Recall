@@ -169,7 +169,7 @@ impl Store {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "Keep existing session callers compatible")]
     pub(crate) fn persist_session_with_usage_and_events_with_topology(
         &self,
         session: &Session,
@@ -188,10 +188,8 @@ impl Store {
             &tx,
             session,
             messages,
-            usage_events,
-            usage_parser_version,
-            session_events,
-            event_parser_version,
+            (usage_events, usage_parser_version),
+            (session_events, event_parser_version),
             topology,
         )?;
         bind_native_tx(&tx, session)?;
@@ -299,10 +297,8 @@ impl SessionWrite {
             tx,
             &self.session,
             &self.messages,
-            &self.usage_events,
-            self.usage_parser_version,
-            &self.events,
-            self.event_parser_version,
+            (&self.usage_events, self.usage_parser_version),
+            (&self.events, self.event_parser_version),
             &SessionTopologyWrite {
                 thread_role: self.topology.thread_role,
                 parents: &self.topology.parents,
@@ -376,15 +372,12 @@ pub(in super::super) fn clear_session_contents_tx(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in super::super) fn persist_session_with_usage_and_events_tx(
     tx: &rusqlite::Transaction<'_>,
     session: &Session,
     messages: &[Message],
-    usage_events: &[RawUsageEvent],
-    usage_parser_version: Option<u32>,
-    session_events: &[RawSessionEvent],
-    event_parser_version: Option<u32>,
+    (usage_events, usage_parser_version): (&[RawUsageEvent], Option<u32>),
+    (session_events, event_parser_version): (&[RawSessionEvent], Option<u32>),
     topology: &SessionTopologyWrite<'_>,
 ) -> Result<()> {
     tx.execute(
@@ -418,7 +411,7 @@ pub(in super::super) fn persist_session_with_usage_and_events_tx(
             session.duration_minutes,
             session.source_file_path,
             session.is_import,
-            topology.thread_role.map(|role| role.as_str()),
+            topology.thread_role.map(crate::types::ThreadRole::as_str),
             topology.parser_version,
         ],
     )?;
@@ -431,8 +424,7 @@ pub(in super::super) fn persist_session_with_usage_and_events_tx(
         usage_store::replace_usage_events(
             tx,
             &session.id,
-            &session.source,
-            &session.source_id,
+            (&session.source, &session.source_id),
             usage_events,
             usage_parser_version,
             session.updated_at,

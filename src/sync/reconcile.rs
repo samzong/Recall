@@ -9,7 +9,7 @@ impl SyncJob {
     pub(super) fn apply_source_observations(
         &mut self,
         source_id: &str,
-        observations: Vec<adapters::SourceObservation>,
+        observations: &[adapters::SourceObservation],
         existing: &mut ExistingState,
     ) -> Result<()> {
         let mut host_state = self
@@ -21,7 +21,7 @@ impl SyncJob {
         let mut changes = Vec::new();
         let mut observed_paths = std::collections::HashMap::new();
         let mut confirmed_imports = std::collections::HashSet::new();
-        for observation in &observations {
+        for observation in observations {
             let Some(stored) = existing.paths.get(&observation.source_id) else {
                 continue;
             };

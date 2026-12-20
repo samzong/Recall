@@ -101,23 +101,26 @@ impl UnitManager {
         let unit_dir = self.service_path.parent().context("systemd unit path has no parent")?;
         fs::create_dir_all(unit_dir)?;
         fs::create_dir_all(self.stdout.parent().context("log path has no parent")?)?;
-        write_atomic(unit_dir, &self.service_path, &service_content)?;
-        write_atomic(unit_dir, &self.timer_path, &timer_content)?;
-        checked(self.systemctl().arg("daemon-reload"))?;
         let timer_name = self.job.timer_name();
         let service_name = self.job.service_name();
-        let timer_props = self.show(&timer_name, &["LoadState", "FragmentPath"])?;
-        let load_state = timer_props.get("LoadState").map(String::as_str).unwrap_or("");
-        let fragment_path = timer_props.get("FragmentPath").map(String::as_str).unwrap_or("");
-        if load_state != "loaded" || Path::new(fragment_path) != self.timer_path {
-            let _ = fs::remove_file(&self.timer_path);
-            let _ = fs::remove_file(&self.service_path);
-            let _ = self.systemctl().arg("daemon-reload").output();
-            bail!(
+        let _lock = lock_units(unit_dir)?;
+        let units = [
+            (&self.service_path, service_content.as_str()),
+            (&self.timer_path, timer_content.as_str()),
+        ];
+        replace_units(unit_dir, units, || {
+            checked(self.systemctl().arg("daemon-reload"))?;
+            let timer_props = self.show(&timer_name, &["LoadState", "FragmentPath"])?;
+            let load_state = timer_props.get("LoadState").map(String::as_str).unwrap_or("");
+            let fragment_path = timer_props.get("FragmentPath").map(String::as_str).unwrap_or("");
+            ensure!(load_state == "loaded" && Path::new(fragment_path) == self.timer_path,
                 "systemd user manager did not load {} (LoadState={load_state}, FragmentPath={fragment_path})",
                 self.timer_path.display()
             );
-        }
+            Ok(())
+        }).inspect_err(|_| {
+            let _reload = self.systemctl().arg("daemon-reload").output();
+        })?;
         let command = self.job.command();
         checked(self.systemctl().args(["enable", &timer_name])).with_context(|| {
             format!(
@@ -129,7 +132,7 @@ impl UnitManager {
                 "could not start {timer_name}; inspect `{command} status` or remove it with `{command} uninstall`"
             )
         })?;
-        let _ = self.systemctl().args(["reset-failed", &service_name]).output();
+        let _reset = self.systemctl().args(["reset-failed", &service_name]).output();
         checked(self.systemctl().args(["start", "--no-block", &service_name])).with_context(
             || {
                 format!(
@@ -151,11 +154,13 @@ impl UnitManager {
     }
 
     fn uninstall(&self) -> Result<()> {
+        let unit_dir = self.service_path.parent().context("systemd unit path has no parent")?;
+        let _lock = if unit_dir.try_exists()? { Some(lock_units(unit_dir)?) } else { None };
         let timer_name = self.job.timer_name();
         let service_name = self.job.service_name();
-        let _ = self.systemctl().args(["disable", "--now", &timer_name]).output();
-        let _ = self.systemctl().args(["stop", &service_name]).output();
-        let _ = self.systemctl().args(["reset-failed", &service_name]).output();
+        let _disable = self.systemctl().args(["disable", "--now", &timer_name]).output();
+        let _stop = self.systemctl().args(["stop", &service_name]).output();
+        let _reset = self.systemctl().args(["reset-failed", &service_name]).output();
         for path in [&self.timer_path, &self.service_path] {
             match fs::remove_file(path) {
                 Ok(()) => {}
@@ -167,7 +172,7 @@ impl UnitManager {
         println!(
             "Not installed: {}\nLogs retained: {}",
             self.job.unit_stem(),
-            self.stdout.parent().unwrap().display()
+            self.stdout.parent().context("log path has no parent")?.display()
         );
         Ok(())
     }
@@ -223,10 +228,54 @@ impl UnitManager {
 }
 
 #[cfg(target_os = "linux")]
-fn write_atomic(directory: &Path, target: &Path, content: &str) -> Result<()> {
-    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-    temporary.write_all(content.as_bytes())?;
-    temporary.persist(target).with_context(|| format!("cannot write {}", target.display()))?;
+fn lock_units(directory: &Path) -> Result<fs::File> {
+    let lock = fs::File::open(directory)?;
+    lock.try_lock().with_context(|| format!("cannot lock {}", directory.display()))?;
+    Ok(lock)
+}
+
+#[cfg(target_os = "linux")]
+fn replace_units(
+    directory: &Path,
+    units: [(&PathBuf, &str); 2],
+    validate: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let backup = tempfile::tempdir_in(directory)?;
+    let mut published = Vec::new();
+    let result = (|| {
+        for (path, content) in units {
+            let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+            temporary.write_all(content.as_bytes())?;
+            let saved = backup.path().join(path.file_name().context("invalid unit path")?);
+            let previous = match fs::hard_link(path, &saved) {
+                Ok(()) => Some(saved),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("cannot preserve {}", path.display()));
+                }
+            };
+            temporary.persist(path).with_context(|| format!("cannot write {}", path.display()))?;
+            published.push((path, previous));
+        }
+        validate()
+    })();
+    if let Err(error) = result {
+        let mut failure = None;
+        for (path, previous) in published.into_iter().rev() {
+            let restored = match previous {
+                Some(saved) => fs::rename(saved, path),
+                None => fs::remove_file(path),
+            };
+            if let Err(cause) = restored {
+                failure = Some(format!("cannot restore {}: {cause}", path.display()));
+            }
+        }
+        if let Some(failure) = failure {
+            return Err(error.context(format!("{failure}; backups in {}", backup.keep().display())));
+        }
+        return Err(error);
+    }
     Ok(())
 }
 

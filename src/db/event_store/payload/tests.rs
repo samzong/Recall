@@ -43,7 +43,7 @@ fn mixed_payloads_preserve_null_empty_and_unicode_without_dirtying_remote_snapsh
     ];
     for seq in 0..260 {
         let (attrs, summary) = cases[seq % cases.len()];
-        legacy(&store, seq as i64, attrs, summary);
+        legacy(&store, i64::try_from(seq).unwrap(), attrs, summary);
     }
     let before = store.list_session_events_for_session("payload-session").unwrap();
     let incoming: Vec<crate::types::RawSessionEvent> =

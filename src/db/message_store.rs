@@ -210,7 +210,7 @@ impl Store {
                     && value.from_seq <= value.next_seq
                     && value.next_seq <= value.to_seq
                     && value.next_id >= 0
-                    && value.byte_offset <= i64::MAX as usize,
+                    && i64::try_from(value.byte_offset).is_ok(),
                 "invalid message cursor"
             );
             ensure!(
@@ -247,7 +247,7 @@ impl Store {
              ORDER BY seq, id LIMIT 1",
         )?;
         let has_more = loop {
-            let fetch_bytes = (remaining.max(1) * 4)
+            let fetch_bytes = (remaining.max(1).saturating_mul(4))
                 .min(remaining_bytes.map_or(usize::MAX, |budget| budget.saturating_add(4)));
             let row = stmt
                 .query_row(
@@ -258,8 +258,8 @@ impl Store {
                         cursor.role,
                         cursor.next_seq,
                         cursor.next_id,
-                        cursor.byte_offset as i64,
-                        fetch_bytes as i64
+                        cursor.byte_offset,
+                        fetch_bytes
                     ],
                     |row| {
                         Ok((

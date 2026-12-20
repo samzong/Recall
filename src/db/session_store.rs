@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 mod forget;
 mod purge;
 mod write;
@@ -273,7 +274,7 @@ impl Store {
         let mut param_idx = 1;
         apply_scope_filters(&mut sql, &mut params, &mut param_idx, sources, time_range, scope);
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         self.conn
             .query_row(&sql, param_refs.as_slice(), |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(Into::into)
@@ -312,21 +313,22 @@ impl Store {
         let mut param_idx = 1;
         apply_scope_filters(&mut sql, &mut params, &mut param_idx, sources, time_range, scope);
         if let Some(excluded_session_id) = excluded_session_id {
-            sql.push_str(&format!(" AND s.id != ?{param_idx}"));
+            write!(sql, " AND s.id != ?{param_idx}")?;
             params.push(Box::new(excluded_session_id.to_string()));
             param_idx += 1;
         }
-        sql.push_str(&format!(
+        write!(
+            sql,
             " ORDER BY COALESCE(s.updated_at, s.started_at) DESC, s.started_at DESC, s.source ASC, s.source_id ASC, s.id ASC LIMIT ?{param_idx} OFFSET ?{}",
             param_idx + 1
-        ));
+        )?;
         let mut stmt = self.conn.prepare(&sql)?;
         let page_size = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut offset = 0_i64;
         let mut sessions = Vec::with_capacity(limit);
         loop {
             let mut param_refs: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|param| param.as_ref()).collect();
+                params.iter().map(AsRef::as_ref).collect();
             param_refs.push(&page_size);
             param_refs.push(&offset);
             let rows = stmt.query_map(param_refs.as_slice(), session_base_from_row)?;
@@ -377,7 +379,7 @@ impl Store {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "Keep existing session callers compatible")]
     pub(crate) fn list_indexed_sessions(
         &self,
         sources: Option<&[String]>,
@@ -408,7 +410,7 @@ impl Store {
         Ok(sessions)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "Keep existing session callers compatible")]
     pub(crate) fn visit_indexed_sessions(
         &self,
         sources: Option<&[String]>,
@@ -440,21 +442,21 @@ impl Store {
                 "COALESCE(s.updated_at, s.started_at) DESC, s.started_at DESC, s.source ASC, s.source_id ASC, s.id ASC"
             }
         };
-        sql.push_str(&format!(" ORDER BY {order_by}"));
+        write!(sql, " ORDER BY {order_by}")?;
         if let Some(limit) = limit {
-            sql.push_str(&format!(" LIMIT ?{param_idx}"));
+            write!(sql, " LIMIT ?{param_idx}")?;
             params.push(Box::new(i64::try_from(limit).unwrap_or(i64::MAX)));
             param_idx += 1;
             if offset > 0 {
-                sql.push_str(&format!(" OFFSET ?{param_idx}"));
+                write!(sql, " OFFSET ?{param_idx}")?;
                 params.push(Box::new(i64::try_from(offset).unwrap_or(i64::MAX)));
             }
         } else if offset > 0 {
-            sql.push_str(&format!(" LIMIT -1 OFFSET ?{param_idx}"));
+            write!(sql, " LIMIT -1 OFFSET ?{param_idx}")?;
             params.push(Box::new(i64::try_from(offset).unwrap_or(i64::MAX)));
         }
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), session_base_from_row)?;
         for row in rows {

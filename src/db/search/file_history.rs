@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 mod target;
 
 pub(crate) use target::FileHistoryTarget;
@@ -149,7 +150,7 @@ impl SearchEngine<'_> {
         );
         if let Some(kind) = &query.kind {
             parameters.push(Box::new(kind.clone()));
-            filter.push_str(&format!(" AND e.kind = ?{}", parameters.len()));
+            write!(filter, " AND e.kind = ?{}", parameters.len())?;
         }
         if let Some(sources) = &query.sources {
             if sources.is_empty() {
@@ -162,12 +163,11 @@ impl SearchEngine<'_> {
                         format!("?{}", parameters.len())
                     })
                     .collect::<Vec<_>>();
-                filter.push_str(&format!(" AND e.source IN ({})", placeholders.join(",")));
+                write!(filter, " AND e.source IN ({})", placeholders.join(","))?;
             }
         }
         let mut remaining_bytes = 64 * 1024 * 1024;
-        let refs: Vec<&dyn rusqlite::types::ToSql> =
-            parameters.iter().map(|value| value.as_ref()).collect();
+        let refs: Vec<&dyn rusqlite::types::ToSql> = parameters.iter().map(AsRef::as_ref).collect();
         let snapshot = tx.query_row(
             &format!("SELECT (SELECT index_id FROM file_history_state WHERE id = 1), COUNT(*), COALESCE(MAX(e.id), 0) FROM session_events e NOT INDEXED WHERE {filter}"),
             refs.as_slice(),
@@ -194,16 +194,21 @@ impl SearchEngine<'_> {
             parameters.push(Box::new(cursor.last_unknown_time));
             parameters.push(Box::new(cursor.last_timestamp));
             parameters.push(Box::new(cursor.last_event_id));
-            filter.push_str(&format!(" AND ((e.timestamp IS NULL) > ?{index} OR ((e.timestamp IS NULL) = ?{index} AND (COALESCE(e.timestamp, 0) < ?{} OR (COALESCE(e.timestamp, 0) = ?{} AND e.id < ?{}))))", index + 1, index + 1, index + 2));
+            write!(
+                filter,
+                " AND ((e.timestamp IS NULL) > ?{index} OR ((e.timestamp IS NULL) = ?{index} AND (COALESCE(e.timestamp, 0) < ?{} OR (COALESCE(e.timestamp, 0) = ?{} AND e.id < ?{}))))",
+                index + 1,
+                index + 1,
+                index + 2
+            )?;
         }
-        parameters.push(Box::new((limit + 1) as i64));
+        parameters.push(Box::new(limit + 1));
         let sql = format!(
             "SELECT {}, e.kind, e.name, substr(e.target, 1, 201), e.event_seq, NULL AS summary, e.timestamp, e.id, e.actor, e.status, e.message_seq, e.tool_call_id, e.source_event_id, e.parser_version, e.visibility, e.command_evidence_status, length(e.target) > 200, e.is_meta FROM session_events e NOT INDEXED JOIN sessions s ON s.id = e.session_id WHERE {filter} ORDER BY (e.timestamp IS NULL), COALESCE(e.timestamp, 0) DESC, e.id DESC LIMIT ?{}",
             qualified_session_columns(),
             parameters.len()
         );
-        let refs: Vec<&dyn rusqlite::types::ToSql> =
-            parameters.iter().map(|value| value.as_ref()).collect();
+        let refs: Vec<&dyn rusqlite::types::ToSql> = parameters.iter().map(AsRef::as_ref).collect();
         let page_lengths = SESSION_COLUMNS
             .split(", ")
             .chain(["kind", "actor", "status", "tool_call_id", "source_event_id", "name"])
@@ -301,7 +306,7 @@ impl SearchEngine<'_> {
             let mut parameters = file_history_parameters(query);
             parameters.push(Box::new(*id));
             let refs: Vec<&dyn rusqlite::types::ToSql> =
-                parameters.iter().map(|value| value.as_ref()).collect();
+                parameters.iter().map(AsRef::as_ref).collect();
             hit.evidence.matching_file_associations = tx.query_row(
                 &format!(
                     "SELECT COUNT(*) FROM event_files f WHERE event_id = ?8 AND {}",

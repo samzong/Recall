@@ -28,29 +28,33 @@ fn warm_database_pages(conn: &Connection, size: u64) {
     use rusqlite::ffi;
 
     let mut file: *mut ffi::sqlite3_file = std::ptr::null_mut();
-    unsafe {
-        if ffi::sqlite3_file_control(
+    let status = unsafe {
+        ffi::sqlite3_file_control(
             conn.handle(),
             rusqlite::MAIN_DB.as_ptr(),
             ffi::SQLITE_FCNTL_FILE_POINTER,
             (&raw mut file).cast(),
-        ) != ffi::SQLITE_OK
-        {
-            return;
-        }
-        let Some(read) = file.as_ref().and_then(|f| f.pMethods.as_ref()).and_then(|m| m.xRead)
-        else {
+        )
+    };
+    if status != ffi::SQLITE_OK {
+        return;
+    }
+    let Some(methods) = (unsafe { file.as_ref() }).map(|file| file.pMethods) else {
+        return;
+    };
+    let Some(read) = (unsafe { methods.as_ref() }).and_then(|methods| methods.xRead) else {
+        return;
+    };
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut offset = 0;
+    while offset < size {
+        let count = (size - offset).min(buffer.len() as u64);
+        let (Ok(length), Ok(start)) = (i32::try_from(count), i64::try_from(offset)) else {
             return;
         };
-        let mut buffer = vec![0u8; 64 * 1024];
-        let mut offset = 0;
-        while offset < size {
-            let count = (size - offset).min(buffer.len() as u64);
-            if read(file, buffer.as_mut_ptr().cast(), count as i32, offset as i64) != ffi::SQLITE_OK
-            {
-                break;
-            }
-            offset += count;
+        if unsafe { read(file, buffer.as_mut_ptr().cast(), length, start) } != ffi::SQLITE_OK {
+            return;
         }
+        offset += count;
     }
 }

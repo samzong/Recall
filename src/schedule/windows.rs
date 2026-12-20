@@ -126,13 +126,14 @@ impl TaskManager {
         let schedules_dir = self.state_path.parent().context("schedule path has no parent")?;
         fs::create_dir_all(logs_dir)?;
         fs::create_dir_all(schedules_dir)?;
-        if self.task_exists()? {
-            let _ = Command::new(&self.schtasks).args(["/End", "/TN", &self.task_name]).output();
-        }
         let mut temporary = tempfile::NamedTempFile::new_in(schedules_dir)?;
         temporary.write_all(&xml_bytes)?;
         temporary.flush()?;
         let xml_path = temporary.into_temp_path();
+        if self.task_exists()? {
+            let _stop =
+                Command::new(&self.schtasks).args(["/End", "/TN", &self.task_name]).output();
+        }
         checked(
             Command::new(&self.schtasks)
                 .args(["/Create", "/TN", &self.task_name, "/XML"])
@@ -163,10 +164,11 @@ impl TaskManager {
 
     fn uninstall(&self) -> Result<()> {
         if self.task_exists()? {
-            let _ = Command::new(&self.schtasks)
+            let _disable = Command::new(&self.schtasks)
                 .args(["/Change", "/TN", &self.task_name, "/DISABLE"])
                 .output();
-            let _ = Command::new(&self.schtasks).args(["/End", "/TN", &self.task_name]).output();
+            let _stop =
+                Command::new(&self.schtasks).args(["/End", "/TN", &self.task_name]).output();
             checked(Command::new(&self.schtasks).args(["/Delete", "/TN", &self.task_name, "/F"]))?;
         }
         match fs::remove_file(&self.state_path) {
@@ -177,7 +179,7 @@ impl TaskManager {
         println!(
             "Not installed: {}\nLogs retained: {}",
             self.task_name,
-            self.stdout.parent().unwrap().display()
+            self.stdout.parent().context("log path has no parent")?.display()
         );
         Ok(())
     }
@@ -251,22 +253,18 @@ fn current_user_sid(whoami: &Path) -> Result<String> {
 #[cfg(target_os = "windows")]
 fn write_run_state(schedules_dir: &Path, state_path: &Path, code: i32) -> Result<()> {
     let payload = serde_json::to_vec(&RunState { last_exit_code: code })?;
-    let mut last_error = None;
-    for attempt in 0..5 {
+    let mut retries = 4;
+    loop {
         let mut temporary = tempfile::NamedTempFile::new_in(schedules_dir)?;
         temporary.write_all(&payload)?;
         temporary.flush()?;
         match temporary.persist(state_path) {
             Ok(_) => return Ok(()),
-            Err(error) => {
-                last_error = Some(error.error);
-                if attempt < 4 {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-            }
+            Err(error) if retries == 0 => return Err(error.error.into()),
+            Err(_) => retries -= 1,
         }
+        std::thread::sleep(Duration::from_millis(25));
     }
-    Err(last_error.unwrap().into())
 }
 
 #[cfg(target_os = "windows")]

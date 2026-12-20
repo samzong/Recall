@@ -6,6 +6,7 @@ use super::{RestoreIdentity, UnforgetOutcome};
 use crate::db::store::Store;
 use crate::db::{skill_audit_store, usage_store};
 
+#[derive(Clone, Copy)]
 pub(super) enum Selection<'a> {
     Direct,
     Archive(Option<&'a str>),

@@ -91,10 +91,8 @@ fn unescape_ansi_c(input: &str) -> String {
             Some('x') => {
                 let mut hex = String::new();
                 for _ in 0..2 {
-                    if let Some(&c) = chars.peek()
-                        && c.is_ascii_hexdigit()
-                    {
-                        hex.push(chars.next().unwrap());
+                    if let Some(c) = chars.next_if(char::is_ascii_hexdigit) {
+                        hex.push(c);
                     }
                 }
                 if let Ok(byte) = u8::from_str_radix(&hex, 16) {

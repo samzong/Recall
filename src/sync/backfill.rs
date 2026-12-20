@@ -49,7 +49,10 @@ impl SyncJob {
         let report = self.backfill_report()?;
         let Some(scan) = scan else {
             report.unavailable.push(source.to_string());
-            report.unknown_original += paths.len() as u32;
+            report.unknown_original = report
+                .unknown_original
+                .checked_add(u32::try_from(paths.len())?)
+                .ok_or_else(|| anyhow::anyhow!("too many unknown sessions"))?;
             return Ok(());
         };
         report.record_scan(source, &scan, paths);
@@ -76,7 +79,7 @@ impl SyncJob {
             let stored = self.store.get_messages(&session.id)?;
             if stored.len() == raw.messages.len()
                 && stored.iter().zip(&raw.messages).enumerate().all(|(index, (stored, parsed))| {
-                    stored.seq == index as u32
+                    usize::try_from(stored.seq) == Ok(index)
                         && stored.role == parsed.role
                         && stored.content == parsed.content
                         && stored.timestamp == parsed.timestamp

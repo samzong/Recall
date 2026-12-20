@@ -91,7 +91,7 @@ impl CachedObject {
         };
         let (table, hash) = object_parts(key)?;
         ensure!(digest(body) == hash, "remote object content hash mismatch");
-        let size = body.len() as i64;
+        let size = i64::try_from(body.len())?;
         let projection = if table == "sync_revisions" {
             let revision: Revision = serde_json::from_slice(body)?;
             ensure!(revision.version == 1, "unsupported remote revision version");
