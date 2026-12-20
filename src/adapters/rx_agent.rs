@@ -9,7 +9,7 @@ use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::pi_session::{self, EVENT_PARSER_VERSION, Format, USAGE_PARSER_VERSION};
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanResult,
+    AdapterSyncContext, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
 };
 
 const METADATA_PARSER_VERSION: u32 = 1;
@@ -33,25 +33,23 @@ impl SourceAdapter for RxAgentAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let mut sessions = Vec::new();
-        for entry in entries()? {
-            if let Some(mtime) = file_scan::stat_mtime_ms(&entry.stat_target)
-                && let Some(raw) = parse_entry(entry, mtime, true)?
-            {
-                sessions.push(raw);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(file_scan::run_file_scan_with_options(
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            let mut sessions = Vec::new();
+            for entry in entries()? {
+                if let Some(mtime) = file_scan::stat_mtime_ms(&entry.stat_target)
+                    && let Some(raw) = parse_entry(entry, mtime, true)?
+                {
+                    sessions.push(raw);
+                }
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(file_scan::run_file_scan_with_options(
             context,
             since_ts,
             FileScanOptions {
@@ -62,7 +60,8 @@ impl SourceAdapter for RxAgentAdapter {
             },
             entries()?,
             |entry, mtime| parse_entry(entry, mtime, include_events),
-        )?))
+        )?
+        .into())
     }
 }
 

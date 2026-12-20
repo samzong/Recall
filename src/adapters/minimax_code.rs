@@ -19,8 +19,8 @@ use crate::adapters::json_util::{json_i64, jsonl_indexed};
 use crate::adapters::paths;
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SourceObservation, SyncScanOutput,
-    SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SourceObservation,
+    SyncScanOutput, SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
 };
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role};
 
@@ -61,22 +61,17 @@ impl SourceAdapter for MinimaxCodeAdapter {
         Some(crate::adapters::prompt_start("mcode", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(entries) = minimax_session_entries(None) else {
-            return Ok(vec![]);
-        };
-        Ok(parse_stable_sessions(entries, true)?.sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(entries) = minimax_session_entries(Some(context)) else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
+        if force {
+            return Ok(rescan_moved_sessions(entries, true)?.into());
+        }
         let (moved, unchanged) = split_moved_sessions(context, entries);
         let mut result = rescan_moved_sessions(moved, include_events)?;
         result.absorb(file_scan::run_file_scan_with_options_and_snapshot(
@@ -87,26 +82,7 @@ impl SourceAdapter for MinimaxCodeAdapter {
             minimax_session_snapshot,
             |entry, mtime_ms| parse_minimax_session(entry, mtime_ms, include_events),
         )?);
-        Ok(Some(result))
-    }
-
-    fn scan_for_sync_output(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        if !force {
-            return Ok(self
-                .scan_for_sync(context, since_ts, include_events)?
-                .map(|scan| SyncScanOutput { scan, reconcile: None }));
-        }
-        let scan = match minimax_session_entries(Some(context)) {
-            Some(entries) => rescan_moved_sessions(entries, true)?,
-            None => SyncScanResult::default(),
-        };
-        Ok(Some(SyncScanOutput { scan, reconcile: None }))
+        Ok(result.into())
     }
 }
 

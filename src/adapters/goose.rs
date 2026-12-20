@@ -10,8 +10,8 @@ use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
 use crate::adapters::opencode;
 use crate::adapters::{
-    InventoryIssue, RawMessage, RawSession, ReconcilePlan, ResumeCommand, SourceAdapter,
-    SyncScanOutput, SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
+    InventoryIssue, RawMessage, RawSession, ReconcilePlan, ResumeCommand, ScanSettings,
+    SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
 };
 use crate::types::{
     FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role,
@@ -86,18 +86,12 @@ impl SourceAdapter for GooseAdapter {
         Some(ResumeCommand::new("goose", &["session", "--resume", "--session-id", source_id]))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        Ok(scan_db(open_goose_db()?, None, None, true, false)?.scan.sessions)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(scan_db(open_goose_db()?, Some(context), since_ts, include_events, force)?))
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        scan_db(open_goose_db()?, Some(context), since_ts, include_events, force)
     }
 }
 

@@ -11,8 +11,8 @@ use tracing::warn;
 
 use crate::adapters::events::{self, EventContext};
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
-    SyncScanResult,
+    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SyncScanOutput, SyncScanResult,
 };
 use crate::types::{
     FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role,
@@ -47,26 +47,18 @@ impl SourceAdapter for WarpAdapter {
         None
     }
 
-    fn scan(&self) -> Result<Vec<RawSession>> {
-        Ok(scan_paths(&default_db_paths(), None, None, true)?.sessions)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> Result<Option<SyncScanOutput>> {
-        Ok(Some(SyncScanOutput {
-            scan: scan_paths(
-                &default_db_paths(),
-                Some(context),
-                if force { None } else { since_ts },
-                include_events,
-            )?,
-            reconcile: None,
-        }))
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        Ok(scan_paths(
+            &default_db_paths(),
+            Some(context),
+            if force { None } else { since_ts },
+            include_events,
+        )?
+        .into())
     }
 }
 

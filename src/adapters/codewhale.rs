@@ -6,7 +6,8 @@ use anyhow::{Result, bail};
 
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions, FileScanSnapshot};
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, paths,
+    AdapterSyncContext, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, SyncScanResult,
+    paths,
 };
 
 mod parse;
@@ -37,28 +38,27 @@ impl SourceAdapter for CodeWhaleAdapter {
         Some(crate::adapters::prompt_start("codewhale", prompt))
     }
 
-    fn scan(&self) -> Result<Vec<RawSession>> {
-        let mut sessions = Vec::new();
-        for entry in collect_entries(&resolve_roots()?)? {
-            let Some(before) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
-                continue;
-            };
-            if let Some(raw) = parse::session(&entry, before.mtime_ms().unwrap_or(0), true)?
-                && file_scan::file_metadata_snapshot(&entry.stat_target).as_ref() == Some(&before)
-            {
-                sessions.push(raw);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> Result<Option<SyncScanResult>> {
-        Ok(Some(scan_roots(&resolve_roots()?, context, since_ts, include_events)?))
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            let mut sessions = Vec::new();
+            for entry in collect_entries(&resolve_roots()?)? {
+                let Some(before) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
+                    continue;
+                };
+                if let Some(raw) = parse::session(&entry, before.mtime_ms().unwrap_or(0), true)?
+                    && file_scan::file_metadata_snapshot(&entry.stat_target).as_ref()
+                        == Some(&before)
+                {
+                    sessions.push(raw);
+                }
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(scan_roots(&resolve_roots()?, context, since_ts, include_events)?.into())
     }
 }
 

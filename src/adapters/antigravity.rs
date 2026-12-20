@@ -11,7 +11,9 @@ use tracing::{debug, warn};
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::paths::{file_uri_to_path, resolve_home_dir};
-use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult};
+use crate::adapters::{
+    RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, SyncScanResult,
+};
 use crate::db::store::IndexedSessionMeta;
 
 const EVENT_PARSER_VERSION: u32 = 3;
@@ -72,40 +74,12 @@ impl SourceAdapter for AntigravityAdapter {
         }
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let mut sessions = Vec::new();
-        for root_dir in resolve_antigravity_dirs(*self)? {
-            let scan_data = collect_antigravity_scan_data(&root_dir)?;
-            for entry in scan_data.entries {
-                let db_path = scan_data.db_paths.get(&entry.session_id).map(PathBuf::as_path);
-                let Some(snapshot) = antigravity_snapshot(&entry, db_path) else {
-                    continue;
-                };
-                if let Some(raw) = parse_antigravity_session_for_entry(
-                    entry.clone(),
-                    db_path,
-                    &scan_data.live_cascade_ids,
-                    snapshot.effective_mtime_ms(),
-                    true,
-                    None,
-                    self.id(),
-                )? && antigravity_snapshot(&entry, db_path).as_ref() == Some(&snapshot)
-                {
-                    sessions.push(raw);
-                }
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(reconcile::scan_for_sync_output(*self, context, since_ts, include_events, force)?))
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        reconcile::scan_for_sync_output(*self, context, since_ts, include_events, force)
     }
 }
 
@@ -124,32 +98,6 @@ fn is_acp_only_conversation(source_id: &str) -> bool {
     let in_cli = cli_dir.join("conversations").join(format!("{source_id}.db")).is_file()
         || cli_dir.join("brain").join(source_id).is_dir();
     !in_cli
-}
-
-fn resolve_antigravity_dirs(adapter: AntigravityAdapter) -> anyhow::Result<Vec<PathBuf>> {
-    let mut dirs = Vec::new();
-    match adapter {
-        AntigravityAdapter::Cli => {
-            if let Some(cli) =
-                resolve_home_dir(CLI_DIR, "~/.gemini/antigravity-cli not found, skipping")?
-            {
-                dirs.push(cli);
-            }
-            if let Some(acp) =
-                resolve_home_dir(ACP_DIR, "~/.gemini/antigravity-acp not found, skipping")?
-            {
-                dirs.push(acp);
-            }
-        }
-        AntigravityAdapter::Desktop => {
-            if let Some(desktop) =
-                resolve_home_dir(DESKTOP_DIR, "~/.gemini/antigravity not found, skipping")?
-            {
-                dirs.push(desktop);
-            }
-        }
-    }
-    Ok(dirs)
 }
 
 #[cfg(test)]
@@ -305,6 +253,7 @@ fn collect_antigravity_entries(
     Ok(collect_antigravity_scan_data(cli_dir)?.entries)
 }
 
+#[cfg(test)]
 fn collect_antigravity_scan_data(root_dir: &Path) -> anyhow::Result<AntigravityScanData> {
     Ok(reconcile::collect_antigravity_scan_data_with_issues(root_dir)?.0)
 }

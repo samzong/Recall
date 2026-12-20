@@ -15,8 +15,8 @@ use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::paths::file_uri_to_path;
 use crate::adapters::sync_state::parser_state_is_current_for_mtime;
 use crate::adapters::{
-    RawSession, ReconcilePlan, ResumeCommand, SourceAdapter, SyncScanOutput, SyncScanResult,
-    first_timestamp,
+    RawSession, ReconcilePlan, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, first_timestamp,
 };
 
 use parse::{ChatProvider, classify_chat_provider, messages_from_doc};
@@ -46,33 +46,18 @@ impl SourceAdapter for CopilotChatAdapter {
         None
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let mut sessions = Vec::new();
-        for entry in collect_chat_entries(&vscode_user_roots()) {
-            let Some(mtime_ms) = file_scan::stat_mtime_ms(&entry.stat_target) else {
-                continue;
-            };
-            if let Some(raw) = parse_chat_session_for_entry(entry, mtime_ms)? {
-                sessions.push(raw);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(scan_chat_entries_for_sync(
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        scan_chat_entries_for_sync(
             collect_chat_entries(&vscode_user_roots()),
             context,
             since_ts,
             include_events,
             force,
-        )?))
+        )
     }
 }
 
@@ -316,6 +301,7 @@ fn workspace_folder(path: &Path) -> Option<String> {
     file_uri_to_path(value.get("folder").and_then(|folder| folder.as_str())?)
 }
 
+#[cfg(test)]
 fn parse_chat_session_for_entry(
     entry: FileScanEntry,
     mtime_ms: i64,

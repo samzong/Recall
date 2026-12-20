@@ -13,8 +13,8 @@ use crate::adapters::json_util::rfc3339_ms;
 use crate::adapters::paths;
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    AdapterSyncContext, InventoryIssue, RawMessage, RawSession, ResumeCommand, SourceAdapter,
-    SyncScanOutput, SyncScanResult,
+    AdapterSyncContext, InventoryIssue, RawMessage, RawSession, ResumeCommand, ScanSettings,
+    SourceAdapter, SyncScanOutput, SyncScanResult,
 };
 use crate::types::{
     EvidenceVisibility, FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -46,36 +46,15 @@ impl SourceAdapter for GeminiAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(root) = resolve_gemini_root()? else {
-            return Ok(vec![]);
-        };
-
-        let mut sessions = Vec::new();
-        for path in collect_gemini_session_files(&root) {
-            match parse_gemini_session_file(&path, true) {
-                Ok(Some(session)) => sessions.push(session),
-                Ok(None) => {}
-                Err(e) => {
-                    debug!("failed to parse gemini session {}: {e}", path.display());
-                }
-            }
-        }
-
-        Ok(sessions)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(root) = resolve_gemini_root()? else {
-            return Ok(Some(file_scan::reconcile::unavailable_scan_output(context)));
+            return Ok(file_scan::reconcile::unavailable_scan_output(context));
         };
-        Ok(Some(scan_gemini_for_sync_output(&root, context, since_ts, include_events, force)?))
+        scan_gemini_for_sync_output(&root, context, since_ts, include_events, force)
     }
 }
 
@@ -202,6 +181,7 @@ fn resolve_gemini_root() -> anyhow::Result<Option<PathBuf>> {
     Ok(Some(gemini_tmp))
 }
 
+#[cfg(test)]
 fn collect_gemini_session_files(root: &Path) -> Vec<PathBuf> {
     collect_gemini_session_files_with_issues(root).0
 }
@@ -255,6 +235,7 @@ fn collect_gemini_session_files_with_issues(
     (by_stem.into_values().collect(), all_files, issues)
 }
 
+#[cfg(test)]
 fn parse_gemini_session_file(
     path: &Path,
     include_events: bool,

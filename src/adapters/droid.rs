@@ -15,8 +15,8 @@ use crate::adapters::file_scan::{self, FileMetadataSnapshot, FileScanEntry, File
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    InventoryIssue, RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanOutput,
-    first_timestamp,
+    InventoryIssue, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SyncScanOutput, first_timestamp,
 };
 use crate::types::{FileEvidence, FileOperation, RawUsageEvent, Role};
 
@@ -46,30 +46,15 @@ impl SourceAdapter for DroidAdapter {
         Some(crate::adapters::prompt_start("droid", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(sessions_dir) = resolve_sessions_dir() else {
-            return Ok(vec![]);
-        };
-        scan_droid_sessions(&sessions_dir)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(sessions_dir) = resolve_sessions_dir() else {
-            return Ok(Some(file_scan::reconcile::unavailable_scan_output(context)));
+            return Ok(file_scan::reconcile::unavailable_scan_output(context));
         };
-        Ok(Some(scan_droid_for_sync_output(
-            &sessions_dir,
-            context,
-            since_ts,
-            include_events,
-            force,
-        )?))
+        scan_droid_for_sync_output(&sessions_dir, context, since_ts, include_events, force)
     }
 }
 
@@ -143,22 +128,13 @@ fn expand_user_path(raw: &str, home: Option<&Path>) -> PathBuf {
     PathBuf::from(raw)
 }
 
+#[cfg(test)]
 fn scan_droid_sessions(sessions_dir: &Path) -> anyhow::Result<Vec<RawSession>> {
-    let mut sessions = Vec::new();
-    for entry in collect_session_entries(sessions_dir) {
-        let Some(snapshot) = droid_session_snapshot(&entry) else {
-            continue;
-        };
-        if let Some(raw) =
-            parse_droid_session_file(entry.clone(), snapshot.effective_mtime_ms(), true)?
-            && droid_session_snapshot(&entry).as_ref() == Some(&snapshot)
-        {
-            sessions.push(raw);
-        }
-    }
-    Ok(sessions)
+    let context = AdapterSyncContext::empty_for_test("droid");
+    Ok(scan_droid_for_sync_output(sessions_dir, &context, None, true, true)?.scan.sessions)
 }
 
+#[cfg(test)]
 fn collect_session_entries(sessions_dir: &Path) -> Vec<FileScanEntry> {
     collect_session_entries_with_issues(sessions_dir).0
 }

@@ -12,8 +12,8 @@ use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms, usage_json_i64};
 use crate::adapters::paths::{self, resolve_home_dir};
 use crate::adapters::{
-    InventoryIssue, RawMessage, RawSession, ReconcilePlan, ResumeCommand, SourceAdapter,
-    SyncScanOutput, SyncScanResult, SyncScanStats,
+    InventoryIssue, RawMessage, RawSession, ReconcilePlan, ResumeCommand, ScanSettings,
+    SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats,
 };
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -46,51 +46,15 @@ impl SourceAdapter for GrokAdapter {
         Some(crate::adapters::prompt_start("grok", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(sessions_dir) = resolve_grok_sessions_dir()? else {
-            return Ok(vec![]);
-        };
-
-        let (entries, _) = collect_grok_entries(&sessions_dir);
-        let unified_index = load_unified_log_index(&sessions_dir)?;
-        let mut sessions = Vec::new();
-        for entry in entries {
-            let Some(snapshot) =
-                grok_session_snapshot_with_unified(&entry, Some(&unified_index), None)
-            else {
-                continue;
-            };
-            if let Some(raw) = parse_grok_session_for_entry_with_unified(
-                &entry,
-                snapshot.effective_mtime_ms(),
-                true,
-                Some(&unified_index),
-                None,
-            )? {
-                sessions.push(raw);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(sessions_dir) = resolve_grok_sessions_dir()? else {
-            let result = SyncScanResult::default();
-            if !context.has_existing_sessions() {
-                return Ok(Some(SyncScanOutput { scan: result, reconcile: None }));
-            }
-            return Ok(Some(SyncScanOutput {
-                scan: result,
-                reconcile: Some(ReconcilePlan::UnavailableInventory(Vec::new())),
-            }));
+            return Ok(file_scan::reconcile::unavailable_scan_output(context));
         };
-        Ok(Some(scan_for_sync_impl(&sessions_dir, context, since_ts, include_events, force)?))
+        scan_for_sync_impl(&sessions_dir, context, since_ts, include_events, force)
     }
 }
 

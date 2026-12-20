@@ -18,7 +18,8 @@ use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions, FileScanS
 use crate::adapters::json_util::{json_i64, rfc3339_ms};
 use crate::adapters::paths::{file_uri_to_path, vscode_extension_storage_dirs_from};
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, first_timestamp,
 };
 use crate::types::{
     CommandEvidenceStatus, FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, Role,
@@ -49,22 +50,23 @@ impl SourceAdapter for AmpAdapter {
         Some(ResumeCommand::new("amp", &["threads", "continue", source_id]))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        Ok(scan_threads(&thread_roots(), None, None)?.sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(scan_threads_with_events(
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            return Ok(SyncScanOutput::from_sessions(
+                scan_threads(&thread_roots(), None, None)?.sessions,
+            ));
+        }
+        Ok(scan_threads_with_events(
             &thread_roots(),
             if include_events || context.is_usage_only() { None } else { since_ts },
             Some(context),
             include_events,
-        )?))
+        )?
+        .into())
     }
 }
 

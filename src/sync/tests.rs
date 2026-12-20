@@ -5,7 +5,7 @@ use super::{
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::{
     AdapterSyncContext, InventoryIssue, RawMessage, RawSession, ReconcilePlan, ResumeCommand,
-    SourceAdapter, SourceObservation, SyncScanOutput, SyncScanResult,
+    ScanSettings, SourceAdapter, SourceObservation, SyncScanOutput, SyncScanResult,
 };
 use crate::config::AppConfig;
 use crate::db::{
@@ -46,7 +46,7 @@ impl SourceAdapter for FailingAdapter {
         "Test"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
+    fn scan(&self, _: &AdapterSyncContext, _: ScanSettings) -> anyhow::Result<SyncScanOutput> {
         anyhow::bail!("injected scan failure")
     }
 
@@ -64,9 +64,9 @@ impl SourceAdapter for ReconcileAdapter {
         "Test"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        if self.include_session {
-            return Ok(vec![RawSession::search_only(
+    fn scan(&self, _: &AdapterSyncContext, _: ScanSettings) -> anyhow::Result<SyncScanOutput> {
+        let sessions = if self.include_session {
+            vec![RawSession::search_only(
                 "new",
                 None,
                 1_000,
@@ -77,30 +77,13 @@ impl SourceAdapter for ReconcileAdapter {
                     content: "new".to_string(),
                     timestamp: Some(2_000),
                 }],
-            )]);
-        }
-        Ok(Vec::new())
-    }
-
-    fn scan_for_sync_output(
-        &self,
-        _context: &AdapterSyncContext,
-        _since_ts: Option<i64>,
-        _include_events: bool,
-        _force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(SyncScanOutput {
-            scan: SyncScanResult {
-                sessions: self.scan()?,
-                stats: crate::adapters::SyncScanStats {
-                    candidates: u32::from(self.include_session),
-                    parsed: u32::from(self.include_session),
-                    ..Default::default()
-                },
-                observations: Vec::new(),
-            },
-            reconcile: Some(self.plan.clone()),
-        }))
+            )]
+        } else {
+            Vec::new()
+        };
+        let mut output = SyncScanOutput::from_sessions(sessions);
+        output.reconcile = Some(self.plan.clone());
+        Ok(output)
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
@@ -117,9 +100,28 @@ impl SourceAdapter for ObservationAdapter {
         "Test"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        if self.include_session {
-            return Ok(vec![RawSession::search_only(
+    fn scan(
+        &self,
+        context: &AdapterSyncContext,
+        settings: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if let Some(path) = &self.failing_path {
+            let entry = FileScanEntry {
+                session_id: "observed".to_string(),
+                stat_target: path.clone(),
+                directory: None,
+            };
+            let scan = file_scan::run_file_scan_with_options(
+                context,
+                settings.since_ts,
+                Default::default(),
+                vec![entry],
+                |_, _| anyhow::bail!("injected parse failure"),
+            )?;
+            return Ok(scan.into());
+        }
+        let sessions = if self.include_session {
+            vec![RawSession::search_only(
                 "new",
                 self.directory.map(str::to_string),
                 1_000,
@@ -130,44 +132,19 @@ impl SourceAdapter for ObservationAdapter {
                     content: "new".to_string(),
                     timestamp: Some(2_000),
                 }],
-            )]);
+            )]
+        } else {
+            Vec::new()
+        };
+        Ok(SyncScanResult {
+            sessions,
+            observations: vec![SourceObservation {
+                source_id: "observed".to_string(),
+                source_file_path: Some("/tmp/observed.jsonl".to_string()),
+            }],
+            ..Default::default()
         }
-        Ok(Vec::new())
-    }
-
-    fn scan_for_sync_output(
-        &self,
-        context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        _include_events: bool,
-        _force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        if let Some(path) = &self.failing_path {
-            let entry = FileScanEntry {
-                session_id: "observed".to_string(),
-                stat_target: path.clone(),
-                directory: None,
-            };
-            let scan = file_scan::run_file_scan_with_options(
-                context,
-                since_ts,
-                Default::default(),
-                vec![entry],
-                |_, _| anyhow::bail!("injected parse failure"),
-            )?;
-            return Ok(Some(SyncScanOutput { scan, reconcile: None }));
-        }
-        Ok(Some(SyncScanOutput {
-            scan: SyncScanResult {
-                sessions: self.scan()?,
-                stats: Default::default(),
-                observations: vec![SourceObservation {
-                    source_id: "observed".to_string(),
-                    source_file_path: Some("/tmp/observed.jsonl".to_string()),
-                }],
-            },
-            reconcile: None,
-        }))
+        .into())
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
@@ -184,7 +161,11 @@ impl SourceAdapter for StaticAdapter {
         "Test"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
+    fn scan(
+        &self,
+        _: &AdapterSyncContext,
+        settings: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let messages = self
             .messages
             .iter()
@@ -198,23 +179,11 @@ impl SourceAdapter for StaticAdapter {
         let mut raw =
             RawSession::search_only("raw1", None, 1_000, Some(self.updated_at), None, messages);
         raw.source_file_path = self.source_file_path.map(str::to_string);
-        Ok(vec![raw])
-    }
-
-    fn scan_for_sync(
-        &self,
-        _context: &AdapterSyncContext,
-        _since_ts: Option<i64>,
-        _include_events: bool,
-    ) -> anyhow::Result<Option<crate::adapters::SyncScanResult>> {
-        if !self.optimized {
-            return Ok(None);
+        let sessions = vec![raw];
+        if !self.optimized || settings.force {
+            return Ok(SyncScanOutput::from_sessions(sessions));
         }
-        Ok(Some(crate::adapters::SyncScanResult {
-            sessions: self.scan()?,
-            stats: Default::default(),
-            observations: Vec::new(),
-        }))
+        Ok(SyncScanResult { sessions, ..Default::default() }.into())
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
@@ -236,17 +205,11 @@ impl SourceAdapter for StreamingAdapter {
         "Test"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        anyhow::bail!("full scan is not expected")
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        _include_events: bool,
-        _force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        settings: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let entries = ["a", "b"].map(|id| {
             let stat_target = self.dir.join(id);
             std::fs::write(&stat_target, id).unwrap();
@@ -254,7 +217,7 @@ impl SourceAdapter for StreamingAdapter {
         });
         let scan = file_scan::run_file_scan_with_options(
             context,
-            since_ts,
+            settings.since_ts,
             file_scan::FileScanOptions { stream_sessions: true, ..Default::default() },
             entries,
             |entry, mtime_ms| {
@@ -276,13 +239,13 @@ impl SourceAdapter for StreamingAdapter {
             },
         )?;
         assert!(scan.sessions.is_empty());
-        Ok(Some(SyncScanOutput {
+        Ok(SyncScanOutput {
             scan,
             reconcile: Some(ReconcilePlan::CompleteLiveSet(HashSet::from([
                 "a".to_string(),
                 "b".to_string(),
             ]))),
-        }))
+        })
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
@@ -539,8 +502,14 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
         fn label(&self) -> &str {
             "Claude Code"
         }
-        fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-            Ok(["existing", "new", "excluded"]
+        fn scan(
+            &self,
+            _: &AdapterSyncContext,
+            settings: ScanSettings,
+        ) -> anyhow::Result<SyncScanOutput> {
+            assert_eq!(settings.since_ts, None);
+            assert!(settings.include_events);
+            let sessions: Vec<_> = ["existing", "new", "excluded"]
                 .into_iter()
                 .map(|id| {
                     let mut raw = RawSession::search_only(
@@ -580,19 +549,8 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
                         2,
                     )
                 })
-                .collect())
-        }
-        fn scan_for_sync_output(
-            &self,
-            _: &AdapterSyncContext,
-            since: Option<i64>,
-            include_events: bool,
-            _: bool,
-        ) -> anyhow::Result<Option<SyncScanOutput>> {
-            assert_eq!(since, None);
-            assert!(include_events);
-            let sessions = self.scan()?;
-            Ok(Some(SyncScanOutput {
+                .collect();
+            Ok(SyncScanOutput {
                 reconcile: Some(ReconcilePlan::CompleteLiveSet(
                     sessions.iter().map(|raw| raw.source_id.clone()).collect(),
                 )),
@@ -601,12 +559,14 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
                     stats: crate::adapters::SyncScanStats { parsed: 3, ..Default::default() },
                     observations: Vec::new(),
                 },
-            }))
+            })
         }
+
         fn resume_command(&self, _: &str) -> Option<ResumeCommand> {
             None
         }
     }
+
     let adapters: Vec<Box<dyn SourceAdapter>> = vec![Box::new(HistoryAdapter)];
     let mut job = global_job(&adapters);
     job.options.usage_only = true;
@@ -720,13 +680,13 @@ impl SourceAdapter for TwoProjectAdapter {
         "Test"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
+    fn scan(&self, _: &AdapterSyncContext, _: ScanSettings) -> anyhow::Result<SyncScanOutput> {
         let message = |content: &str| RawMessage {
             role: Role::User,
             content: content.to_string(),
             timestamp: Some(1_000),
         };
-        Ok(vec![
+        Ok(SyncScanOutput::from_sessions(vec![
             RawSession::search_only(
                 "inside",
                 Some("/repo/root/nested".to_string()),
@@ -743,7 +703,7 @@ impl SourceAdapter for TwoProjectAdapter {
                 None,
                 vec![message("outside")],
             ),
-        ])
+        ]))
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {

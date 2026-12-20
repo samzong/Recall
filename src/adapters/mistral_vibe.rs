@@ -8,7 +8,8 @@ use tracing::warn;
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions, FileScanSnapshot};
 use crate::adapters::json_util::rfc3339_ms;
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, paths,
+    AdapterSyncContext, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    SyncScanResult, paths,
 };
 
 mod legacy;
@@ -47,32 +48,29 @@ impl SourceAdapter for MistralVibeAdapter {
         Some(ResumeCommand::new("vibe", &["--", &prompt]))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(root) = sessions_root() else { return Ok(Vec::new()) };
-        let mut sessions = Vec::new();
-        let entries = collect_entries(&root)?;
-        let parents = legacy::parents(&entries);
-        for entry in entries {
-            let parent = parents.get(&entry.session_id).map(|(_, path)| path.as_path());
-            let Some(before) = snapshot(&entry, parent, 0) else { continue };
-            let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true, parent)?;
-            if snapshot(&entry, parent, 0).as_ref() == Some(&before) {
-                sessions.extend(raw);
-            }
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(root) = sessions_root() else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(scan_at(&root, context, since_ts, include_events)?))
+        if force {
+            let mut sessions = Vec::new();
+            let entries = collect_entries(&root)?;
+            let parents = legacy::parents(&entries);
+            for entry in entries {
+                let parent = parents.get(&entry.session_id).map(|(_, path)| path.as_path());
+                let Some(before) = snapshot(&entry, parent, 0) else { continue };
+                let raw = parse_entry(entry.clone(), before.effective_mtime_ms(), true, parent)?;
+                if snapshot(&entry, parent, 0).as_ref() == Some(&before) {
+                    sessions.extend(raw);
+                }
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(scan_at(&root, context, since_ts, include_events)?.into())
     }
 }
 

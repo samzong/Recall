@@ -1,4 +1,5 @@
 use super::*;
+use crate::adapters::RawSession;
 use crate::types::{FileOperation, Role};
 use serde_json::{Value, json};
 

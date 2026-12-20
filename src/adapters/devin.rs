@@ -8,8 +8,8 @@ use tracing::warn;
 use crate::adapters::events::{self, EventContext};
 use crate::adapters::json_util::{rfc3339_ms, usage_json_count};
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, RawUsageEvent, ResumeCommand, SourceAdapter,
-    SyncScanResult, SyncScanStats,
+    AdapterSyncContext, RawMessage, RawSession, RawUsageEvent, ResumeCommand, ScanSettings,
+    SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats,
 };
 use crate::adapters::{opencode, paths, sync_state};
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, Role};
@@ -55,23 +55,20 @@ impl SourceAdapter for DevinAdapter {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some((conn, db_path)) = open_sessions_db()? else {
-            return Ok(vec![]);
-        };
-        Ok(scan_db(&conn, &db_path, None, None, true)?.sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some((conn, db_path)) = open_sessions_db()? else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(scan_db(&conn, &db_path, Some(context), since_ts, include_events)?))
+        if force {
+            return Ok(SyncScanOutput::from_sessions(
+                scan_db(&conn, &db_path, None, None, true)?.sessions,
+            ));
+        }
+        Ok(scan_db(&conn, &db_path, Some(context), since_ts, include_events)?.into())
     }
 }
 

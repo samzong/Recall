@@ -11,7 +11,10 @@ Start with search. Add usage only when the tool exposes token data.
 Create `src/adapters/<tool>.rs`:
 
 ```rust
-use crate::adapters::{RawMessage, RawSession, SourceAdapter};
+use crate::adapters::{
+    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SyncScanOutput,
+};
 use crate::types::Role;
 
 pub(crate) struct MyToolAdapter;
@@ -20,13 +23,14 @@ impl SourceAdapter for MyToolAdapter {
     fn id(&self) -> &str { "my-tool" }       // stored in DB, used for filtering
     fn label(&self) -> &str { "MT" }          // short label shown in TUI
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        // Return empty vec if the tool is not installed
+    fn resume_command(&self, _: &str) -> Option<ResumeCommand> { None }
+
+    fn scan(&self, _: &AdapterSyncContext, _: ScanSettings) -> anyhow::Result<SyncScanOutput> {
         let data_dir = dirs::home_dir()
             .ok_or_else(|| anyhow::anyhow!("no home dir"))?
             .join(".my-tool");
         if !data_dir.exists() {
-            return Ok(vec![]);
+            return Ok(SyncScanOutput::default());
         }
 
         let mut sessions = Vec::new();
@@ -53,7 +57,7 @@ impl SourceAdapter for MyToolAdapter {
             ],
         ));
 
-        Ok(sessions)
+        Ok(SyncScanOutput::from_sessions(sessions))
     }
 }
 ```
@@ -150,7 +154,7 @@ Usage event rules:
 
 ## Guidelines
 
-- If the tool is not installed, return `Ok(vec![])` -- never error on missing data.
+- If the tool is not installed, return `Ok(SyncScanOutput::default())`.
 - Open external databases read-only (`SQLITE_OPEN_READ_ONLY`) to avoid locking the user's data.
 - Extract only `text` content. Skip tool calls, images, and internal metadata.
 - Use `tracing::warn!` for recoverable parse errors, skip the session, and continue.

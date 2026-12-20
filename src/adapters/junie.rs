@@ -12,7 +12,8 @@ use crate::adapters::json_util::{json_i64, jsonl_indexed, usage_json_i64};
 use crate::adapters::paths;
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult,
+    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
+    SyncScanOutput, SyncScanResult,
 };
 use crate::db::store::IndexedSessionMeta;
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role};
@@ -40,33 +41,30 @@ impl SourceAdapter for JunieAdapter {
     fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
         Some(ResumeCommand { program: "junie".into(), args: vec!["--prompt".into(), prompt] })
     }
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(root) = sessions_root() else {
-            return Ok(vec![]);
-        };
-        let index = read_index(&root)?;
-        let mut sessions = Vec::new();
-        for entry in collect_entries(&root)? {
-            let Some(before) = session_snapshot(&entry, &index) else {
-                continue;
-            };
-            let session = parse_entry(entry.clone(), before.effective_mtime_ms(), true, &index)?;
-            if session_snapshot(&entry, &index).as_ref() == Some(&before) {
-                sessions.extend(session);
-            }
-        }
-        Ok(sessions)
-    }
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(root) = sessions_root() else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(scan_for_sync_at(&root, context, since_ts, include_events)?))
+        if force {
+            let index = read_index(&root)?;
+            let mut sessions = Vec::new();
+            for entry in collect_entries(&root)? {
+                let Some(before) = session_snapshot(&entry, &index) else {
+                    continue;
+                };
+                let session =
+                    parse_entry(entry.clone(), before.effective_mtime_ms(), true, &index)?;
+                if session_snapshot(&entry, &index).as_ref() == Some(&before) {
+                    sessions.extend(session);
+                }
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(scan_for_sync_at(&root, context, since_ts, include_events)?.into())
     }
 }
 

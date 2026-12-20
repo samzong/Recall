@@ -142,11 +142,7 @@ pub(crate) fn scan_native_for_restore(
             }
             Ok(())
         };
-        super::scan_adapter(
-            adapter.as_ref(),
-            &context.with_session_sink(&mut sink),
-            super::ScanSettings { since_ts: None, include_events: true, force: true },
-        )
+        adapter.scan(&context.with_session_sink(&mut sink), adapters::ScanSettings::FULL)
     };
     let Ok(output) = scan else {
         return Ok(None);

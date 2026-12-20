@@ -12,8 +12,8 @@ use crate::adapters::SyncScanResult;
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::{
-    AdapterSyncContext, InventoryIssue, RawMessage, RawSession, ResumeCommand, SourceAdapter,
-    SyncScanOutput, first_timestamp, prompt_start,
+    AdapterSyncContext, InventoryIssue, RawMessage, RawSession, ResumeCommand, ScanSettings,
+    SourceAdapter, SyncScanOutput, first_timestamp, prompt_start,
 };
 use crate::types::{ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role, ThreadRole};
 
@@ -115,43 +115,22 @@ impl SourceAdapter for Format {
         Some(USAGE_PARSER_VERSION)
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        scan(&self.directories()?.0, *self)
-    }
-
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
+        settings: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let (dirs, missing, issues) = self.directories()?;
-        scan_for_sync_output_with_issues(
-            &dirs,
-            &missing,
-            issues,
-            context,
-            since_ts,
-            include_events,
-            force,
-            *self,
-        )
-        .map(Some)
+        scan_for_sync_output(&dirs, &missing, issues, context, settings, *self)
     }
 }
 
+#[cfg(test)]
 pub(super) fn scan(session_dirs: &[PathBuf], format: Format) -> anyhow::Result<Vec<RawSession>> {
-    let mut sessions = Vec::new();
-    for entry in collect_entries(session_dirs, format) {
-        let Some(mtime_ms) = file_scan::stat_mtime_ms(&entry.stat_target) else {
-            continue;
-        };
-        if let Some(raw) = parse_session_file(entry, mtime_ms, true, format)? {
-            sessions.push(raw);
-        }
-    }
-    Ok(sessions)
+    let context = AdapterSyncContext::empty_for_test(format.id());
+    Ok(scan_for_sync_output(session_dirs, &[], Vec::new(), &context, ScanSettings::FULL, format)?
+        .scan
+        .sessions)
 }
 
 struct ParsedSession {
@@ -165,37 +144,12 @@ struct ParsedSession {
     parent_session: Option<String>,
 }
 
-#[cfg(test)]
-pub(super) fn scan_for_sync_output(
-    session_dirs: &[PathBuf],
-    missing_dirs: &[PathBuf],
-    context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-    force: bool,
-    format: Format,
-) -> anyhow::Result<SyncScanOutput> {
-    scan_for_sync_output_with_issues(
-        session_dirs,
-        missing_dirs,
-        Vec::new(),
-        context,
-        since_ts,
-        include_events,
-        force,
-        format,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn scan_for_sync_output_with_issues(
+pub(crate) fn scan_for_sync_output(
     session_dirs: &[PathBuf],
     missing_dirs: &[PathBuf],
     extra_issues: Vec<crate::adapters::InventoryIssue>,
     context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
-    force: bool,
+    ScanSettings { since_ts, include_events, force }: ScanSettings,
     format: Format,
 ) -> anyhow::Result<SyncScanOutput> {
     if session_dirs.is_empty() {

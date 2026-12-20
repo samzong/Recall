@@ -13,7 +13,8 @@ use crate::adapters::file_scan::{self, FileMetadataSnapshot, FileScanEntry, File
 use crate::adapters::json_util::{json_i64, jsonl_indexed};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, first_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    first_timestamp,
 };
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role};
 
@@ -45,37 +46,32 @@ impl SourceAdapter for MuseCodeAdapter {
         Some(crate::adapters::prompt_start("muse", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let Some(root) = sessions_root() else {
-            return Ok(vec![]);
-        };
-        let mut sessions = Vec::new();
-        for entry in collect_entries(&root) {
-            let Some(snapshot) = session_snapshot(&entry) else {
-                continue;
-            };
-            let mtime_ms = snapshot.effective_mtime_ms();
-            let path = entry.clone();
-            let raw = parse_entry(entry, mtime_ms, true)?;
-            if session_snapshot(&path).as_ref() != Some(&snapshot) {
-                debug!("skipping unstable Muse session {}", path.stat_target.display());
-                continue;
-            }
-            sessions.extend(raw);
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(root) = sessions_root() else {
-            return Ok(Some(SyncScanResult::default()));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(file_scan::run_file_scan_with_options_and_snapshot(
+        if force {
+            let mut sessions = Vec::new();
+            for entry in collect_entries(&root) {
+                let Some(snapshot) = session_snapshot(&entry) else {
+                    continue;
+                };
+                let mtime_ms = snapshot.effective_mtime_ms();
+                let path = entry.clone();
+                let raw = parse_entry(entry, mtime_ms, true)?;
+                if session_snapshot(&path).as_ref() != Some(&snapshot) {
+                    debug!("skipping unstable Muse session {}", path.stat_target.display());
+                    continue;
+                }
+                sessions.extend(raw);
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
+        Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
             since_ts,
             FileScanOptions {
@@ -87,7 +83,8 @@ impl SourceAdapter for MuseCodeAdapter {
             collect_entries(&root),
             session_snapshot,
             |entry, mtime_ms| parse_entry(entry, mtime_ms, include_events),
-        )?))
+        )?
+        .into())
     }
 }
 

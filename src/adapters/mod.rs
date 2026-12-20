@@ -61,34 +61,27 @@ use std::path::{Path, PathBuf};
 
 use crate::types::{RawSessionEvent, RawUsageEvent, Role};
 
+#[derive(Clone, Copy)]
+pub(crate) struct ScanSettings {
+    pub(crate) since_ts: Option<i64>,
+    pub(crate) include_events: bool,
+    pub(crate) force: bool,
+}
+
+impl ScanSettings {
+    pub(crate) const FULL: Self = Self { since_ts: None, include_events: true, force: true };
+}
+
 pub(crate) trait SourceAdapter {
     fn id(&self) -> &str;
     fn label(&self) -> &str;
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>>;
-    fn usage_parser_version(&self) -> Option<u32> {
-        None
-    }
-    fn scan_for_sync(
-        &self,
-        _context: &AdapterSyncContext,
-        _since_ts: Option<i64>,
-        _include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(None)
-    }
-    fn scan_for_sync_output(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-        force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        if force {
-            return Ok(None);
-        }
-        Ok(self
-            .scan_for_sync(context, since_ts, include_events)?
-            .map(|scan| SyncScanOutput { scan, reconcile: None }))
+        settings: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput>;
+    fn usage_parser_version(&self) -> Option<u32> {
+        None
     }
     fn resume_command(&self, source_id: &str) -> Option<ResumeCommand>;
     fn app_command(&self, _source_id: &str) -> Option<ResumeCommand> {
@@ -169,9 +162,28 @@ pub(crate) struct SourceObservation {
     pub(crate) source_file_path: Option<String>,
 }
 
+#[derive(Default)]
 pub(crate) struct SyncScanOutput {
     pub(crate) scan: SyncScanResult,
     pub(crate) reconcile: Option<ReconcilePlan>,
+}
+
+impl SyncScanOutput {
+    pub(crate) fn from_sessions(sessions: Vec<RawSession>) -> Self {
+        let parsed = sessions.len() as u32;
+        SyncScanResult {
+            sessions,
+            stats: SyncScanStats { candidates: parsed, parsed, ..Default::default() },
+            ..Default::default()
+        }
+        .into()
+    }
+}
+
+impl From<SyncScanResult> for SyncScanOutput {
+    fn from(scan: SyncScanResult) -> Self {
+        Self { scan, reconcile: None }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

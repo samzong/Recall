@@ -5,7 +5,7 @@ use tracing::debug;
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::cline;
 use crate::adapters::paths;
-use crate::adapters::{RawSession, ResumeCommand, SourceAdapter, SyncScanResult};
+use crate::adapters::{ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput};
 
 const EXTENSION_ID: &str = "rooveterinaryinc.roo-cline";
 
@@ -28,23 +28,25 @@ impl SourceAdapter for RooAdapter {
         None
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        cline::scan_task_dirs(&resolve_tasks_dirs(), cline::TaskDialect::Roo)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
-        Ok(Some(cline::scan_task_dirs_for_sync(
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            return Ok(SyncScanOutput::from_sessions(cline::scan_task_dirs(
+                &resolve_tasks_dirs(),
+                cline::TaskDialect::Roo,
+            )?));
+        }
+        Ok(cline::scan_task_dirs_for_sync(
             &resolve_tasks_dirs(),
             context,
             since_ts,
             include_events,
             cline::TaskDialect::Roo,
-        )?))
+        )?
+        .into())
     }
 }
 

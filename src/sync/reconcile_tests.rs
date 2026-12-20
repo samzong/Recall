@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use super::{SyncJob, SyncRunOptions};
 use crate::adapters::{
-    AdapterSyncContext, RawSession, ReconcilePlan, ResumeCommand, SourceAdapter, SyncScanOutput,
+    AdapterSyncContext, ReconcilePlan, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
     SyncScanResult,
 };
 use crate::config::AppConfig;
@@ -23,21 +23,8 @@ impl SourceAdapter for StaticReconcileAdapter {
         "TST"
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        Ok(Vec::new())
-    }
-
-    fn scan_for_sync_output(
-        &self,
-        _context: &AdapterSyncContext,
-        _since_ts: Option<i64>,
-        _include_events: bool,
-        _force: bool,
-    ) -> anyhow::Result<Option<SyncScanOutput>> {
-        Ok(Some(SyncScanOutput {
-            scan: SyncScanResult::default(),
-            reconcile: Some(self.plan.clone()),
-        }))
+    fn scan(&self, _: &AdapterSyncContext, _: ScanSettings) -> anyhow::Result<SyncScanOutput> {
+        Ok(SyncScanOutput { scan: SyncScanResult::default(), reconcile: Some(self.plan.clone()) })
     }
 
     fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {

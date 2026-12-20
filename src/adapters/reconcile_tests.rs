@@ -8,7 +8,7 @@ use crate::adapters::droid;
 use crate::adapters::gemini;
 use crate::adapters::opencode;
 use crate::adapters::pi_session::{self, Format};
-use crate::adapters::{AdapterSyncContext, ReconcilePlan};
+use crate::adapters::{AdapterSyncContext, ReconcilePlan, ScanSettings};
 use crate::db::store::Store;
 use crate::types::Session;
 
@@ -52,9 +52,7 @@ fn claude_code_reconcile_tracks_live_and_fails_closed_on_missing_or_unreadable_r
             &[SessionRoot::ConfigDir(dir.path().to_path_buf())],
             &[],
             &ctx,
-            Some(i64::MAX),
-            true,
-            force,
+            ScanSettings { since_ts: Some(i64::MAX), include_events: true, force },
             "claude-code",
         )
         .unwrap();
@@ -68,9 +66,7 @@ fn claude_code_reconcile_tracks_live_and_fails_closed_on_missing_or_unreadable_r
         &[],
         &[dir.path().to_path_buf()],
         &ctx,
-        None,
-        true,
-        false,
+        ScanSettings { since_ts: None, include_events: true, force: false },
         "claude-code",
     )
     .unwrap();
@@ -87,9 +83,7 @@ fn claude_code_reconcile_tracks_live_and_fails_closed_on_missing_or_unreadable_r
             &[SessionRoot::ConfigDir(dir.path().to_path_buf())],
             &[],
             &ctx,
-            None,
-            true,
-            false,
+            ScanSettings { since_ts: None, include_events: true, force: false },
             "claude-code",
         )
         .unwrap();
@@ -185,10 +179,9 @@ fn pi_reconcile_preserves_header_id_mismatch_and_prunes_deleted_files() {
     let output = pi_session::scan_for_sync_output(
         &[dir.path().to_path_buf()],
         &[],
+        Vec::new(),
         &ctx,
-        Some(i64::MAX),
-        true,
-        false,
+        ScanSettings { since_ts: Some(i64::MAX), include_events: true, force: false },
         Format::Pi,
     )
     .unwrap();
@@ -199,10 +192,9 @@ fn pi_reconcile_preserves_header_id_mismatch_and_prunes_deleted_files() {
     let unavailable = pi_session::scan_for_sync_output(
         &[],
         &[dir.path().to_path_buf()],
+        Vec::new(),
         &ctx,
-        None,
-        true,
-        false,
+        ScanSettings { since_ts: None, include_events: true, force: false },
         Format::Pi,
     )
     .unwrap();
@@ -330,10 +322,9 @@ fn unscanned_roots_and_fail_closed_subroots_preserve_live_sessions() {
         pi_session::scan_for_sync_output(
             &[active_root],
             &[],
+            Vec::new(),
             &ctx,
-            Some(i64::MAX),
-            true,
-            false,
+            ScanSettings { since_ts: Some(i64::MAX), include_events: true, force: false },
             Format::Pi,
         )
         .unwrap()
@@ -399,14 +390,12 @@ fn unscanned_roots_and_fail_closed_subroots_preserve_live_sessions() {
         assert!(!dirs.is_empty());
         assert!(!issues.is_empty());
         let ctx = AdapterSyncContext::from_store_for_test(&store, "omp").unwrap();
-        let omp_out = pi_session::scan_for_sync_output_with_issues(
+        let omp_out = pi_session::scan_for_sync_output(
             &dirs,
             &missing,
             issues,
             &ctx,
-            None,
-            true,
-            false,
+            ScanSettings { since_ts: None, include_events: true, force: false },
             Format::Omp,
         )
         .unwrap();

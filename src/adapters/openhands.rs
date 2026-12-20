@@ -15,7 +15,7 @@ use crate::adapters::file_scan::{
 };
 use crate::adapters::json_util::{json_i64, rfc3339_ms};
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SyncScanResult, SyncScanStats,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
     first_timestamp, last_timestamp,
 };
 use crate::types::{
@@ -57,24 +57,18 @@ impl SourceAdapter for OpenHandsAdapter {
         Some(crate::adapters::prompt_start("openhands", prompt))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        scan_conversations(conversations_dir())
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
         let Some(root) = conversations_dir() else {
-            return Ok(Some(SyncScanResult {
-                sessions: Vec::new(),
-                stats: SyncScanStats::default(),
-                observations: Vec::new(),
-            }));
+            return Ok(SyncScanOutput::default());
         };
-        Ok(Some(file_scan::run_file_scan_with_options_and_snapshot(
+        if force {
+            return Ok(SyncScanOutput::from_sessions(scan_conversations(&root)?));
+        }
+        Ok(file_scan::run_file_scan_with_options_and_snapshot(
             context,
             since_ts,
             FileScanOptions {
@@ -83,10 +77,11 @@ impl SourceAdapter for OpenHandsAdapter {
                 event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
                 metadata_parser_version: None,
             },
-            collect_conversation_entries(&Some(root)),
+            collect_conversation_entries(&root),
             conversation_snapshot,
             |entry, mtime_ms| parse_conversation_entry(entry, Some(mtime_ms), include_events),
-        )?))
+        )?
+        .into())
     }
 }
 
@@ -125,9 +120,9 @@ fn conversations_dir_from(
         })
 }
 
-fn scan_conversations(root: Option<PathBuf>) -> anyhow::Result<Vec<RawSession>> {
+fn scan_conversations(root: &Path) -> anyhow::Result<Vec<RawSession>> {
     let mut sessions = Vec::new();
-    for entry in collect_conversation_entries(&root) {
+    for entry in collect_conversation_entries(root) {
         let mtime_ms = conversation_snapshot(&entry).map(|snapshot| snapshot.effective_mtime_ms());
         if let Some(raw) = parse_conversation_entry(entry, mtime_ms, true)? {
             sessions.push(raw);
@@ -136,10 +131,7 @@ fn scan_conversations(root: Option<PathBuf>) -> anyhow::Result<Vec<RawSession>> 
     Ok(sessions)
 }
 
-fn collect_conversation_entries(root: &Option<PathBuf>) -> Vec<FileScanEntry> {
-    let Some(root) = root else {
-        return Vec::new();
-    };
+fn collect_conversation_entries(root: &Path) -> Vec<FileScanEntry> {
     let read = match fs::read_dir(root) {
         Ok(read) => read,
         Err(err) => {
@@ -896,7 +888,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let conversation = root.path().join("sdk-conv-1");
         copy_tree(&fixtures_dir().join("sdk-layout"), &conversation);
-        let entry = collect_conversation_entries(&Some(root.path().to_path_buf())).pop().unwrap();
+        let entry = collect_conversation_entries(root.path()).pop().unwrap();
         let before = conversation_snapshot(&entry).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(10));
         fs::write(
@@ -933,7 +925,7 @@ mod tests {
 
     #[test]
     fn scan_uses_stat_target_mtime() {
-        let sessions = scan_conversations(Some(fixtures_dir())).unwrap();
+        let sessions = scan_conversations(&fixtures_dir()).unwrap();
         let sdk =
             sessions.iter().find(|session| session.source_id == "sdk-layout").expect("sdk-layout");
         assert_ne!(sdk.updated_at, Some(0));
@@ -946,7 +938,7 @@ mod tests {
         copy_tree(&fixtures_dir().join("sdk-layout"), &root.path().join("sdk-conv-1"));
         copy_tree(&fixtures_dir().join("docs-layout"), &root.path().join("abc123def456"));
         fs::create_dir_all(root.path().join("empty")).unwrap();
-        let mut ids: Vec<_> = collect_conversation_entries(&Some(root.path().to_path_buf()))
+        let mut ids: Vec<_> = collect_conversation_entries(root.path())
             .into_iter()
             .map(|entry| entry.session_id)
             .collect();

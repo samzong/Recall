@@ -11,8 +11,8 @@ use crate::adapters::events::{self, EventContext};
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, SourceAdapter, SourceObservation, SyncScanResult,
-    SyncScanStats, first_timestamp, last_timestamp,
+    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SourceObservation,
+    SyncScanOutput, SyncScanResult, first_timestamp, last_timestamp,
 };
 use crate::db::store::SessionPath;
 use crate::types::{CommandEvidenceStatus, FileEvidence, FileOperation, RawSessionEvent, Role};
@@ -34,24 +34,22 @@ impl SourceAdapter for KiroAdapter {
         Some(ResumeCommand::new("kiro-cli", &["chat", "--resume-id", source_id]))
     }
 
-    fn scan(&self) -> anyhow::Result<Vec<RawSession>> {
-        let mut sessions = scan_file_sessions();
-        let covered = covered_ids(&sessions);
-        for session in scan_sqlite_sessions() {
-            if covered_contains(&covered, &session.source_id) {
-                continue;
-            }
-            sessions.push(session);
-        }
-        Ok(sessions)
-    }
-
-    fn scan_for_sync(
+    fn scan(
         &self,
         context: &AdapterSyncContext,
-        since_ts: Option<i64>,
-        include_events: bool,
-    ) -> anyhow::Result<Option<SyncScanResult>> {
+        ScanSettings { since_ts, include_events, force }: ScanSettings,
+    ) -> anyhow::Result<SyncScanOutput> {
+        if force {
+            let mut sessions = scan_file_sessions();
+            let covered = covered_ids(&sessions);
+            for session in scan_sqlite_sessions() {
+                if covered_contains(&covered, &session.source_id) {
+                    continue;
+                }
+                sessions.push(session);
+            }
+            return Ok(SyncScanOutput::from_sessions(sessions));
+        }
         let mut result = if let Some(sessions_dir) = resolve_sessions_dir() {
             file_scan::run_file_scan_with_options_and_snapshot(
                 context,
@@ -66,11 +64,7 @@ impl SourceAdapter for KiroAdapter {
                 parse_kiro_file_entry,
             )?
         } else {
-            SyncScanResult {
-                sessions: Vec::new(),
-                stats: SyncScanStats::default(),
-                observations: Vec::new(),
-            }
+            SyncScanResult::default()
         };
 
         let paths = context.session_paths().cloned().collect::<Vec<_>>();
@@ -85,7 +79,7 @@ impl SourceAdapter for KiroAdapter {
             result.stats.candidates += 1;
             result.stats.parsed += 1;
         }
-        Ok(Some(result))
+        Ok(result.into())
     }
 }
 
@@ -1085,24 +1079,13 @@ mod tests {
 
     #[test]
     fn observed_file_sessions_are_covered_before_sqlite_overlay() {
-        let result = SyncScanResult {
-            sessions: Vec::new(),
-            stats: SyncScanStats::default(),
-            observations: vec![crate::adapters::SourceObservation {
-                source_id: "file-1".to_string(),
-                source_file_path: Some("/tmp/file.jsonl".to_string()),
-            }],
-        };
+        let observations = [SourceObservation {
+            source_id: "file-1".to_string(),
+            source_file_path: Some("/tmp/file.jsonl".to_string()),
+        }];
         let paths = [session_path("file-1", None)];
-
-        let covered = covered_for_sqlite(&result.sessions, &result.observations, &paths);
-
-        assert!(
-            result
-                .observations
-                .iter()
-                .all(|observation| covered_contains(&covered, &observation.source_id))
-        );
+        let covered = covered_for_sqlite(&[], &observations, &paths);
+        assert!(covered_contains(&covered, "file-1"));
     }
 
     #[test]
