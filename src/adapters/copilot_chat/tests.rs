@@ -5,13 +5,6 @@ use crate::types::{
     CommandEvidenceStatus, EvidenceVisibility, FileEvidenceKind, FileOperation, Role, Session,
 };
 
-fn temp_root(label: &str) -> PathBuf {
-    let root =
-        std::env::temp_dir().join(format!("recall-cch-test-{}-{}", label, uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    root
-}
-
 fn write_jsonl(path: &Path, lines: &[&str]) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
@@ -30,8 +23,8 @@ fn sample_jsonl_lines() -> [&'static str; 4] {
 
 #[test]
 fn parse_jsonl_replays_patches_and_skips_thinking() {
-    let root = temp_root("jsonl");
-    let path = root.join("sess-1.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("sess-1.jsonl");
     write_jsonl(&path, &sample_jsonl_lines());
 
     let session = parse_chat_session_for_entry(
@@ -62,14 +55,12 @@ fn parse_jsonl_replays_patches_and_skips_thinking() {
     assert_eq!(session.events[1].files[0].kind, FileEvidenceKind::Observation);
     assert_eq!(session.events[1].source_event_id.as_deref(), Some("r1"));
     assert!(session.events[1].tool_call_id.is_none());
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn parse_json_snapshot_extracts_requests() {
-    let root = temp_root("json");
-    let path = root.join("sess-2.json");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("sess-2.json");
     let payload = "€★".repeat(3000);
     let doc = serde_json::json!({
         "version": 3, "sessionId": "sess-2", "creationDate": 1700000000000i64,
@@ -161,13 +152,12 @@ fn parse_json_snapshot_extracts_requests() {
         assert!(event.files.iter().all(|file| file.cwd.is_none() && file.target.is_none()));
         assert!(event.status.is_none());
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn truncated_jsonl_keeps_replayed_prefix() {
-    let root = temp_root("trunc");
-    let path = root.join("trunc.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("trunc.jsonl");
     write_jsonl(
         &path,
         &[
@@ -183,13 +173,12 @@ fn truncated_jsonl_keeps_replayed_prefix() {
     .unwrap();
     assert_eq!(session.messages[0].content, "keep");
     assert_eq!(session.messages[1].content, "ok");
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn jsonl_rejects_corrupt_middle() {
-    let root = temp_root("corrupt");
-    let path = root.join("middle.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("middle.jsonl");
     write_jsonl(
         &path,
         &[
@@ -198,26 +187,24 @@ fn jsonl_rejects_corrupt_middle() {
             r#"{"kind":1,"k":["requests",0,"response"],"v":[1]}"#,
         ],
     );
-    assert!(load_chat_document(&path).is_none());
-    fs::remove_dir_all(root).unwrap();
+    assert!(load_chat_document(&path).unwrap().is_none());
 }
 
 #[test]
 fn jsonl_rejects_read_errors() {
-    let root = temp_root("read-error");
-    let path = root.join("read-error.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("read-error.jsonl");
     let initial = sample_jsonl_lines().join("\n") + "\n";
     for suffix in [b"\xff\n".as_slice(), b"{broken\n \n\xff\n"] {
         fs::write(&path, [initial.as_bytes(), suffix].concat()).unwrap();
-        assert!(load_chat_document(&path).is_none());
+        assert!(load_chat_document(&path).unwrap().is_none());
     }
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn jsonl_rejects_invalid_mutations() {
-    let root = temp_root("invalid-mutation");
-    let path = root.join("invalid.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("invalid.jsonl");
     let initial = r#"{"kind":0,"v":{"items":[{"response":[]}]}}"#;
     let mutations = [
         r#"{"kind":1,"k":["items",100000],"v":{}}"#,
@@ -243,19 +230,18 @@ fn jsonl_rejects_invalid_mutations() {
     ];
     for mutation in mutations {
         write_jsonl(&path, &[initial, mutation, initial]);
-        assert!(load_chat_document(&path).is_none(), "{mutation}");
+        assert!(load_chat_document(&path).unwrap().is_none(), "{mutation}");
     }
     for mutation in &mutations[..4] {
         write_jsonl(&path, &[mutation, initial]);
-        assert!(load_chat_document(&path).is_none(), "{mutation}");
+        assert!(load_chat_document(&path).unwrap().is_none(), "{mutation}");
     }
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn jsonl_replays_undefined_sets() {
-    let root = temp_root("undefined");
-    let path = root.join("undefined.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("undefined.jsonl");
     write_jsonl(
         &path,
         &[
@@ -265,14 +251,16 @@ fn jsonl_replays_undefined_sets() {
             r#"{"kind":2,"k":["array"],"v":[3]}"#,
         ],
     );
-    assert_eq!(load_chat_document(&path), Some(serde_json::json!({"array": [null, 2, 3]})));
-    fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        load_chat_document(&path).unwrap(),
+        Some(serde_json::json!({"array": [null, 2, 3]}))
+    );
 }
 
 #[test]
 fn collect_prefers_jsonl_over_json_and_reads_workspace_folder() {
-    let root = temp_root("collect");
-    let user = root.join("User");
+    let root = tempfile::tempdir().unwrap();
+    let user = root.path().join("User");
     let ws = user.join("workspaceStorage").join("abc");
     fs::create_dir_all(ws.join("chatSessions")).unwrap();
     fs::write(ws.join("workspace.json"), r#"{"folder":"file:///Users/x/git/foo%20bar"}"#).unwrap();
@@ -287,16 +275,14 @@ fn collect_prefers_jsonl_over_json_and_reads_workspace_folder() {
     let entries = collect_chat_entries(&[user]);
     assert_eq!(entries.len(), 2);
     let sess = entries.iter().find(|entry| entry.session_id == "sess-1").unwrap();
-    assert!(sess.stat_target.extension().unwrap() == "jsonl");
+    assert_eq!(sess.stat_target.extension().unwrap(), "jsonl");
     assert_eq!(sess.directory.as_deref(), Some("/Users/x/git/foo bar"));
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn jsonl_kind_two_pushes_and_kind_three_deletes() {
-    let root = temp_root("push");
-    let path = root.join("sess-push.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("sess-push.jsonl");
     write_jsonl(
         &path,
         &[
@@ -314,13 +300,12 @@ fn jsonl_kind_two_pushes_and_kind_three_deletes() {
     .unwrap();
     assert_eq!(session.messages.len(), 2);
     assert_eq!(session.messages[1].content, "Hello.");
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn sync_tombstones_only_explicit_other_provider_and_can_rebuild() {
-    let root = temp_root("reconcile");
-    let user = root.join("User");
+    let root = tempfile::tempdir().unwrap();
+    let user = root.path().join("User");
     let dir = user.join("globalStorage").join("emptyWindowChatSessions");
     fs::create_dir_all(&dir).unwrap();
     let other_path = dir.join("other.json");
@@ -386,20 +371,18 @@ fn sync_tombstones_only_explicit_other_provider_and_can_rebuild() {
         Some(ReconcilePlan::ExactTombstones(ids)) if ids.is_empty()
     ));
     assert!(rebuilt.scan.sessions.iter().any(|session| session.source_id == "other"));
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn collect_includes_transferred_chat_sessions() {
-    let root = temp_root("xfer");
-    let user = root.join("User");
+    let root = tempfile::tempdir().unwrap();
+    let user = root.path().join("User");
     write_jsonl(
         &user.join("globalStorage").join("transferredChatSessions").join("moved.jsonl"),
         &sample_jsonl_lines(),
     );
     let entries = collect_chat_entries(&[user]);
     assert!(entries.iter().any(|entry| entry.session_id == "moved"));
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

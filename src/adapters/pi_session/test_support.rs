@@ -39,7 +39,7 @@ fn source_formats_preserve_title_and_file_evidence_policies() {
         }
         assert_eq!(
             parsed.events[1].files[0].cwd.as_deref(),
-            Some(if format != Format::Omp { "/session" } else { "/explicit" })
+            Some(if format == Format::Omp { "/explicit" } else { "/session" })
         );
         assert_eq!(
             parsed.events[2].files[0].cwd.as_deref(),
@@ -208,7 +208,7 @@ pub(crate) fn skips_hidden_bash_execution(format: Format) {
     let payload: Value = serde_json::from_str(event.attrs_json.as_deref().unwrap()).unwrap();
     assert_eq!(payload.pointer("/message/exitCode"), Some(&Value::from(7)));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 pub(crate) fn skips_fork_inherited_usage(format: Format) {
@@ -257,7 +257,7 @@ pub(crate) fn skips_fork_inherited_usage(format: Format) {
     assert_eq!(parsed.usage_events[0].event_key, "message:child-assistant");
     assert_eq!(parsed.usage_events[0].input_tokens, 5);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 pub(crate) fn scan_for_sync_skips_unchanged_session_when_usage_state_is_current(format: Format) {
@@ -331,7 +331,7 @@ pub(crate) fn scan_for_sync_skips_unchanged_session_when_usage_state_is_current(
     assert_eq!(result.sessions.len(), 0);
     assert_eq!(result.stats.skipped_sessions, 1);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 pub(crate) fn maps_parent_session_to_primary_fork(format: Format) {
@@ -380,5 +380,5 @@ pub(crate) fn maps_parent_session_to_primary_fork(format: Format) {
     );
     assert_eq!(raw.metadata_parser_version, Some(METADATA_PARSER_VERSION));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }

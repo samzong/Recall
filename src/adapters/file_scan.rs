@@ -27,6 +27,21 @@ pub(crate) struct FileScanEntry {
     pub(crate) directory: Option<String>,
 }
 
+impl FileScanEntry {
+    pub(super) fn parsed<T>(&self, result: Result<T>) -> Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if super::is_read_failure(&error) => {
+                Err(error.context(format!("failed to read {}", self.stat_target.display())))
+            }
+            Err(error) => {
+                tracing::warn!("failed to parse {}: {error}", self.stat_target.display());
+                Ok(None)
+            }
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct FileScanSnapshot<T> {
     effective_mtime_ms: i64,
@@ -70,7 +85,7 @@ impl FileMetadataSnapshot {
 
     pub(crate) fn mtime_ms(&self) -> Option<i64> {
         let duration = self.modified.duration_since(UNIX_EPOCH).ok()?;
-        Some(duration.as_millis() as i64)
+        i64::try_from(duration.as_millis()).ok()
     }
 
     pub(crate) fn len(&self) -> u64 {
@@ -382,7 +397,7 @@ mod tests {
             assert_eq!(result.stats.skipped_sessions, 0);
             assert_eq!(result.stats.rejected_before_parse, u32::from(!restricted));
         }
-        let _ = fs::remove_file(&path);
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -407,7 +422,7 @@ mod tests {
 
         assert!(result.sessions.is_empty());
         assert!(result.observations.is_empty());
-        let _ = fs::remove_file(&path);
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -459,7 +474,7 @@ mod tests {
         .unwrap();
         assert_eq!(result.sessions.len(), 0);
         assert_eq!(result.stats.skipped_sessions, 1);
-        let _ = fs::remove_file(&path);
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -490,7 +505,7 @@ mod tests {
         assert_eq!(result.observations.len(), 1);
         assert_eq!(result.observations[0].source_id, "sess-old");
         assert_eq!(result.observations[0].source_file_path.as_deref(), path.to_str());
-        let _ = fs::remove_file(&path);
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -566,7 +581,7 @@ mod tests {
         .unwrap();
         assert_eq!(full_result.stats.skipped_sessions, 0);
         assert_eq!(full_result.sessions.len(), 1);
-        let _ = fs::remove_file(&path);
+        fs::remove_file(&path).unwrap();
     }
 
     mod snapshots;

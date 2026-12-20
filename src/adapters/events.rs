@@ -71,7 +71,7 @@ pub(crate) fn tool_call_event(
         name: Some(name),
         target,
         summary: summary.map(bounded_summary),
-        attrs_json: args.map(|value| value.to_string()),
+        attrs_json: args.map(ToString::to_string),
         ..context.event(kind, "assistant")
     }
 }
@@ -267,6 +267,7 @@ pub(crate) fn bounded_summary(summary: String) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write;
 
     #[test]
     fn command_candidates_decode_literals_without_inventing_execution() {
@@ -411,10 +412,11 @@ mod tests {
         );
         assert!(files.is_empty());
         assert_eq!(status, CommandEvidenceStatus::LimitExceeded);
-        let patch = format!(
-            "*** Begin Patch\n{}*** End Patch",
-            (0..257).map(|i| format!("*** Add File: /repo/{i}\n+x\n")).collect::<String>()
-        );
+        let mut patch = String::from("*** Begin Patch\n");
+        for i in 0..257 {
+            writeln!(patch, "*** Add File: /repo/{i}\n+x").unwrap();
+        }
+        patch.push_str("*** End Patch");
         let script = format!("tools.apply_patch({});", serde_json::to_string(&patch).unwrap());
         let (files, status) =
             super::command_file_evidence("exec", Some(&serde_json::json!(script)), None);

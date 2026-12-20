@@ -199,7 +199,7 @@ fn load_copilot_usage_index(db_path: Option<&Path>) -> CopilotUsageIndex {
             .as_deref()
             .and_then(|value| rfc3339_ms(Some(&Value::String(value.to_string()))))
             .unwrap_or(0);
-        let event_seq = events.get(&session_id).map(Vec::len).unwrap_or(0) as u32;
+        let event_seq = crate::adapters::sequence(events.get(&session_id).map_or(0, Vec::len));
         let model =
             model.filter(|value| !value.trim().is_empty()).unwrap_or_else(|| "unknown".to_string());
         let raw_usage_json = serde_json::json!({
@@ -341,12 +341,10 @@ fn parse_copilot_session_for_entry(
     usage: &CopilotUsageIndex,
 ) -> anyhow::Result<Option<RawSession>> {
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
-    let file = match fs::File::open(&entry.stat_target) {
-        Ok(f) => f,
-        Err(e) => {
-            debug!("failed to read {}: {e}", entry.stat_target.display());
-            return Ok(None);
-        }
+    let Some(file) =
+        crate::adapters::session_file(&entry.stat_target, fs::File::open(&entry.stat_target))?
+    else {
+        return Ok(None);
     };
     let lines = BufReader::new(file).lines();
     let source_path = entry.stat_target.display().to_string();
@@ -354,12 +352,15 @@ fn parse_copilot_session_for_entry(
         lines,
         &entry.session_id,
         include_events,
-        Some(source_path),
+        Some(&source_path),
     ) {
         Ok(Some(raw)) => raw,
         Ok(None) => return Ok(None),
+        Err(e) if crate::adapters::is_read_failure(&e) => {
+            return Err(e.context(format!("failed to read {}", entry.stat_target.display())));
+        }
         Err(e) => {
-            debug!("failed to parse copilot session {}: {e}", entry.stat_target.display());
+            tracing::warn!("failed to parse copilot session {}: {e}", entry.stat_target.display());
             return Ok(None);
         }
     };
@@ -386,7 +387,7 @@ fn parse_copilot_events_from_lines<I>(
     lines: I,
     fallback_id: &str,
     include_events: bool,
-    source_path: Option<String>,
+    source_path: Option<&str>,
 ) -> anyhow::Result<Option<RawSession>>
 where
     I: IntoIterator<Item = io::Result<String>>,
@@ -410,8 +411,7 @@ where
         let line_id = v
             .get("id")
             .and_then(|id| id.as_str())
-            .map(str::to_string)
-            .unwrap_or_else(|| line_index.to_string());
+            .map_or_else(|| line_index.to_string(), str::to_string);
 
         match event_type {
             "session.start" => {
@@ -446,11 +446,11 @@ where
                     .filter(|cwd| !cwd.trim().is_empty());
                 let mut event = copilot_tool_call(
                     events::EventContext {
-                        event_seq: session_events.len() as u32,
+                        event_seq: crate::adapters::sequence(session_events.len()),
                         timestamp,
-                        source_path: source_path.clone(),
+                        source_path: source_path.map(str::to_owned),
                         source_event_id: Some(line_id),
-                        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
                         parser_version: EVENT_PARSER_VERSION,
                     },
                     name.as_deref().unwrap_or("tool"),
@@ -470,11 +470,11 @@ where
                     .and_then(|id| external_calls.get(id));
                 let mut event = events::tool_result_event(
                     events::EventContext {
-                        event_seq: session_events.len() as u32,
+                        event_seq: crate::adapters::sequence(session_events.len()),
                         timestamp,
-                        source_path: source_path.clone(),
+                        source_path: source_path.map(str::to_owned),
                         source_event_id: Some(line_id),
-                        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
                         parser_version: EVENT_PARSER_VERSION,
                     },
                     request.and_then(|(_, name)| name.clone()),
@@ -512,11 +512,14 @@ where
                         }
                         if include_events {
                             let context = events::EventContext {
-                                event_seq: session_events.len() as u32,
+                                event_seq: crate::adapters::sequence(session_events.len()),
                                 timestamp,
-                                source_path: source_path.clone(),
+                                source_path: source_path.map(str::to_owned),
                                 source_event_id: Some(format!("{line_id}:tool:{index}")),
-                                message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                                message_seq: messages
+                                    .len()
+                                    .checked_sub(1)
+                                    .map(crate::adapters::sequence),
                                 parser_version: EVENT_PARSER_VERSION,
                             };
                             let mut event = copilot_tool_call(
@@ -542,11 +545,11 @@ where
                 }
                 if include_events {
                     let context = events::EventContext {
-                        event_seq: session_events.len() as u32,
+                        event_seq: crate::adapters::sequence(session_events.len()),
                         timestamp,
-                        source_path: source_path.clone(),
+                        source_path: source_path.map(str::to_owned),
                         source_event_id: Some(line_id),
-                        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
                         parser_version: EVENT_PARSER_VERSION,
                     };
                     let mut event = copilot_tool_call(
@@ -582,11 +585,11 @@ where
                     .or_else(|| data.get("error").and_then(Value::as_str).map(str::to_string));
                 let mut event = events::tool_result_event(
                     events::EventContext {
-                        event_seq: session_events.len() as u32,
+                        event_seq: crate::adapters::sequence(session_events.len()),
                         timestamp,
-                        source_path: source_path.clone(),
+                        source_path: source_path.map(str::to_owned),
                         source_event_id: Some(line_id),
-                        message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
                         parser_version: EVENT_PARSER_VERSION,
                     },
                     name,
@@ -743,7 +746,7 @@ mod tests {
             jsonl.lines().map(|line| Ok(line.to_string())),
             "fallback",
             true,
-            Some("events.jsonl".to_string()),
+            Some("events.jsonl"),
         )
         .unwrap()
         .unwrap();
@@ -820,7 +823,7 @@ mod tests {
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].source_id, good_uuid);
 
-        let _ = fs::remove_dir_all(&root);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     fn write_usage_schema(path: &Path) {
@@ -883,7 +886,7 @@ mod tests {
         assert_eq!(result.sessions[0].usage_events[0].cache_read_tokens, 5);
         assert_eq!(result.sessions[0].usage_events[0].reasoning_tokens, 3);
 
-        let _ = fs::remove_dir_all(&root);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -894,8 +897,7 @@ mod tests {
         write_copilot_session(&sessions_dir, "dir-1", uuid, "hello");
         let usage_db = root.join("session-store.db");
         write_usage_schema(&usage_db);
-        let conn = rusqlite::Connection::open(&usage_db).unwrap();
-        conn.execute(
+        rusqlite::Connection::open(&usage_db).unwrap().execute(
             "INSERT INTO assistant_usage_events (
                 session_id, turn_index, model, input_tokens, output_tokens,
                 cache_read_tokens, cache_write_tokens, reasoning_tokens, created_at
@@ -917,7 +919,7 @@ mod tests {
         assert_eq!(result.sessions[0].usage_events[0].cache_read_tokens, 30_612);
         assert_eq!(result.sessions[0].usage_events[0].cache_write_tokens, 1_120);
 
-        let _ = fs::remove_dir_all(&root);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -959,7 +961,7 @@ mod tests {
         assert_eq!(result.sessions[0].usage_events.len(), 1);
         assert_eq!(result.sessions[0].usage_events[0].input_tokens, 95);
 
-        let _ = fs::remove_dir_all(&root);
+        fs::remove_dir_all(&root).unwrap();
     }
     #[test]
     fn v22_partial_usage_is_reparsed_with_unchanged_source_mtime() {

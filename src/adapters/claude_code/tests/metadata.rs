@@ -60,7 +60,7 @@ fn parse_claude_session_file_extracts_title_summary_and_duration() {
     assert_eq!(raw.summary.as_deref(), Some("First summary"));
     assert_eq!(raw.duration_minutes, Some(2));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn scan_for_sync_uses_project_sessions_index_summary() {
@@ -91,7 +91,7 @@ fn scan_for_sync_uses_project_sessions_index_summary() {
     assert_eq!(result.sessions[0].summary.as_deref(), Some("Project index summary"));
     assert_eq!(result.sessions[0].started_at, 1_776_074_400_000);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn parse_claude_session_file_extracts_deduped_usage() {
@@ -119,5 +119,5 @@ fn parse_claude_session_file_extracts_deduped_usage() {
     assert_eq!(event.cache_write_tokens, 5);
     assert_eq!(event.token_source, crate::types::TokenSource::Observed);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }

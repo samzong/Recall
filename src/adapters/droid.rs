@@ -81,7 +81,7 @@ pub(crate) fn scan_droid_for_sync_output(
             },
             entries,
             droid_session_snapshot,
-            |entry, mtime| parse_droid_session_file(entry, mtime, include_events),
+            |entry, mtime| parse_droid_session_file(&entry, mtime, include_events),
         )
     })?;
     file_scan::reconcile::retain_live_indexed_paths(&mut live, context, &live_files);
@@ -97,11 +97,11 @@ pub(crate) fn scan_droid_for_sync_output(
 }
 
 fn resolve_sessions_dir() -> Option<PathBuf> {
-    resolve_sessions_dir_from(std::env::var("DROID_SESSIONS_DIR").ok(), dirs::home_dir())
+    resolve_sessions_dir_from(std::env::var("DROID_SESSIONS_DIR").ok().as_deref(), dirs::home_dir())
 }
 
-fn resolve_sessions_dir_from(env_dir: Option<String>, home: Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(raw) = env_dir.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+fn resolve_sessions_dir_from(env_dir: Option<&str>, home: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(raw) = env_dir.map(str::trim).filter(|value| !value.is_empty()) {
         let dir = expand_user_path(raw, home.as_deref());
         if !dir.is_dir() {
             tracing::debug!("DROID_SESSIONS_DIR not found, skipping Droid");
@@ -120,10 +120,10 @@ fn resolve_sessions_dir_from(env_dir: Option<String>, home: Option<PathBuf>) -> 
 
 fn expand_user_path(raw: &str, home: Option<&Path>) -> PathBuf {
     if raw == "~" {
-        return home.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(raw));
+        return home.map_or_else(|| PathBuf::from(raw), Path::to_path_buf);
     }
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        return home.map(|home| home.join(rest)).unwrap_or_else(|| PathBuf::from(raw));
+        return home.map_or_else(|| PathBuf::from(raw), |home| home.join(rest));
     }
     PathBuf::from(raw)
 }
@@ -166,7 +166,9 @@ fn collect_session_entries_with_issues(
             Err(error) => {
                 issues.push(InventoryIssue {
                     path: error.path().unwrap_or(sessions_dir).to_path_buf(),
-                    category: error.io_error().map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                    category: error
+                        .io_error()
+                        .map_or(std::io::ErrorKind::Other, std::io::Error::kind),
                 });
                 continue;
             }
@@ -178,7 +180,9 @@ fn collect_session_entries_with_issues(
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name.starts_with('.') || !name.ends_with(".jsonl") {
+        if name.starts_with('.')
+            || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+        {
             continue;
         }
         let Some(session_id) =
@@ -223,17 +227,11 @@ fn droid_session_snapshot(
 }
 
 fn parse_droid_session_file(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
-    match parse_droid_session_file_impl(&entry, mtime_ms, include_events) {
-        Ok(raw) => Ok(raw),
-        Err(error) => {
-            warn!("failed to parse {}: {error}", entry.stat_target.display());
-            Ok(None)
-        }
-    }
+    Ok(entry.parsed(parse_droid_session_file_impl(entry, mtime_ms, include_events))?.flatten())
 }
 
 fn parse_droid_session_file_impl(
@@ -260,7 +258,7 @@ fn parse_droid_session_file_impl(
         entry.session_id.clone(),
         mtime_ms,
         entry.stat_target.to_str().map(str::to_string),
-        settings,
+        settings.as_ref(),
         include_events,
     )?;
     if !usage_available && let Some(session) = session.as_mut() {
@@ -283,12 +281,12 @@ fn read_settings(path: &Path) -> anyhow::Result<Option<SettingsMeta>> {
         Err(error) => return Err(error.into()),
     };
     let value: Value = serde_json::from_str(&content)?;
-    settings_meta_from_value(value, path.to_str().map(str::to_string))
+    settings_meta_from_value(&value, path.to_str().map(str::to_string))
         .map(Some)
         .ok_or_else(|| anyhow::anyhow!("invalid Droid session settings"))
 }
 
-fn settings_meta_from_value(value: Value, source_path: Option<String>) -> Option<SettingsMeta> {
+fn settings_meta_from_value(value: &Value, source_path: Option<String>) -> Option<SettingsMeta> {
     if !value.is_object() {
         return None;
     }
@@ -310,7 +308,7 @@ fn parse_droid_jsonl(
     session_id: String,
     mtime_ms: i64,
     source_path: Option<String>,
-    settings: Option<SettingsMeta>,
+    settings: Option<&SettingsMeta>,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
     let mut messages = Vec::new();
@@ -355,7 +353,7 @@ fn parse_droid_jsonl(
                         .enumerate()
                     {
                         let context = EventContext {
-                            event_seq: events.len() as u32,
+                            event_seq: crate::adapters::sequence(events.len()),
                             timestamp: rfc3339_ms(record.get("timestamp"))
                                 .or_else(|| json_i64(record.get("timestamp"))),
                             source_path: source_path.clone(),
@@ -433,8 +431,7 @@ fn parse_droid_jsonl(
                                     part.get("content").map(|content| {
                                         content
                                             .as_str()
-                                            .map(str::to_string)
-                                            .unwrap_or_else(|| content.to_string())
+                                            .map_or_else(|| content.to_string(), str::to_string)
                                     }),
                                 );
                                 event.tool_call_id = part
@@ -574,12 +571,19 @@ fn parse_droid_session(
     let lines = jsonl.lines().map(|line| Ok(line.to_string()));
     let settings = settings.and_then(|content| {
         settings_meta_from_value(
-            serde_json::from_str(content).ok()?,
+            &serde_json::from_str(content).ok()?,
             Some("/tmp/session.settings.json".to_string()),
         )
     });
-    parse_droid_jsonl(lines, session_id.to_string(), 1_700_000_000_000, None, settings, true)
-        .unwrap()
+    parse_droid_jsonl(
+        lines,
+        session_id.to_string(),
+        1_700_000_000_000,
+        None,
+        settings.as_ref(),
+        true,
+    )
+    .unwrap()
 }
 
 #[cfg(test)]

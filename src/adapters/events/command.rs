@@ -140,13 +140,10 @@ impl Scan {
         let mut remaining = MAX_TOKENS;
         let mut conditional_cwd = false;
         while let Some(line) = lines.next() {
-            let tokens = match shell_words(line) {
-                Some(tokens) => tokens,
-                None => {
-                    self.unsupported();
-                    cwd = None;
-                    continue;
-                }
+            let Some(tokens) = shell_words(line) else {
+                self.unsupported();
+                cwd = None;
+                continue;
             };
             if tokens.len() > remaining {
                 self.status = CommandEvidenceStatus::LimitExceeded;
@@ -422,8 +419,10 @@ fn js_tokens(script: &str) -> Result<Vec<Token>, CommandEvidenceStatus> {
             continue;
         } else if ch.is_alphanumeric() || matches!(ch, '_' | '$') {
             let mut word = String::from(ch);
-            while chars.peek().is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '$')) {
-                word.push(chars.next().unwrap());
+            while let Some(next) =
+                chars.next_if(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '$'))
+            {
+                word.push(next);
             }
             Token::Word(word)
         } else {
@@ -453,7 +452,7 @@ fn static_object(tokens: &[Token]) -> Option<Value> {
             return None;
         }
         let token = tokens.get(position + 2)?;
-        let value = token.literal().map(|value| Value::String(value.into())).unwrap_or(Value::Null);
+        let value = token.literal().map_or(Value::Null, |value| Value::String(value.into()));
         if object.insert(key.into(), value).is_some() {
             return None;
         }

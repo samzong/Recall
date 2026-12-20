@@ -15,7 +15,9 @@ pub(super) fn probe_invocation_nonce_in(
 ) -> ProviderInvocationProbe {
     let entries =
         claude_dirs.iter().flat_map(|claude_dir| collect_invocation_entries(claude_dir)).collect();
-    probe_recent_files(nonce, entries, budget, claude_invocation_input)
+    probe_recent_files(nonce, entries, budget, |value, nonce| {
+        Ok(claude_invocation_input(value, nonce))
+    })
 }
 
 fn collect_invocation_entries(claude_dir: &Path) -> Vec<FileScanEntry> {
@@ -44,18 +46,18 @@ fn collect_invocation_entries(claude_dir: &Path) -> Vec<FileScanEntry> {
     entries
 }
 
-fn claude_invocation_input(value: &Value, nonce: &str) -> anyhow::Result<bool> {
+fn claude_invocation_input(value: &Value, nonce: &str) -> bool {
     if value.get("type").and_then(Value::as_str) != Some("assistant") {
-        return Ok(false);
+        return false;
     }
     let Some(content) =
         value.get("message").and_then(|message| message.get("content")).and_then(Value::as_array)
     else {
-        return Ok(false);
+        return false;
     };
-    Ok(content.iter().any(|item| {
+    content.iter().any(|item| {
         item.get("type").and_then(Value::as_str) == Some("tool_use")
             && item.get("name").and_then(Value::as_str).is_some_and(is_discovery_tool)
             && item.get("input").is_some_and(|input| nonce_matches_input(input, nonce))
-    }))
+    })
 }

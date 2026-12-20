@@ -183,7 +183,7 @@ struct UsageEventDraft {
 fn push_event(
     events: &mut Vec<RawUsageEvent>,
     seen_keys: &mut HashSet<String>,
-    source_path: &Option<String>,
+    source_path: Option<&str>,
     draft: UsageEventDraft,
 ) {
     let (input, output, cache_read, cache_write, reasoning) = draft.counts;
@@ -196,7 +196,7 @@ fn push_event(
     let provider = model_provider(&draft.model).unwrap_or("unknown").to_string();
     let mut event = RawUsageEvent::observed(
         draft.event_key,
-        events.len() as u32,
+        crate::adapters::sequence(events.len()),
         draft.timestamp,
         USAGE_PARSER_VERSION,
     );
@@ -208,11 +208,12 @@ fn push_event(
     event.cache_read_tokens = cache_read;
     event.cache_write_tokens = cache_write;
     event.reasoning_tokens = reasoning;
-    event.source_path = source_path.clone();
+    event.source_path = source_path.map(str::to_owned);
     event.raw_usage_json = Some(draft.raw_json);
     events.push(event);
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct UsageExtractInput<'a> {
     pub(super) doc: &'a Value,
     pub(super) root: &'a Value,
@@ -239,7 +240,7 @@ pub(super) fn extract_usage_events(
     } = input;
     let ledger = extract_ledger_records(doc, root);
     let messages = extract_message_records(messages_value, msg_seqs);
-    let source_path = path.to_str().map(str::to_string);
+    let source_path = path.to_str();
     let mut paired_msg = vec![false; messages.len()];
     let mut matched_msg_for_ledger: Vec<Option<usize>> = vec![None; ledger.len()];
 
@@ -323,7 +324,7 @@ pub(super) fn extract_usage_events(
             push_event(
                 &mut events,
                 &mut seen_keys,
-                &source_path,
+                source_path,
                 UsageEventDraft {
                     event_key,
                     timestamp: ts,
@@ -337,8 +338,7 @@ pub(super) fn extract_usage_events(
             let event_key = l
                 .event_id
                 .as_ref()
-                .map(|id| format!("ledger:{id}"))
-                .unwrap_or_else(|| format!("ledger_idx:{}", l.index));
+                .map_or_else(|| format!("ledger_idx:{}", l.index), |id| format!("ledger:{id}"));
             let message_seq =
                 l.to_message_id.as_deref().and_then(|id| msg_id_seqs.get(id).copied());
             let model = l.model.clone().unwrap_or_else(|| "unknown".to_string());
@@ -346,7 +346,7 @@ pub(super) fn extract_usage_events(
             push_event(
                 &mut events,
                 &mut seen_keys,
-                &source_path,
+                source_path,
                 UsageEventDraft {
                     event_key,
                     timestamp: ts,
@@ -369,14 +369,13 @@ pub(super) fn extract_usage_events(
         let event_key = m
             .message_id
             .as_ref()
-            .map(|id| format!("msg:{id}"))
-            .unwrap_or_else(|| format!("msg_idx:{}", m.index));
+            .map_or_else(|| format!("msg_idx:{}", m.index), |id| format!("msg:{id}"));
         let model = m.model.clone().unwrap_or_else(|| "unknown".to_string());
         let ts = m.timestamp.or(created).or(fallback_mtime).unwrap_or(0);
         push_event(
             &mut events,
             &mut seen_keys,
-            &source_path,
+            source_path,
             UsageEventDraft {
                 event_key,
                 timestamp: ts,

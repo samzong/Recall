@@ -60,7 +60,7 @@ fn sync_prefers_full_transcript_and_refreshes_compact_indexed_session() {
     );
 
     write_transcript_at(&root, cid, TRANSCRIPT_FULL_RELATIVE_PATH, "");
-    let empty_entries = collect_antigravity_entries(&root, AntigravityAdapter::Cli).unwrap();
+    let empty_entries = collect_antigravity_entries(&root, AntigravityAdapter::Cli);
     assert_eq!(empty_entries[0].stat_target, compact_only);
 
     let full_reply =
@@ -95,7 +95,7 @@ fn sync_prefers_full_transcript_and_refreshes_compact_indexed_session() {
         .join("\n"),
     );
 
-    let full_entries = collect_antigravity_entries(&root, AntigravityAdapter::Cli).unwrap();
+    let full_entries = collect_antigravity_entries(&root, AntigravityAdapter::Cli);
     assert_eq!(full_entries[0].stat_target, full_path);
 
     let conversations = root.join("conversations");
@@ -179,5 +179,5 @@ fn sync_prefers_full_transcript_and_refreshes_compact_indexed_session() {
     assert_eq!(second.sessions.len(), 0);
     assert_eq!(second.stats.skipped_sessions, 1);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }

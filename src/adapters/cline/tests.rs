@@ -45,7 +45,7 @@ fn load_ui_messages_parses_text_and_feedback() {
     assert!(matches!(msgs[2].role, Role::User));
     assert_eq!(msgs[2].content, "fix it");
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn load_ui_messages_question_type() {
     assert!(matches!(msgs[3].role, Role::Assistant));
     assert_eq!(msgs[3].content, "Continuing with your selection");
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn tool_approvals_preserve_evidence_outside_discussion() {
     assert!(events[2].files.is_empty());
     assert!(events[3].files.is_empty());
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn load_ui_messages_task_type_is_user() {
     assert!(matches!(msgs[2].role, Role::Assistant));
     assert_eq!(msgs[2].content, "I found the issue");
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn collect_cline_entries_skips_dirs_without_ui_messages() {
     assert!(sessions[0].messages.is_empty());
     assert_eq!(sessions[0].events[0].files[0].path, "only.rs");
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn collect_cline_entries_accepts_uuid_task_ids() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].session_id, uuid);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn parse_cline_task_sets_started_at_from_dir_name() {
     assert_eq!(raw.events[5].kind, "tool_result");
     assert_eq!(raw.events[5].status, None);
     assert!(raw.events[5].attrs_json.as_ref().unwrap().contains("operation denied"));
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn parse_cline_task_sets_started_at_from_history_item_for_uuid() {
     assert_eq!(raw.started_at, 1765706891317);
     assert_eq!(raw.directory.as_deref(), Some("/work/roo"));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn parse_cline_task_returns_none_for_invalid_json() {
     let raw = parse_cline_task(entry, mtime, TaskDialect::Cline).unwrap();
     assert!(raw.is_none());
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -326,7 +326,8 @@ fn scan_for_sync_skips_unchanged_session() {
         .open(&api)
         .unwrap()
         .set_modified(
-            std::time::UNIX_EPOCH + std::time::Duration::from_millis((mtime + 1000) as u64),
+            std::time::UNIX_EPOCH
+                + std::time::Duration::from_millis(u64::try_from(mtime + 1000).unwrap()),
         )
         .unwrap();
     let changed = scan_task_dirs_for_sync(
@@ -355,7 +356,7 @@ fn scan_for_sync_skips_unchanged_session() {
     .unwrap();
     assert!(unstable.sessions.is_empty());
     assert_eq!(unstable.stats.unstable_sessions, 1);
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -370,8 +371,8 @@ fn collect_all_entries_reads_every_host_dir() {
     ids.sort();
     assert_eq!(ids, vec!["1765706891317", "1765706891318"]);
 
-    let _ = fs::remove_dir_all(&first);
-    let _ = fs::remove_dir_all(&second);
+    fs::remove_dir_all(&first).unwrap();
+    fs::remove_dir_all(&second).unwrap();
 }
 
 #[test]
@@ -392,7 +393,7 @@ fn extract_directory_prefers_history_item_workspace() {
 
     assert_eq!(legacy::extract_directory(&path).as_deref(), Some("/Users/x/git/samzong/Recall"));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -408,7 +409,7 @@ fn extract_directory_falls_back_to_task_metadata() {
 
     assert_eq!(legacy::extract_directory(&path).as_deref(), Some("/repo/src"));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -438,7 +439,7 @@ fn scan_task_dirs_sets_roo_source_id_and_workspace() {
     assert_eq!(result.sessions[0].source_id, "1765706891317");
     assert_eq!(result.sessions[0].directory.as_deref(), Some("/work/roo-project"));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

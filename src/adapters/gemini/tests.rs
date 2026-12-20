@@ -5,13 +5,6 @@ use crate::adapters::test_support::{
 
 #[test]
 fn gemini_home_precedence_and_missing_paths() {
-    if let Ok(expected) = std::env::var("RECALL_TEST_GEMINI_ROOT") {
-        assert_eq!(
-            resolve_gemini_root().unwrap(),
-            (!expected.is_empty()).then(|| PathBuf::from(expected))
-        );
-        return;
-    }
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     let cli_home = root.path().join("cli");
@@ -30,25 +23,12 @@ fn gemini_home_precedence_and_missing_paths() {
         (None, Some(&missing), None),
         (Some(&cli_home), Some(&missing), Some(&cli_home)),
     ] {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .args([
-                "--exact",
-                "adapters::gemini::tests::gemini_home_precedence_and_missing_paths",
-                "--nocapture",
-            ])
-            .env("HOME", &home)
-            .env_remove("GEMINI_HOME")
-            .env_remove("GEMINI_CLI_HOME")
-            .env("RECALL_TEST_GEMINI_ROOT", expected.map(|p| p.as_os_str()).unwrap_or_default());
-        if let Some(path) = gemini_home {
-            command.env("GEMINI_HOME", path);
-        }
-        if let Some(path) = gemini_cli_home {
-            command.env("GEMINI_CLI_HOME", path);
-        }
-        let output = command.output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        let actual =
+            resolve_gemini_root_from(gemini_home.cloned(), gemini_cli_home.cloned(), || {
+                Some(home.clone())
+            })
+            .unwrap();
+        assert_eq!(actual.as_ref(), expected);
     }
 }
 

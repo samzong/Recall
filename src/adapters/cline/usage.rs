@@ -100,6 +100,7 @@ fn task_fallback_identity(
     (last_model, meta_provider)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct TaskUsageInput<'a> {
     pub(super) ui_records: Option<&'a [Value]>,
     pub(super) api_text: Option<&'a str>,
@@ -213,7 +214,7 @@ pub(super) fn extract_task_usage(input: TaskUsageInput<'_>) -> Vec<RawUsageEvent
         let event_key = format!("ui_messages:{index}:{timestamp}");
         let mut event = RawUsageEvent::observed(
             event_key,
-            events.len() as u32,
+            crate::adapters::sequence(events.len()),
             timestamp,
             USAGE_PARSER_VERSION,
         );
@@ -224,7 +225,7 @@ pub(super) fn extract_task_usage(input: TaskUsageInput<'_>) -> Vec<RawUsageEvent
         event.output_tokens = output_tokens;
         event.cache_read_tokens = cache_read_tokens;
         event.cache_write_tokens = cache_write_tokens;
-        event.source_path = source_path.clone();
+        event.source_path.clone_from(&source_path);
         event.raw_usage_json = Some(payload.to_string());
         events.push(event);
     }
@@ -281,8 +282,7 @@ pub(super) fn extract_cli_usage(
             continue;
         }
         let event_key = non_empty(message.get("id"))
-            .map(|id| format!("cli_msg:{id}"))
-            .unwrap_or_else(|| format!("cli_idx:{index}"));
+            .map_or_else(|| format!("cli_idx:{index}"), |id| format!("cli_msg:{id}"));
         if !seen_keys.insert(event_key.clone()) {
             continue;
         }
@@ -296,18 +296,18 @@ pub(super) fn extract_cli_usage(
         };
         let mut event = RawUsageEvent::observed(
             event_key,
-            events.len() as u32,
+            crate::adapters::sequence(events.len()),
             timestamp,
             USAGE_PARSER_VERSION,
         );
         event.message_seq = message_seqs.get(&index).copied();
-        event.model = current_model.clone();
+        event.model.clone_from(&current_model);
         event.provider = resolved_provider;
         event.input_tokens = input_tokens;
         event.output_tokens = output_tokens;
         event.cache_read_tokens = cache_read_tokens;
         event.cache_write_tokens = cache_write_tokens;
-        event.source_path = source_path.clone();
+        event.source_path.clone_from(&source_path);
         event.raw_usage_json = Some(metrics.to_string());
         events.push(event);
     }

@@ -83,7 +83,7 @@ fn scan_chat_entries_for_sync(
             };
             result.stats.parsed += 1;
             let Some(parsed) =
-                parse_stable_chat_entry_with(entry, mtime_ms, snapshot, parse_chat_entry)?
+                parse_stable_chat_entry_with(entry, mtime_ms, &snapshot, parse_chat_entry)?
             else {
                 result.stats.unstable_sessions += 1;
                 continue;
@@ -123,7 +123,7 @@ fn scan_chat_entries_for_sync(
             migration.stats.candidates += 1;
             migration.stats.parsed += 1;
             let Some(parsed) =
-                parse_stable_chat_entry_with(entry, mtime_ms, snapshot, parse_chat_entry)?
+                parse_stable_chat_entry_with(entry, mtime_ms, &snapshot, parse_chat_entry)?
             else {
                 migration.stats.unstable_sessions += 1;
                 continue;
@@ -153,7 +153,7 @@ fn scan_chat_entries_for_sync(
                     return Ok(None);
                 };
                 let Some(parsed) =
-                    parse_stable_chat_entry_with(entry, mtime_ms, snapshot, parse_chat_entry)?
+                    parse_stable_chat_entry_with(entry, mtime_ms, &snapshot, parse_chat_entry)?
                 else {
                     unstable.set(unstable.get() + 1);
                     return Ok(None);
@@ -177,7 +177,7 @@ fn scan_chat_entries_for_sync(
 fn parse_stable_chat_entry_with<F>(
     entry: FileScanEntry,
     mtime_ms: i64,
-    before: file_scan::FileMetadataSnapshot,
+    before: &file_scan::FileMetadataSnapshot,
     parse_fn: F,
 ) -> anyhow::Result<Option<ParsedChatEntry>>
 where
@@ -186,7 +186,7 @@ where
     let path = entry.stat_target.clone();
     let source_id = entry.session_id.clone();
     let parsed = parse_fn(entry, mtime_ms)?;
-    if file_scan::file_metadata_snapshot(&path).as_ref() != Some(&before) {
+    if file_scan::file_metadata_snapshot(&path).as_ref() != Some(before) {
         debug!(
             "skipping unstable Copilot Chat session {source_id}: source file changed while parsing ({})",
             path.display()
@@ -241,19 +241,18 @@ fn collect_workspace_entries(
             continue;
         }
         let directory = workspace_folder(&workspace_dir.join("workspace.json"));
-        collect_session_files(&workspace_dir.join("chatSessions"), directory, 2, by_id);
+        collect_session_files(&workspace_dir.join("chatSessions"), directory.as_deref(), 2, by_id);
     }
 }
 
 fn collect_session_files(
     dir: &Path,
-    directory: Option<String>,
+    directory: Option<&str>,
     root_rank: u8,
     by_id: &mut HashMap<String, (u8, i64, FileScanEntry)>,
 ) {
-    let read = match fs::read_dir(dir) {
-        Ok(read) => read,
-        Err(_) => return,
+    let Ok(read) = fs::read_dir(dir) else {
+        return;
     };
     for entry in read.flatten() {
         let path = entry.path();
@@ -289,7 +288,11 @@ fn collect_session_files(
             (
                 root_rank,
                 mtime,
-                FileScanEntry { session_id, stat_target: path, directory: directory.clone() },
+                FileScanEntry {
+                    session_id,
+                    stat_target: path,
+                    directory: directory.map(str::to_owned),
+                },
             ),
         );
     }
@@ -317,7 +320,7 @@ struct ParsedChatEntry {
 
 fn parse_chat_entry(entry: FileScanEntry, mtime_ms: i64) -> anyhow::Result<ParsedChatEntry> {
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
-    let Some(doc) = load_chat_document(&entry.stat_target) else {
+    let Some(doc) = load_chat_document(&entry.stat_target)? else {
         return Ok(ParsedChatEntry::default());
     };
     match classify_chat_provider(&doc) {

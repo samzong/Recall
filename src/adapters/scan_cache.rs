@@ -56,12 +56,12 @@ impl ScanPlan {
     pub(crate) fn record_dirty_source(&self, source_id: &str) {
         self.dirty_sources
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(source_id.to_string());
     }
 
     pub(crate) fn persisted_roots(&self) -> Vec<ScanRoot> {
-        let dirty = self.dirty_sources.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dirty = self.dirty_sources.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut roots = self.roots.clone();
         if dirty.is_empty() {
             return roots;

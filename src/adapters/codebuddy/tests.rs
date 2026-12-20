@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use serde_json::json;
 
 use super::*;
@@ -6,7 +8,10 @@ const SESSION: &str = "01a11229-2c02-7000-8659-d8ffe1b926bf";
 
 fn write(path: &Path, records: &[Value]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let body: String = records.iter().map(|record| format!("{record}\n")).collect();
+    let mut body = String::new();
+    for record in records {
+        writeln!(body, "{record}").unwrap();
+    }
     fs::write(path, body).unwrap();
 }
 

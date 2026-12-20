@@ -9,10 +9,19 @@ pub(crate) fn rfc3339_ms(value: Option<&Value>) -> Option<i64> {
 
 pub(crate) fn json_i64(value: Option<&Value>) -> Option<i64> {
     let value = value?;
-    value
-        .as_i64()
-        .or_else(|| value.as_u64().and_then(|value| i64::try_from(value).ok()))
-        .or_else(|| value.as_f64().map(|value| value as i64))
+    value.as_i64().or_else(|| timestamp_integer(value.as_f64()?))
+}
+
+pub(super) fn timestamp_integer(value: f64) -> Option<i64> {
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    if !(-LIMIT..LIMIT).contains(&value) {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The range check permits only representable integers after truncation toward zero"
+    )]
+    Some(value as i64)
 }
 
 pub(crate) fn jsonl_indexed(
@@ -53,11 +62,10 @@ pub(crate) fn usage_json_i64(value: Option<&Value>) -> Option<i64> {
         return i64::try_from(value).ok();
     }
     let value = value.as_f64()?;
-    (value.is_finite()
-        && value.fract() == 0.0
-        && value > i64::MIN as f64
-        && value < -(i64::MIN as f64))
-        .then_some(value as i64)
+    if value.fract() != 0.0 {
+        return None;
+    }
+    timestamp_integer(value).filter(|&n| n != i64::MIN)
 }
 
 #[cfg(test)]

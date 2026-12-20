@@ -128,23 +128,25 @@ pub(crate) fn parse_conversation_jsonl(
 
         let role = if msg_type == "user" { Role::User } else { Role::Assistant };
 
-        let message = match v.get("message") {
-            Some(m) => m,
-            None => continue,
+        let Some(message) = v.get("message") else {
+            continue;
         };
 
         let text = claude_visible_content(message.get("content"));
         let timestamp = rfc3339_ms(v.get("timestamp"));
 
-        let message_seq =
-            if !is_machinery && !text.is_empty() { Some(messages.len() as u32) } else { None };
+        let message_seq = if !is_machinery && !text.is_empty() {
+            Some(crate::adapters::sequence(messages.len()))
+        } else {
+            None
+        };
 
         if role == Role::Assistant
             && let Some(event) = extract_claude_usage_event(
                 &v,
                 message,
                 timestamp.unwrap_or(fallback_timestamp),
-                line_index as u32,
+                crate::adapters::sequence(line_index),
                 message_seq,
                 &source_path,
             )
@@ -166,7 +168,7 @@ pub(crate) fn parse_conversation_jsonl(
         if include_events {
             collect_claude_content_events(
                 message.get("content"),
-                ClaudeContentEventContext {
+                &ClaudeContentEventContext {
                     role: role.clone(),
                     timestamp,
                     source_path: &source_path,
@@ -189,7 +191,7 @@ pub(crate) fn parse_conversation_jsonl(
             if include_events {
                 collect_claude_meta_event(
                     message.get("content"),
-                    role,
+                    &role,
                     timestamp,
                     &source_path,
                     line_index,
@@ -225,7 +227,7 @@ pub(crate) fn parse_conversation_jsonl(
     if include_events && let Some(tool_use_id) = subagent_meta.tool_use_id {
         let meta_path = path.with_extension("meta.json");
         let mut event = session_events::EventContext {
-            event_seq: events.len() as u32,
+            event_seq: crate::adapters::sequence(events.len()),
             timestamp: first_ts,
             source_path: Some(meta_path.to_string_lossy().to_string()),
             source_event_id: Some("meta".to_string()),
@@ -274,14 +276,12 @@ pub(super) fn claude_topology(
                 .map(str::trim)
                 .filter(|parent| !parent.is_empty() && *parent != own_source_id)
         });
-    let parents = parent
-        .map(|parent| {
-            vec![ParentLink {
-                relation: ParentRelation::Spawn,
-                source: "claude-code".to_string(),
-                source_id: parent.to_string(),
-            }]
-        })
-        .unwrap_or_default();
+    let parents = parent.map_or_default(|parent| {
+        vec![ParentLink {
+            relation: ParentRelation::Spawn,
+            source: "claude-code".to_string(),
+            source_id: parent.to_string(),
+        }]
+    });
     (Some(ThreadRole::Subagent), parents)
 }

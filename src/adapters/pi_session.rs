@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::warn;
 
 #[cfg(test)]
 use crate::adapters::SyncScanResult;
@@ -205,19 +205,15 @@ pub(super) fn parse_session_file(
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
     let parsed = match parse_session(&entry.stat_target, mtime_ms, include_events, format) {
         Ok(parsed) => parsed,
+        Err(err) if crate::adapters::is_read_failure(&err) => {
+            return Err(err.context(format!("failed to read {}", entry.stat_target.display())));
+        }
         Err(err) => {
-            match format {
-                Format::Pi => {
-                    debug!("failed to parse Pi session {}: {err}", entry.stat_target.display())
-                }
-                Format::Omp | Format::PrimeAgent | Format::Gjc | Format::Kimchi | Format::Senpi => {
-                    warn!(
-                        "failed to parse {} session {}: {err}",
-                        format.source(),
-                        entry.stat_target.display()
-                    )
-                }
-            }
+            warn!(
+                "failed to parse {} session {}: {err}",
+                format.source(),
+                entry.stat_target.display()
+            );
             return Ok(None);
         }
     };
@@ -367,7 +363,10 @@ fn parse_session(
                             &entry,
                             line_index,
                             timestamp,
-                            (&source_path, messages.len().checked_sub(1).map(|seq| seq as u32)),
+                            (
+                                &source_path,
+                                messages.len().checked_sub(1).map(crate::adapters::sequence),
+                            ),
                             cwd.as_deref(),
                             format,
                             &mut events,
@@ -376,7 +375,7 @@ fn parse_session(
                     parse_message(
                         &entry,
                         message,
-                        line_index as u32,
+                        crate::adapters::sequence(line_index),
                         timestamp,
                         current_provider.as_deref(),
                         current_model.as_deref(),

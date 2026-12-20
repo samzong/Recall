@@ -33,13 +33,18 @@ pub(in crate::adapters) fn extract_events(
                 if matches!(part["type"].as_str(), Some("toolCall" | "tool_call" | "function_call"))
                     && let Some(name) = non_empty_str(part.get("name"))
                 {
-                    let ctx = context(events.len() as u32, index);
+                    let ctx = context(crate::adapters::sequence(events.len()), index);
                     events.push(assistant_call(ctx, part, name, cwd, format));
                 }
             }
         }
         Some("toolResult" | "bashExecution") => {
-            events.push(result_event(context(start as u32, 0), message, cwd, format));
+            events.push(result_event(
+                context(crate::adapters::sequence(start), 0),
+                message,
+                cwd,
+                format,
+            ));
             if format == Format::Senpi
                 && message["toolName"] == "eval"
                 && let Some(calls) = message.pointer("/details/toolCalls").and_then(Value::as_array)
@@ -48,7 +53,7 @@ pub(in crate::adapters) fn extract_events(
                     if call["name"] == "bash"
                         && let Some(command) = call["args"]["command"].as_str()
                     {
-                        let ctx = context(events.len() as u32, index + 1);
+                        let ctx = context(crate::adapters::sequence(events.len()), index + 1);
                         let mut event = tool_call_event(ctx, "bash".into(), call.get("args"));
                         event.kind = "command".into();
                         shell(&mut event, command, cwd, call["argsTruncated"] == true);
@@ -90,7 +95,7 @@ fn assistant_call(
             "file_write"
         }
         ("edit", _) if format == Format::Gjc => {
-            event.files = arg("input").map(patch_file_evidence).unwrap_or_default();
+            event.files = arg("input").map_or_default(patch_file_evidence);
             for file in &mut event.files {
                 file.cwd = cwd.map(String::from);
             }

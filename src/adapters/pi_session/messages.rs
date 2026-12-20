@@ -1,7 +1,7 @@
 use super::*;
 use crate::adapters::usage::{disjoint_output_and_reasoning, usage_count};
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Pi and rx_agent share the message parser signature")]
 pub(in crate::adapters) fn parse_message(
     entry: &Value,
     message: &Value,
@@ -24,8 +24,11 @@ pub(in crate::adapters) fn parse_message(
         }
         "assistant" => {
             let content = extract_content(message.get("content"));
-            let message_seq =
-                if content.trim().is_empty() { None } else { Some(messages.len() as u32) };
+            let message_seq = if content.trim().is_empty() {
+                None
+            } else {
+                Some(crate::adapters::sequence(messages.len()))
+            };
 
             if inherited_usage_cutoff.is_none_or(|cutoff| timestamp > cutoff)
                 && let Some(event) = extract_usage_event(
@@ -81,8 +84,7 @@ pub(in crate::adapters) fn extract_usage_event(
         .get("id")
         .and_then(|value| value.as_str())
         .filter(|value| !value.trim().is_empty())
-        .map(|id| format!("message:{id}"))
-        .unwrap_or_else(|| format!("line:{event_seq}"));
+        .map_or_else(|| format!("line:{event_seq}"), |id| format!("message:{id}"));
 
     let input_tokens = usage_count(usage, &["input", "inputTokens", "input_tokens"]);
     let raw_output_tokens = usage_count(usage, &["output", "outputTokens", "output_tokens"]);
@@ -134,7 +136,7 @@ pub(in crate::adapters) fn extract_usage_event(
 
 pub(super) fn extract_content(content: Option<&Value>) -> String {
     match content {
-        Some(Value::String(text)) => text.to_string(),
+        Some(Value::String(text)) => text.clone(),
         Some(Value::Array(items)) => items
             .iter()
             .filter(|item| {

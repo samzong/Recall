@@ -52,7 +52,7 @@ fn changed_during_parse_is_rejected() {
     assert_eq!(retry.sessions.len(), 1);
     assert_eq!(retry.observations.len(), 1);
     assert_eq!(retry.stats.unstable_sessions, 0);
-    let _ = fs::remove_file(&path);
+    fs::remove_file(&path).unwrap();
 }
 
 #[test]

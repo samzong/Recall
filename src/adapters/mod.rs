@@ -176,7 +176,7 @@ pub(crate) struct SyncScanOutput {
 
 impl SyncScanOutput {
     pub(crate) fn from_sessions(sessions: Vec<RawSession>) -> Self {
-        let parsed = sessions.len() as u32;
+        let parsed = crate::adapters::sequence(sessions.len());
         SyncScanResult {
             sessions,
             stats: SyncScanStats { candidates: parsed, parsed, ..Default::default() },
@@ -228,6 +228,30 @@ impl ResumeCommand {
         }
         out
     }
+}
+
+fn session_file<T>(path: &Path, result: std::io::Result<T>) -> anyhow::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            tracing::warn!("invalid session data in {}: {error}", path.display());
+            Ok(None)
+        }
+        Err(error) => {
+            Err(anyhow::Error::new(error).context(format!("failed to read {}", path.display())))
+        }
+    }
+}
+
+fn is_read_failure(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+        !matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData)
+    })
+}
+
+fn sequence(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
 }
 
 pub(crate) fn open_readonly_sqlite(path: &Path) -> rusqlite::Result<rusqlite::Connection> {

@@ -108,7 +108,7 @@ fn scan_for_sync_impl(
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
-    let scan_data = collect_antigravity_scan_data(root_dir)?;
+    let scan_data = collect_antigravity_scan_data(root_dir);
     scan_for_sync_data(scan_data, adapter, context, since_ts, include_events)
 }
 
@@ -246,16 +246,13 @@ pub(super) struct AntigravityScanData {
 }
 
 #[cfg(test)]
-fn collect_antigravity_entries(
-    cli_dir: &Path,
-    _adapter: AntigravityAdapter,
-) -> anyhow::Result<Vec<FileScanEntry>> {
-    Ok(collect_antigravity_scan_data(cli_dir)?.entries)
+fn collect_antigravity_entries(cli_dir: &Path, _adapter: AntigravityAdapter) -> Vec<FileScanEntry> {
+    collect_antigravity_scan_data(cli_dir).entries
 }
 
 #[cfg(test)]
-fn collect_antigravity_scan_data(root_dir: &Path) -> anyhow::Result<AntigravityScanData> {
-    Ok(reconcile::collect_antigravity_scan_data_with_issues(root_dir)?.0)
+fn collect_antigravity_scan_data(root_dir: &Path) -> AntigravityScanData {
+    reconcile::collect_antigravity_scan_data_with_issues(root_dir).0
 }
 
 pub(super) fn read_meta_cwd(path: &Path) -> Option<String> {
@@ -389,8 +386,14 @@ fn parse_antigravity_session_for_entry(
         adapter_id,
     ) {
         Ok(raw) => raw,
+        Err(e) if crate::adapters::is_read_failure(&e) => {
+            return Err(e.context(format!("failed to read {}", entry.stat_target.display())));
+        }
         Err(e) => {
-            debug!("failed to parse Antigravity transcript {}: {e}", entry.stat_target.display());
+            tracing::warn!(
+                "failed to parse Antigravity transcript {}: {e}",
+                entry.stat_target.display()
+            );
             return Ok(None);
         }
     };

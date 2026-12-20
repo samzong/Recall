@@ -59,7 +59,7 @@ pub(in crate::adapters) fn collect_entries_with_issues(
                         path: error.path().unwrap_or(session_dir).to_path_buf(),
                         category: error
                             .io_error()
-                            .map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                            .map_or(std::io::ErrorKind::Other, std::io::Error::kind),
                     });
                     continue;
                 }
@@ -97,7 +97,7 @@ pub(in crate::adapters) fn collect_entries_with_issues(
 }
 
 pub(in crate::adapters) fn extract_session_id_from_filename(stem: &str) -> Option<String> {
-    let candidate = stem.rsplit_once('_').map(|(_, tail)| tail).unwrap_or(stem);
+    let candidate = stem.rsplit_once('_').map_or(stem, |(_, tail)| tail);
     uuid::Uuid::try_parse(candidate).ok().map(|_| candidate.to_string())
 }
 

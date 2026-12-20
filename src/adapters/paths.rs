@@ -41,8 +41,7 @@ fn database_path(
     let root = xdg
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"))
+        .map_or_else(|| home.join(".local/share"), PathBuf::from)
         .join(app);
     let path = match database.map(str::trim).filter(|value| !value.is_empty()) {
         Some(":memory:") => return None,

@@ -19,7 +19,7 @@ fn parse_claude_session_file_keeps_usage_without_searchable_messages() {
     assert_eq!(raw.started_at, 1_776_074_400_000);
     assert_eq!(raw.usage_events.len(), 1);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn scan_for_sync_reparses_unchanged_session_for_ai_title_backfill() {
@@ -59,7 +59,7 @@ fn scan_for_sync_reparses_unchanged_session_for_ai_title_backfill() {
     assert_eq!(result.sessions.len(), 1);
     assert_eq!(result.sessions[0].custom_title.as_deref(), Some("Named by Claude"));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn scan_for_sync_reparses_unchanged_session_with_stale_event_parser() {
@@ -108,5 +108,5 @@ fn scan_for_sync_reparses_unchanged_session_with_stale_event_parser() {
     assert_eq!(result.sessions[0].messages[0].content, "hello");
     assert!(result.sessions[0].usage_events.is_empty());
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }

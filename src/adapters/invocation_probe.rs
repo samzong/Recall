@@ -104,19 +104,13 @@ where
     let mut recent = Vec::new();
     let mut complete = true;
     for entry in entries {
-        let metadata = match entry.stat_target.metadata() {
-            Ok(metadata) => metadata,
-            Err(_) => {
-                complete = false;
-                continue;
-            }
+        let Ok(metadata) = entry.stat_target.metadata() else {
+            complete = false;
+            continue;
         };
-        let modified = match metadata.modified() {
-            Ok(modified) => modified,
-            Err(_) => {
-                complete = false;
-                continue;
-            }
+        let Ok(modified) = metadata.modified() else {
+            complete = false;
+            continue;
         };
         if cutoff.is_some_and(|cutoff| modified < cutoff) {
             continue;
@@ -140,12 +134,9 @@ where
             complete = false;
             break;
         }
-        let mut file = match File::open(&entry.stat_target) {
-            Ok(file) => file,
-            Err(_) => {
-                complete = false;
-                continue;
-            }
+        let Ok(mut file) = File::open(&entry.stat_target) else {
+            complete = false;
+            continue;
         };
         let start = file_len.saturating_sub(read_len as u64);
         if file.seek(SeekFrom::Start(start)).is_err() {
@@ -174,23 +165,17 @@ where
             };
             &bytes[newline + 1..]
         };
-        let text = match std::str::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(_) => {
-                complete = false;
-                continue;
-            }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            complete = false;
+            continue;
         };
         if !text.contains(nonce) {
             continue;
         }
         for line in text.lines().filter(|line| line.contains(nonce)) {
-            let value = match serde_json::from_str(line) {
-                Ok(value) => value,
-                Err(_) => {
-                    complete = false;
-                    continue;
-                }
+            let Ok(value) = serde_json::from_str(line) else {
+                complete = false;
+                continue;
             };
             match confirms_input(&value, nonce) {
                 Ok(true) => {
@@ -231,8 +216,8 @@ mod tests {
         FileScanEntry { session_id: session_id.to_string(), stat_target: path, directory: None }
     }
 
-    fn confirms(value: &serde_json::Value, nonce: &str) -> anyhow::Result<bool> {
-        Ok(value.get("invocation_nonce").and_then(serde_json::Value::as_str) == Some(nonce))
+    fn confirms(value: &serde_json::Value, nonce: &str) -> bool {
+        value.get("invocation_nonce").and_then(serde_json::Value::as_str) == Some(nonce)
     }
 
     #[test]
@@ -245,7 +230,7 @@ mod tests {
             "nonce-split",
             vec![entry(path, "split")],
             InvocationProbeBudget::default(),
-            confirms,
+            |value, nonce| Ok(confirms(value, nonce)),
         );
         assert_eq!(result.source_ids, vec!["split"]);
         assert!(result.complete);
@@ -261,7 +246,7 @@ mod tests {
             "nonce-damaged",
             vec![entry(damaged, "damaged")],
             InvocationProbeBudget::default(),
-            confirms,
+            |value, nonce| Ok(confirms(value, nonce)),
         );
         assert!(!damaged_result.complete);
         assert!(damaged_result.source_ids.is_empty());
@@ -270,7 +255,7 @@ mod tests {
             "nonce",
             vec![entry(root.path().join("missing.jsonl"), "missing")],
             InvocationProbeBudget::default(),
-            confirms,
+            |value, nonce| Ok(confirms(value, nonce)),
         );
         assert!(!missing.complete);
 
@@ -289,7 +274,7 @@ mod tests {
                 max_total_bytes: 32,
                 recent_window: RECENT_WINDOW,
             },
-            confirms,
+            |value, nonce| Ok(confirms(value, nonce)),
         );
         assert!(!truncated_result.complete);
         assert!(truncated_result.source_ids.is_empty());
@@ -307,7 +292,7 @@ mod tests {
                 max_total_bytes: MAX_TOTAL_BYTES,
                 recent_window: RECENT_WINDOW,
             },
-            confirms,
+            |value, nonce| Ok(confirms(value, nonce)),
         );
         assert!(!over_budget.complete);
 
@@ -320,7 +305,7 @@ mod tests {
                 max_total_bytes: 2,
                 recent_window: RECENT_WINDOW,
             },
-            confirms,
+            |value, nonce| Ok(confirms(value, nonce)),
         );
         assert!(!over_bytes.complete);
         assert_eq!(over_bytes.bytes_read, 0);

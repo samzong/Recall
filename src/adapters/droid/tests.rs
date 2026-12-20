@@ -195,7 +195,7 @@ fn scan_does_not_invent_cwd_from_project_slug() {
 fn resolve_prefers_existing_env_dir() {
     let root = tempfile::tempdir().unwrap();
     let resolved = resolve_sessions_dir_from(
-        Some(root.path().to_string_lossy().into_owned()),
+        Some(&root.path().to_string_lossy()),
         Some(PathBuf::from("/unused-home")),
     );
     assert_eq!(resolved.as_deref(), Some(root.path()));
@@ -227,7 +227,7 @@ fn incremental_scan_skips_unchanged_snapshot() {
         },
         collect_session_entries(root.path()),
         droid_session_snapshot,
-        |entry, mtime| parse_droid_session_file(entry, mtime, false),
+        |entry, mtime| parse_droid_session_file(&entry, mtime, false),
     )
     .unwrap();
     assert_eq!(first.stats.parsed, 1);
@@ -268,7 +268,7 @@ fn incremental_scan_skips_unchanged_snapshot() {
         },
         collect_session_entries(root.path()),
         droid_session_snapshot,
-        |entry, mtime| parse_droid_session_file(entry, mtime, false),
+        |entry, mtime| parse_droid_session_file(&entry, mtime, false),
     )
     .unwrap();
     assert_eq!(second.stats.parsed, 0);
@@ -294,7 +294,7 @@ fn incremental_scan_skips_unchanged_snapshot() {
             },
             collect_session_entries(root.path()),
             droid_session_snapshot,
-            |entry, mtime| parse_droid_session_file(entry, mtime, true),
+            |entry, mtime| parse_droid_session_file(&entry, mtime, true),
         )
         .unwrap();
         assert_eq!(result.sessions.len(), usize::from(version != Some(EVENT_PARSER_VERSION)));

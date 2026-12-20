@@ -107,21 +107,20 @@ fn open_goose_db() -> anyhow::Result<Option<(Connection, PathBuf)>> {
 
 fn resolve_db_path() -> Option<PathBuf> {
     resolve_db_path_from(
-        std::env::var("GOOSE_PATH_ROOT").ok(),
-        std::env::var("XDG_DATA_HOME").ok(),
+        std::env::var("GOOSE_PATH_ROOT").ok().as_deref(),
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
         dirs::home_dir(),
-        std::env::var("APPDATA").ok(),
+        std::env::var("APPDATA").ok().as_deref(),
     )
 }
 
 fn resolve_db_path_from(
-    goose_path_root: Option<String>,
-    xdg_data_home: Option<String>,
+    goose_path_root: Option<&str>,
+    xdg_data_home: Option<&str>,
     home: Option<PathBuf>,
-    appdata: Option<String>,
+    appdata: Option<&str>,
 ) -> Option<PathBuf> {
-    if let Some(root) = goose_path_root.as_deref().map(str::trim).filter(|value| !value.is_empty())
-    {
+    if let Some(root) = goose_path_root.map(str::trim).filter(|value| !value.is_empty()) {
         let root = PathBuf::from(root);
         if root.is_absolute() {
             let path = root.join("data/sessions/sessions.db");
@@ -131,15 +130,13 @@ fn resolve_db_path_from(
     let mut candidates = Vec::new();
     if let Some(home) = home {
         let xdg = xdg_data_home
-            .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"));
+            .map_or_else(|| home.join(".local/share"), PathBuf::from);
         candidates.push(xdg.join("goose/sessions/sessions.db"));
         candidates.push(home.join("Library/Application Support/Block/goose/sessions/sessions.db"));
     }
-    if let Some(appdata) = appdata.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(appdata) = appdata.map(str::trim).filter(|value| !value.is_empty()) {
         candidates.push(PathBuf::from(appdata).join("Block/goose/data/sessions/sessions.db"));
     }
     candidates.into_iter().find(|path| path.exists())
@@ -337,7 +334,7 @@ fn scan_session(
         if include_events {
             for (part_index, part) in parts.iter().enumerate() {
                 let context = events::EventContext {
-                    event_seq: events.len() as u32,
+                    event_seq: crate::adapters::sequence(events.len()),
                     timestamp,
                     source_path: db_path.to_str().map(str::to_string),
                     source_event_id: Some(format!(
@@ -347,7 +344,7 @@ fn scan_session(
                     message_seq: visible
                         .then(|| messages.len().checked_sub(1))
                         .flatten()
-                        .map(|seq| seq as u32),
+                        .map(crate::adapters::sequence),
                     parser_version: EVENT_PARSER_VERSION,
                 };
                 if let Some(mut event) = parse_tool_event(part, context, &session.working_dir) {
@@ -506,7 +503,7 @@ fn load_usage_events(
             row.created_timestamp.or(session.updated_at).or(session.created_at).unwrap_or(0);
         let mut event = RawUsageEvent::observed(
             format!("ledger:{}", row.id),
-            events.len() as u32,
+            crate::adapters::sequence(events.len()),
             timestamp,
             USAGE_PARSER_VERSION,
         );
@@ -516,7 +513,7 @@ fn load_usage_events(
         event.output_tokens = row.output_tokens.max(0);
         event.cache_read_tokens = row.cache_read_tokens.max(0);
         event.cache_write_tokens = row.cache_write_tokens.max(0);
-        event.source_path = source_path.clone();
+        event.source_path.clone_from(&source_path);
         event.raw_usage_json = Some(
             serde_json::json!({
                 "id": row.id,
@@ -675,17 +672,24 @@ fn model_from_config(model_config_json: Option<&str>) -> Option<String> {
 fn sql_timestamp(row: &Row<'_>, idx: usize) -> Option<i64> {
     match row.get::<_, SqlValue>(idx) {
         Ok(SqlValue::Integer(value)) => Some(normalize_ts(value)),
-        Ok(SqlValue::Real(value)) => Some(normalize_ts(value as i64)),
+        Ok(SqlValue::Real(value)) => super::json_util::timestamp_integer(value).map(normalize_ts),
         Ok(SqlValue::Text(value)) => parse_session_timestamp(&value),
         _ => None,
     }
 }
 
 fn normalize_ts(timestamp: i64) -> i64 {
-    if timestamp.abs() > MS_THRESHOLD { timestamp } else { timestamp.saturating_mul(1000) }
+    if timestamp.saturating_abs() > MS_THRESHOLD {
+        timestamp
+    } else {
+        timestamp.saturating_mul(1000)
+    }
 }
 
 fn parse_session_timestamp(raw: &str) -> Option<i64> {
+    const NAIVE_FMTS: &[&str] =
+        &["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f"];
+    const OFFSET_FMTS: &[&str] = &["%Y-%m-%d %H:%M:%S%z", "%Y-%m-%d %H:%M:%S%.f%z"];
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
@@ -696,14 +700,11 @@ fn parse_session_timestamp(raw: &str) -> Option<i64> {
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
         return Some(dt.timestamp_millis());
     }
-    const NAIVE_FMTS: &[&str] =
-        &["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f"];
     for fmt in NAIVE_FMTS {
         if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, fmt) {
             return Some(naive.and_utc().timestamp_millis());
         }
     }
-    const OFFSET_FMTS: &[&str] = &["%Y-%m-%d %H:%M:%S%z", "%Y-%m-%d %H:%M:%S%.f%z"];
     for fmt in OFFSET_FMTS {
         if let Ok(dt) = chrono::DateTime::parse_from_str(raw, fmt) {
             return Some(dt.timestamp_millis());
@@ -900,13 +901,9 @@ mod tests {
         write_empty(&db);
         let unused = root.path().join("unused-home");
         write_empty(&unused.join("Library/Application Support/Block/goose/sessions/sessions.db"));
-        let resolved = resolve_db_path_from(
-            Some(root.path().to_string_lossy().into_owned()),
-            None,
-            Some(unused),
-            None,
-        )
-        .unwrap();
+        let resolved =
+            resolve_db_path_from(Some(&root.path().to_string_lossy()), None, Some(unused), None)
+                .unwrap();
         assert_eq!(resolved, db);
     }
 
@@ -920,7 +917,7 @@ mod tests {
         );
         assert!(
             resolve_db_path_from(
-                Some(root.path().to_string_lossy().into_owned()),
+                Some(&root.path().to_string_lossy()),
                 None,
                 Some(home.path().to_path_buf()),
                 None,
@@ -935,7 +932,7 @@ mod tests {
         let db = home.path().join(".local/share/goose/sessions/sessions.db");
         write_empty(&db);
         let resolved = resolve_db_path_from(
-            Some("relative/root".to_string()),
+            Some("relative/root"),
             None,
             Some(home.path().to_path_buf()),
             None,
@@ -976,7 +973,7 @@ mod tests {
         write_empty(&db);
         let resolved = resolve_db_path_from(
             None,
-            Some(xdg.to_string_lossy().into_owned()),
+            Some(&xdg.to_string_lossy()),
             Some(PathBuf::from("/unused")),
             None,
         )
@@ -993,7 +990,7 @@ mod tests {
             None,
             None,
             Some(PathBuf::from("/no/such/home")),
-            Some(appdata.path().to_string_lossy().into_owned()),
+            Some(&appdata.path().to_string_lossy()),
         )
         .unwrap();
         assert_eq!(resolved, db);

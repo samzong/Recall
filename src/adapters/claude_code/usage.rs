@@ -9,12 +9,12 @@ pub(super) fn extract_claude_usage_event(
     source_path: &str,
 ) -> Option<RawUsageEvent> {
     let usage = message.get("usage")?;
-    let input_tokens = usage.get("input_tokens").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
-    let output_tokens = usage.get("output_tokens").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+    let input_tokens = usage.get("input_tokens").and_then(Value::as_i64).unwrap_or(0).max(0);
+    let output_tokens = usage.get("output_tokens").and_then(Value::as_i64).unwrap_or(0).max(0);
     let cache_read_tokens =
-        usage.get("cache_read_input_tokens").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+        usage.get("cache_read_input_tokens").and_then(Value::as_i64).unwrap_or(0).max(0);
     let cache_write_tokens =
-        usage.get("cache_creation_input_tokens").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+        usage.get("cache_creation_input_tokens").and_then(Value::as_i64).unwrap_or(0).max(0);
 
     let model = message.get("model").and_then(|v| v.as_str()).filter(|v| !v.trim().is_empty())?;
     let effort = [row.get("perTurnEffort"), row.get("effort"), message.get("effort")]
