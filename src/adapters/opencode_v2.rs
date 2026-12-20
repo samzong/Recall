@@ -18,8 +18,7 @@ pub(super) fn load_chunk(
     conn: &Connection,
     session_ids: &[String],
     include_events: bool,
-    directories: &HashMap<String, String>,
-    legacy_tails: &HashMap<String, i64>,
+    sessions: &HashMap<&str, &super::SessionRow>,
 ) -> anyhow::Result<SessionData> {
     let placeholders = std::iter::repeat_n("?", session_ids.len()).collect::<Vec<_>>().join(", ");
     let mut stmt = conn.prepare(&format!(
@@ -36,10 +35,7 @@ pub(super) fn load_chunk(
         ))
     })?;
     let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut cwd: HashMap<String, Option<String>> =
-        directories.iter().map(|(sid, dir)| (sid.clone(), Some(dir.clone()))).collect();
-    // The stored session directory is the final location. Recover the earlier
-    // location from the first switch before attributing historical file paths.
+    let mut cwd = HashMap::new();
     let mut first_switch = HashSet::new();
     for (sid, _, kind, encoded, _) in &rows {
         if kind == "location-switched" && first_switch.insert(sid.clone()) {
@@ -69,8 +65,9 @@ pub(super) fn load_chunk(
         }
         // In a mixed-schema session the V2 copy duplicates legacy history and
         // can lose tokens and patch events; only accept rows that continue it.
-        if let Some(tail) = legacy_tails.get(&sid)
-            && timestamp.is_none_or(|ts| ts <= *tail)
+        let session = sessions.get(sid.as_str());
+        if let Some(tail) = session.and_then(|s| s.legacy_tail)
+            && timestamp.is_none_or(|ts| ts <= tail)
         {
             continue;
         }
@@ -109,7 +106,10 @@ pub(super) fn load_chunk(
             }
         }
         if include_events && kind == "assistant" {
-            let directory = cwd.get(&sid).and_then(|value| value.as_deref());
+            let directory = match cwd.get(&sid) {
+                Some(location) => location.as_deref(),
+                None => session.map(|s| s.directory.as_str()),
+            };
             let events = result.events.entry(sid).or_default();
             for (index, tool) in data
                 .get("content")

@@ -332,11 +332,7 @@ fn scan_session_messages(
         .map(|s| s.id.clone())
         .collect();
     let v2_ids: Vec<String> = sessions.iter().filter(|s| s.v2).map(|s| s.id.clone()).collect();
-    let v2_tails: HashMap<String, i64> = sessions
-        .iter()
-        .filter(|s| s.v2)
-        .filter_map(|s| s.legacy_tail.map(|tail| (s.id.clone(), tail)))
-        .collect();
+    let v2_sessions = sessions.iter().filter(|s| s.v2).map(|s| (s.id.as_str(), s)).collect();
     let mut session_messages: HashMap<String, Vec<RawMessage>> = HashMap::new();
     let mut session_usage_events: HashMap<String, Vec<RawUsageEvent>> = HashMap::new();
     let mut session_events: HashMap<String, Vec<RawSessionEvent>> = HashMap::new();
@@ -349,9 +345,7 @@ fn scan_session_messages(
         }
     }
     for chunk in v2_ids.chunks(MAX_SQL_VARS_PER_BATCH) {
-        let directories =
-            sessions.iter().filter(|s| s.v2).map(|s| (s.id.clone(), s.directory.clone())).collect();
-        let data = v2::load_chunk(conn, chunk, include_events, &directories, &v2_tails)?;
+        let data = v2::load_chunk(conn, chunk, include_events, &v2_sessions)?;
         for (sid, items) in data.messages {
             session_messages.entry(sid).or_default().extend(items);
         }
@@ -368,28 +362,20 @@ fn scan_session_messages(
         let messages = session_messages.remove(&session.id).unwrap_or_default();
         let usage_events = session_usage_events.remove(&session.id).unwrap_or_default();
         let mut events = session_events.remove(&session.id).unwrap_or_default();
-        // A mixed session merges legacy events and V2 tail events, each numbered
-        // from zero in its own schema; renumber so session_events stays unique.
+        let legacy = session.legacy_tail.is_some() || !session.v2;
+        if legacy && messages.is_empty() && usage_events.is_empty() && events.is_empty() {
+            continue;
+        }
+        let fallback = legacy && !options.zcode_tools && !session.directory.trim().is_empty();
         for (seq, event) in events.iter_mut().enumerate() {
             event.event_seq = seq as u32;
-        }
-        for file in events.iter_mut().flat_map(|event| &mut event.files) {
-            // Legacy file rows for a mixed session also need the directory fallback.
-            if (session.legacy_tail.is_some() || !session.v2)
-                && !options.zcode_tools
-                && file.kind != FileEvidenceKind::Command
-                && file.cwd.is_none()
-                && !session.directory.trim().is_empty()
-            {
-                file.cwd = Some(session.directory.clone());
+            if fallback {
+                for file in &mut event.files {
+                    if file.kind != FileEvidenceKind::Command && file.cwd.is_none() {
+                        file.cwd = Some(session.directory.clone());
+                    }
+                }
             }
-        }
-        if (session.legacy_tail.is_some() || !session.v2)
-            && messages.is_empty()
-            && usage_events.is_empty()
-            && events.is_empty()
-        {
-            continue;
         }
 
         let parent = session.parent_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
@@ -401,15 +387,6 @@ fn scan_session_messages(
                 true
             }
         });
-        let parent_links: Vec<_> = parent
-            .into_iter()
-            .map(|id| ParentLink {
-                relation: ParentRelation::Spawn,
-                source: "opencode".to_string(),
-                source_id: id.to_string(),
-            })
-            .collect();
-        let thread_role = (!parent_links.is_empty()).then_some(ThreadRole::Subagent);
         let mut raw = RawSession::search_only(
             session.id,
             Some(session.directory),
@@ -422,8 +399,14 @@ fn scan_session_messages(
         raw.source_file_path = conn.path().filter(|path| !path.is_empty()).map(str::to_string);
         raw.custom_title =
             session.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
-        raw.thread_role = thread_role;
-        raw.parent_links = parent_links;
+        if let Some(id) = parent {
+            raw.thread_role = Some(ThreadRole::Subagent);
+            raw.parent_links.push(ParentLink {
+                relation: ParentRelation::Spawn,
+                source: "opencode".into(),
+                source_id: id.into(),
+            });
+        }
         raw.metadata_parser_version = Some(options.metadata_parser_version(session.v2));
         raw.refresh_session_on_metadata_backfill = true;
         raw_sessions.push(if include_events {
@@ -515,7 +498,8 @@ fn parse_part_events(
         message_seq: None,
         parser_version: EVENT_PARSER_VERSION,
     };
-    let mut parsed = match part.get("type").and_then(Value::as_str) {
+    let kind = part["type"].as_str();
+    let mut parsed = match kind {
         Some("tool-invocation") => {
             let name = part.get("toolName").and_then(Value::as_str).unwrap_or("tool").to_string();
             vec![events::tool_call_event(
@@ -579,105 +563,100 @@ fn parse_part_events(
         }
         _ => Vec::new(),
     };
-    let call_id = match part.get("type").and_then(Value::as_str) {
+    let call_id = match kind {
         Some("tool") => part.get("callID"),
         Some("tool-invocation" | "tool-result") => part.get("toolCallId"),
         _ => None,
     }
     .and_then(Value::as_str)
     .filter(|id| !id.trim().is_empty());
-    let attrs = serde_json::json!({"part_id": part_id, "message_id": message_id, "part": part});
-    for event in &mut parsed {
-        event.attrs_json = Some(attrs.to_string());
+    let mut attrs = Some(
+        serde_json::json!({"part_id":part_id,"message_id":message_id,"part":part}).to_string(),
+    );
+    let len = parsed.len();
+    for (i, event) in parsed.iter_mut().enumerate() {
+        event.attrs_json = if i + 1 == len { attrs.take() } else { attrs.clone() };
         event.tool_call_id = call_id.map(str::to_string);
-        if options.zcode_tools
-            && event.actor == "tool"
-            && part.pointer("/state/status").and_then(Value::as_str) == Some("completed")
-            && let Some(observation) = part.pointer("/state/metadata/readFileState")
-            && observation.get("schemaVersion").and_then(Value::as_u64) == Some(1)
-            && observation.get("tool").and_then(Value::as_str) == event.name.as_deref()
-            && let Some(operation) = match event.name.as_deref() {
-                Some("Read") => Some(FileOperation::Read),
-                Some("Write" | "Edit") => Some(FileOperation::Write),
-                _ => None,
+        match event.actor.as_str() {
+            "tool" if options.zcode_tools => observe_zcode_file(event, &part),
+            "assistant" if matches!(kind, Some("tool" | "tool-invocation")) => {
+                let input = part.get("input").unwrap_or(&part["state"]["input"]);
+                apply_tool_input(event, input, cwd, options.zcode_tools);
             }
-            && let Some(path) = observation.get("path").and_then(Value::as_str)
-            && Path::new(path).is_absolute()
-        {
-            event.files.push(FileEvidence {
-                path: path.to_string(),
-                operation,
-                kind: FileEvidenceKind::Observation,
-                cwd: None,
-                target: None,
-            });
+            _ => {}
         }
-        if matches!(part.get("type").and_then(Value::as_str), Some("tool" | "tool-invocation"))
-            && event.actor == "assistant"
-        {
-            let input = part.get("input").or_else(|| part.pointer("/state/input"));
-            if event.name.as_deref() == Some("bash")
-                || (options.zcode_tools && event.name.as_deref() == Some("Bash"))
-            {
-                event.kind = "command".to_string();
-                event.target = input
-                    .and_then(|input| input.get("command"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                if let Some(command) = event.target.as_deref() {
-                    let base =
-                        cwd.filter(|cwd| !options.zcode_tools && Path::new(cwd).is_absolute());
-                    let shell_cwd = match input.and_then(|input| input.get("workdir")) {
-                        _ if options.zcode_tools => None,
-                        Some(Value::String(path)) if Path::new(path).is_absolute() => {
-                            Some(PathBuf::from(path))
-                        }
-                        Some(Value::String(path)) => base.map(|base| Path::new(base).join(path)),
-                        Some(_) => None,
-                        None => base.map(PathBuf::from),
-                    };
-                    let (files, status) = events::shell_file_evidence(
-                        command,
-                        shell_cwd.as_deref().and_then(Path::to_str),
-                    );
-                    event.files = files;
-                    event.command_evidence_status = Some(status);
-                }
-            }
-            let selection = match event.name.as_deref() {
-                Some("Read") if options.zcode_tools => Some((FileOperation::Read, "file_path")),
-                Some("Write" | "Edit") if options.zcode_tools => {
-                    Some((FileOperation::Write, "file_path"))
-                }
-                Some("read") => Some((FileOperation::Read, "filePath")),
-                Some("write" | "edit") => Some((FileOperation::Write, "filePath")),
-                Some("readFile") => Some((FileOperation::Read, "path")),
-                _ => None,
-            };
-            if let Some((operation, key)) = selection
-                && let Some(path) = input
-                    .and_then(|input| input.get(key))
-                    .and_then(Value::as_str)
-                    .filter(|path| !path.trim().is_empty())
-            {
-                event.files.push(FileEvidence::call(
-                    path.to_string(),
-                    operation,
-                    cwd.filter(|_| !options.zcode_tools).map(str::to_string),
-                ));
-            }
-            if event.name.as_deref() == Some("apply_patch")
-                && let Some(patch) =
-                    input.and_then(|input| input.get("patchText")).and_then(Value::as_str)
-            {
+    }
+    parsed
+}
+
+fn observe_zcode_file(event: &mut RawSessionEvent, part: &Value) {
+    let state = &part["state"];
+    let observation = &state["metadata"]["readFileState"];
+    if state["status"] != "completed"
+        || observation["schemaVersion"].as_u64() != Some(1)
+        || observation["tool"].as_str() != event.name.as_deref()
+    {
+        return;
+    }
+    let operation = match event.name.as_deref() {
+        Some("Read") => FileOperation::Read,
+        Some("Write" | "Edit") => FileOperation::Write,
+        _ => return,
+    };
+    if let Some(path) = observation["path"].as_str().filter(|p| Path::new(p).is_absolute()) {
+        event.files.push(FileEvidence {
+            path: path.into(),
+            operation,
+            kind: FileEvidenceKind::Observation,
+            cwd: None,
+            target: None,
+        });
+    }
+}
+
+fn apply_tool_input(event: &mut RawSessionEvent, input: &Value, cwd: Option<&str>, zcode: bool) {
+    let base = cwd.filter(|_| !zcode);
+    let (operation, key) = match event.name.as_deref() {
+        Some("Read") if zcode => (FileOperation::Read, "file_path"),
+        Some("Write" | "Edit") if zcode => (FileOperation::Write, "file_path"),
+        Some("read") => (FileOperation::Read, "filePath"),
+        Some("write" | "edit") => (FileOperation::Write, "filePath"),
+        Some("readFile") => (FileOperation::Read, "path"),
+        Some("apply_patch") => {
+            if let Some(patch) = input["patchText"].as_str() {
                 event.files = events::patch_file_evidence(patch);
                 for file in &mut event.files {
                     file.cwd = cwd.map(str::to_string);
                 }
             }
+            return;
         }
+        Some(name) if name == "bash" || (zcode && name == "Bash") => {
+            event.kind = "command".into();
+            event.target = input["command"].as_str().map(str::to_string);
+            if let Some(command) = event.target.as_deref() {
+                let base = base.map(Path::new).filter(|path| path.is_absolute());
+                let dir = match input.get("workdir") {
+                    _ if zcode => None,
+                    Some(Value::String(path)) if Path::new(path).is_absolute() => {
+                        Some(PathBuf::from(path))
+                    }
+                    Some(Value::String(path)) => base.map(|base| base.join(path)),
+                    Some(_) => None,
+                    None => base.map(Path::to_owned),
+                };
+                let (files, status) =
+                    events::shell_file_evidence(command, dir.as_deref().and_then(Path::to_str));
+                event.files = files;
+                event.command_evidence_status = Some(status);
+            }
+            return;
+        }
+        _ => return,
+    };
+    if let Some(path) = input[key].as_str().filter(|s| !s.trim().is_empty()) {
+        event.files.push(FileEvidence::call(path.into(), operation, base.map(str::to_string)));
     }
-    parsed
 }
 
 fn load_message_chunk(

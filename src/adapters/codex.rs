@@ -676,13 +676,6 @@ fn extract_session_id_from_filename(stem: &str) -> Option<String> {
     uuid::Uuid::try_parse(tail).ok().map(|_| tail.to_string())
 }
 
-struct CodexMetaTopology {
-    meta_id: Option<String>,
-    thread_role: Option<ThreadRole>,
-    parent_links: Vec<ParentLink>,
-    subagent_title: Option<String>,
-}
-
 fn trimmed_json_str(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
 }
@@ -799,6 +792,46 @@ pub(crate) fn parse_rollout(
     parse_rollout_components(&[component], include_events, dialect)
 }
 
+#[derive(Default)]
+struct RolloutUsage {
+    events: Vec<RawUsageEvent>,
+    model: Option<String>,
+    effort: Option<String>,
+    pending_model: Vec<usize>,
+    pending_effort: Vec<usize>,
+}
+
+impl RolloutUsage {
+    fn update(&mut self, payload: &Value) {
+        if let Some(model) = extract_codex_model(payload) {
+            for i in self.pending_model.drain(..) {
+                self.events[i].model.clone_from(&model);
+            }
+            self.model = Some(model);
+        }
+        if let Some(effort) = extract_codex_effort(payload) {
+            for i in self.pending_effort.drain(..) {
+                self.events[i].effort = Some(effort.clone());
+            }
+            self.effort = Some(effort);
+        }
+    }
+
+    fn push(&mut self, event: RawUsageEvent) {
+        if event.model == "unknown" {
+            self.pending_model.push(self.events.len());
+        } else {
+            self.model = Some(event.model.clone());
+        }
+        if event.effort.is_some() {
+            self.effort.clone_from(&event.effort);
+        } else {
+            self.pending_effort.push(self.events.len());
+        }
+        self.events.push(event);
+    }
+}
+
 fn parse_rollout_components(
     components: &[RolloutComponent],
     include_events: bool,
@@ -819,16 +852,12 @@ fn parse_rollout_components(
     let mut meta_timestamp: Option<i64> = None;
     let mut seen_matching_meta = false;
     let mut seen_primary_session_meta = false;
-    let mut meta_topologies: Vec<CodexMetaTopology> = Vec::new();
+    let mut topology = (None, Vec::new(), None);
     let mut messages = Vec::new();
-    let mut usage_events = Vec::new();
+    let mut usage = RolloutUsage::default();
     let mut excluded_codex_usage = Vec::new();
     let mut events = Vec::new();
-    let mut current_model: Option<String> = None;
-    let mut current_effort: Option<String> = None;
     let mut provider: Option<String> = None;
-    let mut pending_model_usage_indices: Vec<usize> = Vec::new();
-    let mut pending_effort_usage_indices: Vec<usize> = Vec::new();
     let mut last_visible_message_seq: Option<u32> = None;
     let mut user_dedup = CodexUserDedup::default();
     let mut seen_tool_items = HashSet::new();
@@ -868,29 +897,17 @@ fn parse_rollout_components(
             {
                 ledger.turn = Some(turn.to_string());
             }
-            let event_has_model = payload.and_then(extract_codex_model).is_some()
-                || (is_token_count
-                    && payload.and_then(|p| p.get("info")).and_then(extract_codex_model).is_some());
-            let event_has_effort = payload.and_then(extract_codex_effort).is_some()
-                || (is_token_count
-                    && payload
-                        .and_then(|p| p.get("info"))
-                        .and_then(extract_codex_effort)
-                        .is_some());
-
-            if !pending_model_usage_indices.is_empty()
-                && !event_has_model
-                && !is_token_count
-                && msg_type != "session_meta"
-            {
-                pending_model_usage_indices.clear();
-            }
-            if !pending_effort_usage_indices.is_empty()
-                && !event_has_effort
-                && !is_token_count
-                && msg_type != "session_meta"
-            {
-                pending_effort_usage_indices.clear();
+            if !is_token_count && msg_type != "session_meta" {
+                if !usage.pending_model.is_empty()
+                    && payload.and_then(extract_codex_model).is_none()
+                {
+                    usage.pending_model.clear();
+                }
+                if !usage.pending_effort.is_empty()
+                    && payload.and_then(extract_codex_effort).is_none()
+                {
+                    usage.pending_effort.clear();
+                }
             }
 
             if forked_child_waiting_for_turn_context {
@@ -909,6 +926,17 @@ fn parse_rollout_components(
                 }
             }
 
+            let context = |seq, timestamp, message_seq, item: Option<usize>| events::EventContext {
+                event_seq: seq as u32,
+                timestamp,
+                source_path: Some(source_path.clone()),
+                source_event_id: Some(match item {
+                    Some(index) => format!("{line_index}:{index}"),
+                    None => namespaced_line_id(segment_id, line_index),
+                }),
+                message_seq,
+                parser_version: EVENT_PARSER_VERSION,
+            };
             match msg_type {
                 "session_meta" => {
                     if let Some(payload) = payload {
@@ -917,6 +945,13 @@ fn parse_rollout_components(
                         let matches_filename = filename_id
                             .as_deref()
                             .is_some_and(|fid| payload_id.as_deref() == Some(fid));
+                        if !seen_matching_meta {
+                            topology = (
+                                codex_thread_role(payload),
+                                codex_parent_links(payload, dialect.source()),
+                                codex_subagent_title(payload),
+                            );
+                        }
                         if !seen_matching_meta && (meta_id.is_none() || matches_filename) {
                             meta_id.clone_from(&payload_id);
                             meta_cwd =
@@ -933,28 +968,7 @@ fn parse_rollout_components(
                             .filter(|s| !s.trim().is_empty())
                             .map(String::from)
                             .or(provider);
-                        if let Some(model) = extract_codex_model(payload) {
-                            current_model = Some(model.clone());
-                            apply_pending_codex_model(
-                                &mut usage_events,
-                                &mut pending_model_usage_indices,
-                                &model,
-                            );
-                        }
-                        if let Some(effort) = extract_codex_effort(payload) {
-                            current_effort = Some(effort.clone());
-                            apply_pending_codex_effort(
-                                &mut usage_events,
-                                &mut pending_effort_usage_indices,
-                                &effort,
-                            );
-                        }
-                        meta_topologies.push(CodexMetaTopology {
-                            meta_id: payload_id.clone(),
-                            thread_role: codex_thread_role(payload),
-                            parent_links: codex_parent_links(payload, dialect.source()),
-                            subagent_title: codex_subagent_title(payload),
-                        });
+                        usage.update(payload);
                         if is_base_component && !seen_primary_session_meta {
                             let has_fork_parent =
                                 payload.get("forked_from_id").and_then(|s| s.as_str()).is_some();
@@ -995,35 +1009,20 @@ fn parse_rollout_components(
                         event_cwd = Some(cwd.into());
                     }
                     if let Some(payload) = payload {
-                        if let Some(model) = extract_codex_model(payload) {
-                            current_model = Some(model.clone());
-                            apply_pending_codex_model(
-                                &mut usage_events,
-                                &mut pending_model_usage_indices,
-                                &model,
-                            );
-                        }
-                        if let Some(effort) = extract_codex_effort(payload) {
-                            current_effort = Some(effort.clone());
-                            apply_pending_codex_effort(
-                                &mut usage_events,
-                                &mut pending_effort_usage_indices,
-                                &effort,
-                            );
-                        }
+                        usage.update(payload);
                     }
                 }
                 "token_usage_record" if dialect == RolloutDialect::Codex => {
                     compacted_since_record = false;
                     pending_compaction = payload.and_then(|p| {
-                        let usage = p.get("usage")?.clone();
-                        let totals = CodexUsageTotals::from_usage(&usage)?;
+                        let usage_json = p.get("usage")?.clone();
+                        let totals = CodexUsageTotals::from_usage(&usage_json)?;
                         Some(PendingCompactionUsage {
                             line_index,
                             timestamp: parse_timestamp(&v).unwrap_or(fallback_timestamp),
-                            model: extract_codex_model(p).or_else(|| current_model.clone()),
-                            effort: extract_codex_effort(p).or_else(|| current_effort.clone()),
-                            usage_json: usage,
+                            model: extract_codex_model(p).or_else(|| usage.model.clone()),
+                            effort: extract_codex_effort(p).or_else(|| usage.effort.clone()),
+                            usage_json,
                             totals,
                             source_path: source_path.clone(),
                             event_key: namespaced_usage_key(
@@ -1040,300 +1039,193 @@ fn parse_rollout_components(
                     }
                 }
                 "event_msg" => {
-                    if let Some(payload) = payload {
-                        if dialect == RolloutDialect::Codex
-                            && matches!(payload_type, "compacted" | "context_compacted")
-                            && pending_compaction.is_some()
-                        {
-                            compacted_since_record = true;
-                        }
-                        match payload_type {
-                            "item_completed" if dialect == RolloutDialect::Trae => {
-                                let item = payload.get("item");
-                                let text = item.map(trae_item_text).filter(|text| !text.is_empty());
-                                let ts = parse_timestamp(&v);
-                                match (
-                                    item.and_then(|item| item.get("type")).and_then(Value::as_str),
-                                    text,
-                                ) {
-                                    (Some("UserMessage"), Some(text))
-                                        if admits(&mut trae_ledger, Role::User, &text) =>
-                                    {
-                                        last_visible_message_seq = push_codex_user(
-                                            &mut messages,
-                                            &mut user_dedup,
-                                            CodexUserStream::ItemCompleted,
-                                            text,
-                                            ts,
-                                        );
+                    let Some(payload) = payload else {
+                        continue;
+                    };
+                    if dialect == RolloutDialect::Codex
+                        && matches!(payload_type, "compacted" | "context_compacted")
+                        && pending_compaction.is_some()
+                    {
+                        compacted_since_record = true;
+                    }
+                    match payload_type {
+                        "item_completed" | "user_message" | "agent_message" => {
+                            let timestamp = parse_timestamp(&v);
+                            if let Some((role, text, stream)) =
+                                rollout_message(payload, payload_type, dialect)
+                                && !text.is_empty()
+                                && admits(&mut trae_ledger, role.clone(), &text)
+                            {
+                                last_visible_message_seq = match role {
+                                    Role::User => push_codex_user(
+                                        &mut messages,
+                                        &mut user_dedup,
+                                        stream,
+                                        text,
+                                        timestamp,
+                                    ),
+                                    Role::Assistant => {
+                                        push_codex_message(&mut messages, role, text, timestamp)
                                     }
-                                    (Some("AgentMessage"), Some(text))
-                                        if admits(&mut trae_ledger, Role::Assistant, &text) =>
-                                    {
-                                        last_visible_message_seq = push_codex_message(
-                                            &mut messages,
-                                            Role::Assistant,
-                                            text,
-                                            ts,
-                                        );
-                                    }
-                                    _ => {}
-                                }
-                                if include_events {
-                                    collect_codex_file_change(
-                                        payload,
-                                        events::EventContext {
-                                            event_seq: events.len() as u32,
-                                            timestamp: ts,
-                                            source_path: Some(source_path.clone()),
-                                            source_event_id: Some(namespaced_line_id(
-                                                segment_id, line_index,
-                                            )),
-                                            message_seq: last_visible_message_seq,
-                                            parser_version: EVENT_PARSER_VERSION,
-                                        },
-                                        event_cwd.as_deref(),
-                                        &mut events,
-                                    );
-                                }
+                                };
                             }
-                            "item_completed" if include_events => {
+                            if include_events && payload_type == "item_completed" {
                                 collect_codex_file_change(
                                     payload,
-                                    events::EventContext {
-                                        event_seq: events.len() as u32,
-                                        timestamp: parse_timestamp(&v),
-                                        source_path: Some(source_path.clone()),
-                                        source_event_id: Some(namespaced_line_id(
-                                            segment_id, line_index,
-                                        )),
-                                        message_seq: last_visible_message_seq,
-                                        parser_version: EVENT_PARSER_VERSION,
-                                    },
+                                    context(
+                                        events.len(),
+                                        timestamp,
+                                        last_visible_message_seq,
+                                        None,
+                                    ),
                                     event_cwd.as_deref(),
                                     &mut events,
                                 );
                             }
-                            "token_count" => {
-                                let buffered_compaction = pending_compaction.take();
-                                let saw_compacted = compacted_since_record;
-                                compacted_since_record = false;
-
-                                let mut matched_inherited = false;
-                                if let Some(info) = payload.get("info") {
-                                    let total_usage = info
-                                        .get("total_token_usage")
-                                        .and_then(CodexUsageTotals::from_usage);
-                                    if forked_child_matches_inherited_baseline(
-                                        forked_child_inherited_baseline,
-                                        forked_child_inherited_reported_total,
-                                        info,
-                                        total_usage,
-                                    ) {
-                                        if let Some(total) = total_usage {
-                                            previous_totals = Some(total);
-                                        }
-                                        forked_child_inherited_baseline = None;
-                                        forked_child_inherited_reported_total = None;
-                                        matched_inherited = true;
-                                    } else {
-                                        forked_child_inherited_baseline = None;
-                                        forked_child_inherited_reported_total = None;
-                                    }
-                                }
-                                if matched_inherited {
-                                    continue;
-                                }
-
-                                if dialect == RolloutDialect::Codex
-                                    && !skipping_copied_parent_usage
-                                    && saw_compacted
-                                    && let Some(compaction) = buffered_compaction
-                                    && let Some(info) = payload.get("info")
-                                    && is_unchanged_zero_delta_token_count(info, previous_totals)
-                                {
-                                    if let Some(event) = compaction_usage_event(
-                                        compaction,
-                                        provider.as_deref().unwrap_or("openai"),
-                                        current_model.as_deref(),
-                                        current_effort.as_deref(),
-                                    ) {
-                                        if event.model == "unknown" {
-                                            pending_model_usage_indices.push(usage_events.len());
-                                        } else {
-                                            current_model = Some(event.model.clone());
-                                        }
-                                        if let Some(effort) = event.effort.as_ref() {
-                                            current_effort = Some(effort.clone());
-                                        } else {
-                                            pending_effort_usage_indices.push(usage_events.len());
-                                        }
-                                        usage_events.push(event);
-                                    }
-                                    continue;
-                                }
-
-                                let usage_key =
-                                    namespaced_usage_key("token_count", segment_id, line_index);
-                                if let Some(event) = extract_codex_usage_event(
-                                    payload,
-                                    line_index as u32,
-                                    usage_key,
-                                    &mut previous_totals,
-                                    parse_timestamp(&v).unwrap_or(fallback_timestamp),
-                                    provider.as_deref().unwrap_or("openai"),
-                                    current_model.as_deref(),
-                                    current_effort.as_deref(),
-                                    &source_path,
-                                    dialect,
-                                ) {
-                                    if skipping_copied_parent_usage {
-                                        if dialect == RolloutDialect::Codex
-                                            && let Some(raw_json) = event.raw_usage_json.as_deref()
-                                            && let Some(pair) = codex_excluded_pair_from_raw_json(
-                                                raw_json,
-                                                event.timestamp,
-                                            )
-                                        {
-                                            excluded_codex_usage.push(pair);
-                                        }
-                                    } else {
-                                        if event.model == "unknown" {
-                                            pending_model_usage_indices.push(usage_events.len());
-                                        } else {
-                                            current_model = Some(event.model.clone());
-                                        }
-                                        if let Some(effort) = event.effort.as_ref() {
-                                            current_effort = Some(effort.clone());
-                                        } else {
-                                            pending_effort_usage_indices.push(usage_events.len());
-                                        }
-                                        usage_events.push(event);
-                                    }
-                                }
-                            }
-                            "user_message" => {
-                                if let Some(text) = payload.get("message").and_then(|m| m.as_str())
-                                    && !text.is_empty()
-                                    && admits(&mut trae_ledger, Role::User, text)
-                                {
-                                    let ts = parse_timestamp(&v);
-                                    last_visible_message_seq = push_codex_user(
-                                        &mut messages,
-                                        &mut user_dedup,
-                                        CodexUserStream::EventMsg,
-                                        text.to_string(),
-                                        ts,
-                                    );
-                                }
-                            }
-                            "agent_message" => {
-                                if let Some(text) = payload.get("message").and_then(|m| m.as_str())
-                                    && !text.is_empty()
-                                    && admits(&mut trae_ledger, Role::Assistant, text)
-                                {
-                                    let ts = parse_timestamp(&v);
-                                    last_visible_message_seq = push_codex_message(
-                                        &mut messages,
-                                        Role::Assistant,
-                                        text.to_string(),
-                                        ts,
-                                    );
-                                }
-                            }
-                            _ => {}
                         }
+                        "token_count" => {
+                            let buffered_compaction = pending_compaction.take();
+                            let saw_compacted = compacted_since_record;
+                            compacted_since_record = false;
+
+                            if let Some(info) = payload.get("info") {
+                                let total_usage = info
+                                    .get("total_token_usage")
+                                    .and_then(CodexUsageTotals::from_usage);
+                                if forked_child_matches_inherited_baseline(
+                                    forked_child_inherited_baseline.take(),
+                                    forked_child_inherited_reported_total.take(),
+                                    info,
+                                    total_usage,
+                                ) {
+                                    if let Some(total) = total_usage {
+                                        previous_totals = Some(total);
+                                    }
+                                    continue;
+                                }
+                            }
+                            if dialect == RolloutDialect::Codex
+                                && !skipping_copied_parent_usage
+                                && saw_compacted
+                                && let Some(compaction) = buffered_compaction
+                                && let Some(info) = payload.get("info")
+                                && is_unchanged_zero_delta_token_count(info, previous_totals)
+                            {
+                                if let Some(event) = compaction_usage_event(
+                                    compaction,
+                                    provider.as_deref().unwrap_or("openai"),
+                                    usage.model.as_deref(),
+                                    usage.effort.as_deref(),
+                                ) {
+                                    usage.push(event);
+                                }
+                                continue;
+                            }
+
+                            let usage_key =
+                                namespaced_usage_key("token_count", segment_id, line_index);
+                            if let Some(event) = extract_codex_usage_event(
+                                payload,
+                                line_index as u32,
+                                usage_key,
+                                &mut previous_totals,
+                                parse_timestamp(&v).unwrap_or(fallback_timestamp),
+                                provider.as_deref().unwrap_or("openai"),
+                                usage.model.as_deref(),
+                                usage.effort.as_deref(),
+                                &source_path,
+                                dialect,
+                            ) {
+                                if skipping_copied_parent_usage {
+                                    if dialect == RolloutDialect::Codex
+                                        && let Some(raw_json) = event.raw_usage_json.as_deref()
+                                        && let Some(pair) = codex_excluded_pair_from_raw_json(
+                                            raw_json,
+                                            event.timestamp,
+                                        )
+                                    {
+                                        excluded_codex_usage.push(pair);
+                                    }
+                                } else {
+                                    usage.push(event);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 "response_item" => {
-                    if let Some(payload) = v.get("payload") {
-                        let timestamp = parse_timestamp(&v);
-                        let payload_type = payload.get("type").and_then(|t| t.as_str());
-                        let role = payload.get("role").and_then(|r| r.as_str());
-                        if dialect == RolloutDialect::Trae
-                            && payload_type != Some("message")
-                            && trae_tool_item_key(payload)
-                                .is_some_and(|key| !seen_tool_items.insert(key))
-                        {
-                            continue;
-                        }
-                        if dialect == RolloutDialect::Codex
-                            && payload_type == Some("message")
-                            && role == Some("user")
-                        {
-                            let text = extract_content_array(payload.get("content"));
-                            if !text.is_empty() && !is_codex_injected_context(&text) {
-                                last_visible_message_seq = push_codex_user(
-                                    &mut messages,
-                                    &mut user_dedup,
-                                    CodexUserStream::ResponseItem,
-                                    text,
-                                    timestamp,
-                                );
-                            }
-                        } else if payload_type == Some("message") && role == Some("assistant") {
-                            let text = extract_content_array(payload.get("content"));
-                            let message_seq = if text.is_empty()
-                                || !admits(&mut trae_ledger, Role::Assistant, &text)
-                            {
-                                None
-                            } else {
-                                push_codex_message(&mut messages, Role::Assistant, text, timestamp)
-                            };
-                            if include_events {
-                                collect_codex_content_events(
-                                    payload.get("content"),
-                                    events::EventContext {
-                                        event_seq: events.len() as u32,
-                                        timestamp,
-                                        source_path: Some(source_path.clone()),
-                                        source_event_id: Some(namespaced_line_id(
-                                            segment_id, line_index,
-                                        )),
-                                        message_seq: last_visible_message_seq,
-                                        parser_version: EVENT_PARSER_VERSION,
-                                    },
-                                    message_seq,
-                                    event_cwd.as_deref(),
-                                    &mut events,
-                                );
-                            }
-                            if codex_content_has_visible_text(payload.get("content")) {
-                                last_visible_message_seq = message_seq;
-                            }
-                        } else if include_events
-                            && payload_type == Some("message")
-                            && matches!(role, Some("developer" | "system"))
-                        {
-                            collect_codex_meta_event(
-                                payload,
+                    let Some(payload) = payload else {
+                        continue;
+                    };
+                    let timestamp = parse_timestamp(&v);
+
+                    let role = payload.get("role").and_then(|r| r.as_str());
+                    if dialect == RolloutDialect::Trae
+                        && payload_type != "message"
+                        && trae_tool_item_key(payload)
+                            .is_some_and(|key| !seen_tool_items.insert(key))
+                    {
+                        continue;
+                    }
+                    if dialect == RolloutDialect::Codex
+                        && payload_type == "message"
+                        && role == Some("user")
+                    {
+                        let text = extract_content_array(payload.get("content"));
+                        if !text.is_empty() && !is_codex_injected_context(&text) {
+                            last_visible_message_seq = push_codex_user(
+                                &mut messages,
+                                &mut user_dedup,
+                                CodexUserStream::ResponseItem,
+                                text,
                                 timestamp,
-                                &source_path,
-                                segment_id,
-                                line_index,
-                                &mut events,
                             );
-                        } else if include_events {
-                            let payload = match dialect {
-                                RolloutDialect::Trae => trae_tool_item(payload),
-                                RolloutDialect::Codex => std::borrow::Cow::Borrowed(payload),
-                            };
-                            collect_codex_response_item_event(
-                                &payload,
-                                events::EventContext {
-                                    event_seq: events.len() as u32,
-                                    timestamp,
-                                    source_path: Some(source_path.clone()),
-                                    source_event_id: Some(namespaced_line_id(
-                                        segment_id, line_index,
-                                    )),
-                                    message_seq: last_visible_message_seq,
-                                    parser_version: EVENT_PARSER_VERSION,
-                                },
+                        }
+                    } else if payload_type == "message" && role == Some("assistant") {
+                        let text = extract_content_array(payload.get("content"));
+                        let message_seq = if text.is_empty()
+                            || !admits(&mut trae_ledger, Role::Assistant, &text)
+                        {
+                            None
+                        } else {
+                            push_codex_message(&mut messages, Role::Assistant, text, timestamp)
+                        };
+                        if include_events {
+                            collect_codex_content_events(
+                                payload.get("content"),
+                                context(events.len(), timestamp, last_visible_message_seq, None),
+                                message_seq,
                                 event_cwd.as_deref(),
                                 &mut events,
                             );
                         }
+                        if codex_content_has_visible_text(payload.get("content")) {
+                            last_visible_message_seq = message_seq;
+                        }
+                    } else if include_events
+                        && payload_type == "message"
+                        && matches!(role, Some("developer" | "system"))
+                    {
+                        collect_codex_meta_event(
+                            payload,
+                            timestamp,
+                            &source_path,
+                            segment_id,
+                            line_index,
+                            &mut events,
+                        );
+                    } else if include_events {
+                        let payload = match dialect {
+                            RolloutDialect::Trae => trae_tool_item(payload),
+                            RolloutDialect::Codex => std::borrow::Cow::Borrowed(payload),
+                        };
+                        collect_codex_response_item_event(
+                            &payload,
+                            context(events.len(), timestamp, last_visible_message_seq, None),
+                            event_cwd.as_deref(),
+                            &mut events,
+                        );
                     }
                 }
                 "history_mutation" if dialect == RolloutDialect::Trae => {
@@ -1396,14 +1288,12 @@ fn parse_rollout_components(
                             {
                                 collect_codex_response_item_event(
                                     &trae_tool_item(item),
-                                    events::EventContext {
-                                        event_seq: events.len() as u32,
+                                    context(
+                                        events.len(),
                                         timestamp,
-                                        source_path: Some(source_path.clone()),
-                                        source_event_id: Some(format!("{line_index}:{item_index}")),
-                                        message_seq: last_visible_message_seq,
-                                        parser_version: EVENT_PARSER_VERSION,
-                                    },
+                                        last_visible_message_seq,
+                                        Some(item_index),
+                                    ),
                                     event_cwd.as_deref(),
                                     &mut events,
                                 );
@@ -1417,6 +1307,7 @@ fn parse_rollout_components(
         }
     }
 
+    let usage_events = usage.events;
     if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
         return Ok(None);
     }
@@ -1426,16 +1317,8 @@ fn parse_rollout_components(
     let started_at =
         first_timestamp(meta_timestamp, &messages, &usage_events, &events).unwrap_or(0);
 
-    let (thread_role, parent_links, subagent_title) = meta_topologies
-        .iter()
-        .find(|topo| topo.meta_id.is_some() && topo.meta_id.as_deref() == filename_id.as_deref())
-        .or_else(|| meta_topologies.last())
-        .map(|topo| (topo.thread_role, topo.parent_links.clone(), topo.subagent_title.clone()))
-        .unwrap_or((None, Vec::new(), None));
-    let mut custom_title: Option<String> = None;
-    if thread_role == Some(ThreadRole::Subagent) && custom_title.is_none() {
-        custom_title = subagent_title;
-    }
+    let (thread_role, parent_links, subagent_title) = topology;
+    let custom_title = subagent_title.filter(|_| thread_role == Some(ThreadRole::Subagent));
     let refresh_session_on_metadata_backfill = custom_title.is_some();
 
     Ok(Some(RawSession {
@@ -1461,6 +1344,29 @@ fn parse_rollout_components(
         refresh_session_metadata: false,
         refresh_session_on_metadata_backfill,
     }))
+}
+
+fn rollout_message(
+    payload: &Value,
+    kind: &str,
+    dialect: RolloutDialect,
+) -> Option<(Role, String, CodexUserStream)> {
+    match kind {
+        "item_completed" if dialect == RolloutDialect::Trae => {
+            let item = payload.get("item")?;
+            let role = match item["type"].as_str()? {
+                "UserMessage" => Role::User,
+                "AgentMessage" => Role::Assistant,
+                _ => return None,
+            };
+            Some((role, trae_item_text(item), CodexUserStream::ItemCompleted))
+        }
+        "user_message" | "agent_message" => {
+            let role = if kind == "user_message" { Role::User } else { Role::Assistant };
+            Some((role, payload["message"].as_str()?.to_string(), CodexUserStream::EventMsg))
+        }
+        _ => None,
+    }
 }
 
 fn collect_codex_file_change(
@@ -2211,20 +2117,6 @@ fn extract_codex_model(value: &Value) -> Option<String> {
         })
 }
 
-fn apply_pending_codex_model(
-    usage_events: &mut [RawUsageEvent],
-    pending_indices: &mut Vec<usize>,
-    model: &str,
-) {
-    for index in pending_indices.drain(..) {
-        if let Some(event) = usage_events.get_mut(index)
-            && event.model == "unknown"
-        {
-            event.model = model.to_string();
-        }
-    }
-}
-
 fn extract_codex_effort(value: &Value) -> Option<String> {
     for key in [
         "effort",
@@ -2249,20 +2141,6 @@ fn extract_codex_effort(value: &Value) -> Option<String> {
         }
     }
     None
-}
-
-fn apply_pending_codex_effort(
-    usage_events: &mut [RawUsageEvent],
-    pending_indices: &mut Vec<usize>,
-    effort: &str,
-) {
-    for index in pending_indices.drain(..) {
-        if let Some(event) = usage_events.get_mut(index)
-            && event.effort.is_none()
-        {
-            event.effort = Some(effort.to_string());
-        }
-    }
 }
 
 fn parse_timestamp(v: &Value) -> Option<i64> {
