@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     env,
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, ErrorKind},
     path::{Path, PathBuf},
 };
 
@@ -203,7 +203,16 @@ fn parse_dsh_session_for_entry(
 }
 
 fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSession> {
-    let mut lines = open_dsh_log(path)?.lines();
+    let mut lines = open_dsh_log(path)?.lines().map(|line| match line {
+        Err(e)
+            if e.raw_os_error().is_none()
+                && matches!(e.kind(), ErrorKind::Other | ErrorKind::UnexpectedEof)
+                && path.extension().is_some_and(|ext| ext == "zstd") =>
+        {
+            Err(std::io::Error::new(ErrorKind::InvalidData, e))
+        }
+        other => other,
+    });
     let header_line = lines.next().transpose()?.context("empty session log")?;
     let header: Value = serde_json::from_str(&header_line).context("invalid session header")?;
 
@@ -841,19 +850,12 @@ mod tests {
         }
         fs::write(&plain, header.clone() + &body + "{\"type\":").unwrap();
         assert!(parse_dsh_session(&plain, true).is_err());
-        assert!(
-            parse_dsh_session_for_entry(
-                &FileScanEntry {
-                    session_id: "session/test".into(),
-                    stat_target: plain.clone(),
-                    directory: None
-                },
-                2000,
-                true
-            )
-            .unwrap()
-            .is_none()
-        );
+        let parse_entry = |stat_target| {
+            let entry =
+                FileScanEntry { session_id: "session/test".into(), stat_target, directory: None };
+            parse_dsh_session_for_entry(&entry, 2000, true).unwrap()
+        };
+        assert!(parse_entry(plain.clone()).is_none());
         let mut broken = (header.clone() + &body).into_bytes();
         broken.push(0xff);
         fs::write(&plain, broken).unwrap();
@@ -863,9 +865,8 @@ mod tests {
             (Some("nested"), "/work/project/nested"),
             (None, "/work/project"),
         ] {
-            let args =
-                serde_json::json!({"command":"git restore -- src/auth.rs","workdir":workdir});
-            let call = serde_json::json!({"type":"tool/call","data":{"turn":1,"step":1,"callId":"shell","name":"bash","arguments":args.to_string()}});
+            let args = json!({"command":"git restore -- src/auth.rs","workdir":workdir});
+            let call = json!({"type":"tool/call","data":{"turn":1,"step":1,"callId":"shell","name":"bash","arguments":args.to_string()}});
             fs::write(&plain, header.clone() + &call.to_string()).unwrap();
             let parsed = parse_dsh_session(&plain, true).unwrap();
             assert!(parsed.messages.is_empty());
@@ -877,18 +878,8 @@ mod tests {
         let tool_only_dir = root.path().join("tool-only");
         fs::create_dir_all(&tool_only_dir).unwrap();
         let tool_only = tool_only_dir.join("session.jsonl");
-        fs::write(&tool_only, header.clone() + &serde_json::json!({"type": "assistant/message", "data": {"turn": 1, "step": 1, "content": [{"type": "tool-call", "id": "write-1", "name": "write", "arguments": "{\"file_path\":\"new.rs\",\"content\":\"new contents\"}"}], "provenance": {"provider": "mock", "model": "mock"}}}).to_string()).unwrap();
-        let only = parse_dsh_session_for_entry(
-            &FileScanEntry {
-                session_id: "session/test".to_string(),
-                stat_target: tool_only,
-                directory: None,
-            },
-            2000,
-            true,
-        )
-        .unwrap()
-        .unwrap();
+        fs::write(&tool_only, header.clone() + &json!({"type": "assistant/message", "data": {"turn": 1, "step": 1, "content": [{"type": "tool-call", "id": "write-1", "name": "write", "arguments": "{\"file_path\":\"new.rs\",\"content\":\"new contents\"}"}], "provenance": {"provider": "mock", "model": "mock"}}}).to_string()).unwrap();
+        let only = parse_entry(tool_only).unwrap();
         assert!(only.messages.is_empty());
         assert!(only.usage_events.is_empty());
         assert_eq!(only.events[0].files[0].operation, FileOperation::Write);

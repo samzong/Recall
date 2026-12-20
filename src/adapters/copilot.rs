@@ -897,8 +897,7 @@ mod tests {
         write_copilot_session(&sessions_dir, "dir-1", uuid, "hello");
         let usage_db = root.join("session-store.db");
         write_usage_schema(&usage_db);
-        let conn = rusqlite::Connection::open(&usage_db).unwrap();
-        conn.execute(
+        rusqlite::Connection::open(&usage_db).unwrap().execute(
             "INSERT INTO assistant_usage_events (
                 session_id, turn_index, model, input_tokens, output_tokens,
                 cache_read_tokens, cache_write_tokens, reasoning_tokens, created_at
