@@ -124,7 +124,7 @@ impl App {
 
     pub(super) fn handle_confirm_resume_key(&mut self, key: KeyEvent, store: &Store) {
         match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+            KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
                 if let Some(pending) = self.pending_resume.take() {
                     if pending
                         .native_session_id
@@ -142,9 +142,8 @@ impl App {
                     self.mode = AppMode::Search;
                 }
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
-                let origin =
-                    self.pending_resume.take().map(|p| p.origin).unwrap_or(ResumeOrigin::Search);
+            KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                let origin = self.pending_resume.take().map_or(ResumeOrigin::Search, |p| p.origin);
                 self.mode = match origin {
                     ResumeOrigin::Search => AppMode::Search,
                     ResumeOrigin::Viewing => AppMode::Viewing,

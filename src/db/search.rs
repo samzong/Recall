@@ -115,11 +115,11 @@ pub(crate) enum TimeRange {
 }
 
 impl TimeRange {
-    pub(crate) fn millis_ago(&self) -> Option<i64> {
+    pub(crate) fn millis_ago(self) -> Option<i64> {
         self.cutoff_millis_at(Local::now())
     }
 
-    pub(crate) fn cutoff_millis_at(&self, now: chrono::DateTime<Local>) -> Option<i64> {
+    pub(crate) fn cutoff_millis_at(self, now: chrono::DateTime<Local>) -> Option<i64> {
         match self {
             TimeRange::Today => now.date_naive().and_hms_opt(0, 0, 0).map(|start| {
                 first_valid_local_millis(start, |candidate| {

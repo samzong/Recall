@@ -327,8 +327,7 @@ pub(crate) fn dump_sessions() -> Result<()> {
     for row in rows {
         let (source, source_id, started_at, title) = row?;
         let ts = chrono::DateTime::from_timestamp_millis(started_at)
-            .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S").to_string())
-            .unwrap_or_else(|| "-".to_string());
+            .map_or_else(|| "-".to_string(), |dt| dt.format("%Y-%m-%dT%H:%M:%S").to_string());
         let flat_title = flatten_for_tsv(&title);
         println!("{source}\t{source_id}\t{ts}\t{flat_title}");
     }

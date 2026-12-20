@@ -46,10 +46,11 @@ fn remote_revisions_upload_compressed_parent_deltas_and_decode_out_of_order() {
     let [base] = revision_keys(&cloud).try_into().unwrap();
     assert!(base.ends_with(".json.zst"));
     assert!(
-        cloud
-            .keys()
-            .filter(|key| key.starts_with("v1/metadata/"))
-            .all(|key| key.ends_with(".json"))
+        cloud.keys().filter(|key| key.starts_with("v1/metadata/")).all(|key| std::path::Path::new(
+            key
+        )
+        .extension()
+        .is_some_and(|ext| ext == "json"))
     );
     edit(&a, &id, &"updated synthetic message ".repeat(512));
     assert_eq!(transfer(&a, &mut cloud).unwrap().uploaded, 1);

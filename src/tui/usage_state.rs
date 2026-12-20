@@ -459,8 +459,7 @@ impl UsageState {
     fn skill_entry_count(&self) -> usize {
         self.skill_report
             .as_ref()
-            .map(|report| report.core.len() + report.occasional.len() + report.dormant.len())
-            .unwrap_or(0)
+            .map_or(0, |report| report.core.len() + report.occasional.len() + report.dormant.len())
     }
 
     pub(crate) fn selected_skill(&self) -> Option<&SkillUsageEntry> {

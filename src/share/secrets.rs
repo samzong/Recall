@@ -452,10 +452,10 @@ fn literal_spans(text: &str) -> Vec<SecretSpan> {
             ) {
                 let header_end = offset + 11 + end + 5;
                 let end_marker = format!("-----END {label}-----");
-                let block_end = text[header_end..]
-                    .find(&end_marker)
-                    .map(|found| header_end + found + end_marker.len())
-                    .unwrap_or_else(|| truncated_pem_end(text, header_end));
+                let block_end = text[header_end..].find(&end_marker).map_or_else(
+                    || truncated_pem_end(text, header_end),
+                    |found| header_end + found + end_marker.len(),
+                );
                 spans.push(SecretSpan { start: offset, end: block_end, rule: "private_key" });
             }
         }

@@ -71,10 +71,10 @@ impl App {
 
     pub(super) fn handle_confirm_forget_key(&mut self, key: KeyEvent, store: &Store) {
         match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') => {
+            KeyCode::Char('y' | 'Y') => {
                 self.confirm_forget(store);
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                 let origin = self.pending_forget.take().map_or(ForgetOrigin::Search, |p| p.origin);
                 self.restore_mode_from_forget_origin(origin);
             }
@@ -84,11 +84,10 @@ impl App {
 
     fn restore_mode_from_forget_origin(&mut self, origin: ForgetOrigin) {
         self.mode = match origin {
-            ForgetOrigin::Search => AppMode::Search,
             ForgetOrigin::SelectedSessions if !self.selection.is_empty() => {
                 AppMode::SelectedSessions
             }
-            ForgetOrigin::SelectedSessions => AppMode::Search,
+            ForgetOrigin::Search | ForgetOrigin::SelectedSessions => AppMode::Search,
             ForgetOrigin::Viewing => AppMode::Viewing,
         };
     }
@@ -105,14 +104,13 @@ impl App {
             return;
         }
         let _sync_lock = if is_default_db_store(store) {
-            match crate::utils::try_acquire_sync_lock() {
-                Ok(Some(lock)) => Some(lock),
-                Ok(None) | Err(_) => {
-                    self.restore_mode_from_forget_origin(pending.origin);
-                    self.status_message =
-                        Some("Another Recall sync is running; try again shortly".to_string());
-                    return;
-                }
+            if let Ok(Some(lock)) = crate::utils::try_acquire_sync_lock() {
+                Some(lock)
+            } else {
+                self.restore_mode_from_forget_origin(pending.origin);
+                self.status_message =
+                    Some("Another Recall sync is running; try again shortly".to_string());
+                return;
             }
         } else {
             None

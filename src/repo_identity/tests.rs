@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use std::fs;
 
 #[cfg(unix)]
@@ -72,6 +73,7 @@ fn reads_branch_and_head_commit_and_tolerates_detached_head() {
 
 #[test]
 fn reads_head_commit_when_log_show_signature_is_enabled() {
+    use std::io::Write;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().to_str().unwrap();
     let run_git = |args: &[&str]| {
@@ -114,7 +116,6 @@ signed\n"
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    use std::io::Write;
     child.stdin.as_mut().unwrap().write_all(raw_commit.as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());

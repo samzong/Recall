@@ -1568,7 +1568,7 @@ fn observation_diff_preserves_binding_and_host_semantics() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "Requires an isolated directory in RECALL_W1A_SCRATCH"]
 fn observation_diff_scale_probe() {
     let root = std::env::var_os("RECALL_W1A_SCRATCH").expect("isolated scratch is required");
     let root = std::path::Path::new(&root);

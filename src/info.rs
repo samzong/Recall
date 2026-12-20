@@ -67,8 +67,7 @@ pub(crate) fn run(format: InfoFormat) -> Result<()> {
         let provider = remote
             .connection
             .as_ref()
-            .map(|connection| connection.provider.as_str())
-            .unwrap_or("disconnected");
+            .map_or("disconnected", |connection| connection.provider.as_str());
         println!("Remote: {provider} | host: {}", remote.host.name);
         if let Some(connection) = &remote.connection {
             println!("Upload scope: {}", connection.scope.value().unwrap_or("all"));
@@ -177,12 +176,10 @@ fn format_date_range(oldest: Option<i64>, newest: Option<i64>) -> String {
 
     let oldest = oldest
         .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|dt| dt.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "-".to_string());
+        .map_or_else(|| "-".to_string(), |dt| dt.format("%Y-%m-%d").to_string());
     let newest = newest
         .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|dt| dt.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "-".to_string());
+        .map_or_else(|| "-".to_string(), |dt| dt.format("%Y-%m-%d").to_string());
 
     format!("{oldest} -> {newest}")
 }

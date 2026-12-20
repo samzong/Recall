@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -50,10 +51,7 @@ impl Unit {
         ] {
             let path = path.with_context(|| format!("Cannot resolve {key}"))?;
             let value = path.to_str().with_context(|| format!("Invalid UTF-8 in {key}"))?;
-            env.push_str(&format!(
-                "Environment={}\n",
-                escape_systemd_quoted(Some(key), value, false)?
-            ));
+            writeln!(env, "Environment={}", escape_systemd_quoted(Some(key), value, false)?)?;
         }
         let dir = self.path.parent().context("Missing user unit directory")?;
         fs::create_dir_all(dir)?;

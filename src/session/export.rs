@@ -114,6 +114,8 @@ pub(crate) fn write_file_atomically(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> Result<()>,
 ) -> Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     ensure_parent_dir(path)?;
     let target = resolve_output_target(path)?;
     let existing_file = match fs::OpenOptions::new().write(true).open(path) {
@@ -135,8 +137,6 @@ pub(crate) fn write_file_atomically(
     let mut builder = tempfile::Builder::new();
     #[cfg(not(unix))]
     let builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     #[cfg(unix)]
     let existing_metadata = match fs::metadata(path) {
         Ok(metadata) => Some(metadata),

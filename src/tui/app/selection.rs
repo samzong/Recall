@@ -129,12 +129,12 @@ impl App {
                     self.status_message = Some("Selection cleared".to_string());
                 }
             }
-            KeyCode::Char('x') | KeyCode::Char('X') => {
+            KeyCode::Char('x' | 'X') => {
                 self.selection.clear();
                 self.mode = AppMode::Search;
                 self.status_message = Some("Selection cleared".to_string());
             }
-            KeyCode::Char('e') | KeyCode::Char('E') => {
+            KeyCode::Char('e' | 'E') => {
                 let (sessions, missing) = self.revalidate_selection(store);
                 if sessions.is_empty() {
                     self.mode = AppMode::Search;
@@ -147,21 +147,21 @@ impl App {
                     self.export.skipped_missing = missing;
                 }
             }
-            KeyCode::Char('f') | KeyCode::Char('F') => {
+            KeyCode::Char('f' | 'F') => {
                 self.start_selected_sessions_forget(store);
             }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
+            KeyCode::Char('c' | 'C') => {
                 let sessions = self.selection.sessions().to_vec();
                 self.mode = AppMode::Search;
                 self.copy_session_refs(&sessions);
             }
-            KeyCode::Char('s') | KeyCode::Char('S') => {
+            KeyCode::Char('s' | 'S') => {
                 self.share_selected_sessions(store);
             }
-            KeyCode::Char('v') | KeyCode::Char('V') => {
+            KeyCode::Char('v' | 'V') => {
                 self.preview_selected_sessions(store);
             }
-            KeyCode::Char('o') | KeyCode::Char('O') | KeyCode::Enter => {
+            KeyCode::Char('o' | 'O') | KeyCode::Enter => {
                 self.open_highlighted_selected_session(store);
             }
             _ => {}

@@ -72,6 +72,7 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Property | Local | CI |
 | --- | --- | --- |
 | Lockfile consistency, dependency vulnerabilities, Rust formatting, Clippy on all targets with default and all features, rustdoc warnings, and workspace tests | `make check` | `ci.yml`: `check` (Ubuntu) |
+| Clippy on all targets with all features on Windows | `make lint` on Windows with GNU Make | `ci.yml`: `windows-schedule` (Windows) |
 | Minimum Rust version with default and all features | Use the Rust version in `Cargo.toml` | `ci.yml`: `msrv` (Ubuntu) |
 | Historical adapter fixtures, database migrations, usage ownership and parser-to-export round trips | `make check` on macOS | `ci.yml` runs the Rust tests in `check` on Ubuntu and `windows-schedule` on Windows. Both jobs log test binary hashes. |
 | CLI, MCP, schema, boundary, and `1.0` surface contracts | `make check` (`scripts/check-contracts target/debug/recall` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu runs native Linux systemd user schedule checks) and `windows-schedule` (Windows runs native Task Scheduler checks). Native macOS schedule checks run locally only. |

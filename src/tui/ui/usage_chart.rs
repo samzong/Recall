@@ -52,7 +52,7 @@ pub(super) fn render_activity_map(f: &mut Frame, app: &App, area: Rect) {
     let today = Local::now().date_naive();
     let start = today.checked_sub_signed(Duration::days(364)).unwrap_or(today);
     let grid_start = start
-        .checked_sub_signed(Duration::days(start.weekday().num_days_from_monday() as i64))
+        .checked_sub_signed(Duration::days(i64::from(start.weekday().num_days_from_monday())))
         .unwrap_or(start);
     let total_days = usize::try_from(today.signed_duration_since(grid_start).num_days().max(0))
         .unwrap_or(usize::MAX - 1)
@@ -240,16 +240,16 @@ fn daily_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Naive
             }
         }
         ChartMetric::Sessions => {
-            if !report.daily_all_sessions.is_empty() {
-                for (period, count) in &report.daily_all_sessions {
-                    if let Ok(date) = NaiveDate::parse_from_str(period, "%Y-%m-%d") {
-                        values.insert(date, chart_value(*count));
-                    }
-                }
-            } else {
+            if report.daily_all_sessions.is_empty() {
                 for day in &report.daily {
                     if let Ok(date) = NaiveDate::parse_from_str(&day.period, "%Y-%m-%d") {
                         values.insert(date, chart_value(day.sessions));
+                    }
+                }
+            } else {
+                for (period, count) in &report.daily_all_sessions {
+                    if let Ok(date) = NaiveDate::parse_from_str(period, "%Y-%m-%d") {
+                        values.insert(date, chart_value(*count));
                     }
                 }
             }
@@ -269,16 +269,16 @@ fn weekly_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Naiv
             }
         }
         ChartMetric::Sessions => {
-            if !report.weekly_all_sessions.is_empty() {
-                for (period, count) in &report.weekly_all_sessions {
-                    if let Some(monday) = parse_iso_week_monday(period) {
-                        values.insert(monday, chart_value(*count));
-                    }
-                }
-            } else {
+            if report.weekly_all_sessions.is_empty() {
                 for week in &report.weekly {
                     if let Some(monday) = parse_iso_week_monday(&week.period) {
                         values.insert(monday, chart_value(week.sessions));
+                    }
+                }
+            } else {
+                for (period, count) in &report.weekly_all_sessions {
+                    if let Some(monday) = parse_iso_week_monday(period) {
+                        values.insert(monday, chart_value(*count));
                     }
                 }
             }
@@ -332,8 +332,7 @@ fn daily_series(
             let cutoff = time_range
                 .cutoff_millis_at(now)
                 .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-                .map(|dt| dt.date_naive())
-                .unwrap_or(today);
+                .map_or(today, |dt| dt.date_naive());
             (cutoff.min(today), today)
         }
         TimeRange::All => {
@@ -376,8 +375,7 @@ fn weekly_series(
             let cutoff_date = time_range
                 .cutoff_millis_at(now)
                 .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-                .map(|dt| dt.date_naive())
-                .unwrap_or_else(|| now.date_naive());
+                .map_or_else(|| now.date_naive(), |dt| dt.date_naive());
             let cutoff_monday = iso_week_monday(cutoff_date);
             let earliest =
                 values.keys().next().copied().map_or(cutoff_monday, |d| d.min(cutoff_monday));
@@ -418,7 +416,7 @@ fn weekly_series(
 }
 
 fn iso_week_monday(date: NaiveDate) -> NaiveDate {
-    date.checked_sub_signed(Duration::days(date.weekday().num_days_from_monday() as i64))
+    date.checked_sub_signed(Duration::days(i64::from(date.weekday().num_days_from_monday())))
         .unwrap_or(date)
 }
 

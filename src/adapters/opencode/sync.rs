@@ -45,7 +45,7 @@ pub(crate) fn scan_for_sync_output_with_options(
         return Ok(unavailable_scan_output(context));
     };
     let db_path_str = conn.path().filter(|path| !path.is_empty()).map(str::to_string);
-    let db_path = db_path_str.as_deref().map(PathBuf::from).unwrap_or_default();
+    let db_path = db_path_str.as_deref().map_or_default(PathBuf::from);
     let snapshot = conn.unchecked_transaction()?;
     let native_v2 =
         options.native_topology && crate::adapters::sqlite_has_table(&snapshot, "session_v2")?;
@@ -155,7 +155,7 @@ fn scan_for_sync_conn_inner(
     }
 
     let mut stats = SyncScanStats {
-        candidates: sessions.len() as u32,
+        candidates: u32::try_from(sessions.len())?,
         filtered_sessions,
         ..Default::default()
     };
@@ -188,6 +188,6 @@ fn scan_for_sync_conn_inner(
     }
 
     let sessions = scan_session_messages(conn, candidates, include_events, options)?;
-    stats.parsed = sessions.len() as u32;
+    stats.parsed = u32::try_from(sessions.len())?;
     Ok(SyncScanResult { sessions, stats, observations: Vec::new() })
 }

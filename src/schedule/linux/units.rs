@@ -82,7 +82,7 @@ fn unescape_ansi_c(input: &str) -> String {
             continue;
         }
         match chars.next() {
-            Some('\\') => out.push(b'\\'),
+            Some('\\') | None => out.push(b'\\'),
             Some('\'') => out.push(b'\''),
             Some('"') => out.push(b'"'),
             Some('n') => out.push(b'\n'),
@@ -103,7 +103,6 @@ fn unescape_ansi_c(input: &str) -> String {
                 let mut buf = [0u8; 4];
                 out.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
             }
-            None => out.push(b'\\'),
         }
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -191,12 +190,12 @@ pub(super) fn last_exit_code_from_properties(props: &BTreeMap<String, String>) -
     if props.get("ActiveState").map(String::as_str) == Some("activating") {
         return "(never exited)".to_string();
     }
-    let started = props.get("ExecMainStartTimestampMonotonic").map(String::as_str).unwrap_or("0");
-    let code = props.get("ExecMainCode").map(String::as_str).unwrap_or("0");
+    let started = props.get("ExecMainStartTimestampMonotonic").map_or("0", String::as_str);
+    let code = props.get("ExecMainCode").map_or("0", String::as_str);
     if started == "0" || code == "0" {
         return "(never exited)".to_string();
     }
-    let status = props.get("ExecMainStatus").map(String::as_str).unwrap_or("unavailable");
+    let status = props.get("ExecMainStatus").map_or("unavailable", String::as_str);
     if code == "1" { status.to_string() } else { format!("signal {status}") }
 }
 

@@ -24,25 +24,26 @@ pub(crate) fn run(project_name: Option<String>, publish_dir: Option<PathBuf>) ->
 
     let default_project = existing
         .as_ref()
-        .map(|share| share.project_name.clone())
-        .unwrap_or_else(crate::share::default_project_name);
+        .map_or_else(crate::share::default_project_name, |share| share.project_name.clone());
     let project_name = match project_name {
         Some(name) => name,
         None => prompt_with_default("Cloudflare Pages project", &default_project)?,
     };
 
-    let default_dir =
-        existing.as_ref().map(|share| share.publish_dir.clone()).unwrap_or_else(|| {
-            crate::share::default_publish_dir()
-                .map(|path| path.to_string_lossy().to_string())
-                .unwrap_or_else(|_| "share-pages".to_string())
-        });
-    let publish_dir = match publish_dir {
-        Some(path) => crate::share::expand_path(&path.to_string_lossy()),
-        None => {
-            let input = prompt_with_default("Local share directory", &default_dir)?;
-            crate::share::expand_path(&input)
-        }
+    let default_dir = existing.as_ref().map_or_else(
+        || {
+            crate::share::default_publish_dir().map_or_else(
+                |_| "share-pages".to_string(),
+                |path| path.to_string_lossy().to_string(),
+            )
+        },
+        |share| share.publish_dir.clone(),
+    );
+    let publish_dir = if let Some(path) = publish_dir {
+        crate::share::expand_path(&path.to_string_lossy())
+    } else {
+        let input = prompt_with_default("Local share directory", &default_dir)?;
+        crate::share::expand_path(&input)
     };
 
     println!("Configuring Cloudflare Pages share target...");

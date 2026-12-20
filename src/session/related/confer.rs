@@ -115,7 +115,7 @@ pub(super) fn resolve_confer_peers_for_host(
                         );
                     }
                     if existing.room_name.is_none() {
-                        existing.room_name = room_name.clone();
+                        existing.room_name.clone_from(&room_name);
                     }
                     continue;
                 }
@@ -128,7 +128,7 @@ pub(super) fn resolve_confer_peers_for_host(
                         existing.room_id = Some(room.id.clone());
                     }
                     if existing.room_name.is_none() {
-                        existing.room_name = room_name.clone();
+                        existing.room_name.clone_from(&room_name);
                     }
                     if existing.seat_name.is_none() && !seat_name.is_empty() {
                         existing.seat_name = Some(seat_name);

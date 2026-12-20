@@ -116,8 +116,7 @@ impl CurrentSessionContext {
                     .flatten()
             })
             .as_ref()
-            .map(CurrentSession::resolved)
-            .unwrap_or_else(CurrentSession::unknown)
+            .map_or_else(CurrentSession::unknown, CurrentSession::resolved)
     }
 }
 

@@ -72,8 +72,7 @@ impl Shaper {
         if crate::utils::recorded_absolute(path) || has_parent {
             return Path::new(path)
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().into_owned());
         }
         path.to_string()
     }

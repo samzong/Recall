@@ -32,7 +32,7 @@ pub(crate) fn extract_from_rows(
         let texts: Vec<&str> =
             [target.as_deref(), summary.as_deref()].into_iter().flatten().collect();
         let Some(action) = texts.iter().find_map(|text| classify(text)) else { continue };
-        let branch = texts.iter().find_map(|text| branch_for(&action, text));
+        let branch = texts.iter().find_map(|text| branch_for(action, text));
         let commit_sha = (matches!(action, Action::Commit | Action::Push))
             .then(|| texts.iter().find_map(|text| commit_sha(text)))
             .flatten();
@@ -141,7 +141,7 @@ fn clean(token: &str) -> &str {
     token.trim_matches(|c: char| matches!(c, '"' | '\'' | ';' | ',' | '`' | '(' | ')'))
 }
 
-fn branch_for(action: &Action, text: &str) -> Option<String> {
+fn branch_for(action: Action, text: &str) -> Option<String> {
     let tokens: Vec<&str> = text.split_whitespace().collect();
     match action {
         Action::BranchCreate => {

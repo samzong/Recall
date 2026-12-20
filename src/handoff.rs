@@ -41,8 +41,7 @@ pub(crate) fn build_prompt(session: &Session, messages: &[Message]) -> String {
     let directory = session
         .directory
         .as_deref()
-        .map(|directory| format!("Directory: {directory}\n"))
-        .unwrap_or_default();
+        .map_or_default(|directory| format!("Directory: {directory}\n"));
     format!(
         "Use Recall session {} as prior context. This is a handoff, not a native resume.\n\
 Title: {}\nSource: {} ({})\n{directory}Messages: {}\nLast user request:\n{last_user}\n\n\

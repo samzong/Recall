@@ -471,6 +471,10 @@ fn publish_dir_is_unmanaged(publish_dir: &Path, managed: bool) -> Result<bool> {
                 }
                 has_robots = true;
             }
+            #[expect(
+                clippy::case_sensitive_file_extension_comparisons,
+                reason = "Only lowercase .html files qualify for cleanup"
+            )]
             Some(name) if name.ends_with(".html") => {
                 let html = fs::read_to_string(entry.path())?;
                 if !html_is_recall_share_page(&html) {

@@ -102,8 +102,7 @@ impl App {
         self.all_sources
             .iter()
             .find(|(id, _)| id == source_id)
-            .map(|(_, label)| label.as_str())
-            .unwrap_or(source_id)
+            .map_or(source_id, |(_, label)| label.as_str())
     }
 
     pub(crate) fn enabled_sources(&self) -> Vec<&(String, String)> {

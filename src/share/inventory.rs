@@ -229,7 +229,7 @@ fn source_from_meta_items(html: &str) -> Option<String> {
 
 fn source_from_legacy_meta(html: &str) -> Option<String> {
     let raw = extract_between(html, "<p class=\"meta\">", "</p>").map(unescape_html)?;
-    let source = raw.split('·').next().map(str::trim).unwrap_or("");
+    let source = raw.split('·').next().map_or("", str::trim);
     if source.is_empty() { None } else { Some(source.to_string()) }
 }
 
@@ -365,7 +365,7 @@ fn output_columns() -> usize {
 }
 
 fn share_title(page: &SharePage) -> String {
-    let cleaned = page.title.as_deref().map(clean_share_title).unwrap_or_default();
+    let cleaned = page.title.as_deref().map_or_default(clean_share_title);
     if cleaned.is_empty() { page.share_id.clone() } else { cleaned }
 }
 
@@ -428,7 +428,7 @@ fn unwrap_markdown_links(input: &str) -> String {
             if !label.contains('[') {
                 out.push_str(label);
                 let after_mid = &after[mid + 2..];
-                rest = after_mid.find(')').map(|end| &after_mid[end + 1..]).unwrap_or("");
+                rest = after_mid.find(')').map_or("", |end| &after_mid[end + 1..]);
                 continue;
             }
         }

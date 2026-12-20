@@ -20,7 +20,7 @@ pub(crate) fn decode_zstd(body: &[u8], prefix: Option<&[u8]>) -> Result<Vec<u8>>
 
 pub(crate) fn encode_delta(raw: &[u8], prefix: &[u8]) -> Result<Vec<u8>> {
     let span = (prefix.len() + raw.len()).max(1) as u64;
-    let window = (u64::BITS - (span - 1).leading_zeros()).clamp(10, 30);
+    let window = (span - 1).bit_width().clamp(10, 30);
     let mut encoder =
         zstd::stream::write::Encoder::with_ref_prefix(Vec::new(), ZSTD_LEVEL, prefix)?;
     encoder.window_log(window)?;

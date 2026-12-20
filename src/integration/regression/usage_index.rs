@@ -49,7 +49,7 @@ fn usage_reports_assign_normalized_duplicates_before_filtering_without_losing_ra
     );
     let filtered = store
         .fold_usage_events_after(Some(&["claude-code".to_string()]), Some(10), 0, |count, _| {
-            *count += 1
+            *count += 1;
         })
         .unwrap();
     assert_eq!(filtered, 0);

@@ -160,11 +160,9 @@ impl ViewingState {
         let mut focus = Vec::with_capacity(self.messages.len());
         for index in 0..self.messages.len() {
             let lines = self.lines.get(index);
-            let body: usize = lines
-                .map(|lines| {
-                    lines.iter().map(|line| wrap_visual_rows(&line.text, inner_width).len()).sum()
-                })
-                .unwrap_or(0);
+            let body: usize = lines.map_or(0, |lines| {
+                lines.iter().map(|line| wrap_visual_rows(&line.text, inner_width).len()).sum()
+            });
             rows.push(body + 2);
             focus.push(1 + usize::from(lines.is_some_and(|lines| !lines.is_empty())));
         }

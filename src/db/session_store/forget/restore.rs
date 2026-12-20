@@ -177,9 +177,7 @@ impl Store {
         let unforget_native = unforget_sync_id.is_none() || identity.matched_native;
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         data.replace_contents(&tx)?;
-        if !session.is_import {
-            bind_native_tx(&tx, session)?;
-        } else {
+        if session.is_import {
             tx.execute(
                 "INSERT INTO native_bindings(source, source_id, session_id, confirmed)
                  SELECT ?1, ?2, ?3, 0 WHERE (?4 OR NOT EXISTS(
@@ -187,6 +185,8 @@ impl Store {
                    AND NOT EXISTS(SELECT 1 FROM native_bindings WHERE source = ?1 AND source_id = ?2)",
                 params![session.source,session.source_id,session.id,unforget_native],
             )?;
+        } else {
+            bind_native_tx(&tx, session)?;
         }
         if identity.team_retracted {
             tx.execute("UPDATE sessions SET team_retracted = 1 WHERE id = ?1", [&session.id])?;

@@ -1,12 +1,17 @@
 use super::{
     Catalog, CatalogExtension, CatalogTarget, CatalogVersion, ExtensionManifest,
-    InstalledExtension, InstalledState, load_installed_state, managed_binary_path,
-    run_external_with_root, save_installed_state, select_latest, unpack_archive, validate_manifest,
+    InstalledExtension, InstalledState, load_installed_state, save_installed_state, select_latest,
+    unpack_archive, validate_manifest,
 };
+#[cfg(unix)]
+use super::{managed_binary_path, run_external_with_root};
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[test]
 fn unpack_zip_extension_preserves_binary_and_safe_permissions() {
@@ -192,7 +197,7 @@ fn remote_provider_requires_matching_identity_and_compatible_transport() {
     let base = serde_json::json!({"name":"opendal","version":"0.1.0","protocol":2,
         "min_recall":"0.6.4","transport_version":1});
     let write = |manifest: &serde_json::Value| {
-        write_executable(&binary, &format!("#!/bin/sh\nprintf '%s' '{}'\n", manifest));
+        write_executable(&binary, &format!("#!/bin/sh\nprintf '%s' '{manifest}'\n"));
     };
     fs::write(
         root.path().join("installed.json"),

@@ -48,7 +48,7 @@ pub(super) fn render_projects_header(
     } else if let Some(error) = app.usage.projects_error.as_ref() {
         lines.push(Line::from(Span::styled(error.clone(), Style::default().fg(THEME.error))));
     } else if let Some(report) = app.usage.projects_report.as_ref() {
-        let top_project = report.projects.first().map(|p| p.project.as_str()).unwrap_or("-");
+        let top_project = report.projects.first().map_or("-", |p| p.project.as_str());
         lines.push(Line::from(vec![
             Span::styled(" projects ", muted),
             Span::styled(
@@ -163,9 +163,9 @@ fn project_columns(report: &ProjectUsageReport, width: usize) -> ProjectColumns 
     let sessions = 9usize;
     let tokens = 8usize;
     let show_trend = width >= 76;
-    let trend_window = report.projects.first().map(|p| p.trend_label).unwrap_or("trend");
+    let trend_window = report.projects.first().map_or("trend", |p| p.trend_label);
     let trend_header_len = format!("TREND ({trend_window})").chars().count();
-    let sample_len = report.projects.first().map(|p| p.trend_tokens.len()).unwrap_or(0);
+    let sample_len = report.projects.first().map_or(0, |p| p.trend_tokens.len());
     let trend = show_trend.then(|| trend_header_len.max(sample_len).clamp(10, 16));
     let model = if show_trend { (width / 5).clamp(12, 20) } else { (width / 4).clamp(9, 16) };
     let fixed = 2 + sessions + tokens + model + trend.map_or(3, |w| w + 4);
@@ -226,7 +226,7 @@ fn project_entry_line(
             }
         };
         let spark = sparkline_string(&series, trend_w);
-        spans.push(Span::styled(format!(" {:<trend_w$}", spark), spark_style));
+        spans.push(Span::styled(format!(" {spark:<trend_w$}"), spark_style));
         used += 1 + trend_w;
     }
     spans.push(Span::styled(

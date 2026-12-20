@@ -111,8 +111,8 @@ impl UnitManager {
         replace_units(unit_dir, units, || {
             checked(self.systemctl().arg("daemon-reload"))?;
             let timer_props = self.show(&timer_name, &["LoadState", "FragmentPath"])?;
-            let load_state = timer_props.get("LoadState").map(String::as_str).unwrap_or("");
-            let fragment_path = timer_props.get("FragmentPath").map(String::as_str).unwrap_or("");
+            let load_state = timer_props.get("LoadState").map_or("", String::as_str);
+            let fragment_path = timer_props.get("FragmentPath").map_or("", String::as_str);
             ensure!(load_state == "loaded" && Path::new(fragment_path) == self.timer_path,
                 "systemd user manager did not load {} (LoadState={load_state}, FragmentPath={fragment_path})",
                 self.timer_path.display()
@@ -396,8 +396,7 @@ fn find_git_dir() -> Option<PathBuf> {
         let candidate = dir.join("git");
         if candidate.is_file() {
             use std::os::unix::fs::PermissionsExt;
-            if candidate.metadata().ok().is_some_and(|meta| meta.permissions().mode() & 0o111 != 0)
-            {
+            if candidate.metadata().is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0) {
                 return std::path::absolute(dir).ok();
             }
         }

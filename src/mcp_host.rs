@@ -160,9 +160,10 @@ fn run_hosts(hosts: &[Host], dry_run: bool, action: &HostAction) -> Result<()> {
 
 fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
     match action {
-        HostAction::Install { bin } => match add_args(host, bin) {
-            Some(args) => run_host_command(host, &args, dry_run, action, &mut run_host),
-            None => {
+        HostAction::Install { bin } => {
+            if let Some(args) = add_args(host, bin) {
+                run_host_command(host, &args, dry_run, action, &mut run_host)
+            } else {
                 let path = cursor_config_path()?;
                 if dry_run {
                     println!("write {} ({})", path.display(), SERVER_NAME);
@@ -172,10 +173,11 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
                 println!("installed {}", host.id());
                 Ok(())
             }
-        },
-        HostAction::Uninstall => match remove_args(host) {
-            Some(args) => run_host_command(host, &args, dry_run, action, &mut run_host),
-            None => {
+        }
+        HostAction::Uninstall => {
+            if let Some(args) = remove_args(host) {
+                run_host_command(host, &args, dry_run, action, &mut run_host)
+            } else {
                 let path = cursor_config_path()?;
                 if dry_run {
                     println!("remove {} ({})", path.display(), SERVER_NAME);
@@ -185,7 +187,7 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
                 println!("uninstalled {}", host.id());
                 Ok(())
             }
-        },
+        }
     }
 }
 

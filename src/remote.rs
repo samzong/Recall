@@ -320,7 +320,7 @@ fn exchange(
     store.run_bounded_sync_projection(std::time::Duration::from_secs(2))?;
     progress.phase("Preparing sessions");
     store.prepare_remote(&connection.scope, excluded_remotes, &mut |done, total| {
-        progress.detail(format!("Preparing sessions {done}/{total}"))
+        progress.detail(format!("Preparing sessions {done}/{total}"));
     })?;
     let mut summary = SyncSummary::default();
     let temporary = tempfile::tempdir()?;
@@ -346,89 +346,81 @@ fn exchange(
         }
     }
     let did_full_scan = fast_remote_keys.is_none();
-    let remote_keys = match fast_remote_keys {
-        Some(keys) => keys,
-        None => {
-            progress.phase("Enumerating remote objects");
-            let cached = store.cached_sizes()?;
-            let mut remote_keys = HashSet::new();
-            let mut presence = Vec::new();
-            let mut downloads = BTreeMap::new();
-            let mut listed = 0;
-            std::thread::scope(|scope| -> Result<()> {
-                let (sender, pages) = std::sync::mpsc::channel();
-                for prefix in REMOTE_PREFIXES {
-                    let sender = sender.clone();
-                    scope.spawn(move || list_prefix(transport, prefix, &sender));
-                }
-                drop(sender);
-                for page in pages {
-                    for object in page? {
+    let remote_keys = if let Some(keys) = fast_remote_keys {
+        keys
+    } else {
+        progress.phase("Enumerating remote objects");
+        let cached = store.cached_sizes()?;
+        let mut remote_keys = HashSet::new();
+        let mut presence = Vec::new();
+        let mut downloads = BTreeMap::new();
+        let mut listed = 0;
+        std::thread::scope(|scope| -> Result<()> {
+            let (sender, pages) = std::sync::mpsc::channel();
+            for prefix in REMOTE_PREFIXES {
+                let sender = sender.clone();
+                scope.spawn(move || list_prefix(transport, prefix, &sender));
+            }
+            drop(sender);
+            for page in pages {
+                for object in page? {
+                    ensure!(
+                        object.size <= crate::db::remote_store::OBJECT_LIMIT as u64,
+                        "remote object exceeds 512 MiB"
+                    );
+                    listed += 1;
+                    let name = object::Name::parse(&object.key)?;
+                    presence.push((
+                        name.canonical.clone(),
+                        object.key.clone(),
+                        object.size,
+                        name.base()
+                            .and_then(|s| s.strip_prefix("v1/revisions/"))
+                            .and_then(|s| s.strip_suffix(".json"))
+                            .map(str::to_string),
+                    ));
+                    remote_keys.insert(name.canonical.clone());
+                    if let Some(size) = cached.get(&name.canonical) {
                         ensure!(
-                            object.size <= crate::db::remote_store::OBJECT_LIMIT as u64,
-                            "remote object exceeds 512 MiB"
+                            name.encoding != object::Encoding::Raw || *size == object.size,
+                            "remote object size differs from its cached content"
                         );
-                        listed += 1;
-                        let name = object::Name::parse(&object.key)?;
-                        presence.push((
-                            name.canonical.clone(),
-                            object.key.clone(),
-                            object.size,
-                            name.base()
-                                .and_then(|s| s.strip_prefix("v1/revisions/"))
-                                .and_then(|s| s.strip_suffix(".json"))
-                                .map(str::to_string),
-                        ));
-                        remote_keys.insert(name.canonical.clone());
-                        if let Some(size) = cached.get(&name.canonical) {
-                            ensure!(
-                                name.encoding != object::Encoding::Raw || *size == object.size,
-                                "remote object size differs from its cached content"
-                            );
-                            continue;
+                        continue;
+                    }
+                    let full = name.base().is_none();
+                    match downloads.entry(name.canonical) {
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            entry.insert(object);
                         }
-                        let full = name.base().is_none();
-                        match downloads.entry(name.canonical) {
-                            std::collections::btree_map::Entry::Vacant(entry) => {
+                        std::collections::btree_map::Entry::Occupied(mut entry) => {
+                            if full && object::Name::parse(&entry.get().key)?.base().is_some() {
                                 entry.insert(object);
-                            }
-                            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                                if full && object::Name::parse(&entry.get().key)?.base().is_some() {
-                                    entry.insert(object);
-                                }
                             }
                         }
                     }
-                    progress.detail(format!(
-                        "Remote objects: {listed} listed, {} new",
-                        downloads.len()
-                    ));
                 }
-                Ok(())
-            })?;
-            progress.phase("Downloading objects");
-            summary.downloaded += download_objects(
-                store,
-                progress,
-                transport,
-                &downloads.into_values().collect::<Vec<_>>(),
-                temporary.path(),
-            )?;
-            store.reconcile_remote_presence(&epoch, &presence)?;
-            match journal::discover(
-                store,
-                &epoch,
-                transport,
-                temporary.path(),
-                &mut summary.downloaded,
-            ) {
-                Ok(writers) => observed_writers = writers,
-                Err(error) => {
-                    tracing::debug!("journal discovery fell back to enumeration: {error:#}")
-                }
+                progress
+                    .detail(format!("Remote objects: {listed} listed, {} new", downloads.len()));
             }
-            remote_keys
+            Ok(())
+        })?;
+        progress.phase("Downloading objects");
+        summary.downloaded += download_objects(
+            store,
+            progress,
+            transport,
+            &downloads.into_values().collect::<Vec<_>>(),
+            temporary.path(),
+        )?;
+        store.reconcile_remote_presence(&epoch, &presence)?;
+        match journal::discover(store, &epoch, transport, temporary.path(), &mut summary.downloaded)
+        {
+            Ok(writers) => observed_writers = writers,
+            Err(error) => {
+                tracing::debug!("journal discovery fell back to enumeration: {error:#}");
+            }
         }
+        remote_keys
     };
     progress.phase("Merging revisions");
     summary.sessions_with_alternatives = store.merge_remote()?;

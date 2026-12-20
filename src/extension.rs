@@ -20,7 +20,7 @@ mod upgrade;
 use source::{Source, commit_install};
 pub(crate) use upgrade::run_upgrade;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use archive::install_from_archive_with_root;
 pub(crate) use archive::run_install_from_archive;
 use archive::{find_unpacked_binary, unpack_archive, verify_sha256};
@@ -236,13 +236,9 @@ fn list_available(root: &Path) -> Result<()> {
     println!("Name              Latest      Installed   Description");
     for (name, extension) in catalog.extensions {
         let latest = select_latest_from_extension(&name, &extension)
-            .map(|selected| selected.version)
-            .unwrap_or_else(|_| "unsupported".to_string());
-        let installed_version = installed
-            .extensions
-            .get(&name)
-            .map(|extension| extension.version.as_str())
-            .unwrap_or("-");
+            .map_or_else(|_| "unsupported".to_string(), |selected| selected.version);
+        let installed_version =
+            installed.extensions.get(&name).map_or("-", |extension| extension.version.as_str());
         println!("{name:<17} {latest:<11} {installed_version:<11} {}", extension.description);
     }
     Ok(())
@@ -507,6 +503,7 @@ fn replace_binary(source: &Path, destination: &Path) -> Result<()> {
     let parent = destination.parent().context("extension binary directory is missing")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     std::io::copy(&mut fs::File::open(source)?, temp.as_file_mut())?;
+    #[cfg(unix)]
     make_executable(temp.path())?;
     temp.as_file().sync_all()?;
     temp.persist(destination)
@@ -560,11 +557,6 @@ fn make_executable(path: &Path) -> Result<()> {
 
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
         .with_context(|| format!("failed to mark {} executable", path.display()))
-}
-
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) -> Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

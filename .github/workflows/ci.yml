@@ -43,6 +43,9 @@ jobs:
 
   windows-schedule:
     runs-on: windows-latest
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      RUSTFLAGS: -Dwarnings
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -51,6 +54,7 @@ jobs:
         with:
           shared-key: windows-schedule
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Check schedules, historical sessions and database upgrades
         run: >-
           cargo test --locked schedule --

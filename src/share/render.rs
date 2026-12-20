@@ -302,7 +302,7 @@ fn render_block_html(
                     AssistantSegment::LegacyTools(logs) => {
                         out.push_str("<div class=\"tool-run\">");
                         render_tool_group(out, &logs, |out, log| {
-                            render_log_segment(out, log, sanitizer)
+                            render_log_segment(out, log, sanitizer);
                         });
                         out.push_str("</div>");
                     }
@@ -394,9 +394,10 @@ fn format_source_label(source: &str) -> String {
     out
 }
 fn format_started_at(started_at: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(started_at)
-        .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_else(|| "unknown time".to_string())
+    chrono::DateTime::from_timestamp_millis(started_at).map_or_else(
+        || "unknown time".to_string(),
+        |dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string(),
+    )
 }
 
 fn escape_html(input: &str) -> String {

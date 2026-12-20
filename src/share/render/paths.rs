@@ -141,6 +141,8 @@ impl PathPrefix {
 }
 
 fn filesystem_is_case_insensitive(prefix: &str) -> bool {
+    #[cfg(not(unix))]
+    let _ = prefix;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

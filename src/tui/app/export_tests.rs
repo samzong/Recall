@@ -56,14 +56,14 @@ fn export_defaults_to_markdown_toggles_with_tab_and_restores_origin() {
     app.start_export();
     assert!(matches!(app.mode, AppMode::ExportInput));
     assert_eq!(app.export.origin, ExportOrigin::Viewing);
-    assert!(app.export.path.ends_with(".md"));
+    assert_eq!(std::path::Path::new(&app.export.path).extension().unwrap(), "md");
 
     app.handle_export_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
-    assert!(app.export.path.ends_with(".jsonl"));
+    assert_eq!(std::path::Path::new(&app.export.path).extension().unwrap(), "jsonl");
     assert_eq!(app.export.cursor, app.export.path.len());
 
     app.handle_export_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &store);
-    assert!(app.export.path.ends_with(".md"));
+    assert_eq!(std::path::Path::new(&app.export.path).extension().unwrap(), "md");
 
     app.handle_export_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &store);
     assert!(matches!(app.mode, AppMode::Viewing));
@@ -73,7 +73,7 @@ fn export_defaults_to_markdown_toggles_with_tab_and_restores_origin() {
     app.start_export_sessions(vec![first, second], ExportOrigin::SelectedSessions);
     assert_eq!(app.export.origin, ExportOrigin::SelectedSessions);
     assert!(app.export.path.contains("recall-2-sessions-"));
-    assert!(app.export.path.ends_with(".md"));
+    assert_eq!(std::path::Path::new(&app.export.path).extension().unwrap(), "md");
 
     app.handle_export_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &store);
     assert!(matches!(app.mode, AppMode::Search));

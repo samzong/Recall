@@ -86,8 +86,8 @@ impl HostObservationState {
         &self,
         host: &Host,
         source_id: &str,
-        directory: &Option<String>,
-        source_file_path: &Option<String>,
+        directory: Option<&str>,
+        source_file_path: Option<&str>,
         confirm: bool,
     ) -> Result<Option<(String, Location)>> {
         let Some(native) = self.natives.get(source_id) else {
@@ -98,7 +98,8 @@ impl HostObservationState {
         }
         host.validate()?;
         let same_location = native.location.as_ref().filter(|location| {
-            location.directory == *directory && location.source_file_path == *source_file_path
+            location.directory.as_deref() == directory
+                && location.source_file_path.as_deref() == source_file_path
         });
         let same_host = self
             .host
@@ -111,8 +112,8 @@ impl HostObservationState {
             native.session_id.clone(),
             Location {
                 host: host.clone(),
-                directory: directory.clone(),
-                source_file_path: source_file_path.clone(),
+                directory: directory.map(str::to_owned),
+                source_file_path: source_file_path.map(str::to_owned),
                 observed_at: same_location.map_or_else(
                     || chrono::Utc::now().timestamp_millis(),
                     |location| location.observed_at,

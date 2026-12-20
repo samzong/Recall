@@ -230,8 +230,12 @@ fn render_plist(
     let stdout = xml_path(stdout)?;
     let stderr = xml_path(stderr)?;
     let label = job.label();
-    let arguments =
-        job.arguments().iter().map(|arg| format!("<string>{arg}</string>")).collect::<String>();
+    let mut arguments = String::new();
+    for arg in job.arguments() {
+        arguments.push_str("<string>");
+        arguments.push_str(arg);
+        arguments.push_str("</string>");
+    }
     let values = environment
         .iter()
         .map(|(name, value)| Ok(format!("<key>{name}</key><string>{}</string>", xml_text(value)?)))

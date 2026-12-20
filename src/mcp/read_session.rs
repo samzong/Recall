@@ -410,12 +410,12 @@ pub(super) fn session_event_text_chars(event: &SessionEventDetail) -> usize {
         + optional_text_chars(event.target.as_deref())
         + optional_text_chars(event.source_event_id.as_deref())
         + optional_text_chars(event.tool_call_id.as_deref())
-        + event.visibility.map(|value| value.as_str().chars().count()).unwrap_or(0)
+        + event.visibility.map_or(0, |value| value.as_str().chars().count())
         + optional_text_chars(event.summary.as_deref())
 }
 
 pub(super) fn optional_text_chars(value: Option<&str>) -> usize {
-    value.map(|value| value.chars().count()).unwrap_or(0)
+    value.map_or(0, |value| value.chars().count())
 }
 
 pub(super) fn render_messages(

@@ -74,7 +74,7 @@ impl DeviceAttributes {
                 Some(KeyCode::Char('[' | '?' | '0'..='9' | ';')),
                 KeyCode::Char(c @ ('0'..='9' | ';')),
             ) if (self.is_private || self.has_esc) && self.parameters.len() < 96 => {
-                self.parameters.push(c)
+                self.parameters.push(c);
             }
             (_, KeyCode::Char('t'))
                 if self.has_esc && !self.is_private && !self.parameters.is_empty() =>
@@ -131,11 +131,11 @@ fn parse_cell_size(parameters: &str) -> Option<(u16, u16)> {
 }
 
 pub(crate) fn cursor_prev(text: &str, cursor: usize) -> usize {
-    text[..cursor].char_indices().last().map(|(i, _)| i).unwrap_or(0)
+    text[..cursor].char_indices().last().map_or(0, |(i, _)| i)
 }
 
 pub(crate) fn cursor_next(text: &str, cursor: usize) -> usize {
-    text[cursor..].char_indices().nth(1).map(|(i, _)| cursor + i).unwrap_or(text.len())
+    text[cursor..].char_indices().nth(1).map_or(text.len(), |(i, _)| cursor + i)
 }
 
 pub(crate) fn edit_text(text: &mut String, cursor: &mut usize, key: KeyCode) -> bool {
