@@ -103,7 +103,7 @@ fn parse_session_extracts_text_and_skips_tools() {
     assert_eq!(raw.events[0].files[0].path, "/tmp/x");
     assert_eq!(raw.events[0].files[0].operation, FileOperation::Read);
     assert_eq!(raw.events[0].files[0].cwd.as_deref(), Some("/tmp/other"));
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn parse_session_skips_assistant_without_text() {
     assert_eq!(raw.events[3].status, None);
     let attrs: Value = serde_json::from_str(raw.events[3].attrs_json.as_ref().unwrap()).unwrap();
     assert_eq!(attrs["content"][1]["content"].as_str().unwrap().len(), 5000);
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn collect_session_entries_skips_covered_ids() {
     let entries = collect_session_entries(&root, &covered);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].session_id, "keep_1");
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn scan_session_dirs_reads_uncovered_sessions() {
     let sessions = scan_session_dirs(&root, &HashSet::new()).unwrap();
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].messages[0].content, "hello");
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn parse_session_extracts_cli_metrics_subtracts_caches_and_rejects_malformed() {
     assert_eq!(raw.usage_events[1].provider, "anthropic");
     assert_eq!(raw.usage_events[1].input_tokens, 50);
     assert_eq!(raw.usage_events[1].output_tokens, 25);
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn cli_usage_only_backfills_old_sessions_past_since_ts() {
         },
         collect_session_entries(&root, &HashSet::new()),
         super::cli_store::session_snapshot,
-        super::cli_store::parse_session_entry,
+        |entry, mtime| super::cli_store::parse_session_entry(&entry, mtime),
     )
     .unwrap();
     assert_eq!(filtered.sessions.len(), 0);
@@ -330,7 +330,7 @@ fn cli_usage_only_backfills_old_sessions_past_since_ts() {
         },
         entries,
         super::cli_store::session_snapshot,
-        super::cli_store::parse_session_entry,
+        |entry, mtime| super::cli_store::parse_session_entry(&entry, mtime),
     )
     .unwrap();
     assert_eq!(streamed.len(), 1);
@@ -353,11 +353,11 @@ fn cli_usage_only_backfills_old_sessions_past_since_ts() {
         },
         entries,
         super::cli_store::session_snapshot,
-        super::cli_store::parse_session_entry,
+        |entry, mtime| super::cli_store::parse_session_entry(&entry, mtime),
     )
     .unwrap();
     assert_eq!(skipped.sessions.len(), 0);
     assert_eq!(skipped.stats.skipped_sessions, 1);
 
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }

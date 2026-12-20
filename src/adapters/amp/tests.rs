@@ -14,8 +14,8 @@ fn amp_threads_dir_and_xdg_are_scanned_when_present() {
     fs::create_dir_all(&amp_dir).unwrap();
     fs::create_dir_all(xdg.join("amp/threads")).unwrap();
     let roots = thread_roots_from(
-        Some(amp_dir.to_string_lossy().into_owned()),
-        Some(xdg.to_string_lossy().into_owned()),
+        Some(&amp_dir.to_string_lossy()),
+        Some(&xdg.to_string_lossy()),
         Some(PathBuf::from("/unused")),
         None,
     );
@@ -162,7 +162,7 @@ fn incremental_rereads_when_mtime_stale_and_size_grown() {
     let path = root.path().join("thread.json");
     fs::copy(fixtures_dir().join("thread.json"), &path).unwrap();
     let first_mtime = 1_700_000_000_000i64;
-    set_modified(&path, UNIX_EPOCH + Duration::from_millis(first_mtime as u64));
+    set_modified(&path, UNIX_EPOCH + Duration::from_millis(u64::try_from(first_mtime).unwrap()));
 
     let first = scan_threads(&[root.path().to_path_buf()], None, None).unwrap();
     assert_eq!(first.sessions.len(), 1);
@@ -180,7 +180,7 @@ fn incremental_rereads_when_mtime_stale_and_size_grown() {
         "content": [{"type": "tool_use", "id": "large-call", "name": "create_file", "input": {"path": "large.txt", "content": content}}]
     }));
     fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
-    set_modified(&path, UNIX_EPOCH + Duration::from_millis(first_mtime as u64));
+    set_modified(&path, UNIX_EPOCH + Duration::from_millis(u64::try_from(first_mtime).unwrap()));
 
     let result = scan_threads(&[root.path().to_path_buf()], None, None).unwrap();
     assert_eq!(result.stats.skipped_sessions, 0);

@@ -132,6 +132,15 @@ fn resolve_tasks_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+fn warn_invalid_records(path: &Path, error: &serde_json::Error) {
+    tracing::warn!(
+        "invalid Cline records in {} at line {}, column {}",
+        path.display(),
+        error.line(),
+        error.column()
+    );
+}
+
 fn parse_cline_task(
     entry: FileScanEntry,
     mtime_ms: i64,
@@ -143,12 +152,13 @@ fn parse_cline_task(
     let ui_path = task_dir.join("ui_messages.json");
     let api_path = task_dir.join("api_conversation_history.json");
     let ui_values: Option<Vec<Value>> = if ui_path.is_file() {
-        match fs::read_to_string(&ui_path).map_err(anyhow::Error::from).and_then(|content| {
-            serde_json::from_str::<Vec<Value>>(&content).map_err(anyhow::Error::from)
-        }) {
+        let Some(data) = crate::adapters::session_file(&ui_path, fs::read(&ui_path))? else {
+            return Ok(None);
+        };
+        match serde_json::from_slice::<Vec<Value>>(&data) {
             Ok(values) => Some(values),
             Err(e) => {
-                debug!("failed to parse Cline ui_messages {}: {e}", entry.stat_target.display());
+                warn_invalid_records(&ui_path, &e);
                 return Ok(None);
             }
         }
@@ -163,17 +173,14 @@ fn parse_cline_task(
 
     let mut api_text = None;
     if api_path.is_file() {
-        let text = match fs::read_to_string(&api_path) {
-            Ok(text) => text,
-            Err(error) => {
-                debug!("failed to read Cline API history {}: {error}", api_path.display());
-                return Ok(None);
-            }
+        let Some(text) = crate::adapters::session_file(&api_path, fs::read_to_string(&api_path))?
+        else {
+            return Ok(None);
         };
         let records = match serde_json::from_str::<Vec<Value>>(&text) {
             Ok(records) => records,
             Err(error) => {
-                debug!("failed to parse Cline API history {}: {error}", api_path.display());
+                warn_invalid_records(&api_path, &error);
                 return Ok(None);
             }
         };
@@ -190,7 +197,7 @@ fn parse_cline_task(
             for event in &mut events[start..] {
                 for file in &mut event.files {
                     if file.kind != FileEvidenceKind::Command {
-                        file.cwd = cwd.clone();
+                        file.cwd.clone_from(&cwd);
                     }
                 }
             }
@@ -268,7 +275,7 @@ fn parse_ui_records(
     });
 
     for (index, msg) in messages.iter().enumerate() {
-        if let Some(seq) = result.len().checked_sub(1).map(|seq| seq as u32) {
+        if let Some(seq) = result.len().checked_sub(1).map(crate::adapters::sequence) {
             message_seqs.insert(index, seq);
         }
         let event_start = events.len();
@@ -303,14 +310,14 @@ fn parse_ui_records(
         {
             let mut event = events::tool_call_event(
                 EventContext {
-                    event_seq: events.len() as u32,
+                    event_seq: crate::adapters::sequence(events.len()),
                     timestamp: json_util::json_i64(msg.get("ts")),
                     source_path: path.to_str().map(str::to_string),
                     source_event_id: Some(format!(
                         "ui_messages:{index}:{}",
                         msg.get("ts").unwrap_or(&Value::Null)
                     )),
-                    message_seq: result.len().checked_sub(1).map(|seq| seq as u32),
+                    message_seq: result.len().checked_sub(1).map(crate::adapters::sequence),
                     parser_version: EVENT_PARSER_VERSION,
                 },
                 name.to_string(),
@@ -357,14 +364,14 @@ fn parse_ui_records(
             if events.len() == event_start {
                 let mut event = events::tool_call_event(
                     EventContext {
-                        event_seq: events.len() as u32,
+                        event_seq: crate::adapters::sequence(events.len()),
                         timestamp: json_util::json_i64(msg.get("ts")),
                         source_path: path.to_str().map(str::to_string),
                         source_event_id: Some(format!(
                             "ui_messages:{index}:{}",
                             msg.get("ts").unwrap_or(&Value::Null)
                         )),
-                        message_seq: result.len().checked_sub(1).map(|seq| seq as u32),
+                        message_seq: result.len().checked_sub(1).map(crate::adapters::sequence),
                         parser_version: EVENT_PARSER_VERSION,
                     },
                     category.to_string(),
@@ -392,7 +399,7 @@ fn parse_ui_records(
                 match say_type {
                     "task" => {
                         if let Some(text) = extract_text(msg) {
-                            let timestamp = msg.get("ts").and_then(|v| v.as_i64());
+                            let timestamp = msg.get("ts").and_then(Value::as_i64);
                             result.push(RawMessage { role: Role::User, content: text, timestamp });
                             user_input_seen = true;
                         }
@@ -402,23 +409,22 @@ fn parse_ui_records(
                             if text.trim().is_empty() {
                                 continue;
                             }
-                            let role = if !user_input_seen {
+                            let role = if user_input_seen {
+                                Role::Assistant
+                            } else {
                                 user_input_seen = true;
                                 Role::User
-                            } else {
-                                Role::Assistant
                             };
-                            let timestamp = msg.get("ts").and_then(|v| v.as_i64());
+                            let timestamp = msg.get("ts").and_then(Value::as_i64);
                             result.push(RawMessage { role, content: text, timestamp });
                         }
                     }
                     "user_feedback" => {
                         if let Some(text) = extract_text(msg) {
-                            let timestamp = msg.get("ts").and_then(|v| v.as_i64());
+                            let timestamp = msg.get("ts").and_then(Value::as_i64);
                             result.push(RawMessage { role: Role::User, content: text, timestamp });
                         }
                     }
-                    "api_req_started" => {}
                     "reasoning"
                     | "completion_result"
                     | "plan_completion_result"
@@ -427,7 +433,7 @@ fn parse_ui_records(
                             if text.trim().is_empty() {
                                 continue;
                             }
-                            let timestamp = msg.get("ts").and_then(|v| v.as_i64());
+                            let timestamp = msg.get("ts").and_then(Value::as_i64);
                             result.push(RawMessage {
                                 role: Role::Assistant,
                                 content: text,
@@ -440,15 +446,15 @@ fn parse_ui_records(
             }
             "ask" => {
                 if let Some(text) = extract_text(msg) {
-                    let timestamp = msg.get("ts").and_then(|v| v.as_i64());
+                    let timestamp = msg.get("ts").and_then(Value::as_i64);
                     result.push(RawMessage { role: Role::Assistant, content: text, timestamp });
                 }
             }
             "question" => {
                 if let Some(text) =
-                    msg.get("question").and_then(|v| v.as_str()).map(|s| s.to_string())
+                    msg.get("question").and_then(|v| v.as_str()).map(ToString::to_string)
                 {
-                    let timestamp = msg.get("ts").and_then(|v| v.as_i64());
+                    let timestamp = msg.get("ts").and_then(Value::as_i64);
                     result.push(RawMessage { role: Role::Assistant, content: text, timestamp });
                 }
             }
@@ -460,7 +466,7 @@ fn parse_ui_records(
 }
 
 fn extract_text(msg: &Value) -> Option<String> {
-    msg.get("text").and_then(|v| v.as_str()).map(|s| s.to_string())
+    msg.get("text").and_then(|v| v.as_str()).map(ToString::to_string)
 }
 
 fn append_cli_store_sessions(mut sessions: Vec<RawSession>) -> anyhow::Result<Vec<RawSession>> {

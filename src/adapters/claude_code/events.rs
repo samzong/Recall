@@ -14,7 +14,7 @@ pub(super) struct ClaudeContentEventContext<'a> {
 
 pub(super) fn collect_claude_content_events(
     content: Option<&Value>,
-    context: ClaudeContentEventContext<'_>,
+    context: &ClaudeContentEventContext<'_>,
     events_out: &mut Vec<RawSessionEvent>,
 ) {
     let Some(Value::Array(arr)) = content else {
@@ -32,7 +32,7 @@ pub(super) fn collect_claude_content_events(
                 let name = item.get("name").and_then(|n| n.as_str()).unwrap_or("tool").to_string();
                 let mut event = session_events::tool_call_event(
                     session_events::EventContext {
-                        event_seq: events_out.len() as u32,
+                        event_seq: crate::adapters::sequence(events_out.len()),
                         timestamp: context.timestamp,
                         source_path: Some(context.source_path.to_string()),
                         source_event_id: Some(format!("{}:{item_index}", context.line_index)),
@@ -74,12 +74,12 @@ pub(super) fn collect_claude_content_events(
             }
             Some("tool_result") => {
                 let summary = item.get("content").map(|content| match content {
-                    Value::String(text) => text.to_string(),
+                    Value::String(text) => text.clone(),
                     other => other.to_string(),
                 });
                 let mut event = session_events::tool_result_event(
                     session_events::EventContext {
-                        event_seq: events_out.len() as u32,
+                        event_seq: crate::adapters::sequence(events_out.len()),
                         timestamp: context.timestamp,
                         source_path: Some(context.source_path.to_string()),
                         source_event_id: Some(format!("{}:{item_index}", context.line_index)),
@@ -121,7 +121,7 @@ pub(super) fn claude_content_has_visible_text(content: Option<&Value>) -> bool {
 
 pub(super) fn collect_claude_meta_event(
     content: Option<&Value>,
-    role: Role,
+    role: &Role,
     timestamp: Option<i64>,
     source_path: &str,
     line_index: usize,
@@ -135,7 +135,7 @@ pub(super) fn collect_claude_meta_event(
         summary: Some(session_events::bounded_summary(summary)),
         is_meta: Some(true),
         ..session_events::EventContext {
-            event_seq: events_out.len() as u32,
+            event_seq: crate::adapters::sequence(events_out.len()),
             timestamp,
             source_path: Some(source_path.to_string()),
             source_event_id: Some(line_index.to_string()),

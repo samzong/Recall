@@ -5,46 +5,36 @@ use std::path::Path;
 use serde_json::Value;
 use tracing::debug;
 
-pub(super) fn load_chat_document(path: &Path) -> Option<Value> {
-    match path.extension().and_then(|ext| ext.to_str()) {
+pub(super) fn load_chat_document(path: &Path) -> anyhow::Result<Option<Value>> {
+    let result = match path.extension().and_then(|ext| ext.to_str()) {
         Some("jsonl") => replay_chat_jsonl(path),
-        Some("json") => match fs::read_to_string(path) {
-            Ok(content) => match serde_json::from_str(&content) {
-                Ok(value) => Some(value),
-                Err(error) => {
-                    debug!("failed to parse copilot chat session {}: {error}", path.display());
-                    None
-                }
-            },
+        Some("json") => fs::read(path).map(|data| match serde_json::from_slice(&data) {
+            Ok(value) => Some(value),
             Err(error) => {
-                debug!("failed to read copilot chat session {}: {error}", path.display());
+                tracing::warn!("failed to parse copilot chat session {}: {error}", path.display());
                 None
             }
-        },
-        _ => None,
-    }
+        }),
+        _ => return Ok(None),
+    };
+    Ok(crate::adapters::session_file(path, result)?.flatten())
 }
 
-fn replay_chat_jsonl(path: &Path) -> Option<Value> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) => {
-            debug!("failed to read copilot chat session {}: {error}", path.display());
-            return None;
-        }
-    };
+fn replay_chat_jsonl(path: &Path) -> std::io::Result<Option<Value>> {
+    let file = fs::File::open(path)?;
     let mut doc = None;
     let mut malformed_line = None;
     for (index, line) in BufReader::new(file).lines().enumerate() {
         let line_number = index + 1;
         let line = match line {
             Ok(line) => line,
+            Err(error) if error.kind() != std::io::ErrorKind::InvalidData => return Err(error),
             Err(error) => {
                 debug!(
                     "failed to read copilot chat jsonl line {line_number} in {}: {error}",
                     path.display()
                 );
-                return None;
+                return Ok(None);
             }
         };
         let line = line.trim().trim_start_matches('\u{feff}');
@@ -56,7 +46,7 @@ fn replay_chat_jsonl(path: &Path) -> Option<Value> {
                 "malformed copilot chat jsonl line {malformed_line} before line {line_number} in {}",
                 path.display()
             );
-            return None;
+            return Ok(None);
         }
         let event: Value = match serde_json::from_str(line) {
             Ok(event) => event,
@@ -65,7 +55,9 @@ fn replay_chat_jsonl(path: &Path) -> Option<Value> {
                     "failed to parse copilot chat jsonl line {line_number} in {}: {error}",
                     path.display()
                 );
-                doc.as_ref()?;
+                if doc.is_none() {
+                    return Ok(None);
+                }
                 malformed_line = Some(line_number);
                 continue;
             }
@@ -75,10 +67,10 @@ fn replay_chat_jsonl(path: &Path) -> Option<Value> {
                 "invalid copilot chat jsonl mutation at line {line_number} in {}",
                 path.display()
             );
-            return None;
+            return Ok(None);
         }
     }
-    doc
+    Ok(doc)
 }
 
 fn apply_event(doc: &mut Option<Value>, event: &Value) -> Option<()> {

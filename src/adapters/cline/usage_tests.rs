@@ -87,7 +87,7 @@ fn cline_task_extracts_disjoint_usage_across_all_three_say_kinds_with_fallback_i
     assert_eq!(usage[2].output_tokens, 40);
     assert_eq!(usage[2].cache_read_tokens, 120);
 
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn cline_task_rejects_malformed_and_zero_usage_rows() {
     assert_eq!(sessions.len(), 1);
     assert!(sessions[0].usage_events.is_empty());
 
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -182,5 +182,5 @@ fn cline_task_usage_only_backfills_old_sessions_and_skips_once_seeded() {
     assert_eq!(skipped.sessions.len(), 0);
     assert_eq!(skipped.stats.skipped_sessions, 1);
 
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }

@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{self, EventContext};
@@ -13,7 +13,7 @@ use crate::adapters::json_util::{json_i64, jsonl_indexed, usage_json_count, usag
 use crate::adapters::paths::{self, resolve_home_dir};
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
-    first_timestamp,
+    first_timestamp, sequence,
 };
 use crate::types::{
     FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role,
@@ -73,7 +73,7 @@ impl SourceAdapter for CodeBuddyAdapter {
                 let Some(mtime_ms) = file_scan::stat_mtime_ms(&entry.stat_target) else {
                     continue;
                 };
-                sessions.extend(parse_entry(entry, mtime_ms, true)?);
+                sessions.extend(parse_entry(&entry, mtime_ms, true)?);
             }
             return Ok(SyncScanOutput::from_sessions(sessions));
         }
@@ -91,7 +91,7 @@ impl SourceAdapter for CodeBuddyAdapter {
                 let snapshot = file_scan::file_metadata_snapshot(&entry.stat_target)?;
                 Some(file_scan::FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot))
             },
-            |entry, mtime_ms| parse_entry(entry, mtime_ms, include_events),
+            |entry, mtime_ms| parse_entry(&entry, mtime_ms, include_events),
         )?
         .into())
     }
@@ -153,17 +153,13 @@ fn parent_session_id(path: &Path) -> Option<String> {
 }
 
 fn parse_entry(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
-    match parse_transcript(&entry.stat_target, &entry.session_id, mtime_ms, include_events) {
-        Ok(raw) => Ok(raw),
-        Err(error) => {
-            warn!("failed to parse {}: {error}", entry.stat_target.display());
-            Ok(None)
-        }
-    }
+    Ok(entry
+        .parsed(parse_transcript(&entry.stat_target, &entry.session_id, mtime_ms, include_events))?
+        .flatten())
 }
 
 #[derive(Default)]
@@ -239,17 +235,16 @@ fn parse_transcript(
             continue;
         }
         let context = EventContext {
-            event_seq: events.len() as u32,
+            event_seq: sequence(events.len()),
             timestamp,
             source_path: source_path.clone(),
             source_event_id: Some(
                 record
                     .get("id")
                     .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("line:{line_index}")),
+                    .map_or_else(|| format!("line:{line_index}"), str::to_string),
             ),
-            message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+            message_seq: messages.len().checked_sub(1).map(sequence),
             parser_version: EVENT_PARSER_VERSION,
         };
         match record_type {
@@ -448,7 +443,7 @@ impl UsageCollector {
             }
             None => {
                 self.by_key.insert(key, self.events.len());
-                self.events.push(RawUsageEvent { event_seq: self.events.len() as u32, ..event });
+                self.events.push(RawUsageEvent { event_seq: sequence(self.events.len()), ..event });
             }
         }
     }
@@ -535,8 +530,7 @@ fn usage_event(
         text("model").or_else(|| text("requestModelId")).unwrap_or_else(|| "unknown".into());
     let event_key = text("messageId")
         .or_else(|| record.get("id").and_then(Value::as_str).map(str::to_string))
-        .map(|id| format!("message:{id}"))
-        .unwrap_or_else(|| format!("line:{line_index}"));
+        .map_or_else(|| format!("line:{line_index}"), |id| format!("message:{id}"));
     Some(RawUsageEvent {
         model,
         provider: SOURCE.to_string(),

@@ -17,6 +17,7 @@ use crate::{
         RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
         events::{EventContext, shell_file_evidence, tool_call_event, tool_result_event},
         file_scan::{self, FileScanEntry},
+        sequence,
         usage::usage_count,
     },
     types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role},
@@ -57,7 +58,7 @@ impl SourceAdapter for DeepSeekHarnessAdapter {
                     continue;
                 };
                 if let Some(session) =
-                    parse_dsh_session_for_entry(entry.clone(), snapshot.effective_mtime_ms(), true)?
+                    parse_dsh_session_for_entry(&entry, snapshot.effective_mtime_ms(), true)?
                     && dsh_snapshot(&entry).as_ref() == Some(&snapshot)
                 {
                     sessions.push(session);
@@ -76,7 +77,7 @@ impl SourceAdapter for DeepSeekHarnessAdapter {
             },
             collect_dsh_entries(&sessions_dir),
             dsh_snapshot,
-            |entry, mtime| parse_dsh_session_for_entry(entry, mtime, include_events),
+            |entry, mtime| parse_dsh_session_for_entry(&entry, mtime, include_events),
         )?
         .into())
     }
@@ -121,7 +122,7 @@ fn collect_dsh_entries(sessions_dir: &Path) -> Vec<FileScanEntry> {
         .min_depth(3)
         .max_depth(3)
         .into_iter()
-        .filter_map(|entry| entry.ok())
+        .filter_map(std::result::Result::ok)
         .filter(|entry| {
             entry.file_type().is_file()
                 && matches!(
@@ -166,19 +167,12 @@ fn dsh_snapshot(
 }
 
 fn parse_dsh_session_for_entry(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
     include_events: bool,
 ) -> Result<Option<RawSession>> {
-    let parsed = match parse_dsh_session(&entry.stat_target, include_events) {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            warn!(
-                "failed to parse DeepSeek Harness session {}: {error}",
-                entry.stat_target.display()
-            );
-            return Ok(None);
-        }
+    let Some(parsed) = entry.parsed(parse_dsh_session(&entry.stat_target, include_events))? else {
+        return Ok(None);
     };
 
     if parsed.id != entry.session_id {
@@ -253,7 +247,7 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
             .get("seq")
             .and_then(Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(line_index as u32);
+            .unwrap_or(sequence(line_index));
 
         let assistant_message = if event.get("type").and_then(Value::as_str)
             == Some("assistant/message")
@@ -303,7 +297,7 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
             };
             for (part_index, part) in parts {
                 let context = EventContext {
-                    event_seq: events.len() as u32,
+                    event_seq: sequence(events.len()),
                     timestamp,
                     source_path: path.to_str().map(str::to_string),
                     source_event_id: Some(format!("line:{}:part:{part_index}", line_index + 1)),
@@ -460,10 +454,8 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                         event_seq,
                         timestamp.unwrap_or(created_at),
                         None,
-                        current_provider.as_deref(),
-                        current_model.as_deref(),
-                        turn,
-                        step,
+                        (current_provider.as_deref(), current_model.as_deref()),
+                        (turn, step),
                         path,
                     );
                     record_dsh_usage_sample(
@@ -480,7 +472,7 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                     continue;
                 };
                 let content = text_content(message.get("content"));
-                let message_seq = content.as_ref().map(|_| messages.len() as u32);
+                let message_seq = content.as_ref().map(|_| sequence(messages.len()));
                 let provider = source
                     .and_then(|source| source.get("provider"))
                     .and_then(Value::as_str)
@@ -504,10 +496,8 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                         event_seq,
                         timestamp.unwrap_or(created_at),
                         message_seq,
-                        provider.as_deref(),
-                        model.as_deref(),
-                        turn,
-                        step,
+                        (provider.as_deref(), model.as_deref()),
+                        (turn, step),
                         path,
                     );
                     record_dsh_usage_sample(
@@ -561,16 +551,13 @@ fn text_content(value: Option<&Value>) -> Option<String> {
     (!content.is_empty()).then_some(content)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn extract_dsh_usage_event(
     usage: &Value,
     event_seq: u32,
     timestamp: i64,
     message_seq: Option<u32>,
-    provider: Option<&str>,
-    model: Option<&str>,
-    turn: u32,
-    step: u32,
+    (provider, model): (Option<&str>, Option<&str>),
+    (turn, step): (u32, u32),
     path: &Path,
 ) -> RawUsageEvent {
     let reasoning_tokens = usage_count(usage, &["reasoningTokens"]);
@@ -764,7 +751,7 @@ mod tests {
 
         let entries = collect_dsh_entries(root.path());
         assert_eq!(entries.len(), 1);
-        let session = parse_dsh_session_for_entry(entries.into_iter().next().unwrap(), 2000, true)
+        let session = parse_dsh_session_for_entry(&entries.into_iter().next().unwrap(), 2000, true)
             .unwrap()
             .unwrap();
 
@@ -856,7 +843,7 @@ mod tests {
         assert!(parse_dsh_session(&plain, true).is_err());
         assert!(
             parse_dsh_session_for_entry(
-                FileScanEntry {
+                &FileScanEntry {
                     session_id: "session/test".into(),
                     stat_target: plain.clone(),
                     directory: None
@@ -892,7 +879,7 @@ mod tests {
         let tool_only = tool_only_dir.join("session.jsonl");
         fs::write(&tool_only, header.clone() + &serde_json::json!({"type": "assistant/message", "data": {"turn": 1, "step": 1, "content": [{"type": "tool-call", "id": "write-1", "name": "write", "arguments": "{\"file_path\":\"new.rs\",\"content\":\"new contents\"}"}], "provenance": {"provider": "mock", "model": "mock"}}}).to_string()).unwrap();
         let only = parse_dsh_session_for_entry(
-            FileScanEntry {
+            &FileScanEntry {
                 session_id: "session/test".to_string(),
                 stat_target: tool_only,
                 directory: None,
@@ -979,7 +966,7 @@ mod tests {
                     directory: None,
                 }],
                 dsh_snapshot,
-                |entry, mtime| parse_dsh_session_for_entry(entry, mtime, true),
+                |entry, mtime| parse_dsh_session_for_entry(&entry, mtime, true),
             )
             .unwrap();
             assert_eq!(result.sessions.len(), usize::from(!metadata_current));

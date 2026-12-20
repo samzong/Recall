@@ -86,7 +86,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                     };
                     let args = call.get("args");
                     let mut event = tool_call_event(
-                        context(events.len() as u32, index),
+                        context(crate::adapters::sequence(events.len()), index),
                         name.to_string(),
                         args,
                     );
@@ -138,7 +138,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                 }
             } else if source == "MODEL" && event_type == "GENERIC" {
                 let mut event = tool_result_event(
-                    context(events.len() as u32, 0),
+                    context(crate::adapters::sequence(events.len()), 0),
                     Some(event_type.to_string()),
                     v.get("content").and_then(Value::as_str).map(str::to_string),
                 );

@@ -118,8 +118,7 @@ pub(super) fn append_legacy_api_events(
         "files",
     ];
     let content = record.get("content").unwrap_or(&Value::Null);
-    let parts =
-        content.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(content));
+    let parts = content.as_array().map_or_else(|| std::slice::from_ref(content), Vec::as_slice);
     for (part_index, part) in parts.iter().enumerate() {
         let text = part.as_str().or_else(|| {
             (part.get("type").and_then(Value::as_str) == Some("text"))
@@ -137,7 +136,7 @@ pub(super) fn append_legacy_api_events(
             {
                 let mut event = events::tool_result_event(
                     EventContext {
-                        event_seq: events.len() as u32,
+                        event_seq: crate::adapters::sequence(events.len()),
                         timestamp: json_util::json_i64(record.get("ts")),
                         source_path: path.to_str().map(str::to_string),
                         source_event_id: Some(format!(
@@ -189,7 +188,7 @@ pub(super) fn append_legacy_api_events(
                     );
                     cursor += end + close_param.len();
                 } else {
-                    cursor += text[cursor..].chars().next().unwrap().len_utf8();
+                    cursor = text.ceil_char_boundary(cursor + 1);
                 }
             }
             if matches!(name, "read_file" | "apply_diff")

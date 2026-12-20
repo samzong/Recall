@@ -35,7 +35,7 @@ fn invocation_probe_accepts_only_discovery_tool_input_and_deduplicates_a_session
     assert!(normal.complete);
     assert!(normal.source_ids.is_empty());
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn invocation_probe_reports_multiple_source_sessions_without_guessing() {
@@ -65,7 +65,7 @@ fn invocation_probe_reports_multiple_source_sessions_without_guessing() {
     assert!(result.complete);
     assert_eq!(result.source_ids.len(), 2);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn duplicate_session_ids_prefer_the_first_claude_root() {
@@ -90,6 +90,6 @@ fn duplicate_session_ids_prefer_the_first_claude_root() {
         assert_eq!(output.scan.sessions[0].messages[0].content, "preferred");
     }
 
-    let _ = fs::remove_dir_all(preferred);
-    let _ = fs::remove_dir_all(fallback);
+    fs::remove_dir_all(preferred).unwrap();
+    fs::remove_dir_all(fallback).unwrap();
 }

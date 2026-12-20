@@ -8,7 +8,7 @@ fn project_key_to_path_decodes_dashes() {
 #[test]
 fn machinery_turn_keeps_usage_but_drops_message() {
     let dir = std::env::temp_dir().join(format!("recall-mach-{}", std::process::id()));
-    let _ = fs::create_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sess.jsonl");
     let mut f = fs::File::create(&path).unwrap();
     writeln!(
@@ -32,7 +32,7 @@ fn machinery_turn_keeps_usage_but_drops_message() {
         !parsed.usage_events.is_empty(),
         "usage event from the machinery turn must be preserved"
     );
-    let _ = fs::remove_dir_all(&dir);
+    fs::remove_dir_all(&dir).unwrap();
 }
 #[test]
 fn claude_topology_classifies_primary_and_subagent() {

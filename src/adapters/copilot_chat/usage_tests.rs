@@ -202,7 +202,7 @@ fn scan_for_sync_skips_unchanged_and_reparses_grown_response() {
         lines[3],
     ];
     fs::write(&path, grown.join("\n") + "\n").unwrap();
-    set_modified(&path, UNIX_EPOCH + Duration::from_millis(later_mtime as u64));
+    set_modified(&path, UNIX_EPOCH + Duration::from_millis(u64::try_from(later_mtime).unwrap()));
     let result = file_scan::run_file_scan_with_options(
         &AdapterSyncContext::from_store_for_test(&store, "copilot-chat").unwrap(),
         None,

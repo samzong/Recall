@@ -95,14 +95,14 @@ pub(super) fn messages_from_doc(
             request.get("response").and_then(Value::as_array).into_iter().flatten().enumerate()
         {
             let context = || EventContext {
-                event_seq: events.len() as u32,
+                event_seq: crate::adapters::sequence(events.len()),
                 timestamp,
                 source_path: source_path.map(str::to_string),
                 source_event_id: request
                     .get("requestId")
                     .and_then(Value::as_str)
                     .map(str::to_string),
-                message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
                 parser_version: EVENT_PARSER_VERSION,
             };
             let mut extracted = Vec::new();
@@ -162,8 +162,9 @@ pub(super) fn messages_from_doc(
                             .and_then(copilot_file_uri)
                             .filter(|cwd| crate::utils::recorded_absolute(cwd));
                         let (files, mut status) = command
-                            .map(|command| shell_file_evidence(command, cwd.as_deref()))
-                            .unwrap_or((Vec::new(), CommandEvidenceStatus::Unsupported));
+                            .map_or((Vec::new(), CommandEvidenceStatus::Unsupported), |command| {
+                                shell_file_evidence(command, cwd.as_deref())
+                            });
                         if raw_cwd.is_some()
                             && cwd.is_none()
                             && status != CommandEvidenceStatus::LimitExceeded
@@ -219,7 +220,7 @@ pub(super) fn messages_from_doc(
                 _ => {}
             }
             for mut event in extracted {
-                event.event_seq = events.len() as u32;
+                event.event_seq = crate::adapters::sequence(events.len());
                 event.visibility = Some(
                     if hidden
                         || part.get("presentation").and_then(Value::as_str) == Some("hidden")
@@ -281,11 +282,7 @@ fn copilot_tool_files(name: &str, input: Option<&Value>) -> Vec<FileEvidence> {
         return Vec::new();
     };
     if name == "copilot_applyPatch" {
-        return input
-            .get("input")
-            .and_then(Value::as_str)
-            .map(patch_file_evidence)
-            .unwrap_or_default();
+        return input.get("input").and_then(Value::as_str).map_or_default(patch_file_evidence);
     }
     let (paths, operation) = match name {
         "copilot_readFile" => (vec![input.get("filePath")], FileOperation::Read),

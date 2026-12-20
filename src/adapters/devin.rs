@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use rusqlite::Connection;
 use serde_json::Value;
 use tracing::warn;
@@ -9,7 +10,7 @@ use crate::adapters::events::{self, EventContext};
 use crate::adapters::json_util::{rfc3339_ms, usage_json_count};
 use crate::adapters::{
     AdapterSyncContext, RawMessage, RawSession, RawUsageEvent, ResumeCommand, ScanSettings,
-    SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats,
+    SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats, sequence,
 };
 use crate::adapters::{opencode, paths, sync_state};
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, Role};
@@ -100,14 +101,8 @@ fn scan_db(
 ) -> anyhow::Result<SyncScanResult> {
     let mut stats = SyncScanStats::default();
     let mut sessions = Vec::new();
-    let rows = match load_session_rows(conn, context.and_then(AdapterSyncContext::target_source_id))
-    {
-        Ok(rows) => rows,
-        Err(err) => {
-            warn!("failed to read Devin sessions from {}: {err}", db_path.display());
-            return Ok(SyncScanResult { sessions, stats, observations: Vec::new() });
-        }
-    };
+    let rows = load_session_rows(conn, context.and_then(AdapterSyncContext::target_source_id))
+        .with_context(|| format!("failed to read Devin sessions from {}", db_path.display()))?;
     for row in rows {
         stats.candidates += 1;
         if since_ts.is_some_and(|cutoff| row.updated_at < cutoff) {
@@ -244,9 +239,8 @@ fn scan_session(
             messages.push(message);
         }
         if include_events && seen_event_ids.insert(message_id) {
-            let message_seq = in_conversation
-                .then(|| messages.len().checked_sub(1).map(|seq| seq as u32))
-                .flatten();
+            let message_seq =
+                in_conversation.then(|| messages.len().checked_sub(1).map(sequence)).flatten();
             let mut context = NodeEventContext {
                 session,
                 source_path: source_path.as_deref(),
@@ -278,13 +272,11 @@ fn scan_session(
         .filter(|title| !title.is_empty())
         .map(str::to_string);
     raw.source_file_path = source_path;
-    raw.duration_minutes = match (raw.messages.first(), raw.messages.last()) {
-        (Some(first), Some(last)) => match (first.timestamp, last.timestamp) {
-            (Some(first), Some(last)) if last >= first => Some(((last - first) / 60_000) as u32),
-            _ => None,
-        },
-        _ => None,
-    };
+    let first = raw.messages.first().and_then(|message| message.timestamp);
+    let last = raw.messages.last().and_then(|message| message.timestamp);
+    raw.duration_minutes = first.zip(last).and_then(|(start, end)| {
+        if end < start { None } else { u32::try_from(end.abs_diff(start) / 60_000).ok() }
+    });
     Ok(Some(if include_events { raw.with_events(events, EVENT_PARSER_VERSION) } else { raw }))
 }
 
@@ -326,7 +318,7 @@ impl NodeEventContext<'_> {
         source_event_id: String,
     ) -> EventContext {
         EventContext {
-            event_seq: events.len() as u32,
+            event_seq: sequence(events.len()),
             timestamp: Some(node_timestamp_ms(node)),
             source_path: self.source_path.map(str::to_string),
             source_event_id: Some(source_event_id),
@@ -348,10 +340,12 @@ fn push_node_events(
                 return;
             };
             for (index, call) in calls.iter().enumerate() {
-                let Some(name) = non_empty_str(call.get("name")) else { continue };
+                let Some(name) = non_empty_str(call.get("name")) else {
+                    continue;
+                };
                 let event_context =
                     context.event_context(events, node, format!("{message_id}:{index}"));
-                let event = tool_call_event(event_context, name, call, context);
+                let event = tool_call_event(event_context, &name, call, context);
                 events.push(event);
             }
         }
@@ -377,18 +371,18 @@ fn push_node_events(
 
 fn tool_call_event(
     event_context: EventContext,
-    name: String,
+    name: &str,
     call: &Value,
     context: &mut NodeEventContext<'_>,
 ) -> RawSessionEvent {
     let args = call.get("arguments");
-    let mut event = events::tool_call_event(event_context, name.clone(), args);
+    let mut event = events::tool_call_event(event_context, name.to_owned(), args);
     event.tool_call_id = non_empty_str(call.get("id"));
     if let Some(id) = &event.tool_call_id {
-        context.tool_names.insert(id.clone(), name.clone());
+        context.tool_names.insert(id.clone(), name.to_owned());
     }
     let directory = Some(context.session.working_directory.clone());
-    event.kind = match name.as_str() {
+    event.kind = match name {
         "read" => "file_read",
         "edit" | "write" => "file_write",
         "exec" => "command",
@@ -396,7 +390,7 @@ fn tool_call_event(
         _ => "tool_call",
     }
     .to_string();
-    let operation = match name.as_str() {
+    let operation = match name {
         "read" => Some(FileOperation::Read),
         "edit" | "write" => Some(FileOperation::Write),
         _ => None,
@@ -501,7 +495,7 @@ fn session_usage(
         if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 {
             continue;
         }
-        let seq = events.len() as u32;
+        let seq = sequence(events.len());
         let mut event = RawUsageEvent::observed(
             message_id.to_string(),
             seq,

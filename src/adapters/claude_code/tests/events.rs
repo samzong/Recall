@@ -96,7 +96,7 @@ fn parse_claude_session_file_extracts_structured_tool_events() {
             Some(if index == 0 { "/tmp/session-origin" } else { "/tmp/target-worktree" })
         );
         assert_eq!(call.is_meta, Some(false));
-        assert_eq!(call.message_seq, Some(index as u32));
+        assert_eq!(call.message_seq, Some(u32::try_from(index).unwrap()));
         assert_eq!(result.message_seq, call.message_seq);
         assert_eq!(call.tool_call_id, result.tool_call_id);
         assert_eq!(call.source_event_id, Some(format!("{}:1", index * 2)));
@@ -132,7 +132,7 @@ fn parse_claude_session_file_extracts_structured_tool_events() {
     assert!(raw.events.is_empty());
     assert_eq!(raw.event_parser_version, None);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn parse_claude_session_preserves_relationships_meta_and_source_order_anchors() {
@@ -289,7 +289,7 @@ fn parse_claude_session_preserves_relationships_meta_and_source_order_anchors() 
     assert_eq!(parsed.events[12].is_meta, Some(true));
     assert_eq!(parsed.events[12].visibility, None);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn parse_claude_session_file_uses_jsonl_cwd_between_session_index_and_entry_hint() {
@@ -338,5 +338,5 @@ fn parse_claude_session_file_uses_jsonl_cwd_between_session_index_and_entry_hint
     assert_eq!(raw.directory.as_deref(), Some("/tmp/from-index"));
     assert_eq!(raw.started_at, 1_776_074_400_000);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }

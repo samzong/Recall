@@ -138,7 +138,7 @@ fn standalone_subagent_transcript_keeps_messages_events_and_meta_json() {
     );
     assert_eq!(override_check.events.len(), 1);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn subagent_meta_json_mtime_triggers_incremental_rescan() {
@@ -184,7 +184,7 @@ fn subagent_meta_json_mtime_triggers_incremental_rescan() {
             role: m.role.clone(),
             content: m.content.clone(),
             timestamp: m.timestamp,
-            seq: seq as u32,
+            seq: u32::try_from(seq).unwrap(),
         })
         .collect();
     let session = crate::types::Session {
@@ -195,7 +195,7 @@ fn subagent_meta_json_mtime_triggers_incremental_rescan() {
         directory: raw.directory.clone(),
         started_at: raw.started_at,
         updated_at: raw.updated_at,
-        message_count: msgs.len() as u32,
+        message_count: u32::try_from(msgs.len()).unwrap(),
         custom_title: raw.custom_title.clone(),
         ..Default::default()
     };
@@ -252,7 +252,7 @@ fn subagent_meta_json_mtime_triggers_incremental_rescan() {
         }]
     );
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 #[test]
 fn extracts_per_turn_and_row_effort_and_preserves_across_duplicate_rows() {
@@ -324,5 +324,5 @@ fn extracts_per_turn_and_row_effort_and_preserves_across_duplicate_rows() {
     assert_eq!(parsed.usage_events[1].effort.as_deref(), Some("medium"));
     assert_eq!(parsed.usage_events[2].effort, None);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }

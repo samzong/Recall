@@ -29,7 +29,7 @@ pub(crate) fn retain_live_indexed_paths(
         let canonical = canonical_files.get_or_insert_with(|| {
             live_files.iter().filter_map(|file| std::fs::canonicalize(file).ok()).collect()
         });
-        if std::fs::canonicalize(path).ok().is_some_and(|resolved| canonical.contains(&resolved)) {
+        if std::fs::canonicalize(path).is_ok_and(|resolved| canonical.contains(&resolved)) {
             live.insert(indexed.source_id.clone());
         }
     }

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{
@@ -72,28 +72,27 @@ impl SourceAdapter for AmpAdapter {
 
 fn thread_roots() -> Vec<PathBuf> {
     thread_roots_from(
-        std::env::var("AMP_THREADS_DIR").ok(),
-        std::env::var("XDG_DATA_HOME").ok(),
+        std::env::var("AMP_THREADS_DIR").ok().as_deref(),
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
         dirs::home_dir(),
         dirs::config_dir(),
     )
 }
 
 fn thread_roots_from(
-    amp_threads_dir: Option<String>,
-    xdg_data_home: Option<String>,
+    amp_threads_dir: Option<&str>,
+    xdg_data_home: Option<&str>,
     home: Option<PathBuf>,
     config_dir: Option<PathBuf>,
 ) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(dir) = amp_threads_dir.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(dir) = amp_threads_dir.map(str::trim).filter(|value| !value.is_empty()) {
         let path = PathBuf::from(dir);
         if path.is_dir() {
             roots.push(path);
         }
     }
     let xdg = xdg_data_home
-        .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -147,26 +146,25 @@ fn scan_threads_with_events(
             Some((Path::new(session.source_file_path.as_deref()?), session.source_id.as_str()))
         })
         .collect();
-    let entries = collect_thread_files(roots).into_iter().filter_map(|path| {
-        let session_id = known_ids
-            .get(path.as_path())
-            .map(|id| (*id).to_string())
-            .or_else(|| {
-                path.file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .filter(|stem| stem.starts_with("T-"))
-                    .map(str::to_string)
-            })
-            .or_else(|| parse_thread_file(&path, None).ok().flatten().map(|raw| raw.source_id))?;
-        Some(FileScanEntry { session_id, stat_target: path, directory: None })
-    });
     let mut seen_ids = HashSet::new();
     let mut scan = SyncScanResult::default();
-    for entry in entries {
-        if seen_ids.contains(&entry.session_id) {
+    for path in collect_thread_files(roots)? {
+        let session_id = known_ids.get(path.as_path()).copied().or_else(|| {
+            path.file_stem().and_then(|stem| stem.to_str()).filter(|stem| stem.starts_with("T-"))
+        });
+        let session_id = if let Some(id) = session_id {
+            id.to_owned()
+        } else {
+            let Some(raw) = parse_thread_file(&path, None)? else {
+                continue;
+            };
+            raw.source_id
+        };
+        if seen_ids.contains(&session_id) {
             continue;
         }
-        let session_id = entry.session_id.clone();
+        let entry =
+            FileScanEntry { session_id: session_id.clone(), stat_target: path, directory: None };
         let track_events = include_events || !context.is_usage_only();
         let candidate = file_scan::run_file_scan_with_options_and_snapshot(
             context,
@@ -188,13 +186,7 @@ fn scan_threads_with_events(
                         .requiring_parse(changed_path),
                 )
             },
-            |entry, mtime_ms| match parse_thread_file(&entry.stat_target, Some(mtime_ms)) {
-                Ok(raw) => Ok(raw),
-                Err(error) => {
-                    warn!("failed to parse Amp thread {}: {error}", entry.stat_target.display());
-                    Ok(None)
-                }
-            },
+            |entry, mtime_ms| parse_thread_file(&entry.stat_target, Some(mtime_ms)),
         )?;
         if candidate.stats.skipped_sessions > 0
             || candidate.sessions.iter().any(|raw| {
@@ -217,31 +209,32 @@ fn scan_threads_with_events(
     Ok(scan)
 }
 
-fn collect_thread_files(roots: &[PathBuf]) -> Vec<PathBuf> {
+fn collect_thread_files(roots: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for root in roots {
-        let read = match fs::read_dir(root) {
-            Ok(read) => read,
-            Err(err) => {
-                debug!("cannot read Amp threads dir {}: {err}", root.display());
-                continue;
-            }
+        let Some(read) = super::session_file(root, fs::read_dir(root))? else {
+            continue;
         };
-        for entry in read.flatten() {
+        for entry in read {
+            let Some(entry) = super::session_file(root, entry)? else {
+                continue;
+            };
             let path = entry.path();
             if path.is_file() && is_amp_thread_file(&path) {
                 files.push(path);
             }
         }
     }
-    files
+    Ok(files)
 }
 
 fn is_amp_thread_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    if !name.ends_with(".json") || SKIP_NAMES.contains(&name) {
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        || SKIP_NAMES.iter().any(|skip| name.eq_ignore_ascii_case(skip))
+    {
         return false;
     }
     let parent = path.parent().and_then(|parent| parent.file_name()).and_then(|name| name.to_str());
@@ -258,7 +251,9 @@ fn parse_thread_file(
     path: &Path,
     fallback_mtime: Option<i64>,
 ) -> anyhow::Result<Option<RawSession>> {
-    let raw = fs::read_to_string(path)?;
+    let Some(raw) = super::session_file(path, fs::read_to_string(path))? else {
+        return Ok(None);
+    };
     let value: Value = match serde_json::from_str(&raw) {
         Ok(value) => value,
         Err(err) => {
@@ -285,7 +280,7 @@ fn parse_thread_value(
             path.file_stem()
                 .and_then(|stem| stem.to_str())
                 .filter(|stem| *stem != "thread")
-                .map(|stem| stem.to_string())
+                .map(ToString::to_string)
         })?;
     let messages_value = doc.get("messages").or_else(|| value.get("messages"));
     let directory = env_cwd(doc.get("env")).or_else(|| env_cwd(value.get("env")));
@@ -348,11 +343,11 @@ fn parse_messages(value: Option<&Value>, path: &Path) -> ParsedMessages {
             item.get("content").and_then(Value::as_array).into_iter().flatten().enumerate()
         {
             let context = EventContext {
-                event_seq: events.len() as u32,
+                event_seq: crate::adapters::sequence(events.len()),
                 timestamp,
                 source_path: path.to_str().map(str::to_string),
                 source_event_id: item.get("messageId").and_then(Value::as_str).map(str::to_string),
-                message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
                 parser_version: EVENT_PARSER_VERSION,
             };
             let mut event = match (&role, block.get("type").and_then(Value::as_str)) {
@@ -378,8 +373,9 @@ fn parse_messages(value: Option<&Value>, path: &Path) -> ParsedMessages {
                             .and_then(Value::as_str)
                             .filter(|cwd| crate::utils::recorded_absolute(cwd));
                         let (files, mut status) = command
-                            .map(|command| shell_file_evidence(command, cwd))
-                            .unwrap_or((Vec::new(), CommandEvidenceStatus::Unsupported));
+                            .map_or((Vec::new(), CommandEvidenceStatus::Unsupported), |command| {
+                                shell_file_evidence(command, cwd)
+                            });
                         if raw_cwd.is_some()
                             && cwd.is_none()
                             && status != CommandEvidenceStatus::LimitExceeded
@@ -392,8 +388,7 @@ fn parse_messages(value: Option<&Value>, path: &Path) -> ParsedMessages {
                         event.files = input
                             .and_then(|input| input.get("patchText"))
                             .and_then(Value::as_str)
-                            .map(patch_file_evidence)
-                            .unwrap_or_default();
+                            .map_or_default(patch_file_evidence);
                     } else if matches!(name, "Read" | "edit_file" | "create_file")
                         && let Some(path) = input
                             .and_then(|input| input.get("path"))
@@ -459,7 +454,7 @@ fn parse_messages(value: Option<&Value>, path: &Path) -> ParsedMessages {
         }
         let content = extract_text(item.get("content"));
         if !content.is_empty() {
-            let seq = messages.len() as u32;
+            let seq = crate::adapters::sequence(messages.len());
             messages.push(RawMessage { role, content, timestamp });
             msg_seqs.insert(message_index, seq);
             if let Some(id_str) = match item.get("messageId") {

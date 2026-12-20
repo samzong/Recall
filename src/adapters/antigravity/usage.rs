@@ -130,7 +130,7 @@ pub(super) fn parse_antigravity_db(
         } else if let Some(id) = request_id.as_deref() {
             format!("request:{id}")
         } else {
-            format!("idx:{}", idx.unwrap_or(pos as i64))
+            format!("idx:{}", idx.unwrap_or(i64::try_from(pos).unwrap_or(i64::MAX)))
         };
 
         if (response_id.is_some() || request_id.is_some()) && !seen_keys.insert(event_key.clone()) {
@@ -225,8 +225,10 @@ pub(super) fn parse_antigravity_db(
             .or(fallback_timestamp_ms)
             .unwrap_or(0);
 
-        let base_seq =
-            candidate.idx.and_then(|idx| u32::try_from(idx.max(0)).ok()).unwrap_or(seq as u32);
+        let base_seq = candidate
+            .idx
+            .and_then(|idx| u32::try_from(idx.max(0)).ok())
+            .unwrap_or(crate::adapters::sequence(seq));
         let event_seq = if candidate.inherited_orphan {
             INHERITED_ORPHAN_SEQ_OFFSET.saturating_add(base_seq)
         } else {
@@ -246,7 +248,7 @@ pub(super) fn parse_antigravity_db(
         event.cache_read_tokens = candidate.cache_read_tokens;
         event.cache_write_tokens = candidate.cache_write_tokens;
         event.reasoning_tokens = candidate.reasoning_tokens;
-        event.source_path = source_path.clone();
+        event.source_path.clone_from(&source_path);
         event.raw_usage_json = Some(candidate.raw_usage_json);
         let _ = candidate.display_label;
         usage_events.push(event);
@@ -444,14 +446,14 @@ impl<'a> ProtoReader<'a> {
         loop {
             let byte = *self.buf.get(self.pos)?;
             self.pos += 1;
+            if shift == 63 && byte > 1 {
+                return None;
+            }
             result |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
                 return Some(result);
             }
             shift += 7;
-            if shift >= 64 {
-                return None;
-            }
         }
     }
 

@@ -92,5 +92,5 @@ fn unwrap_antigravity_string(value: Option<&Value>) -> Option<String> {
     let Value::String(s) = value? else {
         return None;
     };
-    Some(serde_json::from_str::<String>(s).unwrap_or_else(|_| s.to_string()))
+    Some(serde_json::from_str::<String>(s).unwrap_or_else(|_| s.clone()))
 }

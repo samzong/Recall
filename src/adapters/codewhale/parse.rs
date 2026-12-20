@@ -20,12 +20,8 @@ pub(super) fn session(
     include_events: bool,
 ) -> Result<Option<RawSession>> {
     let path = &entry.stat_target;
-    let data = match fs::read(path) {
-        Ok(data) => data,
-        Err(error) => {
-            warn!("skipping CodeWhale session {}: {error}", path.display());
-            return Ok(None);
-        }
+    let Some(data) = crate::adapters::session_file(path, fs::read(path))? else {
+        return Ok(None);
     };
     let value: Value = match serde_json::from_slice(&data) {
         Ok(value) => value,
@@ -53,7 +49,7 @@ pub(super) fn session(
             _ => continue,
         };
         let content = &message["content"];
-        let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+        let blocks = content.as_array().map_or_default(Vec::as_slice);
         let metadata_index = (role == Role::User).then(|| turn_metadata_index(blocks)).flatten();
         if let Some(index) = metadata_index {
             let text = block_text(&blocks[index]).unwrap_or_default();
@@ -79,7 +75,7 @@ pub(super) fn session(
         let message_seq = if text.is_empty() {
             None
         } else {
-            let seq = messages.len() as u32;
+            let seq = crate::adapters::sequence(messages.len());
             messages.push(RawMessage { role: role.clone(), content: text, timestamp });
             Some(seq)
         };
@@ -88,7 +84,7 @@ pub(super) fn session(
         }
         for (index, block) in blocks.iter().enumerate() {
             let context = EventContext {
-                event_seq: events.len() as u32,
+                event_seq: crate::adapters::sequence(events.len()),
                 timestamp,
                 source_path: Some(source_path.clone()),
                 source_event_id: native_id.as_ref().map(|id| format!("{id}:{index}")),
@@ -226,7 +222,7 @@ fn turn_metadata_index(blocks: &[Value]) -> Option<usize> {
         return Some(blocks.len() - 1);
     }
     (is_meta(&blocks[0])
-        && block_text(blocks.last()?).is_some_and(|_| !is_meta(blocks.last().unwrap())))
+        && blocks.last().is_some_and(|last| block_text(last).is_some() && !is_meta(last)))
     .then_some(0)
 }
 
@@ -304,7 +300,7 @@ fn usage_events(metadata: &Value, path: &str, fallback_time: i64) -> Vec<RawUsag
         })
         .enumerate()
         .map(|(index, mut event)| {
-            event.event_seq = index as u32;
+            event.event_seq = crate::adapters::sequence(index);
             event
         })
         .collect()

@@ -223,9 +223,8 @@ fn load_session_index(claude_dir: &Path) -> HashMap<String, SessionMeta> {
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let content = match fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
         };
         let v: Value = match serde_json::from_str(&content) {
             Ok(v) => v,
@@ -233,9 +232,9 @@ fn load_session_index(claude_dir: &Path) -> HashMap<String, SessionMeta> {
         };
         if let Some(session_id) = v.get("sessionId").and_then(|s| s.as_str()) {
             let meta = SessionMeta {
-                cwd: v.get("cwd").and_then(|s| s.as_str()).map(|s| s.to_string()),
-                started_at: v.get("startedAt").and_then(|s| s.as_i64()),
-                entrypoint: v.get("entrypoint").and_then(|s| s.as_str()).map(|s| s.to_string()),
+                cwd: v.get("cwd").and_then(|s| s.as_str()).map(ToString::to_string),
+                started_at: v.get("startedAt").and_then(Value::as_i64),
+                entrypoint: v.get("entrypoint").and_then(|s| s.as_str()).map(ToString::to_string),
             };
             index.insert(session_id.to_string(), meta);
         }
@@ -308,7 +307,9 @@ fn collect_projects_root_entries_with_issues(
                 Err(e) => {
                     issues.push(InventoryIssue {
                         path: e.path().unwrap_or(&project_path).to_path_buf(),
-                        category: e.io_error().map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                        category: e
+                            .io_error()
+                            .map_or(std::io::ErrorKind::Other, std::io::Error::kind),
                     });
                     continue;
                 }
@@ -343,9 +344,8 @@ fn merge_project_session_summaries(
     project_summaries: &mut HashMap<String, String>,
 ) {
     let index_path = project_path.join("sessions-index.json");
-    let content = match fs::read_to_string(&index_path) {
-        Ok(content) => content,
-        Err(_) => return,
+    let Ok(content) = fs::read_to_string(&index_path) else {
+        return;
     };
     let v: Value = match serde_json::from_str(&content) {
         Ok(v) => v,
@@ -402,7 +402,7 @@ fn collect_transcript_entries_with_issues(
             Err(e) => {
                 issues.push(InventoryIssue {
                     path: e.path().unwrap_or(&transcripts_dir).to_path_buf(),
-                    category: e.io_error().map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                    category: e.io_error().map_or(std::io::ErrorKind::Other, std::io::Error::kind),
                 });
                 continue;
             }
@@ -436,8 +436,11 @@ pub(super) fn parse_claude_session_file(
 ) -> anyhow::Result<Option<RawSession>> {
     let mut parsed = match parse_conversation_jsonl(&entry.stat_target, mtime_ms, include_events) {
         Ok(parsed) => parsed,
+        Err(e) if crate::adapters::is_read_failure(&e) => {
+            return Err(e.context(format!("failed to read {}", entry.stat_target.display())));
+        }
         Err(e) => {
-            debug!("failed to parse {}: {e}", entry.stat_target.display());
+            tracing::warn!("failed to parse {}: {e}", entry.stat_target.display());
             return Ok(None);
         }
     };
@@ -463,9 +466,11 @@ pub(super) fn parse_claude_session_file(
     let directory =
         meta.and_then(|m| m.cwd.clone()).or_else(|| parsed.cwd.clone()).or(entry.directory);
     let entrypoint = meta.and_then(|m| m.entrypoint.clone());
-    let source_file_path = entry.stat_target.to_str().map(|s| s.to_string());
+    let source_file_path = entry.stat_target.to_str().map(ToString::to_string);
     let duration_minutes = match (parsed.first_ts, parsed.last_ts) {
-        (Some(first), Some(last)) if last >= first => Some(((last - first) / 60_000) as u32),
+        (Some(first), Some(last)) if last >= first => {
+            u32::try_from(last.abs_diff(first) / 60_000).ok()
+        }
         _ => None,
     };
     let summary =

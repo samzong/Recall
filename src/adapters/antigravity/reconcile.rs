@@ -50,7 +50,7 @@ pub(in crate::adapters) fn scan_roots_for_sync_output(
             if !brain_dir.exists() {
                 issues.extend(missing_indexed_root_issues(context, &[brain_dir]));
             }
-            let (scan_data, root_issues) = collect_antigravity_scan_data_with_issues(root_dir)?;
+            let (scan_data, root_issues) = collect_antigravity_scan_data_with_issues(root_dir);
             issues.extend(root_issues);
             for entry in &scan_data.entries {
                 live.insert(entry.session_id.clone());
@@ -68,42 +68,42 @@ pub(in crate::adapters) fn scan_roots_for_sync_output(
 
 pub(super) fn collect_antigravity_scan_data_with_issues(
     root_dir: &Path,
-) -> anyhow::Result<(AntigravityScanData, Vec<InventoryIssue>)> {
+) -> (AntigravityScanData, Vec<InventoryIssue>) {
     let mut issues = Vec::new();
     let brain_dir = root_dir.join("brain");
     match fs::metadata(&brain_dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => {
             issues.push(InventoryIssue { path: brain_dir, category: std::io::ErrorKind::Other });
-            return Ok((
+            return (
                 AntigravityScanData {
                     entries: Vec::new(),
                     db_paths: HashMap::new(),
                     live_cascade_ids: HashSet::new(),
                 },
                 issues,
-            ));
+            );
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((
+            return (
                 AntigravityScanData {
                     entries: Vec::new(),
                     db_paths: HashMap::new(),
                     live_cascade_ids: HashSet::new(),
                 },
                 issues,
-            ));
+            );
         }
         Err(error) => {
             issues.push(InventoryIssue { path: brain_dir, category: error.kind() });
-            return Ok((
+            return (
                 AntigravityScanData {
                     entries: Vec::new(),
                     db_paths: HashMap::new(),
                     live_cascade_ids: HashSet::new(),
                 },
                 issues,
-            ));
+            );
         }
     }
 
@@ -135,7 +135,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
                         path: error.path().unwrap_or(&conversations_dir).to_path_buf(),
                         category: error
                             .io_error()
-                            .map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                            .map_or(std::io::ErrorKind::Other, std::io::Error::kind),
                     });
                     continue;
                 }
@@ -174,7 +174,9 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
             Err(error) => {
                 issues.push(InventoryIssue {
                     path: error.path().unwrap_or(&brain_dir).to_path_buf(),
-                    category: error.io_error().map_or(std::io::ErrorKind::Other, |io| io.kind()),
+                    category: error
+                        .io_error()
+                        .map_or(std::io::ErrorKind::Other, std::io::Error::kind),
                 });
                 continue;
             }
@@ -207,7 +209,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
         });
     }
 
-    Ok((AntigravityScanData { entries, db_paths, live_cascade_ids }, issues))
+    (AntigravityScanData { entries, db_paths, live_cascade_ids }, issues)
 }
 
 fn resolve_roots_for_sync(

@@ -44,8 +44,7 @@ pub(super) fn extract_request_usage(
     }
 
     let event_key = non_empty(request.get("requestId"))
-        .map(|id| format!("request:{id}"))
-        .unwrap_or_else(|| format!("request_index:{request_index}"));
+        .map_or_else(|| format!("request_index:{request_index}"), |id| format!("request:{id}"));
     if !seen_keys.insert(event_key.clone()) {
         return None;
     }
@@ -70,8 +69,12 @@ pub(super) fn extract_request_usage(
         )
     });
 
-    let mut event =
-        RawUsageEvent::observed(event_key, request_index as u32, timestamp, USAGE_PARSER_VERSION);
+    let mut event = RawUsageEvent::observed(
+        event_key,
+        crate::adapters::sequence(request_index),
+        timestamp,
+        USAGE_PARSER_VERSION,
+    );
     event.message_seq = message_seq;
     event.model = model;
     event.provider = provider;

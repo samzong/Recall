@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
@@ -92,22 +92,21 @@ fn load_projects() -> anyhow::Result<Vec<ProjectRef>> {
 
 fn resolve_projects_json() -> Option<PathBuf> {
     resolve_projects_json_from(
-        std::env::var("CRUSH_GLOBAL_DATA").ok(),
-        std::env::var("XDG_DATA_HOME").ok(),
+        std::env::var("CRUSH_GLOBAL_DATA").ok().as_deref(),
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
         dirs::home_dir(),
     )
 }
 
 fn resolve_projects_json_from(
-    crush_global_data: Option<String>,
-    xdg_data_home: Option<String>,
+    crush_global_data: Option<&str>,
+    xdg_data_home: Option<&str>,
     home: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    if let Some(dir) = crush_global_data.as_deref().map(str::trim).filter(|value| !value.is_empty())
-    {
+    if let Some(dir) = crush_global_data.map(str::trim).filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(dir).join("projects.json"));
     }
-    if let Some(xdg) = xdg_data_home.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(xdg) = xdg_data_home.map(str::trim).filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(xdg).join("crush").join("projects.json"));
     }
     Some(home?.join(".local/share/crush/projects.json"))
@@ -117,16 +116,8 @@ fn load_projects_from(path: Option<PathBuf>) -> anyhow::Result<Vec<ProjectRef>> 
     let Some(path) = path else {
         return Ok(vec![]);
     };
-    if !path.exists() {
-        debug!("Crush projects.json not found at {}, skipping", path.display());
+    let Some(raw) = crate::adapters::session_file(&path, std::fs::read_to_string(&path))? else {
         return Ok(vec![]);
-    }
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(err) => {
-            warn!("failed to read Crush projects.json {}: {err}", path.display());
-            return Ok(vec![]);
-        }
     };
     match serde_json::from_str::<ProjectList>(&raw) {
         Ok(list) => Ok(list.projects),
@@ -302,11 +293,11 @@ fn scan_session(
         if include_events {
             for (part_index, part) in parts.iter().enumerate() {
                 let context = events::EventContext {
-                    event_seq: events.len() as u32,
+                    event_seq: crate::adapters::sequence(events.len()),
                     timestamp: Some(timestamp),
                     source_path: db_path.to_str().map(str::to_string),
                     source_event_id: Some(format!("messages:{}:parts:{part_index}", row.id)),
-                    message_seq: messages.len().checked_sub(1).map(|seq| seq as u32),
+                    message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
                     parser_version: EVENT_PARSER_VERSION,
                 };
                 if let Some(event) = parse_tool_event(part, context, directory) {
@@ -515,7 +506,11 @@ fn session_usage(
 }
 
 fn seconds_to_ms(timestamp: i64) -> i64 {
-    if timestamp.abs() >= MS_THRESHOLD { timestamp } else { timestamp.saturating_mul(1000) }
+    if timestamp.saturating_abs() >= MS_THRESHOLD {
+        timestamp
+    } else {
+        timestamp.saturating_mul(1000)
+    }
 }
 
 #[cfg(test)]
@@ -678,8 +673,8 @@ mod tests {
     #[test]
     fn crush_global_data_wins() {
         let resolved = resolve_projects_json_from(
-            Some("/tmp/crush-data".to_string()),
-            Some("/unused".to_string()),
+            Some("/tmp/crush-data"),
+            Some("/unused"),
             Some(PathBuf::from("/unused-home")),
         )
         .unwrap();

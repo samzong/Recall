@@ -129,13 +129,13 @@ fn collect_antigravity_entries_joins_history_workspace() {
     )
     .unwrap();
 
-    let entries = collect_antigravity_entries(&root, AntigravityAdapter::Cli).unwrap();
+    let entries = collect_antigravity_entries(&root, AntigravityAdapter::Cli);
 
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].session_id, conversation_id);
     assert_eq!(entries[0].directory.as_deref(), Some("/tmp/project"));
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn scan_for_sync_skips_unchanged_session() {
         .execute_batch("CREATE TABLE gen_metadata (idx integer, data blob)")
         .unwrap();
     let mtime = antigravity_snapshot(
-        &collect_antigravity_scan_data(&root).unwrap().entries[0],
+        &collect_antigravity_scan_data(&root).entries[0],
         Some(&conversations.join(format!("{conversation_id}.db"))),
     )
     .unwrap()
@@ -223,7 +223,7 @@ fn scan_for_sync_skips_unchanged_session() {
         }
     }
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -499,7 +499,7 @@ fn parse_antigravity_subagent_handles_nested_original_task_and_metadata_backfill
         ]
     );
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 fn enc_varint(field: u64, value: u64) -> Vec<u8> {
@@ -531,17 +531,11 @@ fn encode_varint(mut value: u64) -> Vec<u8> {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_gen_row(
     model: Option<&str>,
     label: Option<&str>,
     provider_enum: u64,
-    input: u64,
-    total_output: u64,
-    cache_write: u64,
-    cache_read: u64,
-    thinking: u64,
-    response_output: u64,
+    [input, total_output, cache_write, cache_read, thinking, response_output]: [u64; 6],
     response_id: Option<&str>,
     kvs: &[(&str, &str)],
     inline_ts_sec: Option<u64>,
@@ -638,12 +632,7 @@ fn parse_antigravity_db_extracts_disjoint_tokens_steps_and_acp_requests() {
         Some("claude-opus-5-5-high"),
         Some("Claude Opus 5.5 (High)"),
         26,
-        500,
-        340,
-        25,
-        1_200,
-        40,
-        300,
+        [500, 340, 25, 1_200, 40, 300],
         Some("resp-claude"),
         &[("cascade_id", cid), ("last_step_index", "0"), ("used_claude", "true")],
         None,
@@ -652,17 +641,12 @@ fn parse_antigravity_db_extracts_disjoint_tokens_steps_and_acp_requests() {
         Some("gemini-4-carbon"),
         Some("Gemini 4 Carbon (High)"),
         0,
-        800,
-        120,
-        0,
-        400,
-        20,
-        100,
+        [800, 120, 0, 400, 20, 100],
         None,
         &[("request_id", "acp-req-1")],
         Some(1_795_000_200),
     );
-    let row_zero = build_gen_row(Some(""), None, 24, 0, 0, 0, 0, 0, 0, None, &[], None);
+    let row_zero = build_gen_row(Some(""), None, 24, [0, 0, 0, 0, 0, 0], None, &[], None);
 
     conn.execute(
         "INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?1, 0)",
@@ -709,7 +693,7 @@ fn parse_antigravity_db_extracts_disjoint_tokens_steps_and_acp_requests() {
     assert_eq!(second.model, "gemini-4-carbon");
     assert_eq!(second.timestamp, 1_795_000_200_500);
 
-    let _ = fs::remove_dir_all(&dir);
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -736,7 +720,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
         for (idx, row) in rows.into_iter().enumerate() {
             conn.execute(
                 "INSERT INTO gen_metadata (idx, data, size) VALUES (?1, ?2, 0)",
-                params![idx as i64, row],
+                params![i64::try_from(idx).unwrap(), row],
             )
             .unwrap();
         }
@@ -746,12 +730,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
         Some("gemini-4-carbon"),
         None,
         24,
-        100,
-        50,
-        0,
-        0,
-        10,
-        40,
+        [100, 50, 0, 0, 10, 40],
         Some("resp-parent"),
         &[("cascade_id", parent_id)],
         Some(1_795_000_000),
@@ -760,12 +739,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
         Some("gemini-4-carbon"),
         None,
         24,
-        200,
-        60,
-        0,
-        0,
-        10,
-        50,
+        [200, 60, 0, 0, 10, 50],
         Some("resp-child"),
         &[("cascade_id", child_id)],
         Some(1_795_000_010),
@@ -774,12 +748,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
         Some("gemini-4-carbon"),
         None,
         24,
-        300,
-        70,
-        0,
-        0,
-        10,
-        60,
+        [300, 70, 0, 0, 10, 60],
         Some("resp-orphan"),
         &[("cascade_id", deleted_mid_id)],
         Some(1_795_000_020),
@@ -818,7 +787,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
             title: "t".to_string(),
             started_at: raw.started_at,
             updated_at: raw.updated_at,
-            message_count: raw.messages.len() as u32,
+            message_count: u32::try_from(raw.messages.len()).unwrap(),
             ..crate::types::test_support::session(&format!("sess-{}", raw.source_id))
         };
         let msgs: Vec<_> = raw
@@ -830,7 +799,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
                 role: m.role.clone(),
                 content: m.content.clone(),
                 timestamp: m.timestamp,
-                seq: i as u32,
+                seq: u32::try_from(i).unwrap(),
             })
             .collect();
         persisted
@@ -854,7 +823,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
     assert_eq!(report.summary.events, 3);
     assert_eq!(report.summary.tokens.input_tokens, 600);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -879,12 +848,7 @@ fn empty_wal_is_ignored_and_broken_db_preserves_transcript() {
                 Some("gemini-4-carbon"),
                 None,
                 24,
-                42,
-                15,
-                0,
-                0,
-                5,
-                10,
+                [42, 15, 0, 0, 5, 10],
                 Some("resp-wal"),
                 &[("cascade_id", cid)],
                 Some(1_795_000_000),
@@ -895,7 +859,7 @@ fn empty_wal_is_ignored_and_broken_db_preserves_transcript() {
     let wal = wal_path(&db_path);
     fs::write(&wal, b"").unwrap();
 
-    let scan_data = collect_antigravity_scan_data(&root).unwrap();
+    let scan_data = collect_antigravity_scan_data(&root);
     let snap = antigravity_snapshot(&scan_data.entries[0], Some(&db_path)).unwrap();
     let mtime = snap.effective_mtime_ms();
 
@@ -935,7 +899,7 @@ fn empty_wal_is_ignored_and_broken_db_preserves_transcript() {
     assert_eq!(broken.usage_parser_version, None);
     assert!(broken.usage_events.is_empty());
     let _ = transcript;
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -962,12 +926,7 @@ fn usage_only_shell_keeps_source_path_and_recovers_acp_meta_cwd() {
                 Some("gemini-4-carbon"),
                 None,
                 0,
-                150,
-                40,
-                0,
-                0,
-                10,
-                30,
+                [150, 40, 0, 0, 10, 30],
                 None,
                 &[("request_id", "acp-req-99")],
                 Some(1_795_000_000),
@@ -976,12 +935,10 @@ fn usage_only_shell_keeps_source_path_and_recovers_acp_meta_cwd() {
         .unwrap();
     }
 
-    let snap_mtime = antigravity_snapshot(
-        &collect_antigravity_scan_data(&root).unwrap().entries[0],
-        Some(&db_path),
-    )
-    .unwrap()
-    .effective_mtime_ms();
+    let snap_mtime =
+        antigravity_snapshot(&collect_antigravity_scan_data(&root).entries[0], Some(&db_path))
+            .unwrap()
+            .effective_mtime_ms();
 
     let store = setup_store();
     let mut existing = existing_session("antigravity-cli", cid, snap_mtime, 1);
@@ -1004,7 +961,7 @@ fn usage_only_shell_keeps_source_path_and_recovers_acp_meta_cwd() {
     assert_eq!(session.usage_events[0].output_tokens, 30);
     assert_eq!(session.usage_events[0].reasoning_tokens, 10);
 
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -1066,12 +1023,7 @@ fn antigravity_usage_db_availability_preserves_transcript_and_shell_state() {
                                 None,
                                 None,
                                 0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
+                                [0, 0, 0, 0, 0, 0],
                                 None,
                                 &[],
                                 None
@@ -1137,12 +1089,7 @@ fn antigravity_unknown_labels_keep_concrete_models() {
         Some("gemini-default"),
         Some("Claude Sonnet 4.5 (Thinking)"),
         26,
-        10,
-        5,
-        2,
-        3,
-        1,
-        4,
+        [10, 5, 2, 3, 1, 4],
         None,
         &[],
         None,
@@ -1167,9 +1114,12 @@ fn antigravity_unknown_labels_keep_concrete_models() {
     ] {
         conn.execute("DELETE FROM gen_metadata WHERE idx > 1", []).unwrap();
         for (idx, (model, label)) in models.iter().enumerate() {
-            let row = build_gen_row(Some(model), *label, 0, 1, 1, 0, 0, 0, 1, None, &[], None);
-            conn.execute("INSERT INTO gen_metadata VALUES (?1, ?2)", params![idx as i64 + 2, row])
-                .unwrap();
+            let row = build_gen_row(Some(model), *label, 0, [1, 1, 0, 0, 0, 1], None, &[], None);
+            conn.execute(
+                "INSERT INTO gen_metadata VALUES (?1, ?2)",
+                params![i64::try_from(idx).unwrap() + 2, row],
+            )
+            .unwrap();
         }
         let parsed = usage::parse_antigravity_db(&db, "session", &HashSet::new(), Some(1)).unwrap();
         assert_eq!(parsed.usage_events[0].model, expected);

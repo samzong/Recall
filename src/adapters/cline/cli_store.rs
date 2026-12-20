@@ -54,7 +54,7 @@ pub(super) fn scan_for_sync(
         },
         entries,
         session_snapshot,
-        parse_session_entry,
+        |entry, mtime| parse_session_entry(&entry, mtime),
     )
 }
 
@@ -68,18 +68,11 @@ pub(super) fn scan_session_dirs(
             continue;
         };
         let mtime_ms = snapshot.effective_mtime_ms();
-        let observed = entry.clone();
-        let parsed = parse_session_entry(entry, mtime_ms);
-        if session_snapshot(&observed).as_ref() != Some(&snapshot) {
+        let parsed = parse_session_entry(&entry, mtime_ms);
+        if session_snapshot(&entry).as_ref() != Some(&snapshot) {
             continue;
         }
-        match parsed {
-            Ok(Some(raw)) => sessions.push(raw),
-            Ok(None) => {}
-            Err(err) => {
-                debug!("failed to parse Cline CLI session: {err}");
-            }
-        }
+        sessions.extend(parsed?);
     }
     Ok(sessions)
 }
@@ -173,7 +166,7 @@ pub(super) fn session_snapshot(
 }
 
 pub(super) fn parse_session_entry(
-    entry: FileScanEntry,
+    entry: &FileScanEntry,
     mtime_ms: i64,
 ) -> anyhow::Result<Option<RawSession>> {
     parse_session(&entry.stat_target, &entry.session_id, mtime_ms)
@@ -186,8 +179,11 @@ pub(super) fn parse_session(
 ) -> anyhow::Result<Option<RawSession>> {
     let (root, messages, mut events, message_seqs) = match load_records(messages_path) {
         Ok(parsed) => parsed,
+        Err(err) if crate::adapters::is_read_failure(&err) => {
+            return Err(err.context(format!("failed to read {}", messages_path.display())));
+        }
         Err(err) => {
-            debug!("failed to parse Cline CLI messages {}: {err}", messages_path.display());
+            tracing::warn!("failed to parse Cline CLI messages {}: {err}", messages_path.display());
             return Ok(None);
         }
     };
@@ -222,7 +218,7 @@ pub(super) fn parse_session(
     for event in &mut events {
         for file in &mut event.files {
             if file.kind != FileEvidenceKind::Command {
-                file.cwd = event_cwd.clone();
+                file.cwd.clone_from(&event_cwd);
             }
         }
     }
@@ -247,7 +243,7 @@ pub(super) fn parse_session(
 type LoadedCliRecords = (Value, Vec<RawMessage>, Vec<RawSessionEvent>, HashMap<usize, u32>);
 
 fn load_records(path: &Path) -> anyhow::Result<LoadedCliRecords> {
-    let root = read_json(path).ok_or_else(|| anyhow::anyhow!("unreadable messages file"))?;
+    let root: Value = serde_json::from_slice(&fs::read(path)?)?;
     let Some(messages) = root.get("messages").and_then(Value::as_array) else {
         return Ok((root, vec![], vec![], HashMap::new()));
     };
@@ -260,7 +256,7 @@ fn load_records(path: &Path) -> anyhow::Result<LoadedCliRecords> {
             message,
             index,
             path,
-            result.len().checked_sub(1).map(|seq| seq as u32),
+            result.len().checked_sub(1).map(crate::adapters::sequence),
             &mut events,
         );
         let role = match message.get("role").and_then(Value::as_str) {
@@ -272,7 +268,7 @@ fn load_records(path: &Path) -> anyhow::Result<LoadedCliRecords> {
             continue;
         };
         let timestamp = json_util::json_i64(message.get("ts"));
-        let seq = result.len() as u32;
+        let seq = crate::adapters::sequence(result.len());
         result.push(RawMessage { role, content, timestamp });
         message_seqs.insert(index, seq);
     }
@@ -290,7 +286,7 @@ pub(super) fn append_tool_events(
     if let Some(parts) = message.get("content").and_then(Value::as_array) {
         for (part_index, part) in parts.iter().enumerate() {
             let context = EventContext {
-                event_seq: events.len() as u32,
+                event_seq: crate::adapters::sequence(events.len()),
                 timestamp: json_util::json_i64(message.get("ts")),
                 source_path: path.to_str().map(str::to_string),
                 source_event_id: Some(format!(
@@ -313,8 +309,7 @@ pub(super) fn append_tool_events(
                             let requests = input.get("files").unwrap_or(input);
                             let requests = requests
                                 .as_array()
-                                .map(Vec::as_slice)
-                                .unwrap_or_else(|| std::slice::from_ref(requests));
+                                .map_or_else(|| std::slice::from_ref(requests), Vec::as_slice);
                             for request in requests {
                                 let path = request.get("path").and_then(Value::as_str);
                                 if let Some(path) = path.filter(|path| !path.trim().is_empty()) {
@@ -393,7 +388,7 @@ pub(super) fn append_tool_events(
                         context,
                         None,
                         part.get("content").map(|value| {
-                            value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())
+                            value.as_str().map_or_else(|| value.to_string(), str::to_string)
                         }),
                     );
                     event.tool_call_id =
