@@ -121,7 +121,7 @@ impl SyncProgress {
         }
         drop(self.stop.take());
         if let Some(ticker) = self.ticker.take() {
-            let _ = ticker.join();
+            let _shutdown = ticker.join();
         }
     }
 
@@ -165,14 +165,14 @@ impl Line {
     fn print_permanent(&mut self, text: &str) {
         self.clear();
         eprintln!("{text}");
-        let _ = io::stderr().flush();
+        let _flush = io::stderr().flush();
     }
 
     fn overwrite(&mut self, text: &str) {
         let width = text.chars().count();
         let padding = " ".repeat(self.last_width.saturating_sub(width));
         eprint!("\r{text}{padding}");
-        let _ = io::stderr().flush();
+        let _flush = io::stderr().flush();
         self.last_width = width.max(self.last_width);
         self.last_draw = Instant::now();
     }
@@ -187,7 +187,7 @@ impl Line {
             return;
         }
         eprint!("\r{}\r", " ".repeat(self.last_width));
-        let _ = io::stderr().flush();
+        let _flush = io::stderr().flush();
         self.last_width = 0;
     }
 }
@@ -234,8 +234,7 @@ impl Drop for LogRecord {
 
 fn write_stderr(buf: &[u8]) {
     let mut stderr = io::stderr().lock();
-    let _ = stderr.write_all(buf);
-    let _ = stderr.flush();
+    let _output = stderr.write_all(buf).and_then(|()| stderr.flush());
 }
 
 pub(crate) fn format_bytes(bytes: u64) -> String {

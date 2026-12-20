@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 mod backfill;
 mod dirty;
 mod queries;
@@ -399,17 +400,16 @@ fn persisted_usage_total(raw_usage_json: Option<&str>) -> Option<i64> {
         .filter(|total| *total >= 0)
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum UsageConflict {
     Reject,
     Update,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn replace_usage_events(
     tx: &rusqlite::Transaction<'_>,
     session_id: &str,
-    source: &str,
-    source_id: &str,
+    (source, source_id): (&str, &str),
     usage_events: &[RawUsageEvent],
     usage_parser_version: Option<u32>,
     source_updated_at: Option<i64>,
@@ -501,7 +501,7 @@ pub(super) fn replace_usage_events(
                 source_id,
                 parser_version,
                 source_updated_at,
-                usage_events.len() as u32,
+                u32::try_from(usage_events.len())?,
                 synced_at,
             ],
         )?;
@@ -529,12 +529,12 @@ pub(super) fn push_source_filter(
     if let Some(source_ids) = sources
         && !source_ids.is_empty()
     {
-        sql.push_str(&format!(" AND {column} IN ("));
+        let _formatted = write!(sql, " AND {column} IN (");
         for (i, source_id) in source_ids.iter().enumerate() {
             if i > 0 {
                 sql.push_str(", ");
             }
-            sql.push_str(&format!("?{}", start_idx + i));
+            let _formatted = write!(sql, "?{}", start_idx + i);
             params.push(Box::new(source_id.clone()));
         }
         sql.push(')');

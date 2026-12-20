@@ -52,9 +52,9 @@ pub(super) fn terms(content: &str) -> String {
 pub(super) fn query(tokens: &[String]) -> String {
     tokens
         .iter()
-        .map(|token| {
+        .filter_map(|token| {
             let mut chars = token.chars();
-            gram(chars.next().unwrap(), chars.next())
+            Some(gram(chars.next()?, chars.next()))
         })
         .collect::<Vec<_>>()
         .join(" OR ")

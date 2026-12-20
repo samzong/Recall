@@ -36,7 +36,7 @@ pub(crate) fn session_base_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result
         entrypoint: row.get(11)?,
         custom_title: row.get(12)?,
         summary: row.get(13)?,
-        duration_minutes: row.get::<_, Option<i64>>(14)?.map(|v| v as u32),
+        duration_minutes: row.get(14)?,
         source_file_path: row.get(15)?,
         is_import: row.get(16)?,
         locations: Vec::new(),
@@ -168,7 +168,7 @@ impl Store {
     }
 
     fn pragma_u64(&self, name: &str) -> Result<u64> {
-        Ok(self.conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0))? as u64)
+        Ok(self.conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, u64>(0))?)
     }
 
     pub(crate) fn compaction_plan(&self) -> Result<Option<CompactionPlan>> {
@@ -264,7 +264,7 @@ impl Store {
     }
 
     pub(crate) fn checkpoint_wal_truncate(&self) {
-        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let _checkpoint = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
 
     pub(crate) fn run_pending_maintenance_locked(&self) -> Result<()> {

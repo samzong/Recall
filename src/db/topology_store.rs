@@ -28,7 +28,7 @@ impl Store {
         tx.execute(
             "UPDATE sessions SET thread_role = ?1, metadata_parser_version = ?2 WHERE id = ?3",
             rusqlite::params![
-                topology.thread_role.map(|role| role.as_str()),
+                topology.thread_role.map(crate::types::ThreadRole::as_str),
                 topology.parser_version,
                 session_id,
             ],
@@ -230,10 +230,8 @@ mod tests {
             &tx,
             &replica,
             &msg(&replica.id),
-            &[],
-            Some(1),
-            &[],
-            Some(1),
+            (&[], Some(1)),
+            (&[], Some(1)),
             &SessionTopologyWrite::none(),
         )
         .unwrap();

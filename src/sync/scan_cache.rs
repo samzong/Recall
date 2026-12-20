@@ -82,7 +82,7 @@ impl SyncJob {
                         && root.since_id <= barrier
                         && root.since_id > 0
                         && now >= root.last_full_scan_ms
-                        && now - root.last_full_scan_ms < 86_400_000
+                        && now.abs_diff(root.last_full_scan_ms) < 86_400_000
                 })
                 .and_then(|root| replay(&path, root.since_id).ok());
             let mut root = ScanRoot {
@@ -221,7 +221,7 @@ fn identity(path: &Path, metadata: &std::fs::Metadata) -> Result<(String, u64, u
 }
 #[cfg(not(target_os = "macos"))]
 fn identity(_: &Path, _: &std::fs::Metadata) -> Result<(String, u64, u64)> {
-    Ok((String::new(), 0, 0))
+    anyhow::bail!("persistent events are unavailable")
 }
 #[cfg(target_os = "macos")]
 fn replay(path: &Path, since: u64) -> Result<Vec<(PathBuf, bool)>> {
@@ -273,7 +273,9 @@ fn enumerate(
             Err(error) => {
                 issues.push(InventoryIssue {
                     path: error.path().unwrap_or(path).to_path_buf(),
-                    category: error.io_error().map_or(std::io::ErrorKind::Other, |e| e.kind()),
+                    category: error
+                        .io_error()
+                        .map_or(std::io::ErrorKind::Other, std::io::Error::kind),
                 });
                 continue;
             }

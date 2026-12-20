@@ -126,11 +126,11 @@ fn recompress_table_batch(
     let mut update_size = tx.prepare(&format!("UPDATE {table} SET size = ?1 WHERE rowid = ?2"))?;
     for (rowid, body, size) in rows {
         if !body.starts_with(&ZSTD_MAGIC) {
-            let raw_len = body.len() as i64;
+            let raw_len = i64::try_from(body.len())?;
             let encoded = zstd::encode_all(body.as_slice(), ZSTD_LEVEL)?;
             update_both.execute(params![encoded, raw_len, rowid])?;
         } else if size.is_none() {
-            let raw_len = decode_zstd(&body, None)?.len() as i64;
+            let raw_len = i64::try_from(decode_zstd(&body, None)?.len())?;
             update_size.execute(params![raw_len, rowid])?;
         }
     }

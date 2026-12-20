@@ -64,7 +64,7 @@ impl SearchEngine<'_> {
                 short_cjk_weight(&short, only_short),
             ));
         }
-        let mut hits = if lists.len() == 1 { lists.pop().unwrap().0 } else { fuse_sessions(lists) };
+        let mut hits = if lists.len() == 1 { lists.remove(0).0 } else { fuse_sessions(lists) };
         if hits.len() < 5 {
             let fallback = cjk_trigram_fallback(&tokens);
             if !fallback.is_empty() {
@@ -108,9 +108,12 @@ impl SearchEngine<'_> {
         )?;
         apply_short_cjk(&mut sql, &mut params, &mut param_idx, tokens);
         apply_filters(&mut sql, &mut params, &mut param_idx, filters);
-        sql.push_str(&format!(" GROUP BY m.session_id ORDER BY COUNT(*) DESC, s.started_at DESC, m.session_id LIMIT ?{param_idx}"));
+        write!(
+            sql,
+            " GROUP BY m.session_id ORDER BY COUNT(*) DESC, s.started_at DESC, m.session_id LIMIT ?{param_idx}"
+        )?;
         params.push(Box::new(i64::try_from(limit.unwrap_or(usize::MAX)).unwrap_or(i64::MAX)));
-        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(refs.as_slice(), |r| {
             Ok(Hit { session_id: r.get(0)?, message_id: r.get(1)? })
@@ -143,12 +146,13 @@ impl SearchEngine<'_> {
             "+m.session_id",
         )?;
         apply_filters(&mut sql, &mut params, &mut param_idx, filters);
-        sql.push_str(&format!(
+        write!(
+            sql,
             " GROUP BY m.session_id ORDER BY matches DESC,s.started_at DESC,m.session_id
               LIMIT ?{param_idx}"
-        ));
+        )?;
         params.push(Box::new(i64::try_from(limit.unwrap_or(usize::MAX)).unwrap_or(i64::MAX)));
-        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(refs.as_slice(), |r| {
             Ok(Hit { session_id: r.get(0)?, message_id: r.get(1)? })
@@ -271,10 +275,10 @@ impl SearchEngine<'_> {
         }
         apply_filters(&mut sql, &mut params, &mut param_idx, filters);
         if let Some(id) = session_id {
-            sql.push_str(&format!(" AND m.session_id=?{param_idx}"));
+            write!(sql, " AND m.session_id=?{param_idx}")?;
             params.push(Box::new(id.to_string()));
         }
-        sql.push_str(&format!(" ORDER BY {order}m.session_id, m.seq, m.id LIMIT {limit}"));
+        write!(sql, " ORDER BY {order}m.session_id, m.seq, m.id LIMIT {limit}")?;
         self.message_rows(&sql, &params)
     }
 
@@ -305,15 +309,15 @@ impl SearchEngine<'_> {
         )?;
         apply_filters(&mut sql, &mut params, &mut param_idx, filters);
         if let Some(id) = session_id {
-            sql.push_str(&format!(" AND m.session_id=?{param_idx}"));
+            write!(sql, " AND m.session_id=?{param_idx}")?;
             params.push(Box::new(id.to_string()));
         }
-        sql.push_str(&format!(
+        write!(sql,
             " ORDER BY m.session_id,m.seq,m.id LIMIT {limit}
              ) SELECT m.id,m.session_id,s.source_id,s.source,s.title,m.seq,m.role,m.timestamp,m.content
                FROM hits h JOIN messages m ON m.id=h.id JOIN sessions s ON s.id=h.session_id
                ORDER BY h.session_id,h.seq,h.id"
-        ));
+        )?;
         self.message_rows(&sql, &params)
     }
 
@@ -322,7 +326,7 @@ impl SearchEngine<'_> {
         sql: &str,
         params: &[Box<dyn rusqlite::types::ToSql>],
     ) -> anyhow::Result<Vec<MessageRow>> {
-        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map(refs.as_slice(), |row| {
             Ok((
@@ -394,11 +398,11 @@ impl SearchEngine<'_> {
 
         if let Some(limit) = limit {
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-            sql.push_str(&format!(" LIMIT {limit}"));
+            write!(sql, " LIMIT {limit}")?;
         }
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|param| param.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {

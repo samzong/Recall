@@ -19,10 +19,11 @@ impl Store {
         on_progress: &mut dyn FnMut(usize, usize),
     ) -> Result<()> {
         let scope = match scope.clone() {
-            ProjectScope::Directory(path) => ProjectScope::Directory(canonical_root(path)),
-            ProjectScope::Repository { filter, local_root } => {
-                ProjectScope::Repository { filter, local_root: local_root.map(canonical_root) }
-            }
+            ProjectScope::Directory(path) => ProjectScope::Directory(canonical_root(&path)),
+            ProjectScope::Repository { filter, local_root } => ProjectScope::Repository {
+                filter,
+                local_root: local_root.as_deref().map(canonical_root),
+            },
             scope => scope,
         };
         let mut target =
@@ -97,12 +98,12 @@ impl Store {
                 snapshots.push(snapshot);
             }
             read.commit()?;
-            if snapshots.is_empty() {
+            let Some(last) = snapshots.last() else {
                 if work.finish_scan(self, &mut upgrade)? {
                     return Ok(());
                 }
                 continue;
-            }
+            };
             for index in 0..snapshots.len() {
                 on_progress(done + index + 1, total.max(done + snapshots.len()));
             }
@@ -117,7 +118,7 @@ impl Store {
                 }
                 continue;
             }
-            let last = snapshots.last().unwrap().id.clone();
+            let last = last.id.clone();
             let count = snapshots.len();
             for snapshot in snapshots {
                 if let Some(object) = snapshot.revision {
@@ -222,6 +223,6 @@ impl Store {
     }
 }
 
-fn canonical_root(path: String) -> String {
-    path.strip_suffix(['/', '\\']).unwrap_or(&path).to_string()
+fn canonical_root(path: &str) -> String {
+    path.strip_suffix(['/', '\\']).unwrap_or(path).to_string()
 }

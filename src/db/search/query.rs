@@ -1,5 +1,6 @@
 use super::SearchFilters;
 use crate::db::store::SESSION_COLUMNS;
+use std::fmt::Write as _;
 
 const FTS_TRIGRAM_MIN_CHARS: usize = 3;
 const MAX_SHORT_CJK_TOKENS: usize = 8;
@@ -15,14 +16,15 @@ pub(super) fn apply_target_path_match(
     param_idx: &mut usize,
     target: &str,
 ) {
-    sql.push_str(&format!(
+    let _formatted = write!(
+        sql,
         " AND e.target IS NOT NULL AND (
             e.target = ?{p}
             OR substr(e.target, -length(?{p}) - 1) IN ('/' || ?{p}, char(92) || ?{p})
             OR substr(?{p}, -length(e.target) - 1) IN ('/' || e.target, char(92) || e.target)
          )",
         p = *param_idx
-    ));
+    );
     params.push(Box::new(target.to_string()));
     *param_idx += 1;
 }
@@ -45,7 +47,7 @@ pub(super) fn apply_filters(
         sql.push_str(thread_role.sql_predicate());
     }
     if let Some(excluded_session_id) = filters.excluded_session_id.as_deref() {
-        sql.push_str(&format!(" AND s.id != ?{}", *param_idx));
+        let _formatted = write!(sql, " AND s.id != ?{}", *param_idx);
         params.push(Box::new(excluded_session_id.to_string()));
         *param_idx += 1;
     }
@@ -145,7 +147,7 @@ pub(super) fn apply_short_cjk(
         params.push(Box::new(token.clone()));
         *param_idx += 1;
     }
-    sql.push_str(&format!(" AND ({})", clauses.join(" OR ")));
+    let _formatted = write!(sql, " AND ({})", clauses.join(" OR "));
 }
 
 pub(super) fn apply_session_candidates(
@@ -156,10 +158,7 @@ pub(super) fn apply_session_candidates(
     session_column: &str,
 ) -> anyhow::Result<()> {
     if let Some(candidates) = candidates {
-        sql.push_str(&format!(
-            " AND {session_column} IN (SELECT value FROM json_each(?{}))",
-            *param_idx
-        ));
+        write!(sql, " AND {session_column} IN (SELECT value FROM json_each(?{}))", *param_idx)?;
         params.push(Box::new(serde_json::to_string(candidates)?));
         *param_idx += 1;
     }

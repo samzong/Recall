@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::{Component, Path};
 
 use anyhow::{Result, bail};
@@ -166,7 +167,7 @@ impl Store {
         let rows = stmt.query_map([], |row| {
             Ok(ProjectDirectory {
                 directory: row.get(0)?,
-                sessions: row.get::<_, i64>(1)? as u64,
+                sessions: row.get(1)?,
                 last_seen: row.get(2)?,
             })
         })?;
@@ -179,7 +180,7 @@ impl Store {
         let mut param_idx = 1;
         apply_project_scope(&mut sql, &mut params, &mut param_idx, scope);
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| row.get::<_, String>(0))?;
         rows.collect::<Result<HashSet<_>, _>>().map_err(Into::into)
@@ -201,13 +202,13 @@ impl Store {
         {
             let placeholders: Vec<String> =
                 (1..=source_ids.len()).map(|idx| format!("?{idx}")).collect();
-            sql.push_str(&format!(" AND s.source IN ({})", placeholders.join(", ")));
+            write!(sql, " AND s.source IN ({})", placeholders.join(", "))?;
             for source_id in source_ids {
                 params.push(Box::new(source_id.clone()));
             }
         }
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             Ok((
@@ -334,7 +335,7 @@ pub(crate) fn apply_scope_filters(
     {
         let placeholders: Vec<String> =
             (0..sources.len()).map(|offset| format!("?{}", *param_idx + offset)).collect();
-        sql.push_str(&format!(" AND s.source IN ({})", placeholders.join(", ")));
+        let _formatted = write!(sql, " AND s.source IN ({})", placeholders.join(", "));
         for source in sources {
             params.push(Box::new(source.clone()));
         }
@@ -342,7 +343,7 @@ pub(crate) fn apply_scope_filters(
     }
 
     if let Some(min_ts) = time_range.millis_ago() {
-        sql.push_str(&format!(" AND s.started_at >= ?{}", *param_idx));
+        let _formatted = write!(sql, " AND s.started_at >= ?{}", *param_idx);
         params.push(Box::new(min_ts));
         *param_idx += 1;
     }
@@ -366,18 +367,19 @@ pub(crate) fn apply_project_scope(
         ProjectScope::Repository { filter, local_root } => {
             let (column, value) = filter.column_and_value();
             let Some(local_root) = local_root else {
-                sql.push_str(&format!(" AND s.{column} = ?{}", *param_idx));
+                let _formatted = write!(sql, " AND s.{column} = ?{}", *param_idx);
                 params.push(Box::new(value.to_string()));
                 *param_idx += 1;
                 return;
             };
-            sql.push_str(&format!(
+            let _formatted = write!(
+                sql,
                 " AND (s.{column} = ?{} OR (s.id IN (SELECT session_id FROM native_bindings)
                    AND (s.directory = ?{} OR {})))",
                 *param_idx,
                 *param_idx + 1,
                 directory_child_sql("s.directory", *param_idx + 2)
-            ));
+            );
             params.push(Box::new(value.to_string()));
             params.push(Box::new(directory_root(local_root).to_string()));
             params.push(Box::new(escaped_directory_root(local_root)));
@@ -392,11 +394,12 @@ fn push_directory_predicate(
     param_idx: &mut usize,
     directory: &str,
 ) {
-    sql.push_str(&format!(
+    let _formatted = write!(
+        sql,
         " AND s.id IN (SELECT session_id FROM native_bindings) AND (s.directory = ?{} OR {})",
         *param_idx,
         directory_child_sql("s.directory", *param_idx + 1)
-    ));
+    );
     params.push(Box::new(directory_root(directory).to_string()));
     params.push(Box::new(escaped_directory_root(directory)));
     *param_idx += 2;

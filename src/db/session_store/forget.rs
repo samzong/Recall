@@ -204,7 +204,7 @@ impl Store {
             )?
             .query_map([source], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        let count = session_ids.len() as u32;
+        let count = u32::try_from(session_ids.len())?;
         for id in session_ids {
             purge_session_tx(&tx, &id)?;
         }

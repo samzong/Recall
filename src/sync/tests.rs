@@ -173,7 +173,7 @@ impl SourceAdapter for StaticAdapter {
             .map(|(seq, content)| RawMessage {
                 role: Role::User,
                 content: (*content).to_string(),
-                timestamp: Some(self.updated_at + seq as i64),
+                timestamp: Some(self.updated_at + i64::try_from(seq).unwrap()),
             })
             .collect();
         let mut raw =
@@ -332,7 +332,7 @@ fn usage_only_can_backfill_events_without_refresh() {
             job.options.usage_only = true;
             job.options.backfill_events = backfill_events;
             let mut old = session("anchor-test", "test", "raw1");
-            old.message_count = old_texts.len() as u32;
+            old.message_count = u32::try_from(old_texts.len()).unwrap();
             job.store.insert_session(&old).unwrap();
             job.store
                 .insert_messages(
@@ -344,7 +344,7 @@ fn usage_only_can_backfill_events_without_refresh() {
                             role: if index == 0 { Role::User } else { Role::Assistant },
                             content: text.to_string(),
                             timestamp: Some(1),
-                            seq: index as u32,
+                            seq: u32::try_from(index).unwrap(),
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -1482,9 +1482,13 @@ fn trace_observation_transactions(conn: &rusqlite::Connection) {
         _: *mut std::ffi::c_void,
         sql: *mut std::ffi::c_void,
     ) -> std::ffi::c_int {
+        if sql.is_null() {
+            return 0;
+        }
         let sql = unsafe { std::ffi::CStr::from_ptr(sql.cast()) };
         if sql.to_bytes().starts_with(b"BEGIN IMMEDIATE") {
-            OBSERVATION_TRANSACTIONS.with(|count| count.set(count.get() + 1));
+            let _access =
+                OBSERVATION_TRANSACTIONS.try_with(|count| count.set(count.get().saturating_add(1)));
         }
         0
     }
@@ -1536,31 +1540,31 @@ fn observation_diff_preserves_binding_and_host_semantics() {
                 source_id: id.to_string(),
                 source_file_path: Some(format!("/{id}.jsonl")),
             })
-            .collect()
+            .collect::<Vec<_>>()
     };
-    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    job.apply_source_observations("test", &observations(), &mut existing).unwrap();
     assert!(crate::host::locations(&job.store.conn, "unconfirmed").unwrap().is_empty());
     assert!(crate::host::locations(&job.store.conn, "missing").unwrap().is_empty());
     assert_eq!(crate::host::locations(&job.store.conn, "imported").unwrap().len(), 1);
     assert!(!job.store.get_native_session("test", "imported").unwrap().unwrap().is_import);
     trace_observation_transactions(&job.store.conn);
     let changes = job.store.conn.total_changes();
-    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    job.apply_source_observations("test", &observations(), &mut existing).unwrap();
     assert_eq!(observation_count(), 0);
     assert_eq!(job.store.conn.total_changes(), changes);
     assert_eq!(crate::host::locations(&job.store.conn, "confirmed").unwrap()[0], before);
     job.host.as_mut().unwrap().revision = 2;
     job.host.as_mut().unwrap().name = "renamed host".into();
-    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    job.apply_source_observations("test", &observations(), &mut existing).unwrap();
     let renamed = crate::host::locations(&job.store.conn, "confirmed").unwrap()[0].clone();
     assert_eq!(renamed.observed_at, before.observed_at);
     assert_eq!(renamed.host.revision, 2);
     assert_eq!(renamed.host.name, "renamed host");
     job.host = Some(host);
-    job.apply_source_observations("test", observations(), &mut existing).unwrap();
+    job.apply_source_observations("test", &observations(), &mut existing).unwrap();
     assert_eq!(crate::host::locations(&job.store.conn, "confirmed").unwrap()[0], renamed);
     job.host.as_mut().unwrap().name.clear();
-    assert!(job.apply_source_observations("test", observations(), &mut existing).is_err());
+    assert!(job.apply_source_observations("test", &observations(), &mut existing).is_err());
 }
 
 #[test]
@@ -1616,7 +1620,7 @@ fn observation_diff_scale_probe() {
     let before_changes = job.store.conn.total_changes();
     trace_observation_transactions(&job.store.conn);
     let started = std::time::Instant::now();
-    job.apply_source_observations("test", input, &mut existing).unwrap();
+    job.apply_source_observations("test", &input, &mut existing).unwrap();
     let unchanged_seconds = started.elapsed().as_secs_f64();
     assert_eq!(observation_count(), 0);
     assert_eq!(wal_bytes(), before_wal);
@@ -1633,7 +1637,7 @@ fn observation_diff_scale_probe() {
         changed[id].source_file_path = Some(format!("/moved/{id}.jsonl"));
     }
     trace_observation_transactions(&job.store.conn);
-    job.apply_source_observations("test", changed, &mut existing).unwrap();
+    job.apply_source_observations("test", &changed, &mut existing).unwrap();
     assert_eq!(observation_count(), 1);
     let persisted: i64 = job.store.conn.query_row(
         "SELECT COUNT(*) FROM sessions s JOIN session_locations l ON l.session_id = s.id
@@ -1659,7 +1663,7 @@ fn observation_diff_scale_probe() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(unchanged_timestamps, count as i64 - 3);
+    assert_eq!(unchanged_timestamps, i64::try_from(count).unwrap() - 3);
     println!(
         "{}",
         serde_json::json!({
@@ -1693,8 +1697,8 @@ fn observation_diff_preserves_repeated_observation_order() {
             source_file_path: Some(path.into()),
         })
         .into_iter()
-        .collect();
-    job.apply_source_observations("test", observations, &mut existing).unwrap();
+        .collect::<Vec<_>>();
+    job.apply_source_observations("test", &observations, &mut existing).unwrap();
     let stored = job.store.get_native_session("test", "repeated").unwrap().unwrap();
     assert_eq!(stored.source_file_path.as_deref(), Some("/original.jsonl"));
     let locations = crate::host::locations(&job.store.conn, "repeated").unwrap();

@@ -70,8 +70,7 @@ impl Store {
         replace_usage_events(
             &tx,
             &session_id,
-            source,
-            source_id,
+            (source, source_id),
             usage_events,
             Some(usage_parser_version),
             source_updated_at,
@@ -128,7 +127,7 @@ impl Store {
         sql.push_str(super::USAGE_DEDUP_ORDER);
 
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
+            params.iter().map(AsRef::as_ref).collect();
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(param_refs.as_slice(), |row| {
             let raw_usage_json = row.get::<_, Option<String>>(14)?;

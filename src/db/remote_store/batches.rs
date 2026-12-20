@@ -1,6 +1,7 @@
 use super::*;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 
 pub(super) const SESSION_BATCH: usize = 128;
 pub(super) const PAYLOAD_BATCH: usize = 16 * 1024 * 1024;
@@ -123,10 +124,11 @@ impl Work<'_> {
                     })
                     .collect();
                 if !remotes.is_empty() {
-                    sql.push_str(&format!(
+                    write!(
+                        sql,
                         " AND (s.repo_remote IS NULL OR s.repo_remote NOT IN (SELECT value FROM json_each(?{})))",
                         values.len() + 1
-                    ));
+                    )?;
                     values.push(Box::new(serde_json::to_string(&remotes)?));
                 }
             }
@@ -136,7 +138,7 @@ impl Work<'_> {
 
     pub(super) fn candidate_count(self, store: &Store, upgrade: &Upgrade) -> Result<usize> {
         let (sql, values) = self.selection(store, upgrade)?;
-        let refs: Vec<&dyn rusqlite::ToSql> = values.iter().map(|v| v.as_ref()).collect();
+        let refs: Vec<&dyn rusqlite::ToSql> = values.iter().map(AsRef::as_ref).collect();
         Ok(store.conn.query_row(
             &format!("SELECT COUNT(*) FROM ({sql})"),
             refs.as_slice(),
@@ -150,8 +152,8 @@ impl Work<'_> {
             Self::Prepare(..) => " ORDER BY s.id ASC",
             Self::Merge => " ORDER BY session_id ASC",
         });
-        sql.push_str(&format!(" LIMIT {SESSION_BATCH}"));
-        let refs: Vec<&dyn rusqlite::ToSql> = values.iter().map(|v| v.as_ref()).collect();
+        write!(sql, " LIMIT {SESSION_BATCH}")?;
+        let refs: Vec<&dyn rusqlite::ToSql> = values.iter().map(AsRef::as_ref).collect();
         Ok(store
             .conn
             .prepare(&sql)?

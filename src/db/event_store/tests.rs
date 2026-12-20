@@ -25,7 +25,7 @@ fn unchanged_events_preserve_ids_and_produce_no_writes() {
     store.insert_session(&session("diff")).unwrap();
     let mut events = vec![session_event("file_write"); 3];
     for (seq, event) in events.iter_mut().enumerate() {
-        event.event_seq = seq as u32;
+        event.event_seq = u32::try_from(seq).unwrap();
     }
     write(&store, &events);
     let before = ids(&store);
@@ -51,7 +51,7 @@ fn every_persisted_event_field_and_file_change_replaces_only_that_event() {
     store.insert_session(&session("diff")).unwrap();
     let mut events = vec![session_event("file_write"); 3];
     for (seq, event) in events.iter_mut().enumerate() {
-        event.event_seq = seq as u32;
+        event.event_seq = u32::try_from(seq).unwrap();
     }
     write(&store, &events);
     let replacements = serde_json::json!({
@@ -141,7 +141,10 @@ fn native_replacement_clears_truncated_events_and_obsolete_parser_state() {
                 "SELECT parser_version, event_count FROM event_session_state WHERE session_id='diff'",
                 [], |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional().unwrap();
-            assert_eq!(state, parser.map(|parser| (parser, incoming.len() as u32)));
+            assert_eq!(
+                state,
+                parser.map(|parser| (parser, u32::try_from(incoming.len()).unwrap()))
+            );
         }
     }
 }

@@ -73,15 +73,15 @@ pub(super) fn identity(path: &Path, metadata: &std::fs::Metadata) -> Result<(Str
         FSEventsCopyUUIDForDevice(metadata.dev().try_into().context("invalid device number")?)
     })?;
     let string = Owned::new(unsafe { CFUUIDCreateString(null(), uuid.0) })?;
-    let mut buffer = [0 as c_char; 128];
+    let mut buffer = [0u8; 128];
+    let capacity = isize::try_from(buffer.len())?;
     ensure!(
-        unsafe {
-            CFStringGetCString(string.0, buffer.as_mut_ptr(), buffer.len() as isize, 0x08000100)
-        } != 0,
+        unsafe { CFStringGetCString(string.0, buffer.as_mut_ptr().cast(), capacity, 0x08000100) }
+            != 0,
         "invalid volume UUID for {}",
         path.display()
     );
-    let uuid = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_str()?.to_string();
+    let uuid = CStr::from_bytes_until_nul(&buffer)?.to_str()?.to_string();
     Ok((uuid, metadata.ino(), barrier))
 }
 
@@ -111,34 +111,42 @@ unsafe extern "C" fn callback(
         state.gap = true;
         return;
     }
-    for index in 0..count {
-        let flag = unsafe { *flags.add(index) };
-        if flag & (0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80) != 0 {
-            state.gap = true;
-            continue;
+    let flags = unsafe { std::slice::from_raw_parts(flags, count) };
+    let paths = unsafe { std::slice::from_raw_parts(paths.cast::<*const c_char>(), count) };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for (&flag, &path) in flags.iter().zip(paths) {
+            if flag & (0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80) != 0 {
+                state.gap = true;
+                continue;
+            }
+            if flag & 0x10 != 0 {
+                state.done = true;
+                continue;
+            }
+            if path.is_null() {
+                state.gap = true;
+                continue;
+            }
+            let bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
+            state.events.push((PathBuf::from(std::ffi::OsStr::from_bytes(bytes)), flag));
         }
-        if flag & 0x10 != 0 {
-            state.done = true;
-            continue;
-        }
-        let path = unsafe { *paths.cast::<*const c_char>().add(index) };
-        if path.is_null() {
-            state.gap = true;
-            continue;
-        }
-        let bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
-        state.events.push((PathBuf::from(std::ffi::OsStr::from_bytes(bytes)), flag));
+    }));
+    if result.is_err() {
+        state.gap = true;
     }
 }
 
-struct ActiveStream(Stream);
+struct ActiveStream {
+    handle: Stream,
+    started: bool,
+}
 impl Drop for ActiveStream {
     fn drop(&mut self) {
-        unsafe {
-            FSEventStreamStop(self.0);
-            FSEventStreamInvalidate(self.0);
-            FSEventStreamRelease(self.0);
+        if self.started {
+            unsafe { FSEventStreamStop(self.handle) };
         }
+        unsafe { FSEventStreamInvalidate(self.handle) };
+        unsafe { FSEventStreamRelease(self.handle) };
     }
 }
 
@@ -150,11 +158,13 @@ pub(super) fn replay(path: &Path, since: u64) -> Result<Vec<(PathBuf, bool)>> {
     let mut state = Box::<Replay>::default();
     let mut context = StreamContext {
         version: 0,
-        info: (&mut *state as *mut Replay).cast(),
+        info: (&raw mut *state).cast(),
         retain: None,
         release: None,
         description: None,
     };
+    let run_loop = unsafe { CFRunLoopGetCurrent() };
+    ensure!(!run_loop.is_null(), "FSEvents run loop unavailable");
     let stream = unsafe {
         FSEventStreamCreate(
             null(),
@@ -167,9 +177,10 @@ pub(super) fn replay(path: &Path, since: u64) -> Result<Vec<(PathBuf, bool)>> {
         )
     };
     ensure!(!stream.is_null(), "FSEvents stream creation failed");
-    let stream = ActiveStream(stream);
-    unsafe { FSEventStreamScheduleWithRunLoop(stream.0, CFRunLoopGetCurrent(), mode.0) };
-    ensure!(unsafe { FSEventStreamStart(stream.0) } != 0, "FSEvents stream start failed");
+    let mut stream = ActiveStream { handle: stream, started: false };
+    unsafe { FSEventStreamScheduleWithRunLoop(stream.handle, run_loop, mode.0) };
+    ensure!(unsafe { FSEventStreamStart(stream.handle) } != 0, "FSEvents stream start failed");
+    stream.started = true;
     let deadline = Instant::now() + Duration::from_secs(2);
     while !state.done && !state.gap && Instant::now() < deadline {
         unsafe { CFRunLoopRunInMode(mode.0, 0.05, 1) };
