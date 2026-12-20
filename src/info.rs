@@ -175,11 +175,11 @@ fn format_date_range(oldest: Option<i64>, newest: Option<i64>) -> String {
     }
 
     let oldest = oldest
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map_or_else(|| "-".to_string(), |dt| dt.format("%Y-%m-%d").to_string());
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map_or_else(|| "-".to_string(), |dt| dt.strftime("%Y-%m-%d").to_string());
     let newest = newest
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map_or_else(|| "-".to_string(), |dt| dt.format("%Y-%m-%d").to_string());
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map_or_else(|| "-".to_string(), |dt| dt.strftime("%Y-%m-%d").to_string());
 
     format!("{oldest} -> {newest}")
 }

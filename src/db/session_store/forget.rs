@@ -75,7 +75,7 @@ pub(crate) struct ForgetPreviewInfo {
 impl Store {
     pub(crate) fn forget_sessions(&self, targets: &[ForgetTarget]) -> Result<Vec<ForgetOutcome>> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = jiff::Timestamp::now().as_millisecond();
         let mut outcomes = Vec::with_capacity(targets.len());
         for target in targets {
             outcomes.push(forget_target_tx(&tx, target, now_ms)?);

@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Weekday};
+use jiff::{
+    ToSpan, ZonedDateTime,
+    civil::{Date, ISOWeekDate, Weekday},
+};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -49,14 +52,13 @@ pub(super) fn render_activity_map(f: &mut Frame, app: &App, area: Rect) {
         return;
     };
 
-    let today = Local::now().date_naive();
-    let start = today.checked_sub_signed(Duration::days(364)).unwrap_or(today);
+    let today = ZonedDateTime::now().date();
+    let start = today.checked_sub(364.days()).unwrap_or(today);
     let grid_start = start
-        .checked_sub_signed(Duration::days(i64::from(start.weekday().num_days_from_monday())))
+        .checked_sub(i64::from(start.weekday().to_monday_zero_offset()).days())
         .unwrap_or(start);
-    let total_days = usize::try_from(today.signed_duration_since(grid_start).num_days().max(0))
-        .unwrap_or(usize::MAX - 1)
-        + 1;
+    let total_days =
+        usize::try_from((today - grid_start).get_days().max(0)).unwrap_or(usize::MAX - 1) + 1;
     let weeks = total_days.div_ceil(7);
 
     let inner_width = area.width.saturating_sub(2) as usize;
@@ -78,7 +80,7 @@ pub(super) fn render_activity_map(f: &mut Frame, app: &App, area: Rect) {
         for (visible_col, col) in (first_col..weeks).enumerate() {
             let cell_width = distributed_width(visible_col, visible_weeks, map_width);
             let offset = chart_value(col * 7 + row);
-            let Some(date) = grid_start.checked_add_signed(Duration::days(offset)) else {
+            let Ok(date) = grid_start.checked_add(offset.days()) else {
                 continue;
             };
             if date < start || date > today {
@@ -139,7 +141,7 @@ pub(super) fn render_over_time_chart(f: &mut Frame, app: &App, area: Rect) {
         app.usage.chart_metric,
         app.usage.effective_granularity(),
         plot_width,
-        Local::now(),
+        &ZonedDateTime::now(),
     );
     let max_value = points.iter().map(|(_, value)| *value).max().unwrap_or(0);
     if points.is_empty() || max_value == 0 {
@@ -229,12 +231,12 @@ pub(super) fn sparkline_string(values: &[i64], width: usize) -> String {
         .collect()
 }
 
-fn daily_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<NaiveDate, i64> {
+fn daily_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Date, i64> {
     let mut values = BTreeMap::new();
     match metric {
         ChartMetric::Tokens => {
             for day in &report.daily {
-                if let Ok(date) = NaiveDate::parse_from_str(&day.period, "%Y-%m-%d") {
+                if let Ok(date) = Date::strptime("%Y-%m-%d", &day.period) {
                     values.insert(date, day.tokens.total_tokens);
                 }
             }
@@ -242,13 +244,13 @@ fn daily_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Naive
         ChartMetric::Sessions => {
             if report.daily_all_sessions.is_empty() {
                 for day in &report.daily {
-                    if let Ok(date) = NaiveDate::parse_from_str(&day.period, "%Y-%m-%d") {
+                    if let Ok(date) = Date::strptime("%Y-%m-%d", &day.period) {
                         values.insert(date, chart_value(day.sessions));
                     }
                 }
             } else {
                 for (period, count) in &report.daily_all_sessions {
-                    if let Ok(date) = NaiveDate::parse_from_str(period, "%Y-%m-%d") {
+                    if let Ok(date) = Date::strptime("%Y-%m-%d", period) {
                         values.insert(date, chart_value(*count));
                     }
                 }
@@ -258,7 +260,7 @@ fn daily_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Naive
     values
 }
 
-fn weekly_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<NaiveDate, i64> {
+fn weekly_metric_map(report: &UsageReport, metric: ChartMetric) -> BTreeMap<Date, i64> {
     let mut values = BTreeMap::new();
     match metric {
         ChartMetric::Tokens => {
@@ -293,7 +295,7 @@ fn over_time_points(
     metric: ChartMetric,
     granularity: ChartGranularity,
     max_points: usize,
-    now: chrono::DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> Vec<(String, i64)> {
     if max_points == 0 {
         return Vec::new();
@@ -318,21 +320,25 @@ fn over_time_points(
     }
 }
 
+fn cutoff_date(time_range: TimeRange, now: &ZonedDateTime) -> Date {
+    time_range
+        .cutoff_millis_at(now)
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map_or_else(|| now.date(), |ts| now.time_zone().to_datetime(ts).date())
+}
+
 fn daily_series(
     report: &UsageReport,
     time_range: TimeRange,
     metric: ChartMetric,
     max_points: usize,
-    now: chrono::DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> Vec<(String, i64)> {
     let values = daily_metric_map(report, metric);
-    let today = now.date_naive();
+    let today = now.date();
     let (start_date, end_date) = match time_range {
         TimeRange::Today | TimeRange::Week | TimeRange::Month => {
-            let cutoff = time_range
-                .cutoff_millis_at(now)
-                .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-                .map_or(today, |dt| dt.date_naive());
+            let cutoff = cutoff_date(time_range, now);
             (cutoff.min(today), today)
         }
         TimeRange::All => {
@@ -344,17 +350,15 @@ fn daily_series(
         }
     };
 
-    let total_days = usize::try_from(end_date.signed_duration_since(start_date).num_days().max(0))
-        .unwrap_or(usize::MAX - 1)
-        + 1;
+    let total_days =
+        usize::try_from((end_date - start_date).get_days().max(0)).unwrap_or(usize::MAX - 1) + 1;
     let visible = total_days.min(max_points);
-    let visible_start =
-        end_date.checked_sub_signed(Duration::days(chart_value(visible - 1))).unwrap_or(start_date);
+    let visible_start = end_date.checked_sub(chart_value(visible - 1).days()).unwrap_or(start_date);
 
     (0..visible)
-        .filter_map(|offset| visible_start.checked_add_signed(Duration::days(chart_value(offset))))
+        .filter_map(|offset| visible_start.checked_add(chart_value(offset).days()).ok())
         .map(|date| {
-            let label = date.format("%m-%d").to_string();
+            let label = date.strftime("%m-%d").to_string();
             let value = values.get(&date).copied().unwrap_or(0);
             (label, value)
         })
@@ -366,16 +370,13 @@ fn weekly_series(
     time_range: TimeRange,
     metric: ChartMetric,
     max_points: usize,
-    now: chrono::DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> Vec<(String, i64)> {
     let values = weekly_metric_map(report, metric);
-    let today_monday = iso_week_monday(now.date_naive());
+    let today_monday = iso_week_monday(now.date());
     let (start_monday, end_monday) = match time_range {
         TimeRange::Today | TimeRange::Week | TimeRange::Month => {
-            let cutoff_date = time_range
-                .cutoff_millis_at(now)
-                .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-                .map_or_else(|| now.date_naive(), |dt| dt.date_naive());
+            let cutoff_date = cutoff_date(time_range, now);
             let cutoff_monday = iso_week_monday(cutoff_date);
             let earliest =
                 values.keys().next().copied().map_or(cutoff_monday, |d| d.min(cutoff_monday));
@@ -392,22 +393,18 @@ fn weekly_series(
         }
     };
 
-    let total_weeks =
-        (usize::try_from(end_monday.signed_duration_since(start_monday).num_days().max(0))
-            .unwrap_or(usize::MAX - 1))
-            / 7
-            + 1;
+    let total_weeks = (usize::try_from((end_monday - start_monday).get_days().max(0))
+        .unwrap_or(usize::MAX - 1))
+        / 7
+        + 1;
     let visible = total_weeks.min(max_points);
-    let visible_start = end_monday
-        .checked_sub_signed(Duration::days(chart_value((visible - 1) * 7)))
-        .unwrap_or(start_monday);
+    let visible_start =
+        end_monday.checked_sub(chart_value((visible - 1) * 7).days()).unwrap_or(start_monday);
 
     (0..visible)
-        .filter_map(|offset| {
-            visible_start.checked_add_signed(Duration::days(chart_value(offset * 7)))
-        })
+        .filter_map(|offset| visible_start.checked_add(chart_value(offset * 7).days()).ok())
         .map(|monday| {
-            let iso = monday.iso_week();
+            let iso = monday.iso_week_date();
             let label = format!("{}-W{:02}", iso.year(), iso.week());
             let value = values.get(&monday).copied().unwrap_or(0);
             (label, value)
@@ -415,16 +412,15 @@ fn weekly_series(
         .collect()
 }
 
-fn iso_week_monday(date: NaiveDate) -> NaiveDate {
-    date.checked_sub_signed(Duration::days(i64::from(date.weekday().num_days_from_monday())))
-        .unwrap_or(date)
+fn iso_week_monday(date: Date) -> Date {
+    date.checked_sub(i64::from(date.weekday().to_monday_zero_offset()).days()).unwrap_or(date)
 }
 
-fn parse_iso_week_monday(period: &str) -> Option<NaiveDate> {
+fn parse_iso_week_monday(period: &str) -> Option<Date> {
     let (year_str, week_str) = period.split_once("-W")?;
-    let year: i32 = year_str.parse().ok()?;
-    let week: u32 = week_str.parse().ok()?;
-    NaiveDate::from_isoywd_opt(year, week, Weekday::Mon)
+    let year: i16 = year_str.parse().ok()?;
+    let week: i8 = week_str.parse().ok()?;
+    ISOWeekDate::new(year, week, Weekday::Monday).ok().map(ISOWeekDate::date)
 }
 
 fn bar_units(value: i64, max_value: i64, chart_height: usize) -> usize {

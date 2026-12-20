@@ -135,17 +135,17 @@ fn render_handoff_target_picker_fits_short_terminal() {
 fn usage_charts_render_today_daily_weekly_and_metric_toggles() {
     use std::collections::BTreeMap;
 
-    use chrono::{Datelike, Duration, Local};
+    use jiff::{ToSpan, ZonedDateTime};
 
     use crate::db::search::TimeRange;
     use crate::tui::usage_state::UsageTab;
     use crate::usage::{PeriodUsage, TokenTotals, UsageReport, UsageSummary};
 
-    let now = Local::now();
-    let today = now.date_naive();
-    let two_days_ago = today - Duration::days(2);
-    let iso_now = today.iso_week();
-    let iso_prev = (today - Duration::weeks(2)).iso_week();
+    let now = ZonedDateTime::now();
+    let today = now.date();
+    let two_days_ago = today - 2.days();
+    let iso_now = today.iso_week_date();
+    let iso_prev = (today - 2.weeks()).iso_week_date();
     let mut hourly_today_tokens = [0i64; 24];
     let mut hourly_today_sessions = [0usize; 24];
     hourly_today_tokens[9] = 1_500;
@@ -154,8 +154,8 @@ fn usage_charts_render_today_daily_weekly_and_metric_toggles() {
     hourly_today_sessions[15] = 5;
 
     let mut daily_all_sessions = BTreeMap::new();
-    daily_all_sessions.insert(two_days_ago.format("%Y-%m-%d").to_string(), 3);
-    daily_all_sessions.insert(today.format("%Y-%m-%d").to_string(), 7);
+    daily_all_sessions.insert(two_days_ago.strftime("%Y-%m-%d").to_string(), 3);
+    daily_all_sessions.insert(today.strftime("%Y-%m-%d").to_string(), 7);
 
     let week_prev = format!("{}-W{:02}", iso_prev.year(), iso_prev.week());
     let week_now = format!("{}-W{:02}", iso_now.year(), iso_now.week());
@@ -177,13 +177,13 @@ fn usage_charts_render_today_daily_weekly_and_metric_toggles() {
         by_model: Vec::new(),
         daily: vec![
             PeriodUsage {
-                period: two_days_ago.format("%Y-%m-%d").to_string(),
+                period: two_days_ago.strftime("%Y-%m-%d").to_string(),
                 sessions: 3,
                 events: 3,
                 tokens: TokenTotals { total_tokens: 1_500, ..TokenTotals::default() },
             },
             PeriodUsage {
-                period: today.format("%Y-%m-%d").to_string(),
+                period: today.strftime("%Y-%m-%d").to_string(),
                 sessions: 7,
                 events: 7,
                 tokens: TokenTotals { total_tokens: 3_000, ..TokenTotals::default() },

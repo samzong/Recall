@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike};
+use jiff::{ToSpan, ZonedDateTime, civil::Date};
 use serde::Serialize;
 
 use crate::db::project_store::SessionUsageMeta;
@@ -125,29 +125,29 @@ pub(crate) struct TrendWindow {
 }
 
 enum TrendMode {
-    Today(NaiveDate),
-    Daily { start: NaiveDate, days: i64 },
-    Weekly { start_monday: NaiveDate, weeks: i64 },
+    Today(Date),
+    Daily { start: Date, days: i64 },
+    Weekly { start_monday: Date, weeks: i64 },
 }
 
 impl TrendWindow {
-    pub(crate) fn new(time_range: TimeRange, now: DateTime<Local>) -> Self {
-        let today = now.date_naive();
+    pub(crate) fn new(time_range: TimeRange, now: &ZonedDateTime) -> Self {
+        let today = now.date();
         match time_range {
             TimeRange::Today => Self { label: "today", len: 24, mode: TrendMode::Today(today) },
             TimeRange::Week => Self {
                 label: "7d",
                 len: 7,
-                mode: TrendMode::Daily { start: today - Duration::days(6), days: 7 },
+                mode: TrendMode::Daily { start: today - 6.days(), days: 7 },
             },
             TimeRange::Month => Self {
                 label: "30d",
                 len: 30,
-                mode: TrendMode::Daily { start: today - Duration::days(29), days: 30 },
+                mode: TrendMode::Daily { start: today - 29.days(), days: 30 },
             },
             TimeRange::All => {
                 let end_monday = week_monday(today);
-                let start_monday = end_monday - Duration::weeks(11);
+                let start_monday = end_monday - 11.weeks();
                 Self { label: "12w", len: 12, mode: TrendMode::Weekly { start_monday, weeks: 12 } }
             }
         }
@@ -155,23 +155,25 @@ impl TrendWindow {
 
     pub(crate) fn bucket(&self, timestamp_ms: i64) -> Option<usize> {
         let dt = local_datetime(timestamp_ms);
-        let date = dt.date_naive();
+        let date = dt.date();
         match self.mode {
-            TrendMode::Today(today) => (date == today).then_some(dt.hour() as usize),
+            TrendMode::Today(today) => {
+                (date == today).then_some(usize::from(dt.hour().unsigned_abs()))
+            }
             TrendMode::Daily { start, days } => {
-                let offset = (date - start).num_days();
+                let offset = i64::from((date - start).get_days());
                 (0..days).contains(&offset).then(|| usize::try_from(offset).ok()).flatten()
             }
             TrendMode::Weekly { start_monday, weeks } => {
-                let offset = (date - start_monday).num_days().div_euclid(7);
+                let offset = i64::from((date - start_monday).get_days()).div_euclid(7);
                 (0..weeks).contains(&offset).then(|| usize::try_from(offset).ok()).flatten()
             }
         }
     }
 }
 
-fn week_monday(date: NaiveDate) -> NaiveDate {
-    date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
+fn week_monday(date: Date) -> Date {
+    date - i64::from(date.weekday().to_monday_zero_offset()).days()
 }
 
 struct ProjectEntryAcc {
@@ -348,7 +350,7 @@ pub(crate) struct ProjectsAccumulator {
 }
 
 impl ProjectsAccumulator {
-    pub(crate) fn new(time_range: TimeRange, now: DateTime<Local>) -> Self {
+    pub(crate) fn new(time_range: TimeRange, now: &ZonedDateTime) -> Self {
         Self {
             trend: TrendWindow::new(time_range, now),
             entries: BTreeMap::new(),
@@ -462,7 +464,7 @@ pub(crate) fn build_dashboard_bundle(
     time_range: TimeRange,
     target: &UsageTarget,
 ) -> Result<DashboardUsageBundle> {
-    build_dashboard_bundle_at(store, sources, time_range, target, Local::now())
+    build_dashboard_bundle_at(store, sources, time_range, target, &ZonedDateTime::now())
 }
 
 pub(crate) fn build_dashboard_bundle_at(
@@ -470,7 +472,7 @@ pub(crate) fn build_dashboard_bundle_at(
     sources: Option<&[String]>,
     time_range: TimeRange,
     target: &UsageTarget,
-    now: DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> Result<DashboardUsageBundle> {
     let scope_ids = match target {
         UsageTarget::Scope(ProjectScope::Global) | UsageTarget::Partition { .. } => None,
@@ -478,7 +480,7 @@ pub(crate) fn build_dashboard_bundle_at(
     };
     let session_meta = store.session_usage_meta_map(sources)?;
     let cutoff = time_range.cutoff_millis_at(now);
-    let today = now.date_naive();
+    let today = now.date();
 
     let mut current_acc = UsageReportAccumulator::new(today);
     let mut all_time_acc =
@@ -547,13 +549,13 @@ mod saturation_tests {
 
     #[test]
     fn project_models_and_trends_saturate_independently() {
-        let now = Local::now();
-        let trend = TrendWindow::new(TimeRange::Today, now);
+        let now = ZonedDateTime::now();
+        let trend = TrendWindow::new(TimeRange::Today, &now);
         let mut acc = ProjectEntryAcc::new(24);
         let mut slice = UsageSlice {
             session_id: "large".into(),
             source: "copilot-cli".into(),
-            timestamp: now.timestamp_millis(),
+            timestamp: now.timestamp().as_millisecond(),
             model: "first".into(),
             provider: "github".into(),
             input_tokens: i64::MAX,

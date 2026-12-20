@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use chrono::Utc;
 use rusqlite::OptionalExtension;
 
 use super::store::{ParserStateMeta, Store};
@@ -177,7 +176,7 @@ pub(crate) fn replace_session_events(
     let (unchanged, changed) =
         diff_session_events(tx, session_id, source, source_id, session_events)?;
 
-    let created_at = Utc::now().timestamp_millis();
+    let created_at = jiff::Timestamp::now().as_millisecond();
     let mut stmt = tx.prepare(
         "INSERT INTO session_events (
             session_id, source, source_id, event_seq, timestamp,
@@ -259,7 +258,7 @@ pub(crate) fn replace_session_events(
                 parser_version,
                 source_updated_at,
                 u32::try_from(session_events.len())?,
-                Utc::now().timestamp_millis(),
+                jiff::Timestamp::now().as_millisecond(),
             ],
         )?;
     }

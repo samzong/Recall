@@ -148,9 +148,10 @@ fn assistant_markdown(rng: &mut Rng) -> String {
 }
 
 fn rfc3339(millis: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(millis)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    format!(
+        "{:.3}",
+        jiff::Timestamp::from_millisecond(millis).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+    )
 }
 
 /// What a transcript parse produced, so benchmarks can black-box a real result.

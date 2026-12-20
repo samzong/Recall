@@ -1,5 +1,5 @@
 use anyhow::Result;
-use chrono::{Datelike, Local};
+use jiff::ZonedDateTime;
 
 use super::{UsageReport, UsageReportAccumulator, local_datetime};
 use crate::db::store::Store;
@@ -16,9 +16,9 @@ pub(super) fn report(
         None | Some(ProjectScope::Global) => None,
         Some(scope) => Some(store.session_ids_in_scope(scope)?),
     };
-    let mut acc = UsageReportAccumulator::new(Local::now().date_naive());
+    let mut acc = UsageReportAccumulator::new(ZonedDateTime::now().date());
     store.fold_usage_slices_after(sources, None, (), |(), slice| {
-        if local_datetime(slice.timestamp).year() == year
+        if i32::from(local_datetime(slice.timestamp).year()) == year
             && ids.as_ref().is_none_or(|ids| ids.contains(&slice.session_id))
         {
             acc.add_slice(&slice);

@@ -180,7 +180,7 @@ impl App {
             let source = self.source_label_for(&session.source);
             format!("recall-{source}-{safe_title}.md")
         } else {
-            let stamp = chrono::Local::now().format("%Y%m%d-%H%M");
+            let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M").to_string();
             format!("recall-{}-sessions-{stamp}.md", sessions.len())
         };
         let default_path = match base_dir {

@@ -9,7 +9,7 @@ use query::{apply_filters, apply_target_path_match, qualified_session_columns};
 
 use std::collections::HashMap;
 
-use chrono::{Local, TimeZone};
+use jiff::ZonedDateTime;
 use rusqlite::Connection;
 
 use crate::db::store::{SESSION_COLUMNS, hydrate_sessions, session_base_from_row};
@@ -116,39 +116,19 @@ pub(crate) enum TimeRange {
 
 impl TimeRange {
     pub(crate) fn millis_ago(self) -> Option<i64> {
-        self.cutoff_millis_at(Local::now())
+        self.cutoff_millis_at(&ZonedDateTime::now())
     }
 
-    pub(crate) fn cutoff_millis_at(self, now: chrono::DateTime<Local>) -> Option<i64> {
+    pub(crate) fn cutoff_millis_at(self, now: &ZonedDateTime) -> Option<i64> {
         match self {
-            TimeRange::Today => now.date_naive().and_hms_opt(0, 0, 0).map(|start| {
-                first_valid_local_millis(start, |candidate| {
-                    Local
-                        .from_local_datetime(&candidate)
-                        .earliest()
-                        .map(|value| value.timestamp_millis())
-                })
-            }),
-            TimeRange::Week => Some(now.timestamp_millis() - 7 * 24 * 3600 * 1000),
-            TimeRange::Month => Some(now.timestamp_millis() - 30 * 24 * 3600 * 1000),
+            TimeRange::Today => {
+                now.start_of_day().ok().map(|start| start.timestamp().as_millisecond())
+            }
+            TimeRange::Week => Some(now.timestamp().as_millisecond() - 7 * 24 * 3600 * 1000),
+            TimeRange::Month => Some(now.timestamp().as_millisecond() - 30 * 24 * 3600 * 1000),
             TimeRange::All => None,
         }
     }
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "Both callers resolve local midnight with a 48-hour window for skipped civil dates"
-)]
-pub(crate) fn first_valid_local_millis(
-    start: chrono::NaiveDateTime,
-    mut resolve: impl FnMut(chrono::NaiveDateTime) -> Option<i64>,
-) -> i64 {
-    (0_i64..=48 * 60)
-        .find_map(|minutes| {
-            start.checked_add_signed(chrono::TimeDelta::minutes(minutes)).and_then(&mut resolve)
-        })
-        .expect("local period boundary resolves within 48 hours")
 }
 
 struct Hit {
@@ -351,27 +331,20 @@ mod usage_boundary_tests {
 
     #[test]
     fn today_starts_at_first_valid_time_on_midnight_dst_gap() {
-        if std::env::var_os("RECALL_DST_TEST").is_some() {
-            let now = Local.with_ymd_and_hms(2018, 11, 4, 12, 0, 0).unwrap();
-            let expected = Local.with_ymd_and_hms(2018, 11, 4, 1, 0, 0).unwrap();
-            assert!(Local.with_ymd_and_hms(2018, 11, 4, 0, 0, 0).single().is_none());
-            assert_eq!(TimeRange::Today.cutoff_millis_at(now), Some(expected.timestamp_millis()));
-        } else {
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "db::search::usage_boundary_tests::today_starts_at_first_valid_time_on_midnight_dst_gap", "--nocapture"])
-                .env("TZ", "STD3DST,M11.1.0/0,M2.3.0/0")
-                .env("RECALL_DST_TEST", "1")
-                .output().unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&result.stdout),
-                    String::from_utf8_lossy(&result.stderr)
-                )
-            );
-        }
+        let zone = jiff::tz::TimeZone::get("America/Sao_Paulo").unwrap();
+        let now = jiff::civil::date(2018, 11, 4).at(12, 0, 0, 0).to_zoned_datetime(zone).unwrap();
+        assert_eq!(TimeRange::Today.cutoff_millis_at(&now), Some(1_541_300_400_000));
+    }
+
+    #[test]
+    fn today_uses_the_first_midnight_in_a_fold() {
+        let now: ZonedDateTime = "2024-11-03T12:00[America/Havana]".parse().unwrap();
+        let first: jiff::Timestamp = "2024-11-03T00:00:00-04:00".parse().unwrap();
+        assert_eq!(TimeRange::Today.cutoff_millis_at(&now), Some(first.as_millisecond()));
+        assert_eq!(
+            TimeRange::Week.cutoff_millis_at(&now),
+            Some(now.timestamp().as_millisecond() - 604_800_000)
+        );
     }
 }
 

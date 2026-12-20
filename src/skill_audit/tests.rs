@@ -53,7 +53,7 @@ fn list_skill_audit_events_includes_command_wrapped_skill_md_reads() {
     use crate::types::{RawSessionEvent, Session};
 
     let store = Store::open_in_memory().unwrap();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let session = Session {
         id: "session-1".to_string(),
         source: "codex".to_string(),
@@ -96,7 +96,7 @@ fn list_skill_audit_events_uses_session_timestamp_when_event_timestamp_missing()
     use crate::types::{RawSessionEvent, Session};
 
     let store = Store::open_in_memory().unwrap();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let session = Session {
         id: "session-1".to_string(),
         source: "cursor".to_string(),
@@ -128,7 +128,7 @@ fn skill_usage_index_matches_legacy_and_handles_null_timestamps_and_candidates()
     use crate::types::{RawSessionEvent, Session};
 
     let store = Store::open_in_memory().unwrap();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let old = now - 40 * 86_400_000;
 
     let make_sess = |id: &str, source: &str, updated: i64| Session {

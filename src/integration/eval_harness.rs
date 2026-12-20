@@ -12,7 +12,7 @@ fn session(id: &str, source: &str, source_id: &str, title: &str) -> Session {
         source: source.to_string(),
         source_id: source_id.to_string(),
         title: title.to_string(),
-        started_at: chrono::Utc::now().timestamp_millis(),
+        started_at: jiff::Timestamp::now().as_millisecond(),
         message_count: 1,
         ..crate::types::test_support::session(id)
     }
@@ -23,7 +23,7 @@ fn message(session_id: &str, content: &str, seq: u32) -> Message {
         session_id: session_id.to_string(),
         role: Role::User,
         content: content.to_string(),
-        timestamp: Some(chrono::Utc::now().timestamp_millis()),
+        timestamp: Some(jiff::Timestamp::now().as_millisecond()),
         seq,
     }
 }

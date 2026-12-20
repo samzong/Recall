@@ -5,7 +5,7 @@ use crate::usage::aggregate_usage_events;
 fn aggregate_wrapped_events(
     events: &[UsageEventRecord],
     period: WrappedPeriod,
-    now: DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> WrappedReport {
     let after = period.after_millis_at(now);
     let mut acc = WrappedAcc::default();
@@ -43,16 +43,20 @@ fn event(
     }
 }
 
-fn local_ts(year: i32, month: u32, day: u32, hour: u32) -> i64 {
-    Local
-        .with_ymd_and_hms(year, month, day, hour, 0, 0)
-        .single()
-        .expect("valid local time")
-        .timestamp_millis()
+fn local_ts(year: i16, month: i8, day: i8, hour: i8) -> i64 {
+    jiff::civil::date(year, month, day)
+        .at(hour, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap()
+        .timestamp()
+        .as_millisecond()
 }
 
-fn fixture_now() -> DateTime<Local> {
-    Local.with_ymd_and_hms(2026, 8, 26, 12, 0, 0).single().expect("valid local time")
+fn fixture_now() -> ZonedDateTime {
+    jiff::civil::date(2026, 8, 26)
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap()
 }
 
 fn populated_report() -> WrappedReport {
@@ -79,7 +83,7 @@ fn populated_report() -> WrappedReport {
         event("codex", "s2", "b:1", local_ts(2026, 8, 22, 9), "gpt-5.5", 80_000, 20_000),
         event("codex", "s3", "b:2", local_ts(2026, 8, 24, 9), "gpt-5.5", 10_000, 5_000),
     ];
-    aggregate_wrapped_events(&events, WrappedPeriod::Month, now)
+    aggregate_wrapped_events(&events, WrappedPeriod::Month, &now)
 }
 
 #[test]
@@ -114,10 +118,10 @@ fn period_cutoff_uses_local_calendar_days() {
         event("codex", "s4", "k4", local_ts(2025, 6, 1, 12), "gpt-5.5", 10, 1),
     ];
 
-    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::Week, now).sessions, 1);
-    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::Month, now).sessions, 3);
-    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::Year, now).sessions, 5);
-    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::All, now).sessions, 7);
+    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::Week, &now).sessions, 1);
+    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::Month, &now).sessions, 3);
+    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::Year, &now).sessions, 5);
+    assert_eq!(aggregate_wrapped_events(&events, WrappedPeriod::All, &now).sessions, 7);
 }
 
 #[test]
@@ -127,7 +131,7 @@ fn wrapped_totals_match_usage_report_dedup() {
         event("codex", "session-b", "token_count:9", 1_800_000_000_000, "gpt-5.5", 8, 3),
     ];
     let usage = aggregate_usage_events(&events);
-    let wrapped = aggregate_wrapped_events(&events, WrappedPeriod::All, fixture_now());
+    let wrapped = aggregate_wrapped_events(&events, WrappedPeriod::All, &fixture_now());
     assert_eq!(wrapped.tokens, usage.summary.tokens);
     assert_eq!(wrapped.sessions, usage.summary.sessions);
 }
@@ -161,7 +165,7 @@ fn busiest_slot_uses_actual_weekday_hour_pairs() {
         event("codex", "s2", "k2", local_ts(2026, 8, 25, 9), "gpt-5.5", 60, 0),
         event("codex", "s3", "k3", local_ts(2026, 8, 26, 9), "gpt-5.5", 60, 0),
     ];
-    let report = aggregate_wrapped_events(&events, WrappedPeriod::Month, now);
+    let report = aggregate_wrapped_events(&events, WrappedPeriod::Month, &now);
     assert_eq!(report.busiest_weekday.as_deref(), Some("monday"));
     assert_eq!(report.busiest_hour, Some(14));
     let card = render_card(&report, false);
@@ -175,7 +179,7 @@ fn card_sanitizes_model_and_source_labels_report_stays_verbatim() {
     let model = "gpt-5\u{1b}]52;c;ZW1iZWQ=\u{07}\n\u{1b}[31m";
     let source = "claude-code\u{1b}[32m\ninjected";
     let events = vec![event(source, "s1", "k1", local_ts(2026, 8, 24, 14), model, 10, 0)];
-    let report = aggregate_wrapped_events(&events, WrappedPeriod::All, now);
+    let report = aggregate_wrapped_events(&events, WrappedPeriod::All, &now);
     assert_eq!(report.top_model.as_ref().map(|m| m.model.as_str()), Some(model));
     assert_eq!(report.top_source.as_ref().map(|s| s.source.as_str()), Some(source));
     let card = render_card(&report, false);
@@ -227,24 +231,26 @@ fn store_backed_reports_use_indexed_session_counts() {
         )
         .unwrap();
 
-    let report = build_wrapped_report_at(&store, WrappedPeriod::All, None, fixture_now()).unwrap();
+    let report = build_wrapped_report_at(&store, WrappedPeriod::All, None, &fixture_now()).unwrap();
     assert!(!report.empty);
     assert_eq!(report.sessions, 4);
     assert_eq!(report.by_source[0].sessions, 2);
     assert_eq!(report.tokens.total_tokens, 131);
     assert_eq!(report.top_source.unwrap().source, "claude-code");
 
-    let week = build_wrapped_report_at(&store, WrappedPeriod::Week, None, fixture_now()).unwrap();
+    let week = build_wrapped_report_at(&store, WrappedPeriod::Week, None, &fixture_now()).unwrap();
     assert_eq!(week.sessions, 4);
     assert_eq!(week.by_source.iter().map(|row| row.sessions).sum::<usize>(), 4);
     let codex = week.by_source.iter().find(|row| row.source == "codex").unwrap();
     assert_eq!(codex.sessions, 2);
     assert_eq!(codex.tokens.total_tokens, 11);
 
-    let week_cutoff_now =
-        Local.with_ymd_and_hms(2026, 9, 20, 12, 0, 0).single().expect("valid local time");
+    let week_cutoff_now = jiff::civil::date(2026, 9, 20)
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap();
     let empty =
-        build_wrapped_report_at(&store, WrappedPeriod::Week, None, week_cutoff_now).unwrap();
+        build_wrapped_report_at(&store, WrappedPeriod::Week, None, &week_cutoff_now).unwrap();
     assert!(empty.empty);
 }
 
@@ -281,7 +287,7 @@ fn store_backed_report_normalizes_legacy_usage_rows() {
     pi.raw_usage_json = Some(r#"{"totalTokens":20}"#.to_string());
     store.persist_session_with_usage(&make_session("pi", "pi"), &[], &[pi], Some(1)).unwrap();
 
-    let report = build_wrapped_report_at(&store, WrappedPeriod::All, None, fixture_now()).unwrap();
+    let report = build_wrapped_report_at(&store, WrappedPeriod::All, None, &fixture_now()).unwrap();
     assert_eq!(report.tokens.input_tokens, 150);
     assert_eq!(report.tokens.output_tokens, 49);
     assert_eq!(report.tokens.cache_read_tokens, 62);
@@ -352,7 +358,7 @@ fn scoped_wrapped_card_renders_54_cols_and_empty_message() {
         .unwrap();
 
     let report =
-        build_wrapped_report_at(&store, WrappedPeriod::All, Some("acme/openclaw"), fixture_now())
+        build_wrapped_report_at(&store, WrappedPeriod::All, Some("acme/openclaw"), &fixture_now())
             .unwrap();
     assert_eq!(report.project_label.as_deref(), Some("acme/openclaw"));
     assert_eq!(report.tokens.total_tokens, 120);
@@ -366,7 +372,7 @@ fn scoped_wrapped_card_renders_54_cols_and_empty_message() {
         &store,
         WrappedPeriod::All,
         Some("/Users/alice/git/empty"),
-        fixture_now(),
+        &fixture_now(),
     )
     .unwrap();
     assert!(empty.empty);
@@ -402,10 +408,10 @@ fn scoped_wrapped_runs_global_dedup_before_project_filter() {
     store.persist_session_with_usage(&s2, &[], &[shared_event], Some(1)).unwrap();
 
     let proj_a =
-        build_wrapped_report_at(&store, WrappedPeriod::All, Some("acme/proj-a"), fixture_now())
+        build_wrapped_report_at(&store, WrappedPeriod::All, Some("acme/proj-a"), &fixture_now())
             .unwrap();
     let proj_b =
-        build_wrapped_report_at(&store, WrappedPeriod::All, Some("acme/proj-b"), fixture_now())
+        build_wrapped_report_at(&store, WrappedPeriod::All, Some("acme/proj-b"), &fixture_now())
             .unwrap();
     assert_eq!(proj_a.tokens.total_tokens + proj_b.tokens.total_tokens, 150);
 }

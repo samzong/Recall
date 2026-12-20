@@ -324,7 +324,7 @@ fn exchange(
     })?;
     let mut summary = SyncSummary::default();
     let temporary = tempfile::tempdir()?;
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = jiff::Timestamp::now().as_millisecond();
     let mut observed_writers = HashSet::new();
     let mut fast_remote_keys: Option<HashSet<String>> = None;
     if store.remote_full_scan_fresh(&epoch, &effective_digest, now_ms)? {
@@ -430,7 +430,7 @@ fn exchange(
         store.mark_remote_full_scan(
             &epoch,
             &effective_digest,
-            chrono::Utc::now().timestamp_millis(),
+            jiff::Timestamp::now().as_millisecond(),
         )?;
     }
     let mut listed_for_upload = remote_keys.clone();

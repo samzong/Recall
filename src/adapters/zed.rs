@@ -196,7 +196,7 @@ fn scan_database(
 }
 
 fn timestamp(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text).ok().map(|ts| ts.timestamp_millis())
+    super::json_util::parse_rfc3339_ms(text)
 }
 
 fn parse_thread(

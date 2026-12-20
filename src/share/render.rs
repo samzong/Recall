@@ -394,9 +394,13 @@ fn format_source_label(source: &str) -> String {
     out
 }
 fn format_started_at(started_at: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(started_at).map_or_else(
+    jiff::Timestamp::from_millisecond(started_at).ok().map_or_else(
         || "unknown time".to_string(),
-        |dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string(),
+        |dt| {
+            dt.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        },
     )
 }
 

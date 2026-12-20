@@ -115,7 +115,7 @@ impl HostObservationState {
                 directory: directory.map(str::to_owned),
                 source_file_path: source_file_path.map(str::to_owned),
                 observed_at: same_location.map_or_else(
-                    || chrono::Utc::now().timestamp_millis(),
+                    || jiff::Timestamp::now().as_millisecond(),
                     |location| location.observed_at,
                 ),
             },
@@ -178,7 +178,7 @@ impl Host {
                         && location.source_file_path == source_file_path
                 })
                 .map_or_else(
-                    || chrono::Utc::now().timestamp_millis(),
+                    || jiff::Timestamp::now().as_millisecond(),
                     |location| location.observed_at,
                 );
             merge_location(

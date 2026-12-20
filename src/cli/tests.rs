@@ -192,13 +192,20 @@ fn bundle_dedups_globally_partitions_non_native_and_unions_weekly_sessions() {
     use crate::db::search::TimeRange;
     use crate::types::{RawUsageEvent, Session};
     use crate::usage::{ProjectPartitionKey, UsageTarget, build_dashboard_bundle_at};
-    use chrono::{Local, TimeZone};
 
     let store = crate::db::store::Store::open_in_memory().unwrap();
-    let ts = |day: u32, hour: u32| {
-        Local.with_ymd_and_hms(2026, 8, day, hour, 0, 0).single().unwrap().timestamp_millis()
+    let ts = |day: i8, hour: i8| {
+        jiff::civil::date(2026, 8, day)
+            .at(hour, 0, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
     };
-    let now = Local.with_ymd_and_hms(2026, 8, 26, 15, 0, 0).single().unwrap();
+    let now = jiff::civil::date(2026, 8, 26)
+        .at(15, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap();
 
     let mut s1 = Session {
         source: "claude-code".into(),
@@ -264,7 +271,7 @@ fn bundle_dedups_globally_partitions_non_native_and_unions_weekly_sessions() {
             key: ProjectPartitionKey::Directory("/tmp/dir-only".into()),
             label: "/tmp/dir-only".into(),
         },
-        now,
+        &now,
     )
     .unwrap();
 
@@ -279,7 +286,7 @@ fn bundle_dedups_globally_partitions_non_native_and_unions_weekly_sessions() {
         None,
         TimeRange::All,
         &UsageTarget::Scope(crate::project_scope::ProjectScope::Global),
-        now,
+        &now,
     )
     .unwrap();
     assert_eq!(global_bundle.current_report.daily_all_sessions.get("2026-08-24"), Some(&2));
@@ -487,11 +494,15 @@ fn assert_project_usage_report_contract(
 
 fn seed_usage_contract_store() -> crate::db::store::Store {
     use crate::types::{RawUsageEvent, Session};
-    use chrono::{Local, TimeZone};
 
     let store = crate::db::store::Store::open_in_memory().unwrap();
-    let ts = |month: u32, day: u32, hour: u32| {
-        Local.with_ymd_and_hms(2026, month, day, hour, 0, 0).single().unwrap().timestamp_millis()
+    let ts = |month: i8, day: i8, hour: i8| {
+        jiff::civil::date(2026, month, day)
+            .at(hour, 0, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
     };
     let make_event =
         |key: &str, timestamp: i64, provider: &str, model: &str, buckets: [i64; 5]| RawUsageEvent {

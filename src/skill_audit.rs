@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use chrono::{Local, TimeZone};
+use jiff::ZonedDateTime;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -447,17 +447,20 @@ pub(crate) fn format_last_used(timestamp_ms: Option<i64>) -> String {
     let Some(timestamp_ms) = timestamp_ms else {
         return "never".to_string();
     };
-    let Some(dt) = Local.timestamp_millis_opt(timestamp_ms).single() else {
+    let Some(dt) = jiff::Timestamp::from_millisecond(timestamp_ms)
+        .ok()
+        .map(|ts| ts.to_zoned_datetime(jiff::tz::TimeZone::system()))
+    else {
         return "unknown".to_string();
     };
-    let now = Local::now();
-    let days = now.date_naive().signed_duration_since(dt.date_naive()).num_days();
+    let now = ZonedDateTime::now();
+    let days = (now.date() - dt.date()).get_days();
     match days {
         0 => "today".to_string(),
         1 => "1d ago".to_string(),
         2..=6 => format!("{days}d ago"),
         7..=29 => format!("{}w ago", days / 7),
-        _ => dt.format("%Y-%m-%d").to_string(),
+        _ => dt.strftime("%Y-%m-%d").to_string(),
     }
 }
 

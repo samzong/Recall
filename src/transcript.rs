@@ -2,8 +2,9 @@ use crate::types::{Message, Role, Session};
 use std::fmt::Write as _;
 
 fn format_session_date(started_at: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(started_at)
-        .map_or_default(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+    jiff::Timestamp::from_millisecond(started_at)
+        .ok()
+        .map_or_default(|dt| dt.strftime("%Y-%m-%d %H:%M").to_string())
 }
 
 fn markdown_table_cell(raw: &str) -> String {

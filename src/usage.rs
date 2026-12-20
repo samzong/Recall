@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Result, bail};
-use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
+use jiff::{ZonedDateTime, civil::Date};
 use serde::Serialize;
 
 use crate::adapters;
@@ -234,7 +234,7 @@ impl Accumulator {
 }
 
 pub(super) struct UsageReportAccumulator {
-    today: NaiveDate,
+    today: Date,
     total: Accumulator,
     by_source: BTreeMap<String, Accumulator>,
     by_model: BTreeMap<(String, String, String), Accumulator>,
@@ -249,7 +249,7 @@ pub(super) struct UsageReportAccumulator {
 }
 
 impl UsageReportAccumulator {
-    pub(super) fn new(today: NaiveDate) -> Self {
+    pub(super) fn new(today: Date) -> Self {
         Self {
             today,
             total: Accumulator::default(),
@@ -276,15 +276,15 @@ impl UsageReportAccumulator {
             .add_slice(slice);
 
         let dt = local_datetime(slice.timestamp);
-        let (day, week, month) = period_keys_from_date(dt.date_naive());
+        let (day, week, month) = period_keys_from_date(dt.date());
         self.daily.entry(day.clone()).or_default().add_slice(slice);
         self.weekly.entry(week.clone()).or_default().add_slice(slice);
         self.monthly.entry(month).or_default().add_slice(slice);
 
         self.daily_all_sessions.entry(day).or_default().insert(slice.session_id.clone());
         self.weekly_all_sessions.entry(week).or_default().insert(slice.session_id.clone());
-        if dt.date_naive() == self.today {
-            let hour = dt.hour() as usize;
+        if dt.date() == self.today {
+            let hour = usize::from(dt.hour().unsigned_abs());
             self.hourly_today_tokens[hour] =
                 self.hourly_today_tokens[hour].saturating_add(slice_total_tokens(slice));
             self.hourly_today_sessions[hour].insert(slice.session_id.clone());
@@ -296,11 +296,11 @@ impl UsageReportAccumulator {
             return;
         }
         let dt = local_datetime(active_ts);
-        let (day, week, _) = period_keys_from_date(dt.date_naive());
+        let (day, week, _) = period_keys_from_date(dt.date());
         self.daily_all_sessions.entry(day).or_default().insert(session_id.to_string());
         self.weekly_all_sessions.entry(week).or_default().insert(session_id.to_string());
-        if dt.date_naive() == self.today {
-            let hour = dt.hour() as usize;
+        if dt.date() == self.today {
+            let hour = usize::from(dt.hour().unsigned_abs());
             self.hourly_today_sessions[hour].insert(session_id.to_string());
         }
     }
@@ -381,14 +381,14 @@ pub(crate) fn build_usage_report_for_target(
     time_range: TimeRange,
     target: &UsageTarget,
 ) -> Result<UsageReport> {
-    let now = Local::now();
+    let now = ZonedDateTime::now();
     let scope_ids = match target {
         UsageTarget::Scope(ProjectScope::Global) | UsageTarget::Partition { .. } => None,
         UsageTarget::Scope(scope) => Some(store.session_ids_in_scope(scope)?),
     };
     let session_meta = store.session_usage_meta_map(sources)?;
-    let cutoff = time_range.cutoff_millis_at(now);
-    let mut acc = UsageReportAccumulator::new(now.date_naive());
+    let cutoff = time_range.cutoff_millis_at(&now);
+    let mut acc = UsageReportAccumulator::new(now.date());
 
     store.fold_usage_slices_after(sources, cutoff, (), |(), slice| {
         if matches_target(target, scope_ids.as_ref(), &session_meta, &slice.session_id) {
@@ -410,7 +410,7 @@ pub(crate) fn build_usage_report_for_target(
 
 #[cfg(any(test, feature = "bench"))]
 pub(crate) fn aggregate_usage_events(events: &[UsageEventRecord]) -> UsageReport {
-    let mut report = UsageReportAccumulator::new(Local::now().date_naive());
+    let mut report = UsageReportAccumulator::new(ZonedDateTime::now().date());
     Store::for_each_deduped_usage_event(events, |event| {
         report.add_slice(&UsageSlice::from_event(event.clone()));
     });
@@ -428,19 +428,18 @@ fn period_vec(map: BTreeMap<String, Accumulator>) -> Vec<PeriodUsage> {
         .collect()
 }
 
-pub(crate) fn local_datetime(timestamp_ms: i64) -> DateTime<Local> {
-    Local
-        .timestamp_millis_opt(timestamp_ms)
-        .single()
-        .unwrap_or_else(|| chrono::DateTime::UNIX_EPOCH.with_timezone(&Local))
+pub(crate) fn local_datetime(timestamp_ms: i64) -> ZonedDateTime {
+    jiff::Timestamp::from_millisecond(timestamp_ms)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
 }
 
-fn period_keys_from_date(date: NaiveDate) -> (String, String, String) {
-    let iso = date.iso_week();
+fn period_keys_from_date(date: Date) -> (String, String, String) {
+    let iso = date.iso_week_date();
     (
-        date.format("%Y-%m-%d").to_string(),
+        date.strftime("%Y-%m-%d").to_string(),
         format!("{:04}-W{:02}", iso.year(), iso.week()),
-        date.format("%Y-%m").to_string(),
+        date.strftime("%Y-%m").to_string(),
     )
 }
 

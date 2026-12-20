@@ -526,7 +526,7 @@ mod tests {
     #[test]
     fn recent_sessions_keeps_subagent_when_parent_is_out_of_scope() {
         let store = store();
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = jiff::Timestamp::now().as_millisecond();
         let mut parent = sess("primary");
         parent.started_at = now - 3 * 86_400_000;
         parent.updated_at = Some(parent.started_at);

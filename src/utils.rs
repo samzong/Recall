@@ -202,7 +202,7 @@ pub(crate) fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn format_age(started_at: i64) -> String {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = jiff::Timestamp::now().as_millisecond();
     let diff_hours = (now - started_at) / (1000 * 3600);
     if diff_hours < 1 {
         "<1h".to_string()
@@ -260,8 +260,9 @@ pub(crate) fn format_message_time(ts: Option<i64>) -> String {
     let Some(ts) = ts else {
         return String::new();
     };
-    chrono::DateTime::from_timestamp_millis(ts)
-        .map_or_default(|dt| dt.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
+    jiff::Timestamp::from_millisecond(ts).ok().map_or_default(|dt| {
+        dt.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%m-%d %H:%M").to_string()
+    })
 }
 
 const TITLE_MAX_CHARS: usize = 80;

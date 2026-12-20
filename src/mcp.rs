@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use chrono::SecondsFormat;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig, Tool};
 use rmcp::{
@@ -673,9 +672,9 @@ fn session_title(session: &Session) -> String {
 }
 
 fn iso8601(millis: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(millis).map_or_else(
-        || "1970-01-01T00:00:00.000Z".to_string(),
-        |dt| dt.to_rfc3339_opts(SecondsFormat::Millis, true),
+    format!(
+        "{:.3}",
+        jiff::Timestamp::from_millisecond(millis).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
     )
 }
 

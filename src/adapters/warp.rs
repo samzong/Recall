@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, NaiveDateTime};
 use prost::Message as _;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -239,13 +238,13 @@ fn before_cutoff(conn: &Connection, id: &str, modified: &str, cutoff: i64) -> Re
 }
 
 fn parse_timestamp(text: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(text.trim()).map(|time| time.timestamp_millis()).ok().or_else(
-        || {
-            NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%d %H:%M:%S%.f")
-                .ok()
-                .map(|time| time.and_utc().timestamp_millis())
-        },
-    )
+    let text = text.trim();
+    super::json_util::parse_rfc3339_ms(text).or_else(|| {
+        if text.as_bytes().get(10) != Some(&b' ') {
+            return None;
+        }
+        super::json_util::naive_utc_ms(text)
+    })
 }
 
 impl proto::Timestamp {
