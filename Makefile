@@ -1,4 +1,6 @@
 CARGO := cargo
+export CARGO_BUILD_WARNINGS := deny
+export RUSTDOCFLAGS := -Dwarnings
 
 BOLD  := \033[1m
 CYAN  := \033[36m
@@ -12,35 +14,35 @@ RESET := \033[0m
 .PHONY: build release
 
 build: ## Debug build
-	$(CARGO) build
+	$(CARGO) build --locked
 
 release: ## Release build (LTO + strip)
-	$(CARGO) build --release
+	$(CARGO) build --locked --release
 
 # ── Quality ──────────────────────────────────────────────────────────────────
 
 .PHONY: check audit test lint fmt
 
-check: audit ## Full quality gate — dependency audit, format, lint, test
-	@printf '\n$(BOLD)[2/4] Checking format$(RESET)\n'
+check: ## Full quality gate — dependency audit, format, lint, test
+	$(CARGO) metadata --locked --format-version 1 > /dev/null
+	$(MAKE) audit
 	$(CARGO) fmt --all -- --check
-	@printf '\n$(BOLD)[3/4] Running clippy$(RESET)\n'
-	$(CARGO) clippy --workspace --all-targets --features bench -- -D warnings
-	@printf '\n$(BOLD)[4/4] Running tests$(RESET)\n'
-	$(CARGO) test --workspace
-	$(CARGO) build --workspace
+	$(MAKE) lint
+	$(MAKE) doc
+	$(MAKE) test
+	$(CARGO) build --locked --workspace
 	python3 scripts/check-contracts target/debug/recall
 	@printf '\n$(GREEN)  ✓ All checks passed$(RESET)\n\n'
 
 audit: ## Check locked Rust dependencies for known vulnerabilities
-	@printf '\n$(BOLD)[1/4] Auditing dependencies$(RESET)\n'
 	$(CARGO) audit --file Cargo.lock
 
 test: ## Run tests
-	$(CARGO) test --workspace
+	$(CARGO) test --locked --workspace
 
 lint: ## Run clippy
-	$(CARGO) clippy --workspace --all-targets --features bench -- -D warnings
+	$(CARGO) clippy --locked --workspace --all-targets -- -D warnings
+	$(CARGO) clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 fmt: ## Format code
 	$(CARGO) fmt --all
@@ -50,14 +52,14 @@ fmt: ## Format code
 .PHONY: bench
 
 bench: ## Run local benchmarks
-	$(CARGO) bench --features bench --bench recall
+	$(CARGO) bench --locked --features bench --bench recall
 
 # ── Documentation ────────────────────────────────────────────────────────────
 
 .PHONY: doc
 
 doc: ## Generate API documentation
-	$(CARGO) doc --no-deps
+	$(CARGO) doc --locked --workspace --no-deps
 
 # ── Install ──────────────────────────────────────────────────────────────────
 
@@ -78,14 +80,14 @@ uninstall: ## Remove installed binaries
 .PHONY: run sync search
 
 run: ## Launch TUI
-	$(CARGO) run
+	$(CARGO) run --locked
 
 sync: ## Incremental sync (use FORCE=1 to reprocess all)
-	$(CARGO) run -- sync $(if $(FORCE),--force,)
+	$(CARGO) run --locked -- sync $(if $(FORCE),--force,)
 
 search: ## Search sessions (Q="query")
 	@test -n "$(Q)" || { printf 'Usage: make search Q="query"\n'; exit 1; }
-	$(CARGO) run -- search "$(Q)"
+	$(CARGO) run --locked -- search "$(Q)"
 
 # ── Release ──────────────────────────────────────────────────────────────────
 

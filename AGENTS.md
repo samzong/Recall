@@ -56,9 +56,9 @@ Before opening a breaking pull request, follow these rules:
 
 ## Build and verify
 
-- `make check` is required before push and is the CI gate: dependency audit,
-  format check, workspace Clippy with `--all-targets --features bench`, then
-  workspace tests. Install the cargo-audit version pinned in
+- `make check` is required before push and is the CI gate: lockfile validation,
+  dependency audit, format check, workspace Clippy on all targets with default
+  and all features, rustdoc, workspace tests, build, and contract checks. Install the cargo-audit version pinned in
   `.github/workflows/ci.yml`.
 - `make build` builds core. `cargo test <filter>` runs focused core tests.
 - Core integration tests belong in `src/integration/`, enabled by `src/lib.rs`;
@@ -71,7 +71,8 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 
 | Property | Local | CI |
 | --- | --- | --- |
-| Dependency vulnerabilities, Rust formatting, workspace Clippy (`--all-targets --features bench -- -D warnings`), and workspace unit/integration tests | `make check` | `ci.yml`: `check` (Ubuntu) |
+| Lockfile consistency, dependency vulnerabilities, Rust formatting, Clippy on all targets with default and all features, rustdoc warnings, and workspace tests | `make check` | `ci.yml`: `check` (Ubuntu) |
+| Minimum Rust version with default and all features | Use the Rust version in `Cargo.toml` | `ci.yml`: `msrv` (Ubuntu) |
 | Historical adapter fixtures, database migrations, usage ownership and parser-to-export round trips | `make check` on macOS | `ci.yml` runs the Rust tests in `check` on Ubuntu and `windows-schedule` on Windows. Both jobs log test binary hashes. |
 | CLI, MCP, schema, boundary, and `1.0` surface contracts | `make check` (`scripts/check-contracts target/debug/recall` and `scripts/contract_v1_surface.py`) | `ci.yml`: `check` (Ubuntu runs native Linux systemd user schedule checks) and `windows-schedule` (Windows runs native Task Scheduler checks). Native macOS schedule checks run locally only. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |

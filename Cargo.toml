@@ -2,6 +2,7 @@
 name = "recall"
 version.workspace = true
 edition = "2024"
+rust-version = "1.89.0"
 license = "MIT"
 description = "Unified search, usage tracking, and JSONL export for AI coding sessions"
 repository = "https://github.com/samzong/Recall"
@@ -10,7 +11,7 @@ publish = false
 [workspace]
 members = ["."]
 default-members = ["."]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 version = "1.2.0"
