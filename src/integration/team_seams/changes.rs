@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::session_store::SessionWrite;
 
 fn changes(store: &Store, project: &str, after: &str, limit: usize) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
@@ -49,16 +50,10 @@ fn changes_preserve_identity_across_indexes_but_reject_foreign_progress() {
         );
         assert!(out.is_empty());
     }
-    a.replace_session_with_usage_and_events(
-        "codex",
-        "raw-a",
-        &session("a", "github.com/acme/api"),
-        &[message("a", "edited")],
-        &[],
-        None,
-        &[],
-        None,
-    )
+    a.replace_native_session(&SessionWrite {
+        messages: vec![message("a", "edited")],
+        ..SessionWrite::for_test(&session("a", "github.com/acme/api"))
+    })
     .unwrap();
     let update = changes(&a, "all", cursor, 1);
     assert_eq!(update[1]["stable_id"], page[1]["stable_id"]);

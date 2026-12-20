@@ -61,7 +61,7 @@ pub(crate) struct UnforgetOutcome {
     pub(crate) team_retracted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RestoreIdentity {
     pub(crate) original_session_id: Option<String>,
     pub(crate) primary_sync_id: Option<String>,

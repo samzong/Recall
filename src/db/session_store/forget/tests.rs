@@ -1,7 +1,8 @@
 use std::io::Cursor;
 
 use super::*;
-use crate::db::store::{SessionTopologyWrite, Store};
+use crate::db::session_store::SessionWrite;
+use crate::db::store::Store;
 use crate::import;
 use crate::types::{Role, Session};
 
@@ -224,21 +225,19 @@ fn controlled_restore_preserves_uuid_sync_ids_and_team_retracted() {
     let restored = sample_session("keep-uuid-1", "codex", "keep-src-1", true);
     let outcome = store
         .restore_controlled_session(
-            &restored,
-            &[crate::types::test_support::message("keep-uuid-1", Role::User, "secret note", 0)],
-            &[],
-            &[],
+            &SessionWrite {
+                session: restored,
+                messages: vec![crate::types::test_support::message(
+                    "keep-uuid-1",
+                    Role::User,
+                    "secret note",
+                    0,
+                )],
+                source_updated_at: None,
+                ..Default::default()
+            },
+            &identity,
             None,
-            &[],
-            None,
-            &SessionTopologyWrite { thread_role: None, parents: &[], parser_version: None },
-            None,
-            identity.team_retracted,
-            identity.primary_sync_id.as_deref(),
-            &identity.sync_ids,
-            None,
-            true,
-            false,
         )
         .unwrap();
     assert!(outcome.removed_native);
@@ -350,21 +349,19 @@ fn restore_preserves_cross_device_sync_isolation_and_validates_sync_id() {
     let restored_b = sample_session("orig-b", "codex", "shared-src", true);
     let outcome = store
         .restore_controlled_session(
-            &restored_b,
-            &[crate::types::test_support::message("orig-b", Role::User, "remote b", 0)],
-            &[],
-            &[],
-            None,
-            &[],
-            None,
-            &SessionTopologyWrite { thread_role: None, parents: &[], parser_version: None },
-            None,
-            id_b.team_retracted,
-            id_b.primary_sync_id.as_deref(),
-            &id_b.sync_ids,
+            &SessionWrite {
+                session: restored_b,
+                messages: vec![crate::types::test_support::message(
+                    "orig-b",
+                    Role::User,
+                    "remote b",
+                    0,
+                )],
+                source_updated_at: None,
+                ..Default::default()
+            },
+            &id_b,
             Some("sync-b"),
-            id_b.matched_native,
-            false,
         )
         .unwrap();
     assert!(!outcome.removed_native);

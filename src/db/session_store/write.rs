@@ -1,3 +1,4 @@
+use super::SessionWrite;
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 
@@ -5,7 +6,7 @@ use super::super::event_store::replace_session_events;
 use super::super::store::{SessionTopologyWrite, Store};
 use super::super::topology_store::replace_parent_links_tx;
 use crate::db::{skill_audit_store, usage_store};
-use crate::types::{ExcludedCodexUsage, Message, RawSessionEvent, RawUsageEvent, Session};
+use crate::types::{Message, RawSessionEvent, RawUsageEvent, Session};
 
 impl Store {
     pub(crate) fn update_session_fields(
@@ -185,105 +186,8 @@ impl Store {
         Ok(())
     }
 
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn replace_session_with_usage_and_events(
-        &self,
-        old_source: &str,
-        old_source_id: &str,
-        session: &Session,
-        messages: &[Message],
-        usage_events: &[RawUsageEvent],
-        usage_parser_version: Option<u32>,
-        session_events: &[RawSessionEvent],
-        event_parser_version: Option<u32>,
-    ) -> Result<()> {
-        self.replace_session_with_usage_and_events_with_topology(
-            old_source,
-            old_source_id,
-            session,
-            messages,
-            usage_events,
-            usage_parser_version,
-            session_events,
-            event_parser_version,
-            &SessionTopologyWrite::none(),
-        )
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn replace_session_with_usage_and_events_with_topology(
-        &self,
-        old_source: &str,
-        old_source_id: &str,
-        session: &Session,
-        messages: &[Message],
-        usage_events: &[RawUsageEvent],
-        usage_parser_version: Option<u32>,
-        session_events: &[RawSessionEvent],
-        event_parser_version: Option<u32>,
-        topology: &SessionTopologyWrite<'_>,
-    ) -> Result<()> {
-        self.replace_session_with_usage_events_and_codex_exclusions(
-            old_source,
-            old_source_id,
-            session,
-            messages,
-            usage_events,
-            &[],
-            usage_parser_version,
-            session_events,
-            event_parser_version,
-            topology,
-        )
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn replace_session_with_usage_events_and_codex_exclusions(
-        &self,
-        old_source: &str,
-        old_source_id: &str,
-        session: &Session,
-        messages: &[Message],
-        usage_events: &[RawUsageEvent],
-        excluded_codex_usage: &[ExcludedCodexUsage],
-        usage_parser_version: Option<u32>,
-        session_events: &[RawSessionEvent],
-        event_parser_version: Option<u32>,
-        topology: &SessionTopologyWrite<'_>,
-    ) -> Result<()> {
-        self.replace_session_with_usage_events_and_codex_exclusions_at(
-            old_source,
-            old_source_id,
-            session,
-            messages,
-            usage_events,
-            excluded_codex_usage,
-            usage_parser_version,
-            session_events,
-            event_parser_version,
-            topology,
-            session.updated_at,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn replace_session_with_usage_events_and_codex_exclusions_at(
-        &self,
-        old_source: &str,
-        old_source_id: &str,
-        session: &Session,
-        messages: &[Message],
-        usage_events: &[RawUsageEvent],
-        excluded_codex_usage: &[ExcludedCodexUsage],
-        usage_parser_version: Option<u32>,
-        session_events: &[RawSessionEvent],
-        event_parser_version: Option<u32>,
-        topology: &SessionTopologyWrite<'_>,
-        source_updated_at: Option<i64>,
-    ) -> Result<()> {
+    pub(crate) fn replace_native_session(&self, data: &SessionWrite) -> Result<()> {
+        let session = &data.session;
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
@@ -291,50 +195,16 @@ impl Store {
         let old_id: Option<String> = tx
             .query_row(
                 "SELECT session_id FROM native_bindings WHERE source = ?1 AND source_id = ?2",
-                rusqlite::params![old_source, old_source_id],
+                rusqlite::params![session.source, session.source_id],
                 |row| row.get(0),
             )
             .optional()?;
         if old_id.as_deref().is_some_and(|id| id != session.id) {
-            delete_session_data_tx(&tx, old_source, old_source_id)?;
+            delete_session_data_tx(&tx, &session.source, &session.source_id)?;
         }
-        for table in ["messages", "event_session_state", "session_parent_links"] {
-            tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [&session.id])?;
-        }
-        if usage_parser_version.is_some() || !usage_events.is_empty() {
-            for table in ["usage_events", "usage_session_state"] {
-                tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [&session.id])?;
-            }
-        }
-        persist_session_with_usage_and_events_tx(
-            &tx,
-            session,
-            messages,
-            usage_events,
-            usage_parser_version,
-            session_events,
-            event_parser_version,
-            topology,
-        )?;
-        if usage_parser_version.is_some() {
-            usage_store::update_source_timestamp_tx(&tx, &session.id, source_updated_at)?;
-        }
-        if event_parser_version.is_some() {
-            crate::db::event_store::update_source_timestamp_tx(
-                &tx,
-                &session.id,
-                source_updated_at,
-            )?;
-        }
+        data.replace_contents(&tx)?;
         bind_native_tx(&tx, session)?;
-        usage_store::replace_codex_excluded_usage_tx(
-            &tx,
-            &session.source,
-            &session.source_id,
-            usage_events,
-            excluded_codex_usage,
-            usage_parser_version,
-        )?;
+        data.replace_exclusions(&tx)?;
         usage_store::flush_dirty_usage_tx(&tx)?;
         skill_audit_store::flush_dirty_skill_tx(&tx)?;
         tx.commit()?;
@@ -382,7 +252,73 @@ fn delete_session_data_tx(
     Ok(())
 }
 
-fn bind_native_tx(tx: &rusqlite::Transaction<'_>, session: &Session) -> Result<()> {
+impl SessionWrite {
+    #[cfg(test)]
+    pub(crate) fn for_test(session: &Session) -> Self {
+        Self {
+            session: session.clone(),
+            source_updated_at: session.updated_at,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn replace_contents(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        let id = &self.session.id;
+        for table in ["messages", "event_session_state", "session_parent_links"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])?;
+        }
+        if self.usage_parser_version.is_some() || !self.usage_events.is_empty() {
+            for table in ["usage_events", "usage_session_state"] {
+                tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])?;
+            }
+        }
+        persist_session_with_usage_and_events_tx(
+            tx,
+            &self.session,
+            &self.messages,
+            &self.usage_events,
+            self.usage_parser_version,
+            &self.events,
+            self.event_parser_version,
+            &SessionTopologyWrite {
+                thread_role: self.topology.thread_role,
+                parents: &self.topology.parents,
+                parser_version: self.metadata_parser_version,
+            },
+        )?;
+        if self.usage_parser_version.is_some() {
+            usage_store::update_source_timestamp_tx(tx, id, self.source_updated_at)?;
+        }
+        if self.event_parser_version.is_some() {
+            crate::db::event_store::update_source_timestamp_tx(tx, id, self.source_updated_at)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn replace_exclusions(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        usage_store::replace_codex_excluded_usage_tx(
+            tx,
+            &self.session.source,
+            &self.session.source_id,
+            &self.usage_events,
+            &self.excluded_codex_usage,
+            self.usage_parser_version,
+        )
+    }
+
+    pub(crate) fn save_git_head(&self, store: &Store) -> Result<()> {
+        if self.git_branch.is_some() || self.head_commit.is_some() {
+            store.set_git_head(
+                &self.session.id,
+                self.git_branch.as_deref(),
+                self.head_commit.as_deref(),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn bind_native_tx(tx: &rusqlite::Transaction<'_>, session: &Session) -> Result<()> {
     tx.execute(
         "INSERT INTO native_bindings(source, source_id, session_id, confirmed)
          VALUES (?1, ?2, ?3, ?4)

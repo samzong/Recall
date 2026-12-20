@@ -18,6 +18,22 @@ use crate::db::search::{ThreadRoleFilter, TimeRange};
 use crate::project_scope::ProjectScope;
 use crate::types::{Message, Role, Session};
 
+#[cfg_attr(test, derive(Default))]
+pub(crate) struct SessionWrite {
+    pub(crate) session: Session,
+    pub(crate) messages: Vec<Message>,
+    pub(crate) usage_events: Vec<crate::types::RawUsageEvent>,
+    pub(crate) excluded_codex_usage: Vec<crate::types::ExcludedCodexUsage>,
+    pub(crate) usage_parser_version: Option<u32>,
+    pub(crate) events: Vec<crate::types::RawSessionEvent>,
+    pub(crate) event_parser_version: Option<u32>,
+    pub(crate) topology: crate::types::SessionTopology,
+    pub(crate) metadata_parser_version: Option<u32>,
+    pub(crate) source_updated_at: Option<i64>,
+    pub(crate) git_branch: Option<String>,
+    pub(crate) head_commit: Option<String>,
+}
+
 pub(crate) struct IndexedSourceStats {
     pub(crate) sessions: u64,
     pub(crate) messages: u64,

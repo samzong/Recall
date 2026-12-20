@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::session_store::SessionWrite;
 
 mod migrations;
 
@@ -133,16 +134,11 @@ fn remote_usage_snapshots_replace_nonempty_and_empty_usage() {
     for (key, count) in [("old", 1), ("new", 1), ("empty", 0)] {
         let events = if count == 0 { vec![] } else { vec![make_usage_event(key, 0, "model")] };
         source
-            .replace_session_with_usage_and_events(
-                "copilot-cli",
-                "remote",
-                &session,
-                &[],
-                &events,
-                Some(3),
-                &[],
-                None,
-            )
+            .replace_native_session(&SessionWrite {
+                usage_events: events,
+                usage_parser_version: Some(3),
+                ..SessionWrite::for_test(&session)
+            })
             .unwrap();
         let revision = Revision {
             version: 1,
@@ -264,18 +260,12 @@ fn migrate_v23_suppresses_codex_copied_fork_mirror_until_native_binding_deleted(
     let repeated_pair =
         crate::adapters::codex::codex_excluded_pair_from_raw_json(&ambiguous_raw, 1500).unwrap();
     store
-        .replace_session_with_usage_events_and_codex_exclusions(
-            "codex",
-            shared_source_id,
-            &native_session,
-            &[],
-            &[kept_event],
-            &[excluded_pair, repeated_pair.clone(), repeated_pair],
-            Some(7),
-            &[],
-            None,
-            &crate::db::store::SessionTopologyWrite::none(),
-        )
+        .replace_native_session(&SessionWrite {
+            usage_events: vec![kept_event],
+            excluded_codex_usage: vec![excluded_pair, repeated_pair.clone(), repeated_pair],
+            usage_parser_version: Some(7),
+            ..SessionWrite::for_test(&native_session)
+        })
         .unwrap();
 
     let mut mirror_session =

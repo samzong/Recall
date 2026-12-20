@@ -1,3 +1,4 @@
+use crate::db::session_store::SessionWrite;
 use crate::types::{FileEvidenceKind, FileOperation, ParentLink, ParentRelation, Role, ThreadRole};
 use std::io::Cursor;
 
@@ -833,21 +834,12 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
             })
             .collect();
         persisted
-            .replace_session_with_usage_and_events_with_topology(
-                "antigravity",
-                &raw.source_id,
-                &session,
-                &msgs,
-                &raw.usage_events,
-                raw.usage_parser_version,
-                &[],
-                None,
-                &crate::db::store::SessionTopologyWrite {
-                    thread_role: None,
-                    parents: &[],
-                    parser_version: None,
-                },
-            )
+            .replace_native_session(&SessionWrite {
+                messages: msgs,
+                usage_events: raw.usage_events,
+                usage_parser_version: raw.usage_parser_version,
+                ..SessionWrite::for_test(&session)
+            })
             .unwrap();
     }
 

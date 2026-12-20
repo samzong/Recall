@@ -4,7 +4,8 @@ use crate::adapters::{
 };
 use crate::config::{AppConfig, SyncWindow};
 use crate::db::session_store::ForgetTarget;
-use crate::db::store::{SessionTopologyWrite, Store};
+use crate::db::session_store::SessionWrite;
+use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
 use crate::sync::{SyncJob, SyncRunOptions};
 use crate::types::Role;
@@ -160,21 +161,19 @@ fn controlled_native_restore_bypasses_sync_window_and_preserves_retraction() {
     };
     store
         .restore_controlled_session(
-            &restored,
-            &[crate::types::test_support::message("old-native-uuid", Role::User, "old msg", 0)],
-            &[],
-            &[],
+            &SessionWrite {
+                session: restored,
+                messages: vec![crate::types::test_support::message(
+                    "old-native-uuid",
+                    Role::User,
+                    "old msg",
+                    0,
+                )],
+                source_updated_at: Some(old_ts + 5000),
+                ..Default::default()
+            },
+            &identity,
             None,
-            &[],
-            None,
-            &SessionTopologyWrite { thread_role: None, parents: &[], parser_version: None },
-            Some(old_ts + 5000),
-            identity.team_retracted,
-            identity.primary_sync_id.as_deref(),
-            &identity.sync_ids,
-            None,
-            true,
-            true,
         )
         .unwrap();
 

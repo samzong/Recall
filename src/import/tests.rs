@@ -1,5 +1,6 @@
 use super::*;
 use crate::db::search::TimeRange;
+use crate::db::session_store::SessionWrite;
 use crate::export::{ExportIncludes, ExportOptions, write_jsonl};
 use crate::project_scope::ProjectScope;
 use crate::types::{EvidenceVisibility, ParentRelation, ThreadRole};
@@ -130,23 +131,20 @@ fn persist_full(store: &Store, source: &str, source_id: &str, title: &str) {
             source_id: "parent-session".to_string(),
         },
     ];
-    let topology = SessionTopologyWrite {
-        thread_role: Some(ThreadRole::Subagent),
-        parents: &parents,
-        parser_version: Some(1),
-    };
     store
-        .replace_session_with_usage_and_events_with_topology(
-            source,
-            source_id,
-            &session,
-            &messages,
-            &[full_usage_event()],
-            Some(4),
-            &[full_event()],
-            Some(5),
-            &topology,
-        )
+        .replace_native_session(&SessionWrite {
+            messages,
+            usage_events: vec![full_usage_event()],
+            usage_parser_version: Some(4),
+            events: vec![full_event()],
+            event_parser_version: Some(5),
+            topology: crate::types::SessionTopology {
+                thread_role: Some(ThreadRole::Subagent),
+                parents,
+            },
+            metadata_parser_version: Some(1),
+            ..SessionWrite::for_test(&session)
+        })
         .unwrap();
 }
 

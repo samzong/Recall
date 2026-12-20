@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::session_store::SessionWrite;
 use crate::types::test_support::{session, session_event};
 
 fn write(store: &Store, events: &[RawSessionEvent]) {
@@ -120,16 +121,11 @@ fn native_replacement_clears_truncated_events_and_obsolete_parser_state() {
             ];
             let replace = |events: &[_], parser| {
                 store
-                    .replace_session_with_usage_and_events(
-                        "codex",
-                        "diff",
-                        &session,
-                        &[],
-                        &[],
-                        None,
-                        events,
-                        parser,
-                    )
+                    .replace_native_session(&SessionWrite {
+                        events: events.to_vec(),
+                        event_parser_version: parser,
+                        ..SessionWrite::for_test(&session)
+                    })
                     .unwrap()
             };
             replace(&initial, Some(1));

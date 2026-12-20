@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::session_store::SessionWrite;
 
 #[test]
 fn persist_session_writes_usage_events_and_report_aggregates() {
@@ -184,16 +185,10 @@ fn replace_session_rolls_back_delete_when_reinsert_fails() {
     };
     let invalid_messages = [make_message("missing-session", Role::User, "new message", 0)];
 
-    let result = store.replace_session_with_usage_and_events(
-        "test",
-        "raw1",
-        &replacement,
-        &invalid_messages,
-        &[],
-        None,
-        &[],
-        None,
-    );
+    let result = store.replace_native_session(&SessionWrite {
+        messages: invalid_messages.into(),
+        ..SessionWrite::for_test(&replacement)
+    });
     assert!(result.is_err(), "replacement must fail before commit");
 
     assert_eq!(store.session_meta("test", "raw1").unwrap(), Some((Some(2000), 1)));
@@ -246,16 +241,10 @@ fn replace_session_clears_import_marker_on_success() {
     let messages = [make_message("s2", Role::User, "newsuccesstoken", 0)];
 
     store
-        .replace_session_with_usage_and_events(
-            "test",
-            "raw1",
-            &replacement,
-            &messages,
-            &[],
-            None,
-            &[],
-            None,
-        )
+        .replace_native_session(&SessionWrite {
+            messages: messages.into(),
+            ..SessionWrite::for_test(&replacement)
+        })
         .unwrap();
 
     assert_eq!(store.session_meta("test", "raw1").unwrap(), Some((Some(3000), 1)));
@@ -304,32 +293,15 @@ fn native_refresh_preserves_unknown_usage_and_clears_confirmed_empty_usage() {
     let event = make_usage_event("usage:1", 1_800_000, "model");
     store.persist_session_with_usage(&session, &[], &[event], Some(2)).unwrap();
     session.title = "after".into();
-    store
-        .replace_session_with_usage_and_events(
-            "copilot-cli",
-            "native",
-            &session,
-            &[],
-            &[],
-            None,
-            &[],
-            None,
-        )
-        .unwrap();
+    store.replace_native_session(&SessionWrite::for_test(&session)).unwrap();
     assert_eq!(store.get_session_by_id(&session.id).unwrap().unwrap().title, "after");
     assert_eq!(store.list_usage_events_for_session(&session.id).unwrap().len(), 1);
     assert_eq!(store.usage_state_meta_map("copilot-cli").unwrap()["native"].parser_version, 2);
     store
-        .replace_session_with_usage_and_events(
-            "copilot-cli",
-            "native",
-            &session,
-            &[],
-            &[],
-            Some(3),
-            &[],
-            None,
-        )
+        .replace_native_session(&SessionWrite {
+            usage_parser_version: Some(3),
+            ..SessionWrite::for_test(&session)
+        })
         .unwrap();
     assert!(store.list_usage_events_for_session(&session.id).unwrap().is_empty());
     assert_eq!(store.usage_state_meta_map("copilot-cli").unwrap()["native"].parser_version, 3);

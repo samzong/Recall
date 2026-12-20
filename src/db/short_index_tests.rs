@@ -1,5 +1,6 @@
 use super::search::{SearchEngine, SearchFilters};
 use super::store::Store;
+use crate::db::session_store::SessionWrite;
 use crate::project_scope::ProjectScope;
 use crate::types::{Role, test_support};
 
@@ -149,16 +150,10 @@ fn lean_short_rebuild_keeps_readers_live_and_import_bounded() {
     let mut session = test_support::session("first");
     session.message_count = 1;
     store
-        .replace_session_with_usage_and_events(
-            &session.source,
-            &session.source_id,
-            &session,
-            &[test_support::message("first", Role::User, "prefix 魑魅会话", 0)],
-            &[],
-            None,
-            &[],
-            None,
-        )
+        .replace_native_session(&SessionWrite {
+            messages: vec![test_support::message("first", Role::User, "prefix 魑魅会话", 0)],
+            ..SessionWrite::for_test(&session)
+        })
         .unwrap();
     assert_eq!(
         store

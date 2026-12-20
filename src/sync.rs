@@ -26,11 +26,11 @@ use tracing::info;
 
 use crate::adapters::{self, ScanSettings};
 use crate::config::AppConfig;
+use crate::db::session_store::SessionWrite;
 use crate::db::store::{IndexedSessionMeta, ParserStateMeta, SessionPath, Store};
 use crate::project_scope::ProjectScope;
 use crate::repo_identity::RepoIdentityCache;
 use crate::sync_progress::SyncProgress;
-use crate::types::Session;
 
 #[derive(Debug, Clone)]
 pub(crate) struct SyncRunOptions {
@@ -45,6 +45,10 @@ pub(crate) struct SyncRunOptions {
 }
 
 impl SyncRunOptions {
+    fn includes_source(&self, source: &str) -> bool {
+        self.sources.as_ref().is_none_or(|sources| sources.iter().any(|id| id == source))
+    }
+
     pub(crate) fn new(scope: ProjectScope) -> Self {
         Self {
             scope,
@@ -139,20 +143,14 @@ impl ExistingState {
         }
     }
 
-    pub(super) fn record_replaced(
-        &mut self,
-        session: &Session,
-        usage_parser_version: Option<u32>,
-        event_parser_version: Option<u32>,
-        metadata_parser_version: Option<u32>,
-        source_updated_at: Option<i64>,
-    ) {
+    fn record_replaced(&mut self, data: SessionWrite) {
+        let session = data.session;
         self.meta.insert(
             session.source_id.clone(),
             IndexedSessionMeta {
-                id: session.id.clone(),
+                id: session.id,
                 directory: session.directory.clone(),
-                custom_title: session.custom_title.clone(),
+                custom_title: session.custom_title,
                 started_at: session.started_at,
                 updated_at: session.updated_at,
                 message_count: session.message_count,
@@ -162,22 +160,22 @@ impl ExistingState {
             session.source_id.clone(),
             SessionPath {
                 source_id: session.source_id.clone(),
-                directory: session.directory.clone(),
-                source_file_path: session.source_file_path.clone(),
-                repo_remote: session.repo_remote.clone(),
-                repo_slug: session.repo_slug.clone(),
-                repo_name: session.repo_name.clone(),
+                directory: session.directory,
+                source_file_path: session.source_file_path,
+                repo_remote: session.repo_remote,
+                repo_slug: session.repo_slug,
+                repo_name: session.repo_name,
             },
         );
         for (states, version) in [
-            (&mut self.usage_meta, usage_parser_version),
-            (&mut self.event_meta, event_parser_version),
-            (&mut self.metadata_meta, metadata_parser_version),
+            (&mut self.usage_meta, data.usage_parser_version),
+            (&mut self.event_meta, data.event_parser_version),
+            (&mut self.metadata_meta, data.metadata_parser_version),
         ] {
             if let Some(parser_version) = version {
                 states.insert(
                     session.source_id.clone(),
-                    ParserStateMeta { parser_version, source_updated_at },
+                    ParserStateMeta { parser_version, source_updated_at: data.source_updated_at },
                 );
             }
         }
@@ -261,10 +259,7 @@ impl SyncJob {
         {
             return false;
         }
-        self.options
-            .sources
-            .as_ref()
-            .is_none_or(|sources| sources.iter().any(|id| id == adapter.id()))
+        self.options.includes_source(adapter.id())
     }
 
     fn is_selected(&self, adapter: &dyn adapters::SourceAdapter) -> bool {
