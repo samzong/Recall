@@ -320,7 +320,7 @@ Native resume returned `KIMCHI_RECALL_INPUT=42`. Other platforms, interactive la
 ## CI
 
 Run `rustup toolchain install` at the repository root. Development, CI, and releases use `rust-toolchain.toml`.
-The weekly and manual canary tests stable and beta. CI also compiles all targets with default and all features on Rust 1.89.0, the minimum in `Cargo.toml`.
+The weekly and manual canary tests stable and beta. CI also compiles all targets with default and all features on Rust 1.98.0, the minimum in `Cargo.toml`.
 
 Before you push, run `make check` as Ubuntu CI does. It checks the lockfile, audits dependencies, checks formatting, and runs Clippy on all targets with default and all features.
 It then builds docs, tests and builds the workspace, and runs `scripts/check-contracts`.

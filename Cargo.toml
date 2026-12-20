@@ -2,7 +2,7 @@
 name = "recall"
 version.workspace = true
 edition = "2024"
-rust-version = "1.89.0"
+rust-version = "1.98.0"
 license = "MIT"
 description = "Unified search, usage tracking, and JSONL export for AI coding sessions"
 repository = "https://github.com/samzong/Recall"
