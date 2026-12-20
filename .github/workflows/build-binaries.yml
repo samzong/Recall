@@ -20,8 +20,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_BUILD_WARNINGS: deny
-  RUSTDOCFLAGS: -Dwarnings
 
 jobs:
   build:

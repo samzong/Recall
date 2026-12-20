@@ -15,8 +15,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_BUILD_WARNINGS: deny
-  RUSTDOCFLAGS: -Dwarnings
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   RELEASE_REF: refs/tags/${{ inputs.tag || github.ref_name }}
 
@@ -26,6 +24,8 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTFLAGS: -Dwarnings
+      CARGO_BUILD_WARNINGS: deny
+      RUSTDOCFLAGS: -Dwarnings
     outputs:
       sha: ${{ steps.release.outputs.sha }}
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
