@@ -469,7 +469,11 @@ def main() -> int:
             print(tag)
         return 0
     if args.cmd == "verify-glibc":
-        verify_glibc(args.binary, args.max_glibc)
+        if args.binary.name.endswith(".tar.gz"):
+            with scratch() as directory:
+                verify_glibc(extract_binary(args.binary, Path(directory) / "bin"), args.max_glibc)
+        else:
+            verify_glibc(args.binary, args.max_glibc)
         return 0
     if args.cmd == "archive":
         smoke_archive(args)

@@ -147,7 +147,12 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - Before tagging, make sure that `CHANGELOG.md` contains a non-empty section for the target version.
 - `.github/workflows/release.yml` owns tag validation, cross-target `scripts/release-smoke archive` execution, cross-version upgrade checks, and publication.
 - Release artifacts must come from the same commit that passed the gate.
-- After tagging, make sure that `release.yml` succeeds at the tagged commit and attaches all five platform archives.
+- Before a release, run Release rehearsal. All five hosts must run the archive and upgrade an index.
+  Both Linux targets must build and run in separate AlmaLinux 8 containers with glibc 2.28.
+- After tagging, make sure that `release.yml` tests, builds and publishes the same commit.
+  Download all five archives and `SHA256SUMS` into one directory.
+  For each file, run `gh attestation verify <file> --repo samzong/Recall` with the file name.
+  Run `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
 - For prereleases, make sure that GitHub marks the release `Pre-release` without moving `Latest` or `samzong/homebrew-tap`.
 - For stable releases, make sure that GitHub updates `Latest` and `samzong/homebrew-tap`, then run `python3 scripts/check-contracts` on a downloaded release binary.
 - Run the `merge-gate` scan before the next release cycle to audit post-release defects.

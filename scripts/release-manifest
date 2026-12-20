@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+sha=$1
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+archives=(recall-{linux,macos}-{x86_64,aarch64}.tar.gz recall-windows-x86_64.zip)
+shopt -s nullglob
+files=(recall-*.tar.gz recall-*.zip recall-*.sha)
+test "${#files[@]}" = 10
+for archive in "${archives[@]}"; do
+  marker="${archive%%.*}.sha"
+  if ! printf '%s\n' "$sha" | cmp -s - "$marker"; then
+    echo "Missing or incorrect commit in $marker" >&2
+    exit 1
+  fi
+  test -s "$archive"
+done
+sha256sum "${archives[@]}" > SHA256SUMS
+sha256sum -c SHA256SUMS
+shasum -a 256 -c SHA256SUMS

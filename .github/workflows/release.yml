@@ -10,8 +10,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,15 +18,14 @@ env:
   RELEASE_REF: refs/tags/${{ inputs.tag || github.ref_name }}
 
 jobs:
-  check:
+  validate:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      RUSTFLAGS: -Dwarnings
-      CARGO_BUILD_WARNINGS: deny
-      RUSTDOCFLAGS: -Dwarnings
     outputs:
-      sha: ${{ steps.release.outputs.sha }}
+      validated_sha: ${{ steps.release.outputs.sha }}
+      baseline: ${{ steps.baseline.outputs.tag }}
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -54,7 +52,9 @@ jobs:
             echo "::error::checked out commit does not match release tag $RELEASE_TAG"
             exit 1
           fi
-          if git cat-file -e HEAD:.githooks/commit-msg 2>/dev/null; then
+          sha=$(git rev-parse HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" == "$GITHUB_SHA" ]] || exit 1
+          if [[ "$GITHUB_EVENT_NAME" == push ]] || git cat-file -e HEAD:.githooks/commit-msg 2>/dev/null; then
             subject="$(git log -1 --format=%s)"
             expected_subject="chore(release): bump to v$version"
             if [[ "$subject" != "$expected_subject" && ! "$subject" =~ ^"$expected_subject"\ \(#[1-9][0-9]*\)$ ]]; then
@@ -77,78 +77,79 @@ jobs:
           if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc)\.[1-9][0-9]*$ ]]; then
             is_prerelease="true"
           fi
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
 
-      - run: rustup toolchain install --no-self-update
-      - uses: ./.github/actions/quality-tools
-      - name: Enable systemd user manager
+      - id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo loginctl enable-linger "$USER"
-          for _ in $(seq 1 50); do
-            [ -S "/run/user/$(id -u)/bus" ] && break
-            sleep 0.1
-          done
-          XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
-      - run: make check
+          tag=$(python3 scripts/release-smoke resolve-upgrade-tag --repo "$GITHUB_REPOSITORY" --target-tag "$RELEASE_TAG")
+          test -n "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.validate.outputs.validated_sha }}
 
   build:
+    needs: validate
+    permissions:
+      contents: read
     uses: ./.github/workflows/build-binaries.yml
     with:
-      ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      ref: ${{ needs.validate.outputs.validated_sha }}
+      upgrade_from: ${{ needs.validate.outputs.baseline }}
       upload: true
 
-  release:
+  publish:
+    needs: [validate, ci, build]
     permissions:
       contents: write
-    needs: [check, build]
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
+    env:
+      VALIDATED_SHA: ${{ needs.validate.outputs.validated_sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ env.RELEASE_REF }}
+          ref: ${{ env.VALIDATED_SHA }}
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
+          pattern: recall-*
           merge-multiple: true
-      - name: Verify release commit
-        shell: bash
+          path: dist
+      - name: Confirm all five builds and the manifest
+        working-directory: dist
         env:
-          VALIDATED_SHA: ${{ needs.check.outputs.sha }}
+          MANIFEST: ${{ needs.build.outputs.manifest }}
         run: |
-          set -eu
-          if [ "$(git rev-parse HEAD)" != "$VALIDATED_SHA" ]; then
-            echo "::error::release tag moved after validation"
-            exit 1
-          fi
-          for built in recall-*.sha; do
-            sha="$(tr -d '[:space:]' < "$built")"
-            if [ "$sha" != "$VALIDATED_SHA" ]; then
-              echo "::error::$built was built from $sha, not from validated commit $VALIDATED_SHA"
-              exit 1
-            fi
-          done
-
-      - name: Smoke test release archive and upgrade path
+          test "$(git rev-parse HEAD)" = "$VALIDATED_SHA"
+          bash ../scripts/release-manifest "$VALIDATED_SHA"
+          test "$(sha256sum SHA256SUMS | cut -d ' ' -f1)" = "$MANIFEST"
+      - name: Confirm the tag before attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          tag="$RELEASE_TAG"
-          version="${tag#v}"
-          baseline_tag="$(GH_TOKEN="${{ github.token }}" python3 scripts/release-smoke resolve-upgrade-tag --repo "${{ github.repository }}" --target-tag "$tag")"
-          if [[ -n "$baseline_tag" ]]; then
-            echo "Testing upgrade path from $baseline_tag to $tag"
-            upgrade_dir="$(mktemp -d)"
-            GH_TOKEN="${{ github.token }}" gh release download "$baseline_tag" --repo "${{ github.repository }}" --pattern "recall-linux-x86_64.tar.gz" --dir "$upgrade_dir"
-            python3 scripts/release-smoke archive recall-linux-x86_64.tar.gz --expected-version "$version" --upgrade-from "$upgrade_dir/recall-linux-x86_64.tar.gz"
-            rm -rf "$upgrade_dir"
-          else
-            python3 scripts/release-smoke archive recall-linux-x86_64.tar.gz --expected-version "$version"
-          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_REF" --jq .sha)" = "$VALIDATED_SHA"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/recall-*.tar.gz
+            dist/recall-*.zip
+            dist/SHA256SUMS
+          create-storage-record: false
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          IS_PRERELEASE: ${{ needs.check.outputs.is_prerelease }}
+          IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
         run: |
           set -euo pipefail
           tag="$RELEASE_TAG"
@@ -158,10 +159,11 @@ jobs:
             capture && /^## \[/ { exit }
             capture { print }
           ' CHANGELOG.md > release-notes.md
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_REF" --jq .sha)" = "$VALIDATED_SHA"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "release $tag exists; attaching binaries to it"
             rm -f release-notes.md
-            gh release upload "$tag" --clobber recall-*.tar.gz recall-*.zip
+            gh release upload "$tag" --clobber dist/recall-*.tar.gz dist/recall-*.zip dist/SHA256SUMS
             exit 0
           fi
           if ! grep -q '[^[:space:]]' release-notes.md; then
@@ -174,5 +176,5 @@ jobs:
             release_args+=(--prerelease)
           fi
           gh release create "$tag" "${release_args[@]}" \
-            recall-*.tar.gz recall-*.zip
+            dist/recall-*.tar.gz dist/recall-*.zip dist/SHA256SUMS
           rm -f release-notes.md

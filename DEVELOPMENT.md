@@ -410,8 +410,13 @@ make release-patch EXECUTE=1    # apply: bump, commit, tag, push
 
 `release-minor` and `release-major` work the same way. The tag name is
 `v{{version}}` and the commit subject is `chore(release): bump to v{{version}}`.
-Tag-triggered release runs enforce the same subject before publishing. Manual
-dispatch remains available to rebuild or reattach assets for historical tags.
+Tag-triggered release runs enforce the same subject before publishing. For a manual run, select the release tag as the workflow ref and enter the same tag.
+
+Run Release rehearsal to test all five archives without publication.
+Both Linux targets use AlmaLinux 8 with glibc 2.28 for builds and fresh installs.
+Each host tests the index upgrade.
+Download all five archives and `SHA256SUMS` from one release.
+Run `gh attestation verify SHA256SUMS --repo samzong/Recall` and then `shasum -a 256 -c SHA256SUMS`.
 
 ### First release after a stale baseline
 

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode=$1
+target=$2
+archive=$3
+floor=2.28
+image=docker.io/library/almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
+options=(--rm -w /src -e "TARGET=$target" -e "ARCHIVE=$archive" -e "FLOOR=$floor")
+if [[ "$mode" == build ]]; then
+  options+=(-v "$PWD:/src" -v "$(rustc --print sysroot):/rust:ro")
+else
+  python3 scripts/release-smoke verify-glibc "$archive" --max-glibc "$floor"
+  options+=(-v "$PWD:/src:ro")
+fi
+
+docker run "${options[@]}" "$image" bash -euo pipefail -c '
+  if [[ "$1" == build ]]; then
+    dnf -y install gcc gcc-c++ make perl-core git
+    export PATH="/rust/bin:$PATH"
+  else
+    dnf -y install python3.12 git procps-ng
+  fi
+  ldd --version
+  test "$(getconf GNU_LIBC_VERSION)" = "glibc $FLOOR"
+  test "$(uname -m)" = "${TARGET%%-*}"
+  if [[ "$1" == build ]]; then
+    rustc -Vv
+    cargo build --locked --release --target "$TARGET" -p recall
+  else
+    python3.12 scripts/release-smoke archive "$ARCHIVE" --target "$TARGET" --max-glibc "$FLOOR"
+  fi
+' bash "$mode"
