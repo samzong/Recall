@@ -198,14 +198,7 @@ impl Store {
             let raw_usage_json = row.get::<_, Option<String>>(14)?;
             let usage = normalize_persisted_usage(
                 &row.get::<_, String>(15)?,
-                PersistedUsage {
-                    input_tokens: row.get(6)?,
-                    output_tokens: row.get(7)?,
-                    cache_read_tokens: row.get(8)?,
-                    cache_write_tokens: row.get(9)?,
-                    reasoning_tokens: row.get(10)?,
-                    parser_version: row.get(12)?,
-                },
+                PersistedUsage::read(row, 6, 12)?,
                 raw_usage_json.as_deref(),
             );
             Ok(SessionUsageEventRecord {

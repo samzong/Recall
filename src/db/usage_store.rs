@@ -22,6 +22,7 @@ pub(super) const USAGE_DEDUP_BATCH: usize = 2_000;
 pub(super) const USAGE_FINALIZE_SESSION_BATCH: usize = 200;
 pub(super) const USAGE_FINALIZE_GROUP_BATCH: usize = 500;
 
+#[derive(Clone, Copy)]
 pub(super) struct PersistedUsage {
     pub(super) input_tokens: i64,
     pub(super) output_tokens: i64,
@@ -29,6 +30,29 @@ pub(super) struct PersistedUsage {
     pub(super) cache_write_tokens: i64,
     pub(super) reasoning_tokens: i64,
     pub(super) parser_version: u32,
+}
+
+impl PersistedUsage {
+    fn read(row: &rusqlite::Row<'_>, start: usize, version: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            input_tokens: row.get(start)?,
+            output_tokens: row.get(start + 1)?,
+            cache_read_tokens: row.get(start + 2)?,
+            cache_write_tokens: row.get(start + 3)?,
+            reasoning_tokens: row.get(start + 4)?,
+            parser_version: row.get(version)?,
+        })
+    }
+
+    fn amounts(&self) -> [i64; 5] {
+        [
+            self.input_tokens,
+            self.output_tokens,
+            self.cache_read_tokens,
+            self.cache_write_tokens,
+            self.reasoning_tokens,
+        ]
+    }
 }
 
 pub(crate) fn validate_usage_amounts(timestamp: i64, tokens: [i64; 5]) -> Result<i64> {
@@ -247,19 +271,16 @@ pub(super) enum UsageOwnership {
     OtherSession,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn dedup_group_key_from_parts(
+fn dedup_group_key_from_parts(
     source: &str,
     event_key: &str,
     timestamp: i64,
     provider: &str,
     model: &str,
-    input_tokens: i64,
-    output_tokens: i64,
-    cache_read_tokens: i64,
-    cache_write_tokens: i64,
-    reasoning_tokens: i64,
+    tokens: [i64; 5],
 ) -> Option<String> {
+    let [input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens] =
+        tokens;
     let key = match source {
         "codex" => format!(
             "codex:token_count:{timestamp}:{provider}:{model}:{input_tokens}:{output_tokens}:{cache_read_tokens}:{cache_write_tokens}:{reasoning_tokens}"
@@ -296,11 +317,13 @@ impl UsageDedup {
             event.timestamp,
             &event.provider,
             &event.model,
-            event.input_tokens,
-            event.output_tokens,
-            event.cache_read_tokens,
-            event.cache_write_tokens,
-            event.reasoning_tokens,
+            [
+                event.input_tokens,
+                event.output_tokens,
+                event.cache_read_tokens,
+                event.cache_write_tokens,
+                event.reasoning_tokens,
+            ],
         ) else {
             return UsageOwnership::Counted;
         };
@@ -313,44 +336,6 @@ impl UsageDedup {
             Entry::Occupied(_) => UsageOwnership::OtherSession,
         }
     }
-}
-
-pub(super) struct OwnershipSourceRow {
-    pub(super) event_id: i64,
-    pub(super) source: String,
-    pub(super) source_id: String,
-    pub(super) event_seq: i64,
-    pub(super) timestamp: i64,
-    pub(super) event_key: String,
-    pub(super) model: String,
-    pub(super) provider: String,
-    pub(super) input_tokens: i64,
-    pub(super) output_tokens: i64,
-    pub(super) cache_read_tokens: i64,
-    pub(super) cache_write_tokens: i64,
-    pub(super) reasoning_tokens: i64,
-    pub(super) parser_version: u32,
-    pub(super) raw_usage_json: Option<String>,
-}
-
-pub(super) struct UsageScanRow {
-    pub(super) event_id: i64,
-    pub(super) session_id: String,
-    pub(super) source: String,
-    pub(super) source_id: String,
-    pub(super) event_seq: i64,
-    pub(super) timestamp: i64,
-    pub(super) event_key: String,
-    pub(super) model: String,
-    pub(super) provider: String,
-    pub(super) input_tokens: i64,
-    pub(super) output_tokens: i64,
-    pub(super) cache_read_tokens: i64,
-    pub(super) cache_write_tokens: i64,
-    pub(super) reasoning_tokens: i64,
-    pub(super) token_source: String,
-    pub(super) parser_version: u32,
-    pub(super) raw_usage_json: Option<String>,
 }
 
 pub(super) fn normalize_persisted_usage(
@@ -561,14 +546,7 @@ pub(super) fn map_usage_event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<U
     let raw_usage_json = row.get::<_, Option<String>>(14)?;
     let usage = normalize_persisted_usage(
         &source,
-        PersistedUsage {
-            input_tokens: row.get(7)?,
-            output_tokens: row.get(8)?,
-            cache_read_tokens: row.get(9)?,
-            cache_write_tokens: row.get(10)?,
-            reasoning_tokens: row.get(11)?,
-            parser_version: row.get(13)?,
-        },
+        PersistedUsage::read(row, 7, 13)?,
         raw_usage_json.as_deref(),
     );
     Ok(UsageEventRecord {
