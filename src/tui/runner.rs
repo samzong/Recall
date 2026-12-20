@@ -14,7 +14,8 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
 
     use crossterm::execute;
     use crossterm::terminal::{
-        EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+        Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
+        enable_raw_mode,
     };
     use ratatui::Terminal;
     use ratatui::backend::CrosstermBackend;
@@ -68,7 +69,12 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     let mut icon_renderer = IconRenderer::new(graphics_protocol);
     let mut icon_slots = Vec::new();
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, crossterm::event::EnableMouseCapture)?;
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        crossterm::event::EnableMouseCapture,
+        Clear(ClearType::All)
+    )?;
     #[cfg(windows)]
     let mut query = if graphics_protocol == crate::tui::source_brand::GraphicsProtocol::QuerySixel {
         use std::io::Write;
@@ -80,7 +86,6 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
     };
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
-    terminal.clear()?;
 
     let mut app = match usage_start {
         Some(start) => App::new_for_usage(sources, config, start),
@@ -141,7 +146,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
             icon_renderer.cleanup(terminal.backend_mut());
             icon_renderer = IconRenderer::new(crate::tui::source_brand::GraphicsProtocol::None);
             app.icon_mode = IconMode::Fallback;
-            terminal.clear()?;
+            terminal.resize(terminal.size()?.into())?;
             continue;
         }
 
