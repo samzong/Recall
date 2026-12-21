@@ -73,7 +73,7 @@ impl SourceAdapter for DevinAdapter {
     }
 }
 
-fn sessions_db_path() -> Option<PathBuf> {
+pub(crate) fn sessions_db_path() -> Option<PathBuf> {
     let root = match paths::env_path_dir("DEVIN_HOME") {
         Some(dir) => dir,
         None => std::env::var_os("XDG_DATA_HOME")
@@ -119,7 +119,10 @@ fn scan_db(
                 sessions.push(raw);
             }
             Ok(None) => {}
-            Err(err) => warn!("failed to parse Devin session {}: {err}", row.id),
+            Err(err) => {
+                super::scan_cache::incomplete_read();
+                warn!("failed to parse Devin session {}: {err}", row.id);
+            }
         }
     }
     Ok(SyncScanResult { sessions, stats, observations: Vec::new() })

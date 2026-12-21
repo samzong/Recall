@@ -11,9 +11,11 @@ use anyhow::Result;
 use rusqlite::OptionalExtension;
 
 use super::project_store::apply_scope_filters;
+#[cfg(test)]
+use super::store::{IndexedSessionMeta, ParserStateMeta};
 use super::store::{
-    IndexedSessionMeta, ParserStateMeta, SESSION_COLUMNS, SessionListSort, Store, hydrate_sessions,
-    session_base_from_row, session_from_row,
+    SESSION_COLUMNS, SessionListSort, Store, hydrate_sessions, session_base_from_row,
+    session_from_row,
 };
 use crate::db::search::{ThreadRoleFilter, TimeRange};
 use crate::project_scope::ProjectScope;
@@ -27,6 +29,7 @@ pub(crate) struct SessionWrite {
     pub(crate) excluded_codex_usage: Vec<crate::types::ExcludedCodexUsage>,
     pub(crate) usage_parser_version: Option<u32>,
     pub(crate) events: Vec<crate::types::RawSessionEvent>,
+    pub(crate) rollout: Option<crate::adapters::codex::RolloutUpdate>,
     pub(crate) event_parser_version: Option<u32>,
     pub(crate) topology: crate::types::SessionTopology,
     pub(crate) metadata_parser_version: Option<u32>,
@@ -69,6 +72,7 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn session_meta_map(
         &self,
         source: &str,
@@ -129,6 +133,7 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    #[cfg(test)]
     pub(crate) fn imported_source_ids(&self, source: &str) -> Result<HashSet<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT source_id FROM sessions WHERE source = ?1 AND is_import = 1
@@ -148,6 +153,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn metadata_state_meta_map(
         &self,
         source: &str,

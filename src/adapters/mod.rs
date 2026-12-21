@@ -98,6 +98,7 @@ pub(crate) trait SourceAdapter {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct RawMessage {
     pub(crate) role: Role,
     pub(crate) content: String,

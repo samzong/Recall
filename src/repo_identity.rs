@@ -25,10 +25,9 @@ pub(crate) struct GitHead {
 
 #[derive(Default)]
 pub(crate) struct RepoIdentityCache {
-    by_directory: HashMap<String, Option<RepoIdentity>>,
     by_toplevel: HashMap<String, Option<RepoIdentity>>,
     heads: HashMap<String, GitHead>,
-    file_roots: HashMap<PathBuf, Option<String>>,
+    roots: HashMap<PathBuf, Option<String>>,
 }
 
 impl RepoIdentityCache {
@@ -67,16 +66,7 @@ impl RepoIdentityCache {
         else {
             return Ok(None);
         };
-        let root = if let Some(root) = self.file_roots.get(parent) {
-            root.clone()
-        } else {
-            let root = match parent.to_str() {
-                Some(parent) => git_toplevel(parent)?,
-                None => None,
-            };
-            self.file_roots.insert(parent.to_path_buf(), root.clone());
-            root
-        };
+        let root = self.root(parent)?;
         let identity =
             root.as_deref().map(|root| self.resolve_toplevel(root)).transpose()?.flatten();
         let relative = root
@@ -101,7 +91,9 @@ impl RepoIdentityCache {
         let Some(directory) = directory.map(str::trim).filter(|value| !value.is_empty()) else {
             return Ok(GitHead::default());
         };
-        let Some(toplevel) = git_toplevel(directory)? else { return Ok(GitHead::default()) };
+        let Some(toplevel) = self.root(Path::new(directory))? else {
+            return Ok(GitHead::default());
+        };
         if let Some(head) = self.heads.get(&toplevel) {
             return Ok(head.clone());
         }
@@ -116,18 +108,20 @@ impl RepoIdentityCache {
         if directory.is_empty() {
             return Ok(None);
         }
-        if let Some(identity) = self.by_directory.get(directory) {
-            return Ok(identity.clone());
+        match self.root(Path::new(directory))? {
+            Some(root) => self.resolve_toplevel(&root),
+            None => Ok(None),
         }
+    }
 
-        let Some(toplevel) = git_toplevel(directory)? else {
-            self.by_directory.insert(directory.to_string(), None);
-            return Ok(None);
-        };
-
-        let identity = self.resolve_toplevel(&toplevel)?;
-        self.by_directory.insert(directory.to_string(), identity.clone());
-        Ok(identity)
+    fn root(&mut self, directory: &Path) -> Result<Option<String>> {
+        if let Some(root) = self.roots.get(directory) {
+            return Ok(root.clone());
+        }
+        let Some(path) = directory.to_str() else { return Ok(None) };
+        let root = git_toplevel(path)?;
+        self.roots.insert(directory.to_owned(), root.clone());
+        Ok(root)
     }
 
     pub(crate) fn preload_directories<'a>(
@@ -136,7 +130,7 @@ impl RepoIdentityCache {
     ) -> Result<()> {
         let unique: std::collections::HashSet<_> = directories
             .map(str::trim)
-            .filter(|dir| !dir.is_empty() && !self.by_directory.contains_key(*dir))
+            .filter(|dir| !dir.is_empty() && !self.roots.contains_key(Path::new(dir)))
             .collect();
         if unique.len() < 2 {
             return Ok(());
@@ -156,12 +150,7 @@ impl RepoIdentityCache {
                 for (directory, root) in
                     worker.join().map_err(|_| anyhow::anyhow!("Git probe worker panicked"))??
                 {
-                    let identity = root
-                        .as_deref()
-                        .map(|root| self.resolve_toplevel(root))
-                        .transpose()?
-                        .flatten();
-                    self.by_directory.insert(directory.to_string(), identity);
+                    self.roots.insert(PathBuf::from(directory), root);
                 }
             }
             Ok(())
@@ -201,9 +190,30 @@ pub(crate) enum GitProbe {
     Required,
 }
 
+pub(crate) fn may_have_repo(dir: &str) -> bool {
+    let path = Path::new(dir);
+    if !path.is_dir() {
+        return false;
+    }
+    if !cfg!(unix) || std::env::var_os("GIT_DIR").is_some() {
+        return true;
+    }
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return true;
+    };
+    path.ancestors().any(|parent| {
+        parent.join(".git").try_exists().unwrap_or(true)
+            || parent.join("HEAD").try_exists().unwrap_or(true)
+    })
+}
+
 impl GitProbe {
     pub(crate) fn toplevel(self, directory: &str) -> Result<Option<String>> {
-        if !Path::new(directory).is_dir() {
+        let probe = match self {
+            Self::Optional => may_have_repo(directory),
+            Self::Required => Path::new(directory).is_dir(),
+        };
+        if !probe {
             return Ok(None);
         }
         git_output(["-C", directory, "rev-parse", "--show-toplevel"], self).with_context(|| {
@@ -220,11 +230,33 @@ impl GitProbe {
 
 impl GitProbe {
     pub(crate) fn git_head(self, toplevel: &str) -> Result<GitHead> {
-        let log_out = git_output(
-            ["-C", toplevel, "log", "-1", "--no-show-signature", "--format=%H%n%ct", "HEAD"],
-            self,
-        )
-        .with_context(|| format!("cannot probe Git HEAD for directory {toplevel:?}"))?;
+        let (log_out, branch, default_branch) = std::thread::scope(|scope| -> Result<_> {
+            let symbolic = |reference| {
+                git_output(["-C", toplevel, "symbolic-ref", "--quiet", "--short", reference], self)
+            };
+            let branch =
+                std::thread::Builder::new().spawn_scoped(scope, move || symbolic("HEAD"))?;
+            let default_branch = std::thread::Builder::new()
+                .spawn_scoped(scope, move || symbolic("refs/remotes/origin/HEAD"))?;
+            let log_out = git_output(
+                ["-C", toplevel, "log", "-1", "--no-show-signature", "--format=%H%n%ct", "HEAD"],
+                self,
+            )
+            .with_context(|| format!("cannot probe Git HEAD for directory {toplevel:?}"))?;
+            let branch = branch
+                .join()
+                .map_err(|_| anyhow::anyhow!("Git probe worker panicked"))?
+                .with_context(|| {
+                format!("cannot probe Git branch for directory {toplevel:?}")
+            })?;
+            let default_branch = default_branch
+                .join()
+                .map_err(|_| anyhow::anyhow!("Git probe worker panicked"))?
+                .with_context(|| {
+                    format!("cannot probe Git default branch for directory {toplevel:?}")
+                })?;
+            Ok((log_out, branch, default_branch))
+        })?;
         let (head_commit, committed_at_ms) = match log_out {
             Some(text) => {
                 let mut lines = text.lines();
@@ -239,16 +271,9 @@ impl GitProbe {
             }
             None => (None, None),
         };
-        let branch =
-            git_output(["-C", toplevel, "symbolic-ref", "--quiet", "--short", "HEAD"], self)
-                .with_context(|| format!("cannot probe Git branch for directory {toplevel:?}"))?;
-        let default_branch = git_output(
-            ["-C", toplevel, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
-            self,
-        )
-        .with_context(|| format!("cannot probe Git default branch for directory {toplevel:?}"))?
-        .map(|value| value.strip_prefix("origin/").unwrap_or(&value).to_string())
-        .filter(|value| !value.is_empty());
+        let default_branch = default_branch
+            .map(|value| value.strip_prefix("origin/").unwrap_or(&value).to_string())
+            .filter(|value| !value.is_empty());
         Ok(GitHead { branch, head_commit, committed_at_ms, default_branch })
     }
 }

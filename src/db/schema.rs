@@ -7,6 +7,7 @@ mod export_wait;
 mod ignored_sessions;
 mod legacy;
 mod remote_pending;
+mod sync_cache;
 mod sync_projection;
 mod team_lineage;
 mod trigram;
@@ -15,7 +16,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 38;
+pub(crate) const SCHEMA_VERSION: i64 = 41;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
@@ -132,6 +133,16 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     }
     if version < 38 {
         migrate_v38(conn)?;
+    }
+    if version < 39 {
+        sync_cache::migrate_v39(conn)?;
+    }
+    if version < 40 {
+        sync_cache::migrate_v40(conn)?;
+    }
+    if version < 41 {
+        sync_cache::recover_existing_rollout_column(conn)?;
+        sync_cache::migrate_v41(conn)?;
     }
     Ok(())
 }

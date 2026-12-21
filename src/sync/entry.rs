@@ -49,18 +49,19 @@ pub(crate) fn run_cli(
     run_with_sync_lock(|| {
         let labels = adapters::source_labels();
         let sources = resolve_source_filter(source_filter, &labels)?;
-        let scope = Store::open()?.resolve_scope(project_filter)?.announce();
-        run_sync_job_with(
+        let store = Store::open()?;
+        let scope = store.resolve_scope(project_filter)?.announce();
+        let store = run_with_store(
+            store,
             SyncRunOptions { force, verbose, emit: true, sources, ..SyncRunOptions::new(scope) },
             None,
         )?;
-        compact_database_if_bloated()
+        compact_database_if_bloated(&store)
     })?;
     Ok(())
 }
 
-fn compact_database_if_bloated() -> Result<()> {
-    let store = Store::open()?;
+fn compact_database_if_bloated(store: &Store) -> Result<()> {
     let Some(plan) = store.compaction_plan()? else {
         return Ok(());
     };
@@ -123,11 +124,19 @@ fn run_sync_job_with(
     options: SyncRunOptions,
     on_source: Option<&mut dyn FnMut(&str)>,
 ) -> Result<()> {
+    run_with_store(Store::open()?, options, on_source).map(drop)
+}
+
+fn run_with_store(
+    store: Store,
+    options: SyncRunOptions,
+    on_source: Option<&mut dyn FnMut(&str)>,
+) -> Result<Store> {
     let available_adapters = adapters::all_adapters();
     let config = AppConfig::load()?;
-    let mut job = SyncJob::new(options, Store::open()?, config, &available_adapters)?;
+    let mut job = SyncJob::new(options, store, config, &available_adapters)?;
     job.host = crate::remote::load_settings()?.map(|settings| settings.host);
     job.run_with(&available_adapters, on_source)?;
     job.store.run_bounded_maintenance_locked(std::time::Duration::from_millis(750))?;
-    Ok(())
+    Ok(job.store)
 }

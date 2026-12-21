@@ -44,7 +44,16 @@ pub(in super::super) fn flush_dirty_usage_tx(tx: &Transaction<'_>) -> Result<()>
     }
 
     for sid in &dirty_sessions {
-        rebuild_session_ownership_tx(tx, sid, &mut dirty_groups)?;
+        let native: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM native_bindings WHERE session_id = ?1)",
+            [sid],
+            |row| row.get(0),
+        )?;
+        if native {
+            insert_missing_ownership_tx(tx, sid, &mut dirty_groups)?;
+        } else {
+            rebuild_session_ownership_tx(tx, sid, &mut dirty_groups)?;
+        }
     }
 
     let mut rollup_sessions = dirty_sessions;
@@ -189,6 +198,14 @@ pub(super) fn rebuild_session_ownership_tx(
     }
     tx.execute("DELETE FROM usage_event_ownership WHERE session_id = ?1", [session_id])?;
 
+    insert_missing_ownership_tx(tx, session_id, dirty_groups)
+}
+
+fn insert_missing_ownership_tx(
+    tx: &Transaction<'_>,
+    session_id: &str,
+    dirty_groups: &mut BTreeSet<String>,
+) -> Result<()> {
     let rows: Vec<OwnershipSourceRow> = {
         let mut stmt = tx.prepare(
             "SELECT ue.id, ue.source, s.source_id, ue.event_seq, ue.timestamp, ue.event_key,
@@ -197,7 +214,8 @@ pub(super) fn rebuild_session_ownership_tx(
                     ue.parser_version, ue.raw_usage_json
              FROM usage_events ue
              JOIN sessions s ON s.id = ue.session_id
-             WHERE ue.session_id = ?1",
+             WHERE ue.session_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM usage_event_ownership o WHERE o.event_id = ue.id)",
         )?;
         stmt.query_map([session_id], |row| OwnershipSourceRow::read(row, 1, 13))?
             .collect::<rusqlite::Result<_>>()?

@@ -61,7 +61,7 @@ impl SourceAdapter for WarpAdapter {
     }
 }
 
-fn default_db_paths() -> Vec<PathBuf> {
+pub(crate) fn default_db_paths() -> Vec<PathBuf> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
@@ -109,6 +109,7 @@ fn scan_paths(
             if error.is::<SessionWriteError>() {
                 return Err(error);
             }
+            super::scan_cache::incomplete_read();
             warn!("failed to scan Warp database {}: {error:#}", path.display());
         }
     }
@@ -195,7 +196,10 @@ fn scan_db_with_seen(
                         }];
                     }
                 }
-                Err(error) => warn!("failed to parse Warp conversation metadata: {error}"),
+                Err(error) => {
+                    super::scan_cache::incomplete_read();
+                    warn!("failed to parse Warp conversation metadata: {error}");
+                }
             }
             raw.metadata_parser_version = Some(METADATA_PARSER_VERSION);
             Ok::<_, anyhow::Error>(Some(raw))
@@ -215,7 +219,10 @@ fn scan_db_with_seen(
                 }
             }
             Ok(None) => result.stats.filtered_sessions += 1,
-            Err(error) => warn!("failed to parse Warp conversation: {error:#}"),
+            Err(error) => {
+                super::scan_cache::incomplete_read();
+                warn!("failed to parse Warp conversation: {error:#}");
+            }
         }
     }
     Ok(())

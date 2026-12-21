@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::OptionalExtension;
 
-use super::store::{ParserStateMeta, Store};
+#[cfg(test)]
+use super::store::ParserStateMeta;
+use super::store::Store;
 
 pub(crate) mod payload;
 use crate::types::{
@@ -11,6 +13,7 @@ use crate::types::{
 };
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn event_state_meta_map(
         &self,
         source: &str,
@@ -173,8 +176,45 @@ pub(crate) fn replace_session_events(
     event_parser_version: Option<u32>,
     source_updated_at: Option<i64>,
 ) -> Result<bool> {
-    let (unchanged, changed) =
-        diff_session_events(tx, session_id, source, source_id, session_events)?;
+    write_session_events(
+        tx,
+        session_id,
+        (source, source_id),
+        session_events,
+        event_parser_version,
+        source_updated_at,
+        None,
+    )
+}
+
+pub(super) fn write_session_events(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    (source, source_id): (&str, &str),
+    session_events: &[RawSessionEvent],
+    event_parser_version: Option<u32>,
+    source_updated_at: Option<i64>,
+    rollout: Option<&crate::adapters::codex::RolloutUpdate>,
+) -> Result<bool> {
+    let previous = rollout.and_then(|delta| delta.previous.as_ref());
+    let offset = previous.map_or(0, |(count, _)| *count);
+    let total = offset.checked_add(session_events.len()).context("session event count overflow")?;
+    let prefix = if let Some((count, blob)) = previous {
+        anyhow::ensure!(source=="codex" && session_events.iter().enumerate().all(|(i,e)|e.event_seq as usize==offset+i)
+            && tx.query_row("SELECT EXISTS(SELECT 1 FROM event_prefixes WHERE session_id=?1 AND event_count=?2 AND rollout=?3)
+                 AND NOT EXISTS(SELECT 1 FROM skill_dirty_sessions WHERE session_id=?1)",
+                rusqlite::params![session_id,count,blob],|r|r.get::<_,bool>(0))?,
+            "Codex session changed during incremental sync. Retry sync.");
+        Some(EventPrefix { matched: Some(0), digest: Vec::new() })
+    } else {
+        event_prefix(tx, session_id, source, source_id, session_events)?
+    };
+    let start = prefix.as_ref().and_then(|p| p.matched);
+    let (unchanged, changed) = match start {
+        Some(count) => (HashSet::new(), count < session_events.len()),
+        _ => diff_session_events(tx, session_id, source, source_id, session_events)?,
+    };
+    let start = start.unwrap_or_default();
 
     let created_at = jiff::Timestamp::now().as_millisecond();
     let mut stmt = tx.prepare(
@@ -192,7 +232,8 @@ pub(crate) fn replace_session_events(
     let mut file_stmt = tx.prepare(
         "INSERT INTO event_files(event_id, position, path, evidence_json) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for event in session_events {
+    let mut encoder = payload::Encoder::default();
+    for event in &session_events[start..] {
         if unchanged.contains(&event.event_seq) {
             continue;
         }
@@ -223,7 +264,7 @@ pub(crate) fn replace_session_events(
         payload::insert(
             tx,
             event_id,
-            &payload::encode(event.attrs_json.as_deref(), event.summary.as_deref())?,
+            &encoder.encode(event.attrs_json.as_deref(), event.summary.as_deref())?,
         )?;
         for (position, file) in event.files.iter().enumerate() {
             anyhow::ensure!(!file.path.trim().is_empty(), "file evidence requires a path");
@@ -236,6 +277,17 @@ pub(crate) fn replace_session_events(
         }
     }
 
+    let next = rollout.and_then(|delta| delta.next.as_ref());
+    if let Some(EventPrefix { digest, .. }) = prefix
+        && (changed || next.is_some())
+    {
+        tx.execute(
+            "INSERT INTO event_prefixes(session_id,event_count,digest,rollout) VALUES (?1,?2,?3,?4)
+             ON CONFLICT(session_id) DO UPDATE SET event_count=excluded.event_count,
+             digest=excluded.digest, rollout=excluded.rollout",
+            rusqlite::params![session_id, total, digest, next],
+        )?;
+    }
     if let Some(parser_version) = event_parser_version {
         tx.execute(
             "INSERT INTO event_session_state (
@@ -244,11 +296,14 @@ pub(crate) fn replace_session_events(
              )
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(session_id) DO UPDATE SET
+                source = excluded.source, source_id = excluded.source_id,
                 parser_version = excluded.parser_version,
                 source_updated_at = excluded.source_updated_at,
                 event_count = excluded.event_count,
                 synced_at = excluded.synced_at
-             WHERE event_session_state.parser_version IS NOT excluded.parser_version
+             WHERE event_session_state.source IS NOT excluded.source
+                OR event_session_state.source_id IS NOT excluded.source_id
+                OR event_session_state.parser_version IS NOT excluded.parser_version
                 OR event_session_state.source_updated_at IS NOT excluded.source_updated_at
                 OR event_session_state.event_count IS NOT excluded.event_count",
             rusqlite::params![
@@ -257,22 +312,65 @@ pub(crate) fn replace_session_events(
                 source_id,
                 parser_version,
                 source_updated_at,
-                u32::try_from(session_events.len())?,
+                u32::try_from(total)?,
                 jiff::Timestamp::now().as_millisecond(),
             ],
         )?;
     }
 
     if changed {
-        super::skill_audit_store::rebuild_session_skill_usage_from_raw_tx(
+        super::skill_audit_store::write_session_skill_usage_from_raw_tx(
             tx,
             session_id,
             source,
             session_events,
+            previous.is_some(),
         )?;
     }
 
     Ok(changed)
+}
+
+struct EventPrefix {
+    matched: Option<usize>,
+    digest: Vec<u8>,
+}
+
+fn event_prefix(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    source: &str,
+    source_id: &str,
+    events: &[RawSessionEvent],
+) -> Result<Option<EventPrefix>> {
+    use sha2::{Digest, Sha256};
+
+    if source != "codex"
+        || events.is_empty()
+        || events.iter().enumerate().any(|(i, e)| e.event_seq as usize != i)
+    {
+        return Ok(None);
+    }
+    let saved: Option<(usize, Vec<u8>)> = tx.query_row(
+        "SELECT event_count,digest FROM event_prefixes WHERE session_id=?1 AND event_count BETWEEN 1 AND ?2",
+        rusqlite::params![session_id,events.len()], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).optional()?;
+    let mut hash = Sha256::new();
+    let mut row = serde_json::to_vec(&(session_id, source, source_id))?;
+    hash.update(&row);
+    let mut matched = None;
+    for (i, event) in events.iter().enumerate() {
+        row.clear();
+        serde_json::to_writer(&mut row, event)?;
+        hash.update(&row);
+        if let Some((count, digest)) = &saved
+            && *count == i + 1
+            && hash.clone().finalize().as_slice() == digest
+        {
+            matched = Some(*count);
+        }
+    }
+    Ok(Some(EventPrefix { matched, digest: hash.finalize().to_vec() }))
 }
 
 fn diff_session_events(

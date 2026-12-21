@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 mod backfill;
 mod dirty;
 mod queries;
+mod retain;
 mod rollups;
 pub(super) use dirty::flush_dirty_usage_tx;
 
@@ -415,10 +416,15 @@ pub(super) fn replace_usage_events(
     conflict: UsageConflict,
 ) -> Result<()> {
     {
-        tx.execute(
-            "DELETE FROM usage_events WHERE session_id = ?1",
-            rusqlite::params![session_id],
-        )?;
+        let retained = match conflict {
+            UsageConflict::Reject => {
+                tx.execute("DELETE FROM usage_events WHERE session_id = ?1", [session_id])?;
+                HashSet::new()
+            }
+            UsageConflict::Update => {
+                retain::retain_usage_events(tx, session_id, source, source_id, usage_events)?
+            }
+        };
         let created_at = jiff::Timestamp::now().as_millisecond();
         let conflict = match conflict {
             UsageConflict::Reject => "",
@@ -456,6 +462,9 @@ pub(super) fn replace_usage_events(
         ))?;
         for event in usage_events {
             validate_usage_event(event)?;
+            if retained.contains(event.event_key.as_str()) {
+                continue;
+            }
             stmt.execute(rusqlite::params![
                 session_id,
                 source,
@@ -490,6 +499,7 @@ pub(super) fn replace_usage_events(
              )
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(session_id) DO UPDATE SET
+                source = excluded.source, source_id = excluded.source_id,
                 parser_version = excluded.parser_version,
                 source_updated_at = excluded.source_updated_at,
                 event_count = excluded.event_count,

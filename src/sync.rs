@@ -1,3 +1,4 @@
+mod adapter;
 mod backfill;
 mod entry;
 mod git_head;
@@ -6,6 +7,8 @@ mod reconcile;
 mod scan_cache;
 mod scope;
 mod single_session;
+#[cfg(unix)]
+mod snapshot;
 pub(crate) use entry::{
     run_cli, run_dashboard_sync_job_quiet, run_sync_job_inner, run_usage_sync_job,
     run_usage_sync_job_with_progress, scan_remote_scope,
@@ -14,7 +17,7 @@ pub(crate) use entry::{
 pub(crate) use persist::persist_raw_session_for_conformance;
 #[cfg(test)]
 use persist::{decide_existing_session_action, raw_session_metadata_changed};
-use scope::{delete_excluded_sessions_for_source, path_matches_scope, paths_match_excluded};
+use scope::{path_matches_scope, paths_match_excluded};
 pub(crate) use single_session::{
     SessionSyncFormat, run as run_single_session, scan_native_for_restore,
 };
@@ -22,7 +25,6 @@ pub(crate) use single_session::{
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use tracing::info;
 
 use crate::adapters::{self, ScanSettings};
 use crate::config::AppConfig;
@@ -183,6 +185,8 @@ impl ExistingState {
 }
 
 pub(super) struct SyncJob {
+    #[cfg(unix)]
+    checked: HashMap<String, snapshot::Checked>,
     pub(super) store: Store,
     pub(super) event_backfill: Option<EventBackfillReport>,
     pub(super) options: SyncRunOptions,
@@ -219,6 +223,8 @@ impl SyncJob {
         };
         let path_excluder = config.build_path_excluder()?;
         let mut job = Self {
+            #[cfg(unix)]
+            checked: HashMap::new(),
             store,
             event_backfill: None,
             options,
@@ -246,6 +252,9 @@ impl SyncJob {
     }
 
     pub(super) fn is_ignored_native(&mut self, source: &str, source_id: &str) -> Result<bool> {
+        if self.options.target_session.is_some() {
+            return self.store.is_native_session_ignored(source, source_id);
+        }
         if !self.ignored_native.contains_key(source) {
             let ids = self.store.ignored_native_source_ids(source)?;
             self.ignored_native.insert(source.to_string(), ids);
@@ -271,6 +280,8 @@ impl SyncJob {
         available_adapters: &[Box<dyn adapters::SourceAdapter>],
         mut on_source: Option<&mut dyn FnMut(&str)>,
     ) -> Result<()> {
+        #[cfg(unix)]
+        self.check_inventories(available_adapters)?;
         for adapter in available_adapters {
             self.sync_adapter(adapter.as_ref(), &mut on_source)?;
         }
@@ -288,144 +299,6 @@ impl SyncJob {
         let mut job = Self::new(options, store, config, available_adapters)?;
         job.run_with(available_adapters, None)?;
         Ok(job.store)
-    }
-
-    fn sync_adapter(
-        &mut self,
-        adapter: &dyn adapters::SourceAdapter,
-        on_source: &mut Option<&mut dyn FnMut(&str)>,
-    ) -> Result<()> {
-        if self.event_backfill.is_some() {
-            return self.sync_event_backfill_adapter(adapter);
-        }
-        let source_id = adapter.id();
-        let label = adapter.label();
-
-        if !self.passes_filters(adapter) {
-            return Ok(());
-        }
-
-        if !self.config.is_source_enabled(source_id) {
-            if self.options.verbose {
-                println!("Skipping {label} (filtered)");
-            }
-            return Ok(());
-        }
-
-        if let Some(on_source) = on_source.as_mut() {
-            on_source(source_id);
-        }
-
-        self.progress.begin_source(label);
-        let started = std::time::Instant::now();
-        let touched_before = self.stats.touched();
-        let out_of_scope_before = self.stats.out_of_scope;
-
-        let single_session = self.options.target_session.is_some();
-        if !single_session {
-            self.store.purge_ignored_native_sessions_for_source(source_id)?;
-        }
-        let mut purged_excluded_ids = HashSet::new();
-        if !single_session && let Some(matcher) = &self.path_excluder {
-            let n = delete_excluded_sessions_for_source(
-                &self.store,
-                source_id,
-                matcher,
-                &self.options.scope,
-                self.options.target_session.as_deref(),
-                &mut purged_excluded_ids,
-            )?;
-            self.stats.excluded_out += n;
-        }
-
-        let scan_plan = self.prepare_scan_plan(source_id)?;
-        let mut context = self.load_adapter_sync_context(source_id)?;
-        if let Some(plan) = &scan_plan {
-            context = context.with_scan_plan(plan.clone());
-        }
-        let (mut existing, repo_backfill) =
-            self.resolve_existing_state_parts(context.clone_parts())?;
-        let settings = self.scan_settings(label);
-        let mut streamed = 0;
-        let mut sink_error = None;
-        let scan = {
-            let mut sink = |raw| {
-                if sink_error.is_some() {
-                    anyhow::bail!("{label} sync stopped after a write failure");
-                }
-                self.progress.indexing(label, streamed, None);
-                match self.process_raw_session(
-                    source_id,
-                    raw,
-                    &mut existing,
-                    &mut purged_excluded_ids,
-                ) {
-                    Ok(()) => {
-                        streamed += 1;
-                        Ok(())
-                    }
-                    Err(error) => {
-                        sink_error = Some(error);
-                        anyhow::bail!("{label} sync stopped after a write failure")
-                    }
-                }
-            };
-            adapter.scan(&context.with_session_sink(&mut sink), settings)
-        };
-        if let Some(error) = sink_error {
-            return Err(error);
-        }
-        let Some(scan_result) = self.finish_scan(label, scan, streamed)? else {
-            if streamed > 0 {
-                self.record_source_run(
-                    label,
-                    started,
-                    touched_before,
-                    out_of_scope_before,
-                    streamed,
-                    Default::default(),
-                );
-            }
-            return Ok(());
-        };
-        let adapters::SyncScanOutput {
-            scan: adapters::SyncScanResult { sessions: raw_sessions, stats: scan, observations },
-            reconcile,
-        } = scan_result;
-
-        let found = streamed + raw_sessions.len();
-        for (done, raw) in (streamed..).zip(raw_sessions) {
-            self.progress.indexing(label, done, Some(found));
-            self.process_raw_session(source_id, raw, &mut existing, &mut purged_excluded_ids)?;
-        }
-        self.write_repo_backfill(source_id, repo_backfill, &existing)?;
-        self.apply_source_observations(source_id, &observations, &mut existing)?;
-        if let Some(matcher) = &self.path_excluder {
-            let n = delete_excluded_sessions_for_source(
-                &self.store,
-                source_id,
-                matcher,
-                &self.options.scope,
-                self.options.target_session.as_deref(),
-                &mut purged_excluded_ids,
-            )?;
-            self.stats.excluded_out += n;
-        }
-        for source_id in &purged_excluded_ids {
-            existing.remove(source_id);
-        }
-        if !single_session {
-            self.reconcile_source(source_id, label, reconcile, &mut existing)?;
-        }
-
-        if let Some(plan) = scan_plan
-            && plan.issues.is_empty()
-        {
-            self.store.save_scan_plan(source_id, &plan)?;
-        }
-        self.record_source_run(label, started, touched_before, out_of_scope_before, found, scan);
-        info!("{label} done");
-        Ok(())
     }
 
     fn record_source_run(
