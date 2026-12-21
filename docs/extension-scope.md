@@ -19,7 +19,10 @@ The scope has `kind`, `value`, `directory`, and `repository`. `repository` is
 null unless the selector resolves to a host-qualified remote identity. When
 present, it has `remote`, `slug`, and `name`. These are normalized identities,
 not the original Git remote URL. `directory` is the local fallback boundary,
-or null when the selection has no local directory boundary.
+or null when the selection has no local directory boundary. When an explicit
+`--project @<group>` selector resolves to a configured `project_groups` entry,
+`kind` is `"group"`, `value` is `"@<group>"`, `repository` and `directory` are
+null, and `group` carries `name` and `members`.
 
 Use `recall export --with-scope` to receive the effective selection before the
 session records. This opt-in mode emits one scope record even for zero sessions:
@@ -47,8 +50,9 @@ bodies is for analysis, not a complete transcript backup.
 These additions keep protocol version 2 and session record schema 7. Existing
 JSON fields keep their meanings. The new JSONL record requires an explicit flag.
 Extensions that intentionally use the caller's current repository can omit
-`--project` and consume the returned core scope. Global workflows still pass
-`--project all`.
+`--project` and consume the returned core scope. Omitting `--project` on
+`recall export` stays on the current repository or directory and does not expand
+to a configured project group. Global workflows still pass `--project all`.
 
 ## Usage ownership and time windows
 

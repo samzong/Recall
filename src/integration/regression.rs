@@ -3,6 +3,7 @@ mod export;
 mod export_usage;
 mod parsers;
 mod persistence;
+mod project_groups;
 mod remote_and_exclusions;
 mod search;
 mod search_scope;

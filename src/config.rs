@@ -104,11 +104,8 @@ impl AppConfig {
                 return Err(error).with_context(|| format!("failed to read {}", path.display()));
             }
         };
-        let config: Self = serde_json::from_str(&content)
-            .with_context(|| format!("failed to parse {}", path.display()))?;
-        crate::project_scope::parse_project_groups(&config.project_groups)
-            .with_context(|| format!("invalid project_groups in {}", path.display()))?;
-        Ok(config)
+        serde_json::from_str(&content)
+            .with_context(|| format!("failed to parse {}", path.display()))
     }
 
     pub(crate) fn save(&self) -> Result<()> {
@@ -150,7 +147,10 @@ impl AppConfig {
     pub(crate) fn resolved_project_groups(
         &self,
     ) -> Result<Vec<crate::project_scope::ProjectGroup>> {
+        let context = config_path()
+            .map_or_else(|_| "config.json".to_string(), |path| path.display().to_string());
         crate::project_scope::parse_project_groups(&self.project_groups)
+            .with_context(|| format!("invalid project_groups in {context}"))
     }
 
     pub(crate) fn effective_excluded_remotes(&self) -> Result<Vec<String>> {

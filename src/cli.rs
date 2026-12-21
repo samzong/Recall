@@ -36,7 +36,7 @@ enum Commands {
         source: Option<String>,
         #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
         time: Option<String>,
-        #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
+        #[arg(long, help = "Filter by a path, owner/repo, a remote URL, @group, or all")]
         project: Option<String>,
         #[arg(long, value_enum, default_value_t = crate::query::SearchFormat::Text)]
         format: crate::query::SearchFormat,
@@ -96,7 +96,7 @@ enum Commands {
         source: Option<String>,
         #[arg(
             long,
-            help = "Scope selector: a path, owner/repo, a remote URL, or all; defaults to the current directory's project"
+            help = "Scope selector: a path, owner/repo, a remote URL, @group, or all; defaults to the current directory's project"
         )]
         project: Option<String>,
     },

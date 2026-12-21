@@ -98,11 +98,14 @@ impl Store {
         self.resolve_scope_with_groups(project_filter, &groups, true)
     }
 
-    pub(crate) fn resolve_sync_scope(
+    pub(crate) fn resolve_exact_scope(
         &self,
         project_filter: Option<&str>,
     ) -> Result<ScopeResolution> {
-        let groups = AppConfig::load()?.resolved_project_groups()?;
+        let groups = match non_empty(project_filter) {
+            Some(_) => AppConfig::load()?.resolved_project_groups()?,
+            None => Vec::new(),
+        };
         self.resolve_scope_with_groups(project_filter, &groups, false)
     }
 
