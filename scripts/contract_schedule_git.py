@@ -49,7 +49,7 @@ def check_schedule_git(binary, environment):
         return
     home, env, database, _ = environment("git-timeout")
     repository = home / "repository"
-    repository.mkdir()
+    subprocess.run(["git", "init", "--quiet", str(repository)], check=True, env=env)
     sessions = Path(env["RX_HOME"]) / "sessions"
     sessions.mkdir(parents=True)
     source_id = "019a0000-0000-7000-8000-000000000003"

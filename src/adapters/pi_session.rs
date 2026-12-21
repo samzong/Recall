@@ -25,8 +25,7 @@ pub(super) use events::extract_events;
 pub(super) use messages::extract_usage_event;
 pub(super) use messages::parse_message;
 use messages::{extract_bash_execution_content, extract_content};
-pub(super) use paths::collect_entries;
-use paths::collect_entries_with_issues;
+pub(super) use paths::collect_entries_with_issues;
 #[cfg(test)]
 pub(super) use paths::decode_session_dir_name;
 use paths::extract_session_id_from_filename;
@@ -209,6 +208,7 @@ pub(super) fn parse_session_file(
             return Err(err.context(format!("failed to read {}", entry.stat_target.display())));
         }
         Err(err) => {
+            super::scan_cache::incomplete_read();
             warn!(
                 "failed to parse {} session {}: {err}",
                 format.source(),

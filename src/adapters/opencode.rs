@@ -150,7 +150,7 @@ fn open_opencode_db() -> anyhow::Result<Option<Connection>> {
     Ok(None)
 }
 
-fn opencode_db_candidates() -> Vec<std::path::PathBuf> {
+pub(crate) fn opencode_db_candidates() -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     if let Some(explicit) = paths::env_path_dir("OPENCODE_SQLITE_DB") {
         out.push(explicit);

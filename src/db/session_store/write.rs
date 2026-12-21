@@ -285,25 +285,33 @@ impl SessionWrite {
 
     pub(super) fn replace_contents(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
         let id = &self.session.id;
-        for table in ["messages", "event_session_state", "session_parent_links"] {
-            tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])?;
+        let messages = changed_messages(tx, id, &self.messages)?;
+        if self.event_parser_version.is_none() {
+            tx.execute("DELETE FROM event_session_state WHERE session_id = ?1", [id])?;
         }
-        if self.usage_parser_version.is_some() || !self.usage_events.is_empty() {
-            for table in ["usage_events", "usage_session_state"] {
-                tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])?;
-            }
+        if self.usage_parser_version.is_none() && !self.usage_events.is_empty() {
+            tx.execute("DELETE FROM usage_session_state WHERE session_id = ?1", [id])?;
         }
-        persist_session_with_usage_and_events_tx(
+        persist_session_data_tx(
             tx,
             &self.session,
-            &self.messages,
-            (&self.usage_events, self.usage_parser_version),
-            (&self.events, self.event_parser_version),
+            messages,
+            &self.usage_events,
+            self.usage_parser_version,
             &SessionTopologyWrite {
                 thread_role: self.topology.thread_role,
                 parents: &self.topology.parents,
                 parser_version: self.metadata_parser_version,
             },
+        )?;
+        super::super::event_store::write_session_events(
+            tx,
+            id,
+            (&self.session.source, &self.session.source_id),
+            &self.events,
+            self.event_parser_version,
+            self.session.updated_at,
+            self.rollout.as_ref(),
         )?;
         if self.usage_parser_version.is_some() {
             usage_store::update_source_timestamp_tx(tx, id, self.source_updated_at)?;
@@ -343,7 +351,7 @@ pub(super) fn bind_native_tx(tx: &rusqlite::Transaction<'_>, session: &Session) 
          VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(source, source_id) DO UPDATE SET
              confirmed = MAX(native_bindings.confirmed, excluded.confirmed)
-         WHERE native_bindings.session_id = excluded.session_id",
+         WHERE native_bindings.session_id = excluded.session_id AND native_bindings.confirmed < excluded.confirmed",
         rusqlite::params![session.source, session.source_id, session.id, !session.is_import],
     )?;
     let bound: String = tx.query_row(
@@ -378,6 +386,28 @@ pub(in super::super) fn persist_session_with_usage_and_events_tx(
     messages: &[Message],
     (usage_events, usage_parser_version): (&[RawUsageEvent], Option<u32>),
     (session_events, event_parser_version): (&[RawSessionEvent], Option<u32>),
+    topology: &SessionTopologyWrite<'_>,
+) -> Result<()> {
+    persist_session_data_tx(tx, session, messages, usage_events, usage_parser_version, topology)?;
+    replace_session_events(
+        tx,
+        &session.id,
+        &session.source,
+        &session.source_id,
+        session_events,
+        event_parser_version,
+        session.updated_at,
+    )?;
+
+    Ok(())
+}
+
+fn persist_session_data_tx<'a>(
+    tx: &rusqlite::Transaction<'_>,
+    session: &Session,
+    messages: impl IntoIterator<Item = &'a Message>,
+    usage_events: &[RawUsageEvent],
+    usage_parser_version: Option<u32>,
     topology: &SessionTopologyWrite<'_>,
 ) -> Result<()> {
     tx.execute(
@@ -432,20 +462,48 @@ pub(in super::super) fn persist_session_with_usage_and_events_tx(
         )?;
     }
 
-    replace_session_events(
-        tx,
-        &session.id,
-        &session.source,
-        &session.source_id,
-        session_events,
-        event_parser_version,
-        session.updated_at,
-    )?;
-
     Ok(())
 }
 
-fn insert_messages_tx(tx: &rusqlite::Transaction<'_>, messages: &[Message]) -> Result<()> {
+fn changed_messages<'a>(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    messages: &'a [Message],
+) -> Result<impl Iterator<Item = &'a Message> + use<'a>> {
+    let mut stmt = tx.prepare(
+        "SELECT id, seq, role, timestamp, content, trigram_indexed FROM messages WHERE session_id = ?1"
+    )?;
+    let mut rows = stmt.query([session_id])?;
+    let mut retained = vec![false; messages.len()];
+    let mut removed = Vec::new();
+    while let Some(row) = rows.next()? {
+        let seq = row.get::<_, i64>(1)?;
+        if let Ok(index) = usize::try_from(seq)
+            && let Some(message) = messages.get(index)
+            && i64::from(message.seq) == seq
+            && !retained[index]
+            && row.get_ref(2)?.as_str()? == message.role.as_str()
+            && row.get::<_, Option<i64>>(3)? == message.timestamp
+            && row.get_ref(4)?.as_str()? == message.content
+            && row.get::<_, Option<bool>>(5)?
+                == Some(crate::utils::text_needs_trigram(&message.content))
+        {
+            retained[index] = true;
+        } else {
+            removed.push(row.get::<_, i64>(0)?);
+        }
+    }
+    let mut delete = tx.prepare("DELETE FROM messages WHERE id = ?1")?;
+    for id in removed {
+        delete.execute([id])?;
+    }
+    Ok(messages.iter().zip(retained).filter_map(|(message, same)| (!same).then_some(message)))
+}
+
+fn insert_messages_tx<'a>(
+    tx: &rusqlite::Transaction<'_>,
+    messages: impl IntoIterator<Item = &'a Message>,
+) -> Result<()> {
     let mut stmt = tx.prepare(
         "INSERT INTO messages (session_id, role, content, timestamp, seq, trigram_indexed)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

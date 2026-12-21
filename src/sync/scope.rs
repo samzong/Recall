@@ -15,40 +15,50 @@ pub(super) fn delete_excluded_sessions_for_source(
     deleted: &mut HashSet<String>,
 ) -> Result<u32> {
     let mut count = 0;
-    for path in store.session_paths_for_source(source_id)? {
-        if target_source_id.is_some_and(|target| target != path.source_id) {
-            continue;
-        }
-        if !scope.matches(SessionScopeFields {
-            directory: path.directory.as_deref(),
-            repo_remote: path.repo_remote.as_deref(),
-            repo_slug: path.repo_slug.as_deref(),
-            repo_name: path.repo_name.as_deref(),
-        }) {
-            continue;
-        }
-        if paths_match_excluded(
-            path.directory.as_deref(),
-            path.source_file_path.as_deref(),
-            matcher,
-        ) {
-            let source_id_to_delete = path.source_id;
-            store.purge_excluded_session_data(source_id, &source_id_to_delete)?;
-            if deleted.insert(source_id_to_delete) {
-                count += 1;
+    let sessions = if let Some(target) = target_source_id {
+        let ids = store
+            .conn
+            .prepare(
+                "SELECT s.id FROM sessions s WHERE s.source = ?1 AND s.source_id = ?2
+               AND (s.is_import = 1 OR s.id = (SELECT session_id FROM native_bindings
+                                              WHERE source = ?1 AND source_id = ?2))",
+            )?
+            .query_map([source_id, target], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        store.list_sessions_by_ids(&ids)?
+    } else {
+        for path in store.session_paths_for_source(source_id)? {
+            if !scope.matches(SessionScopeFields {
+                directory: path.directory.as_deref(),
+                repo_remote: path.repo_remote.as_deref(),
+                repo_slug: path.repo_slug.as_deref(),
+                repo_name: path.repo_name.as_deref(),
+            }) {
+                continue;
+            }
+            if paths_match_excluded(
+                path.directory.as_deref(),
+                path.source_file_path.as_deref(),
+                matcher,
+            ) {
+                let source_id_to_delete = path.source_id;
+                store.purge_excluded_session_data(source_id, &source_id_to_delete)?;
+                if deleted.insert(source_id_to_delete) {
+                    count += 1;
+                }
             }
         }
-    }
-    let sources = [source_id.to_string()];
-    for session in store.list_export_sessions(
-        Some(&sources),
-        crate::db::search::TimeRange::All,
-        &ProjectScope::Global,
-        None,
-        None,
-    )? {
-        if !session.is_import || target_source_id.is_some_and(|target| target != session.source_id)
-        {
+        let sources = [source_id.to_string()];
+        store.list_export_sessions(
+            Some(&sources),
+            crate::db::search::TimeRange::All,
+            &ProjectScope::Global,
+            None,
+            None,
+        )?
+    };
+    for session in sessions {
+        if target_source_id.is_none() && !session.is_import {
             continue;
         }
         if scope.matches(SessionScopeFields {

@@ -99,7 +99,9 @@ fn scan_for_sync(
 ) -> anyhow::Result<SyncScanOutput> {
     let transcript_paths = collect_agent_transcript_paths();
     let mut transcript_meta = transcript_metadata();
+    let stores = cli_store::store_entries()?;
     let global_scan = scan_global_db(|conn| {
+        let store_ids = stores.iter().map(|entry| entry.session_id.as_str()).collect();
         scan_for_sync_conn(
             conn,
             context,
@@ -107,6 +109,7 @@ fn scan_for_sync(
             include_events,
             &transcript_paths,
             &mut transcript_meta,
+            &store_ids,
         )
     });
     let global_unavailable = global_scan.is_err();
@@ -118,11 +121,13 @@ fn scan_for_sync(
         .chain(result.observations.iter().map(|item| item.source_id.clone()))
         .collect::<HashSet<_>>();
     if global_unavailable {
+        super::scan_cache::incomplete_read();
         covered.extend(context.session_meta().keys().cloned());
         result.stats.candidates =
             result.stats.candidates.saturating_add(u32::try_from(context.session_meta().len())?);
     }
     let store_result = cli_store::scan_for_sync(
+        stores,
         context,
         since_ts,
         &covered,
@@ -155,6 +160,7 @@ fn scan_for_sync_conn(
     include_events: bool,
     transcript_paths: &HashMap<String, AgentTranscriptPath>,
     transcript_meta: &mut HashMap<String, ComposerMeta>,
+    store_ids: &HashSet<&str>,
 ) -> anyhow::Result<SyncScanResult> {
     debug_assert_eq!(context.source(), "cursor");
     let existing = context.session_meta();
@@ -167,7 +173,7 @@ fn scan_for_sync_conn(
     let metadata_state = context.metadata_state();
     let global_mtime = conn_db_mtime(conn);
     let lookup = ComposerLookup::load(conn);
-    let composer_ids = discover_composer_ids(conn)?;
+    let composer_ids = discover_composer_ids(conn, transcript_paths)?;
     let mut sessions = Vec::new();
     let mut stats = SyncScanStats::default();
     let mut observations = Vec::new();
@@ -197,8 +203,14 @@ fn scan_for_sync_conn(
         }
 
         let source_updated_at = max_opt(updated_at, global_mtime);
+        let changed = context.refresh_global
+            || context.changed_ids.contains(&composer_id)
+            || transcript_paths
+                .get(&composer_id)
+                .is_some_and(|t| context.changed_paths.contains(&t.path));
         if existing.contains_key(&composer_id)
-            && cli_store::find_store_db(&composer_id).is_none()
+            && !changed
+            && !store_ids.contains(composer_id.as_str())
             && !existing_paths
                 .get(&composer_id)
                 .and_then(|path| path.as_deref())
@@ -227,9 +239,10 @@ fn scan_for_sync_conn(
             continue;
         }
 
-        if let Some(raw) =
+        if let Some(mut raw) =
             build_raw_session(conn, &composer_id, &meta, transcript_paths, include_events)?
         {
+            raw.refresh_session_metadata |= changed && !context.refresh_global;
             stats.parsed += 1;
             sessions.push(raw);
         }
@@ -474,7 +487,10 @@ fn parse_composer_session(
     Ok(Some(session))
 }
 
-fn discover_composer_ids(conn: &Connection) -> anyhow::Result<BTreeSet<String>> {
+fn discover_composer_ids(
+    conn: &Connection,
+    transcripts: &HashMap<String, AgentTranscriptPath>,
+) -> anyhow::Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
 
     if let Some(raw) = read_item_value(conn, "composer.composerHeaders")
@@ -498,10 +514,10 @@ fn discover_composer_ids(conn: &Connection) -> anyhow::Result<BTreeSet<String>> 
     }
 
     if let Some(workspace_dir) = resolve_workspace_storage_dir() {
-        match fs::read_dir(&workspace_dir) {
+        match fs::read_dir(&workspace_dir).inspect_err(super::scan_cache::check_io) {
             Ok(entries) => {
                 for entry in entries {
-                    let entry = match entry {
+                    let entry = match entry.inspect_err(|_| super::scan_cache::incomplete_read()) {
                         Ok(entry) => entry,
                         Err(err) => {
                             tracing::warn!(
@@ -512,10 +528,15 @@ fn discover_composer_ids(conn: &Connection) -> anyhow::Result<BTreeSet<String>> 
                         }
                     };
                     let db_path = entry.path().join("state.vscdb");
-                    if !db_path.exists() {
+                    if !db_path
+                        .try_exists()
+                        .inspect_err(super::scan_cache::check_io)
+                        .unwrap_or(false)
+                    {
                         continue;
                     }
                     if let Ok(workspace_conn) = crate::adapters::open_readonly_sqlite(&db_path)
+                        .inspect_err(|_| super::scan_cache::incomplete_read())
                         && let Some(raw) = read_item_value(&workspace_conn, "composer.composerData")
                         && let Ok(value) = serde_json::from_str::<Value>(&raw)
                     {
@@ -533,9 +554,7 @@ fn discover_composer_ids(conn: &Connection) -> anyhow::Result<BTreeSet<String>> 
         }
     }
 
-    for transcript in collect_agent_transcript_paths().values() {
-        ids.insert(transcript.session_id.clone());
-    }
+    ids.extend(transcripts.keys().cloned());
 
     Ok(ids)
 }
@@ -1149,12 +1168,13 @@ fn collect_agent_transcript_paths() -> HashMap<String, AgentTranscriptPath> {
 
 fn collect_agent_transcript_paths_from_dir(projects_dir: &Path) -> Vec<AgentTranscriptPath> {
     let mut entries = Vec::new();
-    for walk_entry in WalkDir::new(projects_dir).into_iter().filter_map(std::result::Result::ok) {
+    let mut directories = HashMap::new();
+    for walk_entry in WalkDir::new(projects_dir)
+        .into_iter()
+        .filter_map(|e| e.inspect_err(|_| super::scan_cache::incomplete_read()).ok())
+    {
         let path = walk_entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") || !path.is_file() {
             continue;
         }
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -1178,7 +1198,10 @@ fn collect_agent_transcript_paths_from_dir(projects_dir: &Path) -> Vec<AgentTran
         entries.push(AgentTranscriptPath {
             session_id: stem.to_string(),
             path: path.to_path_buf(),
-            directory: agent_transcript_directory_from_path(path),
+            directory: directories
+                .entry(path.ancestors().nth(3).map(Path::to_path_buf))
+                .or_insert_with(|| agent_transcript_directory_from_path(path))
+                .clone(),
         });
     }
     entries
@@ -1287,6 +1310,7 @@ fn build_agent_cwd_map(db_path: Option<&Path>) -> HashMap<String, String> {
     match read_agent_cwd_map(db_path) {
         Ok(map) => map,
         Err(err) => {
+            crate::adapters::scan_cache::incomplete_read();
             debug!("cursor cwd map unavailable from {}: {err}", db_path.display());
             HashMap::new()
         }
@@ -1337,6 +1361,7 @@ fn read_item_value(conn: &Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM ItemTable WHERE key = ?1", [key], |row| {
         row.get::<_, String>(0)
     })
+    .inspect_err(super::scan_cache::check_query)
     .ok()
 }
 
@@ -1458,6 +1483,7 @@ fn read_disk_kv(conn: &Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM cursorDiskKV WHERE key = ?1", [key], |row| {
         row.get::<_, String>(0)
     })
+    .inspect_err(super::scan_cache::check_query)
     .ok()
 }
 
@@ -1603,6 +1629,7 @@ mod tests {
                 true,
                 &HashMap::new(),
                 &mut HashMap::new(),
+                &HashSet::new(),
             )
             .unwrap();
             assert_eq!(result.sessions.len(), count);
@@ -1677,6 +1704,7 @@ mod tests {
             false,
             &transcript_paths,
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -1729,6 +1757,7 @@ mod tests {
             true,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -1752,6 +1781,7 @@ mod tests {
             true,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert_eq!(reparsed.sessions.len(), 1);
@@ -1772,6 +1802,7 @@ mod tests {
             true,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert_eq!(stored.updated_at, Some(source_updated_at));
@@ -2427,6 +2458,7 @@ mod tests {
             true,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert_eq!(initial.sessions.len(), 1);
@@ -2444,6 +2476,7 @@ mod tests {
             true,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert!(steady.sessions.is_empty());
@@ -2495,6 +2528,7 @@ mod tests {
             false,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert_eq!(wal_usage.sessions.len(), 1);
@@ -2525,6 +2559,7 @@ mod tests {
             false,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert!(steady_usage.sessions.is_empty());
@@ -2537,6 +2572,7 @@ mod tests {
             true,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert_eq!(wal_full.sessions.len(), 1);
@@ -2553,6 +2589,7 @@ mod tests {
             true,
             &HashMap::new(),
             &mut HashMap::new(),
+            &HashSet::new(),
         )
         .unwrap();
         assert!(post_wal.sessions.is_empty());

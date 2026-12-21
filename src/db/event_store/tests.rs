@@ -46,6 +46,22 @@ fn unchanged_events_preserve_ids_and_produce_no_writes() {
 }
 
 #[test]
+fn invalid_payload_cannot_be_hidden_by_an_unchanged_event_prefix() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_session(&session("diff")).unwrap();
+    let mut events = vec![RawSessionEvent { event_seq: 0, ..session_event("file_write") }];
+    write(&store, &events);
+    store.conn.execute("UPDATE session_event_payloads SET body=x'00'", []).unwrap();
+    events.push(RawSessionEvent { event_seq: 1, ..session_event("file_write") });
+    let tx = store.conn.unchecked_transaction().unwrap();
+    assert!(
+        replace_session_events(&tx, "diff", "codex", "diff", &events, Some(1), Some(2)).is_err()
+    );
+    drop(tx);
+    assert_eq!(ids(&store).len(), 1);
+}
+
+#[test]
 fn every_persisted_event_field_and_file_change_replaces_only_that_event() {
     let store = Store::open_in_memory().unwrap();
     store.insert_session(&session("diff")).unwrap();

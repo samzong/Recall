@@ -18,10 +18,17 @@ pub(crate) struct AdapterSyncContext<'a> {
     metadata_state: HashMap<String, ParserStateMeta>,
     usage_only: bool,
     force: Cell<bool>,
+    pub(crate) changed_paths: HashSet<std::path::PathBuf>,
+    pub(crate) changed_ids: HashSet<String>,
+    pub(crate) refresh_global: bool,
+    #[cfg(unix)]
+    pub(crate) target_files: Option<std::rc::Rc<super::scan_cache::TargetFiles>>,
+    pub(crate) rollout_cache: Option<std::rc::Rc<super::codex::RolloutCache>>,
     scan_plan: Option<std::sync::Arc<super::scan_cache::ScanPlan>>,
     session_sink: Option<RefCell<&'a mut super::SessionSink<'a>>>,
 }
 
+#[derive(Default)]
 pub(crate) struct AdapterSyncContextParts {
     pub(crate) session_meta: HashMap<String, IndexedSessionMeta>,
     pub(crate) session_paths: HashMap<String, SessionPath>,
@@ -57,6 +64,12 @@ impl<'a> AdapterSyncContext<'a> {
             metadata_state,
             usage_only: false,
             force: Cell::new(false),
+            changed_paths: HashSet::new(),
+            changed_ids: HashSet::new(),
+            refresh_global: false,
+            #[cfg(unix)]
+            target_files: None,
+            rollout_cache: None,
             scan_plan: None,
             session_sink: None,
         }

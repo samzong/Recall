@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Role {
     User,
     Assistant,
@@ -118,7 +118,7 @@ impl std::str::FromStr for ParentRelation {
 }
 
 /// Parent identity is `(source, source_id)`; the parent may not be indexed locally.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ParentLink {
     pub(crate) relation: ParentRelation,
     pub(crate) source: String,
@@ -219,14 +219,14 @@ pub(crate) mod test_support {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ExcludedCodexUsage {
     pub(crate) timestamp: i64,
     pub(crate) total: [i64; 5],
     pub(crate) last: [i64; 5],
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RawUsageEvent {
     pub(crate) event_key: String,
     pub(crate) event_seq: u32,

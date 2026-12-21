@@ -1,5 +1,6 @@
 #[path = "scan_cache.rs"]
 mod scan_cache;
+#[cfg(test)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -152,6 +153,7 @@ pub(crate) fn compaction_plan_from_pages(
 }
 
 impl Store {
+    #[cfg(test)]
     pub(super) fn parser_state_map(
         &self,
         sql: &str,

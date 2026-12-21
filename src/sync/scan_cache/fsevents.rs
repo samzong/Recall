@@ -67,8 +67,12 @@ impl<B: Backend> Drop for Owned<'_, B> {
     }
 }
 
+pub(in crate::sync) fn current_event_id() -> u64 {
+    unsafe { FSEventsGetCurrentEventId() }
+}
+
 pub(super) fn identity(path: &Path, metadata: &std::fs::Metadata) -> Result<(String, u64, u64)> {
-    let barrier = unsafe { FSEventsGetCurrentEventId() };
+    let barrier = current_event_id();
     let uuid = Owned::new(&Native, unsafe {
         FSEventsCopyUUIDForDevice(metadata.dev().try_into().context("invalid device number")?)
     })?;

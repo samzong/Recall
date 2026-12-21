@@ -23,10 +23,14 @@ struct SubagentMeta {
 
 fn read_claude_subagent_meta(path: &Path) -> SubagentMeta {
     let meta_path = path.with_extension("meta.json");
-    let Ok(content) = fs::read_to_string(&meta_path) else {
+    let Ok(content) =
+        fs::read_to_string(&meta_path).inspect_err(crate::adapters::scan_cache::check_io)
+    else {
         return SubagentMeta::default();
     };
-    let Ok(v) = serde_json::from_str::<Value>(&content) else {
+    let Ok(v) = serde_json::from_str::<Value>(&content)
+        .inspect_err(|_| crate::adapters::scan_cache::incomplete_read())
+    else {
         return SubagentMeta::default();
     };
     let trimmed = |key: &str| {

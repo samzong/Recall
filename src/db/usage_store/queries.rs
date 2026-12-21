@@ -1,9 +1,12 @@
+#[cfg(test)]
 use std::collections::HashMap;
 
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 
-use super::super::store::{ParserStateMeta, Store};
+#[cfg(test)]
+use super::super::store::ParserStateMeta;
+use super::super::store::Store;
 use super::dirty::flush_dirty_usage_tx;
 use super::{
     PersistedUsage, UsageConflict, UsageDedup, UsageOwnership, codex_mirror_row_suppressed,
@@ -13,6 +16,7 @@ use super::{
 use crate::types::{ExcludedCodexUsage, RawUsageEvent, SessionUsageEventRecord, UsageEventRecord};
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn usage_state_meta_map(
         &self,
         source: &str,

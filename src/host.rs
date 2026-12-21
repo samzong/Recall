@@ -20,22 +20,28 @@ struct ObservedLocation {
 }
 
 impl HostObservationState {
-    pub(crate) fn load(conn: &rusqlite::Connection, source: &str, host: &Host) -> Result<Self> {
+    pub(crate) fn load(
+        conn: &rusqlite::Connection,
+        source: &str,
+        host: &Host,
+        target: Option<&str>,
+    ) -> Result<Self> {
         use rusqlite::OptionalExtension;
         let stored_host = conn
             .query_row("SELECT id, name, revision FROM hosts WHERE id = ?1", [&host.id], |row| {
                 Ok(Host { id: row.get(0)?, name: row.get(1)?, revision: row.get(2)? })
             })
             .optional()?;
-        let mut stmt = conn.prepare(
+        let filter = if target.is_some() { "n.source_id = ?3" } else { "?3 IS NULL" };
+        let mut stmt = conn.prepare(&format!(
             "SELECT n.source_id, n.session_id, n.confirmed, l.directory,
                     l.source_file_path, l.observed_at
              FROM native_bindings n LEFT JOIN session_locations l
                ON l.session_id = n.session_id AND l.host_id = ?2
-             WHERE n.source = ?1",
-        )?;
+             WHERE n.source = ?1 AND {filter}",
+        ))?;
         let natives = stmt
-            .query_map(rusqlite::params![source, host.id], |row| {
+            .query_map(rusqlite::params![source, host.id, target], |row| {
                 let observed_at: Option<i64> = row.get(5)?;
                 Ok((
                     row.get(0)?,

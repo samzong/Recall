@@ -1,6 +1,7 @@
+use super::scope::delete_excluded_sessions_for_source;
 use super::{
     BackfillPlan, ExistingSessionAction, SyncJob, SyncRunOptions, decide_existing_session_action,
-    delete_excluded_sessions_for_source, raw_session_metadata_changed,
+    raw_session_metadata_changed,
 };
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::{

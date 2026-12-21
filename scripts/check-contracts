@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import queue
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -18,6 +17,7 @@ import tomllib
 sys.dont_write_bytecode = True
 from contract_boundaries import check_boundaries
 from contract_export_wait import check_export_wait, check_initial_sync
+from contract_incremental_sync import check_codex_edits, check_rx_append
 from contract_v1_surface import check_v1_surface, isolated_env
 from contract_windows import prepare_profile
 
@@ -251,7 +251,11 @@ def main():
         env = isolated_env(home, os.environ)
         sessions = home / "rx" / "sessions"
         sessions.mkdir(parents=True)
-        shutil.copyfile(ROOT / "tests" / "fixtures" / "rx-agent" / f"{ID}.jsonl", sessions / f"{ID}.jsonl")
+        fixture = ROOT / "tests" / "fixtures" / "rx-agent" / f"{ID}.jsonl"
+        transcript = sessions / fixture.name
+        turns = fixture.read_bytes().splitlines(keepends=True)
+        transcript.write_bytes(b"".join(turns[:5]))
+        os.utime(transcript, (1792922404, 1792922404))
 
         def run(*arguments, success=True):
             result = subprocess.run([str(binary), *arguments], env=env, cwd=home,
@@ -264,9 +268,14 @@ def main():
             subprocess.run([sys.executable, ROOT / "examples" / "consume.py"], cwd=home,
                            env=dict(env, RECALL_BIN=str(binary)), check=True, timeout=60)
         check_initial_sync(run)
+        if sys.platform == "win32":
+            database = Path(env["APPDATA"]) / "recall" / "recall.db"
+        else:
+            database, = home.rglob("recall.db")
+        check_rx_append(database, run, transcript, turns, ID)
         info = json.loads(run("info", "--format", "json").stdout)
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 38}, info
+        assert info["schemas"] == {"export_record": 7, "database": 41}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed
@@ -329,10 +338,6 @@ def main():
         assert usage_projects["summary"]["tokens"] == usage_global["summary"]["tokens"]
         missing = run("session", "show", "--id", "missing-contract-session", "--format", "json", success=False)
         assert not missing.stdout and missing.stderr, missing
-        if sys.platform == "win32":
-            database = Path(env["APPDATA"]) / "recall" / "recall.db"
-        else:
-            database, = home.rglob("recall.db")
         check_session_duration(run, database, session_id)
         with session_database(database) as connection:
             connection.execute("UPDATE sessions SET repo_remote = 'github.com/recall/contract'")
@@ -352,6 +357,8 @@ def main():
             "operation_id": operation_id,
             "session_key": hashlib.sha256(session_id.encode()).hexdigest(),
         }], page
+        if os.name == "posix":
+            check_codex_edits(home, database, run, ID)
         with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute(f"PRAGMA user_version = {info['schemas']['database'] + 1}")
         before = database.read_bytes()
