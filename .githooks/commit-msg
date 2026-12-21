@@ -1,22 +1,25 @@
 #!/bin/sh
+set -eu
+
+if git diff --cached --quiet -- Cargo.toml; then
+    exit 0
+fi
 
 workspace_version() {
-    awk '
-        /^\[workspace\.package\]$/ { in_workspace_package = 1; next }
-        /^\[/ { in_workspace_package = 0 }
-        in_workspace_package && $1 == "version" {
-            gsub(/"/, "", $3)
-            print $3
-            exit
-        }
-    '
+    git show "$1:Cargo.toml" | python3 -c 'import sys, tomllib
+print(tomllib.load(sys.stdin.buffer)["workspace"]["package"]["version"])'
 }
 
-head_version=$(git show HEAD:Cargo.toml 2>/dev/null | workspace_version)
-index_version=$(git show :Cargo.toml 2>/dev/null | workspace_version)
+head_version=$(workspace_version HEAD)
+index_version=$(workspace_version "")
 
-if [ -z "$head_version" ] || [ -z "$index_version" ] || [ "$head_version" = "$index_version" ]; then
+if [ "$head_version" = "$index_version" ]; then
     exit 0
+fi
+
+if [ "$(git symbolic-ref --quiet HEAD)" != "refs/heads/release/v$index_version" ]; then
+    printf "Commit the version change on release/v%s.\n" "$index_version" >&2
+    exit 1
 fi
 
 subject=$(sed -n '1p' "$1")

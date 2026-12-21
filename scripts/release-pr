@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tomllib
+
+VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?"
+CHECKS = {"governance", "linux", "macos", "msrv", "windows", "merge-gate"}
+FILES = {"Cargo.toml", "Cargo.lock", "CHANGELOG.md"}
+
+
+def require(condition, message):
+    if not condition:
+        sys.exit(message)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).rstrip("\n")
+
+
+def fetch(remote):
+    upstream = f"refs/remotes/{remote}/main"
+    git("fetch", "--tags", remote, f"refs/heads/main:{upstream}")
+    return git("rev-parse", upstream)
+
+
+def require_unused(remote, *refs):
+    for ref in refs:
+        require(not git("for-each-ref", "--format=%(refname)", ref), f"{ref} already exists locally.")
+        require(not git("ls-remote", "--refs", remote, ref), f"{ref} already exists on {remote}.")
+
+
+def validate_commit(sha, version, signoff=None):
+    manifest = tomllib.loads(git("show", f"{sha}:Cargo.toml"))
+    lock = tomllib.loads(git("show", f"{sha}:Cargo.lock"))
+    require(manifest["workspace"]["package"]["version"] == version,
+            f"Cargo.toml at {sha} does not match {version}.")
+    versions = [p["version"] for p in lock["package"] if p["name"] == "recall" and "source" not in p]
+    require(versions == [version], f"Cargo.lock at {sha} does not match {version}.")
+    changelog = git("show", f"{sha}:CHANGELOG.md")
+    require(changelog.partition("\n")[0] == "# Changelog", f"Invalid CHANGELOG.md title at {sha}.")
+    sections = [part for part in changelog.split("\n## [")[1:] if part.startswith(f"{version}]")]
+    require(len(sections) == 1 and sections[0].partition("\n")[2].strip(),
+            f"Expected one non-empty release section for {version} at {sha}.")
+    expected = f"chore(release): bump to v{version}"
+    subject = git("log", "-1", "--format=%s", sha)
+    suffix = "" if signoff else r"(?: \(#[1-9][0-9]*\))?"
+    require(re.fullmatch(re.escape(expected) + suffix, subject), f"Invalid release subject at {sha}.")
+    if signoff:
+        trailers = git("log", "-1", "--format=%(trailers:key=Signed-off-by,valueonly)", sha)
+        require(signoff in trailers.splitlines(), f"Missing Signed-off-by trailer at {sha}.")
+    return subject
+
+
+def prepare(args):
+    require(args.target in ("major", "minor", "patch", "alpha", "beta", "rc")
+            or re.fullmatch(VERSION, args.target), "Specify a release level or version.")
+    require(not git("status", "--porcelain", "--untracked-files=all"), "Start with a clean worktree and index.")
+    base = git("rev-parse", "HEAD")
+    if args.execute:
+        hooks = Path(git("rev-parse", "--git-path", "hooks"))
+        require(hooks.resolve() == Path(".githooks").resolve()
+                and all(os.access(hooks / hook, os.X_OK) for hook in ("prepare-commit-msg", "commit-msg")),
+                "Run git config core.hooksPath .githooks and make both commit hooks executable.")
+        name, email = (git("config", "--default", "", "--get", key) for key in ("user.name", "user.email"))
+        require(name.strip() and email.strip(), "Set git user.name and user.email before the release.")
+        upstream = fetch(args.remote)
+    else:
+        upstream = git("ls-remote", "--refs", args.remote, "refs/heads/main").partition("\t")[0]
+    require(base == upstream, f"Start at the current tip of {args.remote}/main.")
+    preview = subprocess.run(["cargo", "release", args.target, "--allow-branch", "*"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(preview.stdout, end="", flush=True)
+    matches = re.findall(rf"^regenerate-changelog: CHANGELOG.md validated for v({VERSION}) \(dry run\)$",
+                         preview.stdout, re.MULTILINE)
+    require(preview.returncode == 0 and len(matches) == 1, "The release preview failed.")
+    version, = matches
+    tag = f"refs/tags/v{version}"
+    branch = f"release/v{version}"
+    require_unused(args.remote, tag, f"refs/heads/{branch}")
+    if not args.execute:
+        print(f"Preview only. The release branch will be {branch}.")
+        return
+    main = git("rev-parse", "refs/heads/main")
+    git("switch", "-c", branch, base)
+    try:
+        subprocess.run(["cargo", "release", version, "--execute", "--no-confirm"], check=True)
+        sha = git("rev-parse", "HEAD")
+        require(git("symbolic-ref", "HEAD") == f"refs/heads/{branch}"
+                and git("show", "-s", "--format=%P", sha) == base
+                and set(git("diff", "--name-only", base, sha).splitlines()) == FILES
+                and not git("status", "--porcelain"), "Expected one clean release commit.")
+        validate_commit(sha, version, f"{name} <{email}>")
+        require(git("rev-parse", "refs/heads/main") == main, "The local main branch changed.")
+        require_unused(args.remote, tag)
+    except (SystemExit, Exception):
+        if git("rev-parse", "HEAD") == base and git("symbolic-ref", "-q", "HEAD") == f"refs/heads/{branch}":
+            git("restore", "--source=HEAD", "--staged", "--worktree", "--", *FILES)
+            git("switch", "-")
+            git("update-ref", "-d", f"refs/heads/{branch}", base)
+        raise
+    print(f"Open a PR from {branch} to main. Wait for CI, review and all five Release rehearsal builds.")
+    print("Use land to squash the PR. Copy the merge SHA from the merged PR.")
+    print(f"make release-tag VERSION={version} SHA=<merged_main_sha> EXECUTE=1")
+
+
+def provenance(repo, sha):
+    def pages(endpoint):
+        response = subprocess.check_output(
+            ["gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
+             f"repos/{repo}/commits/{sha}/{endpoint}"], text=True)
+        return json.loads(response)
+
+    prs = [pr["number"] for page in pages("pulls") for pr in page
+           if pr["merged_at"] and pr["base"]["ref"] == "main" and pr["merge_commit_sha"] == sha
+           and pr["base"]["repo"]["full_name"].lower() == repo.lower()]
+    require(prs, f"No merged PR on {repo} main has merge commit {sha}.")
+    runs = [run for page in pages("check-runs") for run in page["check_runs"]]
+    for name in sorted(CHECKS):
+        matching = [run for run in runs if run["name"] == name]
+        require(matching and all(run["app"]["id"] == 15368 and run["head_sha"] == sha
+                                 and run["status"] == "completed" and run["conclusion"] == "success"
+                                 for run in matching), f"GitHub Actions did not pass {name} at {sha}.")
+    return prs[0]
+
+
+def tag_release(args):
+    require(re.fullmatch("v?" + VERSION, args.version), "Specify a valid release version.")
+    version = args.version.removeprefix("v")
+    tag = f"v{version}"
+    ref = f"refs/tags/{tag}"
+    sha = args.sha
+    require(re.fullmatch("[0-9a-f]{40}", sha), "Specify the full 40-digit merge SHA.")
+    url = git("remote", "get-url", args.remote)
+    require(git("remote", "get-url", "--push", "--all", args.remote) == url,
+            "Use one URL for both fetch and push.")
+    match = re.fullmatch(r"(?:https://|ssh://git@|git@)github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?", url)
+    repo = args.repo or (match[1] if match else "samzong/Recall")
+    require(re.fullmatch(r"[\w-]+/[\w.-]+", repo) and (not match or match[1].lower() == repo.lower()),
+            "Specify the GitHub repository for this remote.")
+    require_unused(args.remote, ref)
+    upstream = fetch(args.remote)
+    require(git("rev-parse", "--verify", f"{sha}^{{commit}}") == sha, f"{sha} is not a commit.")
+    require(subprocess.run(["git", "merge-base", "--is-ancestor", sha, upstream]).returncode == 0,
+            f"{sha} is not on {args.remote}/main.")
+    subject = validate_commit(sha, version)
+    pr = provenance(repo, sha)
+    print(f"version={version} tag={tag} sha={sha} subject={subject} pr={repo}#{pr} "
+          f"ci={','.join(sorted(CHECKS))} remote={args.remote}")
+    if args.execute:
+        require_unused(args.remote, ref)
+        git("tag", "-a", tag, "-m", tag, sha)
+        require(git("rev-parse", f"{ref}^{{commit}}") == sha, f"{tag} does not point to {sha}.")
+        git("push", "--no-follow-tags", args.remote, f"{ref}:{ref}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(required=True)
+    prep = commands.add_parser("prepare")
+    prep.add_argument("target")
+    prep.set_defaults(run=prepare)
+    tag = commands.add_parser("tag")
+    tag.add_argument("--version", required=True)
+    tag.add_argument("--sha", required=True)
+    tag.add_argument("--repo")
+    tag.set_defaults(run=tag_release)
+    for command in (prep, tag):
+        command.add_argument("--remote", default="origin")
+        command.add_argument("--execute", action="store_true", default=os.getenv("EXECUTE") == "1")
+    args = parser.parse_args()
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+    require(not git("rev-parse", "--show-prefix"), "Run scripts/release-pr from the repository root.")
+    require(args.remote in git("remote").splitlines() and not args.remote.startswith("-"), "Unknown Git remote.")
+    args.run(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"{error.cmd[0]} {error.cmd[1]} failed with exit code {error.returncode}.")
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        sys.exit(f"Cannot validate the release. {error}")

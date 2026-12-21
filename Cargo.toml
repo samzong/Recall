@@ -17,6 +17,9 @@ resolver = "3"
 version = "1.2.0"
 
 [workspace.metadata.release]
+tag = false
+push = false
+allow-branch = ["release/v*"]
 pre-release-commit-message = "chore(release): bump to v{{version}}"
 
 [dependencies]
@@ -87,12 +90,9 @@ required-features = ["bench"]
 [package.metadata.release]
 publish = false
 verify = false
-push-remote = "origin"
+tag = false
+push = false
 pre-release-commit-message = "chore(release): bump to v{{version}}"
-tag-message = "v{{version}}"
-tag-name = "v{{version}}"
-# Writes the changelog entry into the release commit. Requires git-cliff; the
-# hook fails loudly if it is missing.
 pre-release-hook = ["scripts/regenerate-changelog", "{{version}}"]
 
 [lints.rust]
