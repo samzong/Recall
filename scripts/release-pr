@@ -130,7 +130,7 @@ def provenance(repo, sha):
 
 def release_repository(url, requested):
     slug = r"[a-z0-9-]+/[a-z0-9._-]+?"
-    github = (r"(?:https://(?:[^/@:]+@)?github\.com(?::443)?/|git@github\.com:"
+    github = (r"(?:https://(?:[a-z0-9._-]+@)?github\.com(?::443)?/|git@github\.com:"
               r"|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)")
     match = re.fullmatch(github + f"({slug})" + r"(?:\.git)?/?", url, re.ASCII | re.IGNORECASE)
     if match:
