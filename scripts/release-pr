@@ -104,7 +104,7 @@ def prepare(args):
             git("switch", "-")
             git("update-ref", "-d", f"refs/heads/{branch}", base)
         raise
-    print(f"Open a PR from {branch} to main. Wait for CI, review and all five Release rehearsal builds.")
+    print(f"Open a PR from {branch} to main. Wait for review and CI, including rehearsal / verify.")
     print("Use land to squash the PR. Copy the merge SHA from the merged PR.")
     print(f"make release-tag VERSION={version} SHA=<merged_main_sha> EXECUTE=1")
 

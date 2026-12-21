@@ -157,7 +157,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 - Before tagging, make sure that `CHANGELOG.md` contains a non-empty section for the target version.
 - `.github/workflows/release.yml` owns tag validation, cross-target `scripts/release-smoke archive` execution, cross-version upgrade checks, and publication.
 - Release artifacts must come from the same commit that passed the gate.
-- Before a release, run Release rehearsal. All five hosts must run the archive and upgrade an index.
+- Wait for `rehearsal / verify` in the release PR before merging. All five hosts must run the archive and upgrade an index.
   Both Linux targets must build and run in separate AlmaLinux 8 containers with glibc 2.28.
 - After tagging, make sure that `release.yml` tests, builds and publishes the same commit.
   Download all five archives and `SHA256SUMS` into one directory.
