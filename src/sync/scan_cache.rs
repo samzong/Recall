@@ -11,6 +11,7 @@ use crate::adapters::scan_cache::{ScanFile, ScanPlan, ScanRoot};
 use crate::project_scope::ProjectScope;
 
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "Bind Core Foundation and FSEvents for change tracking")]
 mod fsevents;
 #[cfg(target_os = "macos")]
 pub(super) use fsevents::current_event_id;

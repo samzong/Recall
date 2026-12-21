@@ -67,7 +67,7 @@ bench: ## Run local benchmarks
 .PHONY: doc
 
 doc: ## Generate API documentation
-	$(CARGO) doc --locked --workspace --no-deps
+	$(CARGO) doc --locked --workspace --no-deps --all-features --document-private-items
 
 # ── Install ──────────────────────────────────────────────────────────────────
 

@@ -9,6 +9,7 @@ import sys
 import tomllib
 
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?"
+SLUG = r"[a-z0-9-]+/[a-z0-9._-]+?"
 CHECKS = {"governance", "linux", "macos", "msrv", "windows", "merge-gate"}
 FILES = {"Cargo.toml", "Cargo.lock", "CHANGELOG.md"}
 
@@ -103,36 +104,61 @@ def prepare(args):
             git("switch", "-")
             git("update-ref", "-d", f"refs/heads/{branch}", base)
         raise
-    print(f"Open a PR from {branch} to main. Wait for CI, review and all five Release rehearsal builds.")
+    print(f"Open a PR from {branch} to main. Wait for review and CI, including rehearsal / verify.")
     print("Use land to squash the PR. Copy the merge SHA from the merged PR.")
     print(f"make release-tag VERSION={version} SHA=<merged_main_sha> EXECUTE=1")
 
 
-def provenance(repo, sha):
-    def pages(endpoint):
-        response = subprocess.check_output(
-            ["gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
-             f"repos/{repo}/commits/{sha}/{endpoint}"], text=True)
-        return json.loads(response)
+def pages(repo, endpoint):
+    response = subprocess.check_output(
+        ["gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
+         f"repos/{repo}/{endpoint}"], text=True)
+    return json.loads(response)
 
-    prs = [pr["number"] for page in pages("pulls") for pr in page
-           if pr["merged_at"] and pr["base"]["ref"] == "main" and pr["merge_commit_sha"] == sha
-           and pr["base"]["repo"]["full_name"].lower() == repo.lower()]
-    require(prs, f"No merged PR on {repo} main has merge commit {sha}.")
-    runs = [run for page in pages("check-runs") for run in page["check_runs"]]
-    for name in sorted(CHECKS):
+
+def require_checks(repo, sha, checks):
+    runs = [run for page in pages(repo, f"commits/{sha}/check-runs") for run in page["check_runs"]]
+    suites = {}
+    for name in sorted(checks):
         matching = [run for run in runs if run["name"] == name]
         require(matching and all(run["app"]["id"] == 15368 and run["head_sha"] == sha
                                  and run["status"] == "completed" and run["conclusion"] == "success"
                                  for run in matching), f"GitHub Actions did not pass {name} at {sha}.")
-    return prs[0]
+        suites[name] = {run["check_suite"]["id"] for run in matching}
+    return suites
+
+
+def require_rehearsal(repo, head):
+    suites = require_checks(repo, head, {"merge-gate", "pull-request", "rehearsal / verify"})
+    endpoint = f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}"
+    ci = {run["check_suite_id"] for page in pages(repo, endpoint) for run in page["workflow_runs"]
+          if run["path"] == ".github/workflows/ci.yml" and run["event"] == "pull_request"
+          and run["head_sha"] == head and run["conclusion"] == "success"}
+    require(ci & suites["merge-gate"] & suites["rehearsal / verify"],
+            f"No successful PR CI run includes both the rehearsal and merge gate at {head}.")
+
+
+def provenance(repo, sha, upstream):
+    require(subprocess.run(["git", "merge-base", "--is-ancestor", sha, upstream]).returncode == 0,
+            f"{sha} is not on {repo} main.")
+    prs = [pr for page in pages(repo, f"commits/{sha}/pulls") for pr in page
+           if pr["merged_at"] and pr["base"]["ref"] == "main" and pr["merge_commit_sha"] == sha
+           and pr["base"]["repo"]["full_name"].lower() == repo.lower()]
+    require(len(prs) == 1, f"Expected one merged PR on {repo} main for {sha}.")
+    require_checks(repo, sha, CHECKS)
+    require_rehearsal(repo, prs[0]["head"]["sha"])
+    return prs[0]["number"]
+
+
+def validate_repo(repo):
+    require(re.fullmatch(SLUG, repo, re.ASCII | re.IGNORECASE) and repo.split("/")[1] not in (".", ".."),
+            "Specify a valid GitHub owner and repository.")
 
 
 def release_repository(url, requested):
-    slug = r"[a-z0-9-]+/[a-z0-9._-]+?"
     github = (r"(?:https://(?:[a-z0-9._-]+@)?github\.com(?::443)?/|git@github\.com:"
               r"|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)")
-    match = re.fullmatch(github + f"({slug})" + r"(?:\.git)?/?", url, re.ASCII | re.IGNORECASE)
+    match = re.fullmatch(github + f"({SLUG})" + r"(?:\.git)?/?", url, re.ASCII | re.IGNORECASE)
     if match:
         repo = match[1]
         require(requested is None or requested.lower() == repo.lower(),
@@ -141,8 +167,7 @@ def release_repository(url, requested):
         require(Path(url).is_absolute() and Path(url).is_dir() and requested,
                 "Use a GitHub remote or specify --repo for a local directory.")
         repo = requested
-    require(re.fullmatch(slug, repo, re.ASCII | re.IGNORECASE) and repo.split("/")[1] not in (".", ".."),
-            "Specify a valid GitHub owner and repository.")
+    validate_repo(repo)
     return repo
 
 
@@ -160,10 +185,8 @@ def tag_release(args):
     require_unused(args.remote, ref)
     upstream = fetch(args.remote)
     require(git("rev-parse", "--verify", f"{sha}^{{commit}}") == sha, f"{sha} is not a commit.")
-    require(subprocess.run(["git", "merge-base", "--is-ancestor", sha, upstream]).returncode == 0,
-            f"{sha} is not on {args.remote}/main.")
     subject = validate_commit(sha, version)
-    pr = provenance(repo, sha)
+    pr = provenance(repo, sha, upstream)
     print(f"version={version} tag={tag} sha={sha} subject={subject} pr={repo}#{pr} "
           f"ci={','.join(sorted(CHECKS))} remote={args.remote}")
     if args.execute:
@@ -171,6 +194,13 @@ def tag_release(args):
         git("tag", "-a", tag, "-m", tag, sha)
         require(git("rev-parse", f"{ref}^{{commit}}") == sha, f"{tag} does not point to {sha}.")
         git("push", "--no-follow-tags", args.remote, f"{ref}:{ref}")
+
+
+def verify_release(args):
+    validate_repo(args.repo)
+    require(git("rev-parse", "HEAD") == args.sha, "Expected the checked-out release commit.")
+    pr = provenance(args.repo, args.sha, "refs/remotes/origin/main")
+    print(f"Verified {args.repo}#{pr} at {args.sha}.")
 
 
 def main():
@@ -184,13 +214,18 @@ def main():
     tag.add_argument("--sha", required=True)
     tag.add_argument("--repo", default=os.getenv("RELEASE_REPO"))
     tag.set_defaults(run=tag_release)
+    verify = commands.add_parser("verify")
+    verify.add_argument("--repo", required=True)
+    verify.add_argument("--sha", required=True)
+    verify.set_defaults(run=verify_release)
     for command in (prep, tag):
         command.add_argument("--remote", default="origin")
         command.add_argument("--execute", action="store_true", default=os.getenv("EXECUTE") == "1")
     args = parser.parse_args()
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     require(not git("rev-parse", "--show-prefix"), "Run scripts/release-pr from the repository root.")
-    require(args.remote in git("remote").splitlines() and not args.remote.startswith("-"), "Unknown Git remote.")
+    if hasattr(args, "remote"):
+        require(args.remote in git("remote").splitlines() and not args.remote.startswith("-"), "Unknown Git remote.")
     args.run(args)
 
 

@@ -21,17 +21,20 @@ jobs:
   validate:
     permissions:
       contents: read
+      pull-requests: read
+      checks: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       validated_sha: ${{ steps.release.outputs.sha }}
-      baseline: ${{ steps.baseline.outputs.tag }}
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           ref: ${{ env.RELEASE_REF }}
+          fetch-depth: 0
 
       - name: Validate release tag
         id: release
@@ -80,13 +83,11 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
 
-      - id: baseline
+      - name: Verify the merged release PR and its checks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=$(python3 scripts/release-smoke resolve-upgrade-tag --repo "$GITHUB_REPOSITORY" --target-tag "$RELEASE_TAG")
-          test -n "$tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          SHA: ${{ steps.release.outputs.sha }}
+        run: python3 scripts/release-pr verify --repo "$GITHUB_REPOSITORY" --sha "$SHA"
 
   ci:
     needs: validate
@@ -103,7 +104,6 @@ jobs:
     uses: ./.github/workflows/build-binaries.yml
     with:
       ref: ${{ needs.validate.outputs.validated_sha }}
-      upgrade_from: ${{ needs.validate.outputs.baseline }}
       upload: true
 
   publish:

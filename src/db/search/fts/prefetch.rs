@@ -24,6 +24,7 @@ pub(super) fn dense_search(conn: &Connection, query: &str) -> rusqlite::Result<(
     Ok(())
 }
 
+#[expect(unsafe_code, reason = "Read pages through the SQLite VFS")]
 fn warm_database_pages(conn: &Connection, size: u64) {
     use rusqlite::ffi;
 

@@ -131,9 +131,42 @@ jobs:
       - run: cargo check --locked --workspace --all-targets
       - run: cargo check --locked --workspace --all-targets --all-features
 
+  release-plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      required: ${{ steps.paths.outputs.required }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - *assert-ref
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          if git diff --quiet "$BASE" HEAD -- Cargo.toml rust-toolchain.toml scripts/regenerate-changelog \
+            'scripts/release-*' .github/workflows/archive-rehearsal.yml .github/workflows/build-binaries.yml '.github/workflows/release*.yml'; then
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          else
+            test "$?" = 1
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  rehearsal:
+    needs: release-plan
+    if: needs.release-plan.outputs.required == 'true'
+    uses: ./.github/workflows/build-binaries.yml
+    with:
+      ref: ${{ github.sha }}
+      upload: true
+
   merge-gate:
     if: always()
-    needs: [governance, msrv, linux, macos, windows]
+    needs: [governance, msrv, linux, macos, windows, release-plan, rehearsal]
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -141,4 +174,17 @@ jobs:
       - env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          jq -e 'keys == ["governance","linux","macos","msrv","windows"] and all(.[]; .result == "success")' <<< "$RESULTS"
+          jq -e --arg event "$GITHUB_EVENT_NAME" '
+            (del(."release-plan", .rehearsal) |
+              keys == ["governance","linux","macos","msrv","windows"] and all(.[]; .result == "success"))
+            and (if $event == "pull_request" then
+              ."release-plan".result == "success" and
+              (if ."release-plan".outputs.required == "true" then
+                .rehearsal.result == "success" and (.rehearsal.outputs.manifest | test("^[0-9a-f]{64}$"))
+              else
+                ."release-plan".outputs.required == "false" and .rehearsal.result == "skipped"
+              end)
+            else
+              ."release-plan".result == "skipped" and .rehearsal.result == "skipped"
+            end)
+          ' <<< "$RESULTS"

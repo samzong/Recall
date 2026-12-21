@@ -4,6 +4,7 @@ std::thread_local! {
     static AUXILIARY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[expect(unsafe_code, reason = "Read SQL from the SQLite trace callback")]
 unsafe extern "C" fn trace_sql(
     _: std::ffi::c_uint,
     _: *mut std::ffi::c_void,
@@ -27,6 +28,7 @@ unsafe extern "C" fn trace_sql(
     0
 }
 
+#[expect(unsafe_code, reason = "Register and remove the SQLite trace callback")]
 fn count_auxiliary(conn: &Connection, action: impl FnOnce()) -> usize {
     AUXILIARY_READS.with(|count| count.set(0));
     let status = unsafe {

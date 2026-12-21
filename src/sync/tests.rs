@@ -1476,6 +1476,7 @@ std::thread_local! {
     static OBSERVATION_TRANSACTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[expect(unsafe_code, reason = "Count transactions with the SQLite trace API")]
 fn trace_observation_transactions(conn: &rusqlite::Connection) {
     unsafe extern "C" fn trace(
         _: std::ffi::c_uint,
