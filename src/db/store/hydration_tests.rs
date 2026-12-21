@@ -158,3 +158,111 @@ fn hydration_uses_the_base_query_read_snapshot() {
     hydrate_sessions(&store.conn, std::slice::from_mut(&mut session)).unwrap();
     assert_eq!(session.locations[0].host.name, "new");
 }
+
+#[test]
+fn session_duration_bounds_across_read_paths() -> Result<()> {
+    use crate::db::search::{
+        FileHistoryQuery, FileHistoryTarget, SearchEngine, SearchFilters, TimeRange,
+    };
+    use crate::project_scope::ProjectScope;
+    use crate::types::{FileEvidence, FileOperation, RawSessionEvent, test_support};
+
+    let store = Store::open_in_memory()?;
+    let session = test_support::session("duration");
+    store.insert_session(&session)?;
+    store.conn.execute(
+        "INSERT INTO messages (session_id, role, content, seq) VALUES (?1, 'user', 'duration', 0)",
+        [&session.id],
+    )?;
+    let path = "/work/a.rs";
+    let event = RawSessionEvent {
+        target: Some(path.into()),
+        files: vec![FileEvidence::call(path.into(), FileOperation::Write, None)],
+        ..test_support::session_event("file_write")
+    };
+    store.persist_session_events_for_existing_session(
+        &session.source,
+        &session.source_id,
+        &[event],
+        1,
+        None,
+    )?;
+    let engine = SearchEngine::new(&store.conn);
+    let history = FileHistoryQuery {
+        target: FileHistoryTarget {
+            requested_path: path.into(),
+            repo_remote: None,
+            repo_root: None,
+            path: None,
+            absolute_path: Some(path.into()),
+        },
+        sources: None,
+        kind: None,
+        include_command_candidates: false,
+    };
+    let scope = ProjectScope::Global;
+    let filters = SearchFilters::new(ProjectScope::Global);
+    let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions");
+    let max = i64::from(u32::MAX);
+    for stored in
+        [None, Some(0), Some(5), Some(max), Some(-1), Some(max + 1), Some(i64::MIN), Some(i64::MAX)]
+    {
+        store.conn.execute("UPDATE sessions SET duration_minutes = ?1", [stored])?;
+        let check =
+            |name: &str, result: Result<Option<u32>>| match stored.map(u32::try_from).transpose() {
+                Ok(expected) => assert_eq!(result.unwrap(), expected, "{name}: {stored:?}"),
+                Err(_) => assert!(result.is_err(), "{name}: {stored:?} decoded as {result:?}"),
+            };
+        let first = |rows: Vec<Session>| rows[0].duration_minutes;
+        let single = |row: Option<Session>| row.unwrap().duration_minutes;
+        check(
+            "base",
+            store
+                .conn
+                .query_row(&sql, [], session_base_from_row)
+                .map(|s| s.duration_minutes)
+                .map_err(Into::into),
+        );
+        check(
+            "full",
+            store
+                .conn
+                .query_row(&sql, [], |row| session_from_row(row, &store.conn))
+                .map(|s| s.duration_minutes)
+                .map_err(Into::into),
+        );
+        check(
+            "indexed",
+            store
+                .list_indexed_sessions(
+                    None,
+                    TimeRange::All,
+                    &scope,
+                    None,
+                    None,
+                    0,
+                    SessionListSort::Newest,
+                )
+                .map(first),
+        );
+        check("recent", store.list_recent_sessions(1).map(first));
+        check("ids", store.list_sessions_by_ids(std::slice::from_ref(&session.id)).map(first));
+        check("id", store.get_session_by_id(&session.id).map(single));
+        check(
+            "source",
+            store.get_session_by_source_id(&session.source, &session.source_id).map(single),
+        );
+        check("native", store.get_native_session(&session.source, &session.source_id).map(single));
+        check(
+            "search",
+            engine.search("duration", &filters, 1).map(|hits| hits[0].session.duration_minutes),
+        );
+        check(
+            "history",
+            engine
+                .file_history_page(&history, 1, None)
+                .map(|page| page.events[0].hit.session.duration_minutes),
+        );
+    }
+    Ok(())
+}
