@@ -18,12 +18,21 @@ case "$title" in
 	;;
 esac
 
-set -- --unreleased --tag "v${version}"
-case "$version" in
-*-*) ;;
-*) set -- "$@" --tag-pattern '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ;;
-esac
-entry="$(git-cliff "$@")"
+if [ "${DRY_RUN:-false}" != true ] && [ "$(git symbolic-ref --quiet HEAD)" != "refs/heads/release/v$version" ]; then
+	echo "Run the release on release/v$version." >&2
+	exit 1
+fi
+
+entry="$(git-cliff --unreleased --tag "v$version" --tag-pattern '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')"
+if ! printf '%s\n' "$entry" | awk -v version="$version" '
+	index($0, "## [" version "]") == 1 { capture = 1; next }
+	capture && /^## \[/ { exit }
+	capture && /[^[:space:]]/ { found = 1 }
+	END { exit !found }
+'; then
+	echo "git-cliff did not produce release notes for v$version." >&2
+	exit 1
+fi
 if [ "${DRY_RUN:-false}" = "true" ]; then
 	echo "regenerate-changelog: CHANGELOG.md validated for v${version} (dry run)"
 	exit 0

@@ -5,8 +5,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/build-binaries.yml
-      - .github/workflows/release.yml
-      - .github/workflows/release-rehearsal.yml
+      - .github/workflows/release*.yml
+      - Cargo.toml
+      - scripts/regenerate-changelog
       - scripts/release-*
       - rust-toolchain.toml
 
@@ -14,8 +15,7 @@ permissions: {}
 
 jobs:
   rehearsal:
-    permissions:
-      contents: read
+    permissions: {contents: read}
     uses: ./.github/workflows/build-binaries.yml
     with:
       ref: ${{ github.sha }}

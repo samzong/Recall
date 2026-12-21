@@ -99,16 +99,20 @@ search: ## Search sessions (Q="query")
 
 # ── Release ──────────────────────────────────────────────────────────────────
 
-.PHONY: release-patch release-minor release-major
+.PHONY: release-patch release-minor release-major release-rc release-version release-tag
 
-release-patch: ## Bump patch + commit + tag + push (append EXECUTE=1 to apply)
-	cargo release patch $(if $(EXECUTE),--execute,)
+release-patch: ## Preview a patch PR (EXECUTE=1 creates the local branch and commit)
+release-minor: ## Preview a minor PR (EXECUTE=1 creates the local branch and commit)
+release-major: ## Preview a major PR (EXECUTE=1 creates the local branch and commit)
+release-rc: ## Preview an RC PR (EXECUTE=1 creates the local branch and commit)
+release-patch release-minor release-major release-rc:
+	@scripts/release-pr prepare $(@:release-%=%)
 
-release-minor: ## Bump minor + commit + tag + push (append EXECUTE=1 to apply)
-	cargo release minor $(if $(EXECUTE),--execute,)
+release-version: ## Preview a PR for VERSION (EXECUTE=1 creates the local branch and commit)
+	@scripts/release-pr prepare "$$VERSION"
 
-release-major: ## Bump major + commit + tag + push (append EXECUTE=1 to apply)
-	cargo release major $(if $(EXECUTE),--execute,)
+release-tag: ## Validate VERSION at the merged SHA (EXECUTE=1 creates and pushes the tag)
+	@scripts/release-pr tag --version "$$VERSION" --sha "$$SHA"
 
 # ── Maintenance ──────────────────────────────────────────────────────────────
 

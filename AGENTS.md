@@ -136,9 +136,15 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 
 - Setup and release commands are in `DEVELOPMENT.md` and `Makefile`; commit
   hooks live in `.githooks/` (`git config core.hooksPath .githooks`).
-- Core uses cargo-release. The release owner chooses the version bump;
-  `make release-patch` is a dry run, and `EXECUTE=1` bumps, commits, tags, and
-  pushes. The git-cliff hook prepends the changelog; preserve existing entries.
+- Start with a clean checkout at the tip of `origin/main`. The release owner chooses the version.
+  Preview with `make release-patch`, `make release-rc` or `make release-version VERSION=1.3.0-rc.1`.
+  Add `EXECUTE=1` to create the local `release/v<version>` branch and signed-off commit.
+  Preserve previous changelog entries. Open a PR to `main` with the title `chore(release): bump to v<version>`.
+  After CI, independent review and Release rehearsal pass, use `land` to squash the PR with that title.
+  GitHub can append the PR number.
+- Wait for all five CI jobs and `merge-gate` on the exact merge SHA.
+  Preview with `make release-tag VERSION=<version> SHA=<merge_sha>`.
+  After all pre-release checks pass, add `EXECUTE=1` to create and push only the annotated tag.
 - Compatible fixes and new adapters can ship as `1.x.y` after pre-release checks pass.
 - If a release changes `SCHEMA_VERSION`, remote synchronization object formats, `config.json` structure, extension protocols, or release workflows, publish `-rc.N` first.
 - Promote a tested `-rc.N` candidate to `1.x.y` without functional changes.

@@ -376,55 +376,65 @@ Temporary copies stay local and are removed after the run.
 
 ## Releases
 
-Releases are driven by `cargo-release`, which bumps `Cargo.toml`, updates
-`Cargo.lock`, commits, tags, and pushes in one step. The GitHub Actions
-release workflow triggers on `v*` tag push and builds cross-platform
-binaries.
-
-Recall is not published to crates.io. `publish = false` in `Cargo.toml` is the
-current application release boundary, not a package metadata bug.
-
-### One-time setup
+The release owner chooses the version. Recall does not publish to crates.io.
+Install Python 3.11 or later and git-cliff. Authenticate `gh`.
+Set your Git name and email for sign-off.
 
 ```bash
 cargo install cargo-release
-git config core.hooksPath .githooks   # enables repository commit hooks
+git config core.hooksPath .githooks
 ```
-
-The `.githooks/prepare-commit-msg` hook appends `Signed-off-by` to every
-commit, so both hand-written and `cargo-release`-driven commits satisfy the
-project's DCO convention. The `.githooks/commit-msg` hook rejects a core
-version bump unless its subject is `chore(release): bump to v{{version}}`.
 
 ### Cut a release
 
-Run the dry run on `main`. Cargo-release prepares the version commit and pushes `main` and the tag together.
-Required status checks can block that push because the new commit has no CI results yet.
-Before you require checks, move the version commit to a pull request or authorize a release bypass.
-A bypass for repository administrators also covers their other pushes.
+Start with a clean checkout at the tip of `origin/main`.
+Preview the release, then create the local branch and commit.
 
 ```bash
-make release-patch              # dry-run: shows what would happen
-make release-patch EXECUTE=1    # apply: bump, commit, tag, push
+make release-patch
+make release-patch EXECUTE=1
 ```
 
-`release-minor` and `release-major` work the same way. The tag name is
-`v{{version}}` and the commit subject is `chore(release): bump to v{{version}}`.
-Tag-triggered release runs enforce the same subject before publishing. For a manual run, select the release tag as the workflow ref and enter the same tag.
+Use `release-minor`, `release-major` or `release-rc` for other increments.
+For a specific candidate, use `make release-version VERSION=1.3.0-rc.1`.
+Add `EXECUTE=1` to prepare it.
+Each release includes notes since the previous stable tag.
+See [AGENTS.md](AGENTS.md#releases) for mandatory candidates and release checks.
 
-Run Release rehearsal to test all five archives without publication.
-Both Linux targets use AlmaLinux 8 with glibc 2.28 for builds and fresh installs.
-Each host tests the index upgrade.
-Download all five archives and `SHA256SUMS` from one release.
-Run `gh attestation verify SHA256SUMS --repo samzong/Recall` and then `shasum -a 256 -c SHA256SUMS`.
+For version `1.2.1`, review the manifest, lockfile and changelog on `release/v1.2.1`.
+Run `make check` and the isolated release smoke test.
+Open a PR to `main` titled `chore(release): bump to v1.2.1`.
+Wait for independent review, CI, Contribution gate and Release rehearsal.
+All five hosts must run the archive and upgrade the previous index.
+Both Linux builds use AlmaLinux 8 with glibc 2.28.
+Squash with `land` and keep the title. GitHub can append the PR number.
+
+Replace `MERGE_SHA` with the full merge SHA from the merged PR.
+Wait for all five CI jobs and `merge-gate` on that SHA.
+Use the same GitHub URL for fetch and push.
+For a local rehearsal, set `RELEASE_REPO=samzong/Recall` and use an absolute path to a temporary bare remote.
+Preview the tag before you push it.
+
+```bash
+make release-tag VERSION=1.2.1 SHA=MERGE_SHA
+make release-tag VERSION=1.2.1 SHA=MERGE_SHA EXECUTE=1
+```
+
+Only the annotated tag goes to the remote. The push starts Release.
+If the push fails, inspect both tags. Never overwrite a tag.
+Follow the artifact and channel checks in [AGENTS.md](AGENTS.md#releases).
+
+For a candidate, include its suffix in every step.
+After you test `1.3.0-rc.1`, repeat the process with `make release-version VERSION=1.3.0` and no functional changes.
+Tag the stable PR's merge SHA.
 
 ### First release after a stale baseline
 
-If `Cargo.toml` is at `0.1.0` but tags `v0.1.1`..`v0.1.3` already exist (because
-earlier releases were tagged without bumping `Cargo.toml`), a patch bump will
-collide with `v0.1.1`. Skip to the next free version explicitly:
+If the manifest lists `0.1.0` and tags through `v0.1.3` exist, skip the occupied versions.
+Preview and prepare the next free version.
+Follow the same PR and tag steps for `0.1.4`.
 
 ```bash
-cargo release 0.1.4              # dry-run
-cargo release 0.1.4 --execute    # apply
+make release-version VERSION=0.1.4
+make release-version VERSION=0.1.4 EXECUTE=1
 ```
