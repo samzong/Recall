@@ -127,6 +127,7 @@ pub(super) fn file_history_ready(
     let (team, team_notice) = federated_file_events(
         path,
         crate::team_federation::scope_repo_remote(&scope),
+        Some(&scope),
         limit,
         &local_ids,
         sources.as_deref(),
@@ -188,6 +189,7 @@ fn target_history(
             (None, Some(repo_remote), Some(rel_path)) => federated_file_events(
                 rel_path,
                 Some(repo_remote),
+                None,
                 limit,
                 &local_ids,
                 query.sources.as_deref(),
@@ -237,6 +239,7 @@ fn target_history(
 fn federated_file_events(
     path: &str,
     repo_remote: Option<&str>,
+    scope: Option<&crate::project_scope::ProjectScope>,
     limit: usize,
     local_ids: &[&str],
     sources: Option<&[String]>,
@@ -247,8 +250,11 @@ fn federated_file_events(
         repo_remote,
         u32::try_from(limit).unwrap_or(u32::MAX),
     );
-    let filtered = answer
-        .hits
+    let hits = match scope {
+        Some(scope) => crate::team_federation::filter_hits_for_scope(scope, answer.hits),
+        None => answer.hits,
+    };
+    let filtered = hits
         .into_iter()
         .filter(|hit| sources.is_none_or(|allowed| allowed.iter().any(|src| src == &hit.source)))
         .filter(|hit| {

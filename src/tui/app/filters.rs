@@ -143,6 +143,16 @@ impl App {
             rows.push(ProjectPickerRow::All);
         }
 
+        for (index, group) in self.project_groups.iter().enumerate() {
+            let group_label = format!("@{}", group.name);
+            if query.is_empty()
+                || project_matches_query(&group_label, &query)
+                || group.raw_members.iter().any(|member| project_matches_query(member, &query))
+            {
+                rows.push(ProjectPickerRow::Group(index));
+            }
+        }
+
         for (index, project) in self.project_directories.iter().enumerate() {
             if query.is_empty() || project_matches_query(&project.directory, &query) {
                 rows.push(ProjectPickerRow::Project(index));
@@ -166,7 +176,7 @@ impl App {
     pub(super) fn reset_search_defaults(&mut self) {
         self.filters.active = FilterValues {
             time: self.config.sync_window.to_time_range(),
-            ..FilterValues::new(crate::project_scope::auto_scope())
+            ..FilterValues::new(crate::project_scope::auto_scope_for_groups(&self.project_groups))
         };
         self.filters.reset_draft();
     }

@@ -51,7 +51,8 @@ pub(crate) fn run_message_search(
         u32::try_from(limit).unwrap_or(u32::MAX),
     );
     team.emit_notice();
-    for hit in team.hits {
+    let team_hits = crate::team_federation::filter_hits_for_scope(&filters.scope, team.hits);
+    for hit in team_hits {
         if matches.len() >= limit {
             break;
         }
@@ -137,8 +138,9 @@ pub(crate) fn run_search(
     let team =
         crate::team_federation::search_sessions(query, source_filter, repo_hint.as_deref(), 20);
     team.emit_notice();
+    let team_hits = crate::team_federation::filter_hits_for_scope(&filters.scope, team.hits);
     let local_ids: Vec<&str> = results.iter().map(|result| result.session.id.as_str()).collect();
-    let unseen = crate::team_federation::merge_unseen(&local_ids, team.hits);
+    let unseen = crate::team_federation::merge_unseen(&local_ids, team_hits);
     if !unseen.is_empty() {
         let team_results = unseen
             .iter()

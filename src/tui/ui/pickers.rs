@@ -212,14 +212,26 @@ pub(super) fn render_filter_picker(
                     let marker = if app.filters.project.is_none() { "(*)" } else { "( )" };
                     Line::from(format!(" {marker} All projects"))
                 }
+                ProjectPickerRow::Group(i) => {
+                    let group = &app.project_groups[i];
+                    let selected = matches!(
+                        app.filters.project.as_ref(),
+                        Some(crate::tui::search_state::ProjectPickerSelection::Group(name))
+                            if name == &group.name
+                    );
+                    let marker = if selected { "(*)" } else { "( )" };
+                    let count = group.raw_members.len();
+                    let unit = if count == 1 { "rule" } else { "rules" };
+                    Line::from(format!(" {marker} @{}  ({count} {unit})", group.name))
+                }
                 ProjectPickerRow::Project(i) => {
                     let project = &app.project_directories[i];
-                    let marker =
-                        if app.filters.project.as_deref() == Some(project.directory.as_str()) {
-                            "(*)"
-                        } else {
-                            "( )"
-                        };
+                    let selected = matches!(
+                        app.filters.project.as_ref(),
+                        Some(crate::tui::search_state::ProjectPickerSelection::Directory(dir))
+                            if dir == &project.directory
+                    );
+                    let marker = if selected { "(*)" } else { "( )" };
                     let path =
                         truncate_start(&project.directory, width.saturating_sub(30) as usize);
                     Line::from(format!(" {marker} {path}  {}", project.sessions))

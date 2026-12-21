@@ -166,19 +166,31 @@ impl App {
         self.filters.editing = Some(FilterFocus::Project);
         self.filters.project_picker.reset();
         self.filters.project = match &self.filters.draft.scope {
-            ProjectScope::Directory(directory) => Some(directory.clone()),
+            ProjectScope::Directory(directory) => {
+                Some(crate::tui::search_state::ProjectPickerSelection::Directory(directory.clone()))
+            }
+            ProjectScope::Group { name, .. } => {
+                Some(crate::tui::search_state::ProjectPickerSelection::Group(name.clone()))
+            }
             ProjectScope::Global | ProjectScope::Repository { .. } => None,
         };
         if let Some(selected_project) = self.filters.project.clone().as_ref() {
             self.filters.project_picker.selected = self
                 .project_picker_rows()
                 .iter()
-                .position(|row| match row {
-                    ProjectPickerRow::All => false,
-                    ProjectPickerRow::Project(index) => self
+                .position(|row| match (row, selected_project) {
+                    (
+                        ProjectPickerRow::Group(index),
+                        crate::tui::search_state::ProjectPickerSelection::Group(name),
+                    ) => self.project_groups.get(*index).is_some_and(|group| &group.name == name),
+                    (
+                        ProjectPickerRow::Project(index),
+                        crate::tui::search_state::ProjectPickerSelection::Directory(directory),
+                    ) => self
                         .project_directories
                         .get(*index)
-                        .is_some_and(|project| &project.directory == selected_project),
+                        .is_some_and(|project| &project.directory == directory),
+                    _ => false,
                 })
                 .unwrap_or(0);
         }
@@ -200,10 +212,17 @@ impl App {
         }
     }
 
-    fn commit_project_picker_filter(&mut self) {
+    pub(super) fn commit_project_picker_filter(&mut self) {
         if self.filters.project_picker.dirty {
             self.filters.draft.scope = match self.filters.project.clone() {
-                Some(directory) => ProjectScope::Directory(directory),
+                Some(crate::tui::search_state::ProjectPickerSelection::Group(name)) => self
+                    .project_groups
+                    .iter()
+                    .find(|group| group.name == name)
+                    .map_or(ProjectScope::Global, crate::project_scope::ProjectGroup::to_scope),
+                Some(crate::tui::search_state::ProjectPickerSelection::Directory(directory)) => {
+                    ProjectScope::Directory(directory)
+                }
                 None => ProjectScope::Global,
             };
         } else if let Some(row) =
@@ -211,6 +230,11 @@ impl App {
         {
             match *row {
                 ProjectPickerRow::All => self.filters.draft.scope = ProjectScope::Global,
+                ProjectPickerRow::Group(index) => {
+                    if let Some(group) = self.project_groups.get(index) {
+                        self.filters.draft.scope = group.to_scope();
+                    }
+                }
                 ProjectPickerRow::Project(index) => {
                     if let Some(project) = self.project_directories.get(index) {
                         self.filters.draft.scope =
@@ -232,14 +256,29 @@ impl App {
             ProjectPickerRow::All => {
                 self.filters.project = None;
             }
+            ProjectPickerRow::Group(index) => {
+                let Some(group) = self.project_groups.get(index) else {
+                    return;
+                };
+                let target =
+                    crate::tui::search_state::ProjectPickerSelection::Group(group.name.clone());
+                if self.filters.project.as_ref() == Some(&target) {
+                    self.filters.project = None;
+                } else {
+                    self.filters.project = Some(target);
+                }
+            }
             ProjectPickerRow::Project(index) => {
                 let Some(project) = self.project_directories.get(index) else {
                     return;
                 };
-                if self.filters.project.as_deref() == Some(project.directory.as_str()) {
+                let target = crate::tui::search_state::ProjectPickerSelection::Directory(
+                    project.directory.clone(),
+                );
+                if self.filters.project.as_ref() == Some(&target) {
                     self.filters.project = None;
                 } else {
-                    self.filters.project = Some(project.directory.clone());
+                    self.filters.project = Some(target);
                 }
             }
         }

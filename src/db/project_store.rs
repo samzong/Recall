@@ -6,8 +6,16 @@ use anyhow::{Result, bail};
 use rusqlite::OptionalExtension;
 
 use super::store::{ProjectDirectory, SessionPath, Store};
+mod sql;
+pub(crate) use sql::{apply_project_scope, directory_root};
+use sql::{directory_child_sql, escaped_directory_root};
+
+use crate::config::AppConfig;
 use crate::db::search::{RepoFilter, TimeRange};
-use crate::project_scope::{ProjectScope, ScopeResolution, SelectorForm, classify_selector};
+use crate::project_scope::{
+    ProjectGroup, ProjectScope, ScopeResolution, SelectorForm, classify_selector,
+    expand_scope_with_groups, validate_group_name,
+};
 use crate::repo_identity::{RepoIdentity, git_toplevel, origin_identity};
 
 #[derive(Debug, Clone)]
@@ -61,14 +69,14 @@ impl Store {
         Ok(())
     }
 
-    fn repo_filter_for_indexed_name(&self, value: &str) -> Result<RepoFilter> {
+    fn find_repo_filter_for_indexed_name(&self, value: &str) -> Result<Option<RepoFilter>> {
         let mut stmt =
             self.conn.prepare("SELECT DISTINCT repo_slug FROM sessions WHERE repo_name = ?1")?;
         let rows =
             stmt.query_map(rusqlite::params![value], |row| row.get::<_, Option<String>>(0))?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
         if rows.is_empty() {
-            bail!("no indexed project matches '{value}'; pass a path, owner/repo, or a remote URL");
+            return Ok(None);
         }
 
         let mut slugs: Vec<String> =
@@ -77,26 +85,59 @@ impl Store {
         if slugs.len() > 1 {
             bail!("repo name '{value}' is ambiguous: {}", slugs.join(", "));
         }
-        Ok(slugs
-            .into_iter()
-            .next()
-            .map_or_else(|| RepoFilter::Name(value.to_string()), RepoFilter::Slug))
+        Ok(Some(
+            slugs
+                .into_iter()
+                .next()
+                .map_or_else(|| RepoFilter::Name(value.to_string()), RepoFilter::Slug),
+        ))
     }
 
     pub(crate) fn resolve_scope(&self, project_filter: Option<&str>) -> Result<ScopeResolution> {
-        match non_empty(project_filter) {
-            Some(project) => Ok(ScopeResolution {
-                scope: self.resolve_cli_project_selector(project)?,
+        let groups = AppConfig::load()?.resolved_project_groups()?;
+        self.resolve_scope_with_groups(project_filter, &groups, true)
+    }
+
+    pub(crate) fn resolve_sync_scope(
+        &self,
+        project_filter: Option<&str>,
+    ) -> Result<ScopeResolution> {
+        let groups = AppConfig::load()?.resolved_project_groups()?;
+        self.resolve_scope_with_groups(project_filter, &groups, false)
+    }
+
+    pub(crate) fn resolve_scope_with_groups(
+        &self,
+        project_filter: Option<&str>,
+        groups: &[ProjectGroup],
+        auto_expand_groups: bool,
+    ) -> Result<ScopeResolution> {
+        if let Some(project) = non_empty(project_filter) {
+            Ok(ScopeResolution {
+                scope: self.resolve_cli_project_selector_with_groups(project, groups)?,
                 inferred: false,
-            }),
-            None => Ok(ScopeResolution {
-                scope: crate::project_scope::try_auto_scope()?,
-                inferred: true,
-            }),
+                ambiguous_groups: Vec::new(),
+            })
+        } else {
+            let base = crate::project_scope::try_auto_scope()?;
+            if auto_expand_groups {
+                Ok(expand_scope_with_groups(base, groups))
+            } else {
+                Ok(ScopeResolution { scope: base, inferred: true, ambiguous_groups: Vec::new() })
+            }
         }
     }
 
     pub(crate) fn resolve_cli_project_selector(&self, value: &str) -> Result<ProjectScope> {
+        let groups = AppConfig::load()?.resolved_project_groups()?;
+        self.resolve_cli_project_selector_with_groups(value, &groups)
+    }
+
+    pub(crate) fn resolve_cli_project_selector_with_groups(
+        &self,
+        value: &str,
+        groups: &[ProjectGroup],
+    ) -> Result<ProjectScope> {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             bail!("project filter cannot be empty");
@@ -104,15 +145,22 @@ impl Store {
         if trimmed.starts_with(['.', '/', '\\', '~']) {
             return resolve_cli_path_selector(trimmed);
         }
-        self.resolve_project_selector(trimmed)
+        self.resolve_project_selector_with_groups(trimmed, groups)
     }
 
     pub(crate) fn resolve_project_selector(&self, value: &str) -> Result<ProjectScope> {
+        let groups = AppConfig::load()?.resolved_project_groups()?;
+        self.resolve_project_selector_with_groups(value, &groups)
+    }
+
+    pub(crate) fn resolve_project_selector_with_groups(
+        &self,
+        value: &str,
+        groups: &[ProjectGroup],
+    ) -> Result<ProjectScope> {
         let form = classify_selector(value);
         let directory = ProjectScope::Directory(value.trim().to_string());
 
-        // A slug or bare name can also be an indexed relative directory; the
-        // directory boundary wins so those sessions stay reachable.
         if matches!(form, SelectorForm::Slug(_) | SelectorForm::IndexedName)
             && self.directory_is_indexed(value)?
         {
@@ -121,6 +169,7 @@ impl Store {
 
         Ok(match form {
             SelectorForm::Global => ProjectScope::Global,
+            SelectorForm::Group(raw_name) => resolve_named_group(&raw_name, groups)?,
             SelectorForm::Directory => directory,
             SelectorForm::Repository(identity) => ProjectScope::Repository {
                 filter: RepoFilter::Remote(identity.remote),
@@ -129,10 +178,21 @@ impl Store {
             SelectorForm::Slug(slug) => {
                 ProjectScope::Repository { filter: RepoFilter::Slug(slug), local_root: None }
             }
-            SelectorForm::IndexedName => ProjectScope::Repository {
-                filter: self.repo_filter_for_indexed_name(value.trim())?,
-                local_root: None,
-            },
+            SelectorForm::IndexedName => {
+                if let Some(filter) = self.find_repo_filter_for_indexed_name(value.trim())? {
+                    ProjectScope::Repository { filter, local_root: None }
+                } else {
+                    let candidate = value.trim().to_ascii_lowercase();
+                    if let Some(group) = groups.iter().find(|group| group.name == candidate) {
+                        group.to_scope()
+                    } else {
+                        bail!(
+                            "no indexed project matches '{}'; pass a path, owner/repo, or a remote URL",
+                            value.trim()
+                        );
+                    }
+                }
+            }
         })
     }
 
@@ -350,81 +410,17 @@ pub(crate) fn apply_scope_filters(
     apply_project_scope(sql, params, param_idx, scope);
 }
 
-/// The only place a `ProjectScope` becomes SQL, so every entry point agrees on
-/// what a scope means.
-pub(crate) fn apply_project_scope(
-    sql: &mut String,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
-    param_idx: &mut usize,
-    scope: &ProjectScope,
-) {
-    match scope {
-        ProjectScope::Global => {}
-        ProjectScope::Directory(directory) => {
-            push_directory_predicate(sql, params, param_idx, directory);
-        }
-        ProjectScope::Repository { filter, local_root } => {
-            let (column, value) = filter.column_and_value();
-            let Some(local_root) = local_root else {
-                let _formatted = write!(sql, " AND s.{column} = ?{}", *param_idx);
-                params.push(Box::new(value.to_string()));
-                *param_idx += 1;
-                return;
-            };
-            let _formatted = write!(
-                sql,
-                " AND (s.{column} = ?{} OR (s.id IN (SELECT session_id FROM native_bindings)
-                   AND (s.directory = ?{} OR {})))",
-                *param_idx,
-                *param_idx + 1,
-                directory_child_sql("s.directory", *param_idx + 2)
-            );
-            params.push(Box::new(value.to_string()));
-            params.push(Box::new(directory_root(local_root).to_string()));
-            params.push(Box::new(escaped_directory_root(local_root)));
-            *param_idx += 3;
-        }
+fn resolve_named_group(raw_name: &str, groups: &[ProjectGroup]) -> Result<ProjectScope> {
+    let name = validate_group_name(raw_name)?;
+    if let Some(group) = groups.iter().find(|group| group.name == name) {
+        return Ok(group.to_scope());
     }
-}
-
-fn push_directory_predicate(
-    sql: &mut String,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
-    param_idx: &mut usize,
-    directory: &str,
-) {
-    let _formatted = write!(
-        sql,
-        " AND s.id IN (SELECT session_id FROM native_bindings) AND (s.directory = ?{} OR {})",
-        *param_idx,
-        directory_child_sql("s.directory", *param_idx + 1)
-    );
-    params.push(Box::new(directory_root(directory).to_string()));
-    params.push(Box::new(escaped_directory_root(directory)));
-    *param_idx += 2;
-}
-
-/// A trailing separator must not change what a directory boundary means, so
-/// both the SQL predicate and `ProjectScope::matches` compare against this form.
-pub(crate) fn directory_root(dir: &str) -> &str {
-    dir.strip_suffix(['/', '\\']).unwrap_or(dir)
-}
-
-/// One pattern per separator, so Windows paths are not silently excluded. The
-/// parameter carries only the escaped root; the separator and wildcard are
-/// appended in SQL.
-fn directory_child_sql(column: &str, param_idx: usize) -> String {
-    format!(
-        "({column} LIKE ?{param_idx} || '/%' ESCAPE '\\' \
-         OR {column} LIKE ?{param_idx} || '\\\\%' ESCAPE '\\')"
-    )
-}
-
-/// `_` and `%` are LIKE wildcards and common in directory names, so an
-/// unescaped root would pull in unrelated sibling directories that
-/// `ProjectScope::matches` rejects.
-fn escaped_directory_root(dir: &str) -> String {
-    directory_root(dir).replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    if groups.is_empty() {
+        bail!("unknown project group '@{name}'; configure project_groups in config.json");
+    }
+    let available =
+        groups.iter().map(|group| format!("@{}", group.name)).collect::<Vec<_>>().join(", ");
+    bail!("unknown project group '@{name}'; available groups: {available}")
 }
 
 fn non_empty(value: Option<&str>) -> Option<&str> {

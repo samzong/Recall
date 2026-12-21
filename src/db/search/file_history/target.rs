@@ -38,7 +38,7 @@ impl SearchEngine<'_> {
             "invalid target path"
         );
         let (remote, root) = match classify_selector(project) {
-            SelectorForm::Global => {
+            SelectorForm::Global | SelectorForm::Group(_) => {
                 anyhow::bail!("target_project must identify one repository or directory")
             }
             SelectorForm::Directory => {

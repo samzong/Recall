@@ -111,8 +111,9 @@ fn merge_team_rows(
         None => crate::team_federation::list_sessions(repo_hint, team_limit),
     };
     answer.emit_notice();
+    let team_hits = crate::team_federation::filter_hits_for_scope(scope, answer.hits);
     let local_ids: Vec<&str> = rows.iter().map(|row| row.session.id.as_str()).collect();
-    let unseen = crate::team_federation::merge_unseen(&local_ids, answer.hits);
+    let unseen = crate::team_federation::merge_unseen(&local_ids, team_hits);
     if unseen.is_empty() {
         return rows;
     }

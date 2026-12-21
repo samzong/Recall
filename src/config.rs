@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +67,8 @@ pub(crate) struct AppConfig {
     pub(crate) excluded_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) excluded_remotes: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) project_groups: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) share: Option<ShareConfig>,
 }
@@ -101,8 +104,11 @@ impl AppConfig {
                 return Err(error).with_context(|| format!("failed to read {}", path.display()));
             }
         };
-        serde_json::from_str(&content)
-            .with_context(|| format!("failed to parse {}", path.display()))
+        let config: Self = serde_json::from_str(&content)
+            .with_context(|| format!("failed to parse {}", path.display()))?;
+        crate::project_scope::parse_project_groups(&config.project_groups)
+            .with_context(|| format!("invalid project_groups in {}", path.display()))?;
+        Ok(config)
     }
 
     pub(crate) fn save(&self) -> Result<()> {
@@ -139,6 +145,12 @@ impl AppConfig {
 
     pub(crate) fn is_source_enabled(&self, source_id: &str) -> bool {
         !self.disabled_sources.iter().any(|id| id == source_id)
+    }
+
+    pub(crate) fn resolved_project_groups(
+        &self,
+    ) -> Result<Vec<crate::project_scope::ProjectGroup>> {
+        crate::project_scope::parse_project_groups(&self.project_groups)
     }
 
     pub(crate) fn effective_excluded_remotes(&self) -> Result<Vec<String>> {

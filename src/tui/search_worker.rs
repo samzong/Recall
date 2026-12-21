@@ -109,9 +109,11 @@ fn run_worker(
             pending = Some(next);
             continue;
         }
+        let team_hits =
+            crate::team_federation::filter_hits_for_scope(&request.filters.scope, answer.hits);
         let local_ids: Vec<&str> =
             local_results.iter().map(|result| result.session.id.as_str()).collect();
-        let unseen = crate::team_federation::merge_unseen(&local_ids, answer.hits);
+        let unseen = crate::team_federation::merge_unseen(&local_ids, team_hits);
         if unseen.is_empty() {
             continue;
         }
