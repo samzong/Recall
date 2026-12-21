@@ -193,6 +193,15 @@ impl Store {
     }
 
     pub(crate) fn purge_ignored_native_sessions_for_source(&self, source: &str) -> Result<u32> {
+        if !self
+            .conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM ignored_native_sessions WHERE source = ?1)",
+            )?
+            .query_row([source], |row| row.get::<_, bool>(0))?
+        {
+            return Ok(0);
+        }
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let session_ids: Vec<String> = tx
             .prepare(

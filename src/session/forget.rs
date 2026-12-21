@@ -311,6 +311,7 @@ fn restore_data(
             event_parser_version: None,
             metadata_parser_version: None,
             source_updated_at: None,
+            rollout: None,
             git_branch: None,
             head_commit: None,
         }

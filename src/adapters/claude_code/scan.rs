@@ -213,20 +213,27 @@ fn load_session_index(claude_dir: &Path) -> HashMap<String, SessionMeta> {
     let entries = match fs::read_dir(&sessions_dir) {
         Ok(e) => e,
         Err(e) => {
+            crate::adapters::scan_cache::incomplete_read();
             debug!("cannot read {}: {e}", sessions_dir.display());
             return index;
         }
     };
 
-    for entry in entries.flatten() {
+    for entry in entries
+        .filter_map(|e| e.inspect_err(|_| crate::adapters::scan_cache::incomplete_read()).ok())
+    {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&path) else {
+        let Ok(content) =
+            fs::read_to_string(&path).inspect_err(crate::adapters::scan_cache::check_io)
+        else {
             continue;
         };
-        let v: Value = match serde_json::from_str(&content) {
+        let v: Value = match serde_json::from_str(&content)
+            .inspect_err(|_| crate::adapters::scan_cache::incomplete_read())
+        {
             Ok(v) => v,
             Err(_) => continue,
         };
@@ -344,10 +351,14 @@ fn merge_project_session_summaries(
     project_summaries: &mut HashMap<String, String>,
 ) {
     let index_path = project_path.join("sessions-index.json");
-    let Ok(content) = fs::read_to_string(&index_path) else {
+    let Ok(content) =
+        fs::read_to_string(&index_path).inspect_err(crate::adapters::scan_cache::check_io)
+    else {
         return;
     };
-    let v: Value = match serde_json::from_str(&content) {
+    let v: Value = match serde_json::from_str(&content)
+        .inspect_err(|_| crate::adapters::scan_cache::incomplete_read())
+    {
         Ok(v) => v,
         Err(err) => {
             debug!("failed to parse {}: {err}", index_path.display());
@@ -440,6 +451,7 @@ pub(super) fn parse_claude_session_file(
             return Err(e.context(format!("failed to read {}", entry.stat_target.display())));
         }
         Err(e) => {
+            crate::adapters::scan_cache::incomplete_read();
             tracing::warn!("failed to parse {}: {e}", entry.stat_target.display());
             return Ok(None);
         }

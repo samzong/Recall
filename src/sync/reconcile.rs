@@ -16,7 +16,14 @@ impl SyncJob {
             .host
             .as_ref()
             .filter(|_| !observations.is_empty())
-            .map(|host| crate::host::HostObservationState::load(&self.store.conn, source_id, host))
+            .map(|host| {
+                crate::host::HostObservationState::load(
+                    &self.store.conn,
+                    source_id,
+                    host,
+                    self.options.target_session.as_deref(),
+                )
+            })
             .transpose()?;
         let mut changes = Vec::new();
         let mut observed_paths = std::collections::HashMap::new();
@@ -169,23 +176,93 @@ impl SyncJob {
         &self,
         source_id: &str,
     ) -> Result<adapters::AdapterSyncContext<'a>> {
+        self.load_context_for(source_id, None)
+    }
+
+    pub(super) fn load_context_for<'a>(
+        &self,
+        source: &str,
+        ids: Option<&std::collections::HashSet<String>>,
+    ) -> Result<adapters::AdapterSyncContext<'a>> {
+        use crate::db::store::{IndexedSessionMeta, ParserStateMeta, SessionPath};
+        let target = self.options.target_session.as_deref();
+
+        let mut parts = adapters::AdapterSyncContextParts::default();
+        let filter = if target.is_some() {
+            "AND n.source_id = ?2"
+        } else if ids.is_some() {
+            "AND n.source_id IN (SELECT value FROM json_each(?2))"
+        } else {
+            ""
+        };
+        let mut stmt = self.store.conn.prepare_cached(&format!(
+            "SELECT s.id, s.updated_at, s.message_count, s.directory, s.custom_title, s.started_at,
+                    s.source_file_path, s.repo_remote, s.repo_slug, s.repo_name, s.is_import,
+                    u.parser_version, u.source_updated_at, e.parser_version, e.source_updated_at,
+                    s.metadata_parser_version, n.source_id
+             FROM native_bindings n JOIN sessions s ON s.id = n.session_id
+             LEFT JOIN usage_session_state u ON u.session_id = s.id
+             LEFT JOIN event_session_state e ON e.session_id = s.id
+             WHERE n.source = ?1 {filter}",
+        ))?;
+        let mut rows = match (target, ids) {
+            (Some(target), _) => stmt.query([source, target])?,
+            (None, Some(ids)) => stmt.query([source, &serde_json::to_string(ids)?])?,
+            (None, None) => stmt.query([source])?,
+        };
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(16)?;
+            parts.session_meta.insert(
+                key.clone(),
+                IndexedSessionMeta {
+                    id: row.get(0)?,
+                    updated_at: row.get(1)?,
+                    message_count: row.get(2)?,
+                    directory: row.get(3)?,
+                    custom_title: row.get(4)?,
+                    started_at: row.get(5)?,
+                },
+            );
+            parts.session_paths.insert(
+                key.clone(),
+                SessionPath {
+                    source_id: key.clone(),
+                    directory: row.get(3)?,
+                    source_file_path: row.get(6)?,
+                    repo_remote: row.get(7)?,
+                    repo_slug: row.get(8)?,
+                    repo_name: row.get(9)?,
+                },
+            );
+            if row.get::<_, bool>(10)? {
+                parts.imported_ids.insert(key.clone());
+            }
+            for (state, version, timestamp) in [
+                (&mut parts.usage_state, 11, 12),
+                (&mut parts.event_state, 13, 14),
+                (&mut parts.metadata_state, 15, 1),
+            ] {
+                if let Some(parser_version) = row.get(version)? {
+                    state.insert(
+                        key.clone(),
+                        ParserStateMeta { parser_version, source_updated_at: row.get(timestamp)? },
+                    );
+                }
+            }
+        }
         let context = adapters::AdapterSyncContext::new(
-            source_id.to_string(),
-            self.store.session_meta_map(source_id)?,
-            self.store
-                .session_paths_for_source(source_id)?
-                .into_iter()
-                .map(|path| (path.source_id.clone(), path))
-                .collect(),
-            self.store.imported_source_ids(source_id)?,
-            self.store.usage_state_meta_map(source_id)?,
-            self.store.event_state_meta_map(source_id)?,
-            self.store.metadata_state_meta_map(source_id)?,
+            source.to_owned(),
+            parts.session_meta,
+            parts.session_paths,
+            parts.imported_ids,
+            parts.usage_state,
+            parts.event_state,
+            parts.metadata_state,
         )
         .with_usage_only(self.options.usage_only)
         .with_force(self.options.force);
-        Ok(match self.options.target_session.as_deref() {
-            Some(target) => context.restricted_to(target),
+        Ok(match target {
+            Some(id) => context.restricted_to(id),
             None => context,
         })
     }

@@ -112,6 +112,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
     match load_summaries_workspace_map(&summaries_path) {
         Ok(map) => workspace_by_conversation.extend(map),
         Err(err) => {
+            crate::adapters::scan_cache::incomplete_read();
             warn!("failed to read Antigravity workspaces {}: {err}", summaries_path.display());
         }
     }
@@ -119,6 +120,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
     match load_history_workspace_map(&history_path) {
         Ok(map) => workspace_by_conversation.extend(map),
         Err(err) => {
+            crate::adapters::scan_cache::incomplete_read();
             warn!("failed to read Antigravity workspaces {}: {err}", history_path.display());
         }
     }

@@ -37,6 +37,48 @@ impl Store {
         Ok(Some(root))
     }
 
+    pub(crate) fn update_scan_files(&self, source: &str, plan: &ScanPlan) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        if !plan.dirty_sources.lock().is_ok_and(|s| s.is_empty()) {
+            tx.execute("UPDATE sync_snapshots SET clean=0 WHERE source=?1", [source])?;
+        }
+        for root in &plan.persisted_roots() {
+            let Some(id) = tx
+                .query_row(
+                    "SELECT id FROM scan_roots WHERE source=?1 AND root_path=?2",
+                    params![source, root.path.to_string_lossy()],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+            else {
+                continue;
+            };
+            let mut upsert = tx.prepare(
+                "INSERT INTO scan_files VALUES (?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(root_id,rel_or_abs_path) DO UPDATE SET
+                    mtime_ns=excluded.mtime_ns, size=excluded.size, ino=excluded.ino",
+            )?;
+            let mut bind =
+                tx.prepare("INSERT OR IGNORE INTO scan_file_sessions VALUES (?1,?2,?3)")?;
+            for file in &root.files {
+                let path = file.path.to_string_lossy();
+                upsert.execute(params![
+                    id,
+                    path,
+                    file.parent.to_string_lossy(),
+                    file.mtime_ns,
+                    file.size,
+                    file.ino
+                ])?;
+                for source_id in &file.source_ids {
+                    bind.execute(params![id, path, source_id])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn save_scan_plan(&self, source: &str, plan: &ScanPlan) -> Result<()> {
         anyhow::ensure!(plan.issues.is_empty(), "incomplete scan cache inventory");
         let roots = plan.persisted_roots();

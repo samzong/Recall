@@ -20,17 +20,20 @@ pub(super) fn resume_command(source_id: &str) -> Option<ResumeCommand> {
     Some(ResumeCommand::new("agent", &["--resume", source_id]))
 }
 
+pub(super) fn store_entries() -> anyhow::Result<Vec<FileScanEntry>> {
+    Ok(resolve_chats_dir()?
+        .map_or_else(Vec::new, |dir| collect_store_entries(&dir, &HashSet::new())))
+}
+
 pub(super) fn scan_for_sync(
+    entries: Vec<FileScanEntry>,
     context: &AdapterSyncContext,
     since_ts: Option<i64>,
     covered: &HashSet<String>,
     usage_parser_version: u32,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
-    let Some(chats_dir) = resolve_chats_dir()? else {
-        return Ok(SyncScanResult::default());
-    };
-    let entries = collect_store_entries(&chats_dir, covered);
+    let entries = entries.into_iter().filter(|entry| !covered.contains(&entry.session_id));
     file_scan::run_file_scan_with_options_and_snapshot(
         context,
         since_ts,
@@ -80,11 +83,14 @@ fn collect_store_entries(chats_dir: &Path, covered: &HashSet<String>) -> Vec<Fil
     let workspaces = match fs::read_dir(chats_dir) {
         Ok(read) => read,
         Err(err) => {
+            crate::adapters::scan_cache::incomplete_read();
             debug!("cannot read {}: {err}", chats_dir.display());
             return entries;
         }
     };
-    for workspace in workspaces.flatten() {
+    for workspace in workspaces
+        .filter_map(|w| w.inspect_err(|_| crate::adapters::scan_cache::incomplete_read()).ok())
+    {
         let workspace_path = workspace.path();
         if !workspace_path.is_dir() {
             continue;
@@ -92,11 +98,14 @@ fn collect_store_entries(chats_dir: &Path, covered: &HashSet<String>) -> Vec<Fil
         let sessions = match fs::read_dir(&workspace_path) {
             Ok(read) => read,
             Err(err) => {
+                crate::adapters::scan_cache::incomplete_read();
                 debug!("cannot read {}: {err}", workspace_path.display());
                 continue;
             }
         };
-        for session in sessions.flatten() {
+        for session in sessions
+            .filter_map(|s| s.inspect_err(|_| crate::adapters::scan_cache::incomplete_read()).ok())
+        {
             let session_path = session.path();
             if !session_path.is_dir() {
                 continue;
@@ -164,6 +173,7 @@ fn parse_store_db(
     let conn = match crate::adapters::open_readonly_sqlite(path) {
         Ok(conn) => conn,
         Err(err) => {
+            crate::adapters::scan_cache::incomplete_read();
             debug!("cannot open Cursor CLI store {}: {err}", path.display());
             return Ok(None);
         }
@@ -276,8 +286,10 @@ fn apply_topology(
 }
 
 fn read_store_meta(conn: &Connection) -> Option<Value> {
-    let raw: String =
-        conn.query_row("SELECT value FROM meta LIMIT 1", [], |row| row.get(0)).ok()?;
+    let raw: String = conn
+        .query_row("SELECT value FROM meta LIMIT 1", [], |row| row.get(0))
+        .inspect_err(crate::adapters::scan_cache::check_query)
+        .ok()?;
     if let Some(bytes) = decode_hex(&raw)
         && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
     {
@@ -288,12 +300,14 @@ fn read_store_meta(conn: &Connection) -> Option<Value> {
 
 fn read_sidecar_meta(store_db: &Path) -> Option<Value> {
     let path = store_db.parent()?.join("meta.json");
-    let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let raw = fs::read_to_string(path).inspect_err(crate::adapters::scan_cache::check_io).ok()?;
+    serde_json::from_str(&raw).inspect_err(|_| crate::adapters::scan_cache::incomplete_read()).ok()
 }
 
 fn read_blob(conn: &Connection, id: &str) -> Option<Vec<u8>> {
-    conn.query_row("SELECT data FROM blobs WHERE id = ?1", [id], |row| row.get(0)).ok()
+    conn.query_row("SELECT data FROM blobs WHERE id = ?1", [id], |row| row.get(0))
+        .inspect_err(crate::adapters::scan_cache::check_query)
+        .ok()
 }
 
 fn parse_message_blob(value: &Value) -> Option<RawMessage> {

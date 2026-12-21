@@ -256,8 +256,11 @@ fn collect_antigravity_scan_data(root_dir: &Path) -> AntigravityScanData {
 }
 
 pub(super) fn read_meta_cwd(path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
-    let value: Value = serde_json::from_str(&content).ok()?;
+    let content =
+        fs::read_to_string(path).inspect_err(|_| super::scan_cache::incomplete_read()).ok()?;
+    let value: Value = serde_json::from_str(&content)
+        .inspect_err(|_| super::scan_cache::incomplete_read())
+        .ok()?;
     let cwd = value.get("cwd").and_then(Value::as_str)?.trim();
     (!cwd.is_empty()).then(|| cwd.to_string())
 }
@@ -349,6 +352,7 @@ fn parse_antigravity_session_for_entry(
         ) {
             Ok(parsed) => Some(parsed),
             Err(err) => {
+                crate::adapters::scan_cache::incomplete_read();
                 debug!("failed to parse Antigravity usage db {}: {err}", path.display());
                 None
             }
@@ -390,6 +394,7 @@ fn parse_antigravity_session_for_entry(
             return Err(e.context(format!("failed to read {}", entry.stat_target.display())));
         }
         Err(e) => {
+            crate::adapters::scan_cache::incomplete_read();
             tracing::warn!(
                 "failed to parse Antigravity transcript {}: {e}",
                 entry.stat_target.display()

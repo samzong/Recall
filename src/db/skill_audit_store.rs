@@ -207,11 +207,12 @@ impl Store {
     }
 }
 
-pub(super) fn rebuild_session_skill_usage_from_raw_tx(
+pub(super) fn write_session_skill_usage_from_raw_tx(
     tx: &Transaction<'_>,
     session_id: &str,
     source: &str,
     session_events: &[RawSessionEvent],
+    append: bool,
 ) -> Result<()> {
     let phase: Option<String> = tx
         .query_row(
@@ -224,7 +225,9 @@ pub(super) fn rebuild_session_skill_usage_from_raw_tx(
         return Ok(());
     }
 
-    tx.execute("DELETE FROM session_skill_usage WHERE session_id = ?1", [session_id])?;
+    if !append {
+        tx.execute("DELETE FROM session_skill_usage WHERE session_id = ?1", [session_id])?;
+    }
     let mut aggs: BTreeMap<SkillAggregateKey, SkillAggregateVal> = BTreeMap::new();
     for event in session_events {
         if let Some((raw_skill, signal)) = crate::skill_audit::classify_skill_event(

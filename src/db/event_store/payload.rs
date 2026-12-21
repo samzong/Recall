@@ -13,20 +13,41 @@ pub(crate) struct EncodedPayload {
 }
 
 pub(crate) fn encode(attrs: Option<&str>, summary: Option<&str>) -> Result<EncodedPayload> {
-    let raw = serde_json::to_vec(&(attrs, summary))?;
-    Ok(EncodedPayload {
-        raw_bytes: i64::try_from(raw.len())?,
-        raw_digest: Sha256::digest(&raw).to_vec(),
-        body: zstd::encode_all(raw.as_slice(), 3)?,
-    })
+    Encoder::default().encode(attrs, summary)
+}
+
+#[derive(Default)]
+pub(super) struct Encoder {
+    compressor: Option<zstd::bulk::Compressor<'static>>,
+    raw: Vec<u8>,
+}
+
+impl Encoder {
+    pub(super) fn encode(
+        &mut self,
+        attrs: Option<&str>,
+        summary: Option<&str>,
+    ) -> Result<EncodedPayload> {
+        let compressor = match &mut self.compressor {
+            Some(compressor) => compressor,
+            None => self.compressor.insert(zstd::bulk::Compressor::new(3)?),
+        };
+        self.raw.clear();
+        serde_json::to_writer(&mut self.raw, &(attrs, summary))?;
+        Ok(EncodedPayload {
+            raw_bytes: i64::try_from(self.raw.len())?,
+            raw_digest: Sha256::digest(&self.raw).to_vec(),
+            body: compressor.compress(&self.raw)?,
+        })
+    }
 }
 
 pub(crate) fn insert(conn: &Connection, id: i64, payload: &EncodedPayload) -> Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO session_event_payloads(event_id,codec_version,raw_bytes,raw_digest,body)
          VALUES (?1,1,?2,?3,?4)",
-        params![id, payload.raw_bytes, payload.raw_digest, payload.body],
-    )?;
+    )?
+    .execute(params![id, payload.raw_bytes, payload.raw_digest, payload.body])?;
     Ok(())
 }
 
@@ -44,7 +65,7 @@ pub(crate) fn read(
 }
 
 fn read_checked(conn: &Connection, id: i64) -> Result<(Option<String>, Option<String>)> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT e.payload_state,e.attrs_json,e.summary,p.codec_version,p.raw_bytes,p.raw_digest,p.body
          FROM session_events e LEFT JOIN session_event_payloads p ON p.event_id=e.id WHERE e.id=?1",
     )?;

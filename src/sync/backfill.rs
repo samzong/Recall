@@ -218,7 +218,7 @@ impl SyncJob {
             total(|run| run.scan.parsed),
             total(|run| run.out_of_scope),
             total(|run| run.touched),
-            runs.iter().map(|run| run.elapsed_ms).sum::<u128>()
+            self.started.elapsed().as_millis()
         );
     }
 

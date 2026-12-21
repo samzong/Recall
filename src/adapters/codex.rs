@@ -25,6 +25,9 @@ use crate::types::{
     RawSessionEvent, RawUsageEvent, Role, ThreadRole,
 };
 
+mod checkpoint;
+pub(crate) use checkpoint::{CachedRollout, RolloutCache, RolloutUpdate};
+
 pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
@@ -296,37 +299,53 @@ struct RolloutComponent {
     path: PathBuf,
 }
 
-fn read_thread_names(path: &Path) -> rusqlite::Result<HashMap<String, String>> {
+fn read_thread_names(
+    path: &Path,
+    target: Option<&str>,
+) -> rusqlite::Result<HashMap<String, String>> {
     let conn = super::open_readonly_sqlite(path)?;
-    let mut statement = conn.prepare("SELECT id, name FROM threads WHERE name IS NOT NULL")?;
-    statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+    let predicate = if target.is_some() { "id = ?1" } else { "?1 IS NULL" };
+    let mut statement = conn
+        .prepare(&format!("SELECT id, name FROM threads WHERE name IS NOT NULL AND {predicate}"))?;
+    statement.query_map([target], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
 }
 
-fn rollout_titles(root: &Path, dialect: RolloutDialect) -> HashMap<String, String> {
+pub(crate) fn rollout_titles(
+    root: &Path,
+    dialect: RolloutDialect,
+    target: Option<&str>,
+) -> HashMap<String, String> {
     if dialect != RolloutDialect::Codex {
         return HashMap::new();
     }
     let db = root.join("state_5.sqlite");
     let mut titles = HashMap::new();
     if db.is_file() {
-        match read_thread_names(&db) {
+        match read_thread_names(&db, target) {
             Ok(names) => titles = names,
             Err(error) => {
+                crate::adapters::scan_cache::incomplete_read();
                 debug!("failed to read Codex thread names from {}: {error}", db.display());
             }
         }
     }
     let index = root.join("session_index.jsonl");
-    if let Ok(file) = fs::File::open(&index) {
-        for row in jsonl_indexed(BufReader::new(file).lines()) {
+    if let Ok(file) = fs::File::open(&index).inspect_err(super::scan_cache::check_io) {
+        let lines = BufReader::new(file).lines().filter(|line| {
+            target
+                .is_none_or(|id| line.as_ref().map_or(true, |s| s.contains(id) || s.contains('\\')))
+        });
+        for row in jsonl_indexed(lines) {
             let (_, row) = match row {
                 Ok(row) => row,
                 Err(error) => {
+                    crate::adapters::scan_cache::incomplete_read();
                     debug!("failed to read Codex titles from {}: {error}", index.display());
                     break;
                 }
             };
             if let Some(id) = row.get("id").and_then(Value::as_str)
+                && target.is_none_or(|target| id == target)
                 && let Some(title) = row.get("thread_name").and_then(Value::as_str)
                 && !title.trim().is_empty()
             {
@@ -342,7 +361,7 @@ fn rollout_titles(root: &Path, dialect: RolloutDialect) -> HashMap<String, Strin
 }
 
 pub(crate) fn scan_rollouts(root: &Path, dialect: RolloutDialect) -> Vec<RawSession> {
-    let titles = rollout_titles(root, dialect);
+    let titles = rollout_titles(root, dialect, None);
     let mut sessions = Vec::new();
     let (entries, groups) =
         collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect);
@@ -379,7 +398,10 @@ pub(crate) fn scan_rollouts_for_sync(
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
     let (entries, groups) = if dialect == RolloutDialect::Codex {
-        match context.scan_plan() {
+        let plan = context.scan_plan();
+        #[cfg(unix)]
+        let plan = plan.or_else(|| context.target_files.as_ref()?.rollouts.as_ref());
+        match plan {
             Some(plan) => group_rollout_components(
                 plan.roots
                     .iter()
@@ -397,15 +419,33 @@ pub(crate) fn scan_rollouts_for_sync(
                     })
                     .collect(),
             ),
-            None => collect_rollout_groups(
+            None => collect_matching_rollouts(
                 &[&root.join("sessions"), &root.join("archived_sessions")],
                 dialect,
+                context.target_source_id(),
             ),
         }
     } else {
         collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect)
     };
-    let titles = rollout_titles(root, dialect);
+    #[cfg(unix)]
+    if let Some(files) = &context.target_files {
+        for component in groups.values().flatten() {
+            files.observe(&component.path);
+        }
+    }
+    let loaded;
+    let titles =
+        if let Some(titles) = context.scan_plan().and_then(|plan| plan.codex_titles.as_ref()) {
+            titles
+        } else {
+            loaded = match entries.as_slice() {
+                [] => HashMap::new(),
+                [entry] => rollout_titles(root, dialect, Some(&entry.session_id)),
+                _ => rollout_titles(root, dialect, context.target_source_id()),
+            };
+            &loaded
+        };
     let renamed = |id: &str| {
         !context.is_usage_only()
             && titles.get(id).is_some_and(|title| {
@@ -447,12 +487,18 @@ pub(crate) fn scan_rollouts_for_sync(
                 mtime_ms,
                 include_events,
                 dialect,
-                context.scan_plan(),
-                &titles,
+                Some(context),
+                titles,
             ) else {
                 return Ok(None);
             };
-            session.refresh_session_metadata = renamed(&entry.session_id);
+            session.refresh_session_metadata = renamed(&entry.session_id)
+                || context
+                    .scan_plan()
+                    .is_some_and(|p| p.changed_sources.contains(&entry.session_id))
+                || context.rollout_cache.as_ref().is_some_and(|c| {
+                    c.pending.borrow().as_ref().is_some_and(|p| p.previous.is_some())
+                });
             if !include_events && session.messages.is_empty() && session.usage_events.is_empty() {
                 return Ok(None);
             }
@@ -496,6 +542,14 @@ fn collect_rollout_groups(
     base_dirs: &[&Path],
     dialect: RolloutDialect,
 ) -> (Vec<FileScanEntry>, HashMap<String, Vec<RolloutComponent>>) {
+    collect_matching_rollouts(base_dirs, dialect, None)
+}
+
+fn collect_matching_rollouts(
+    base_dirs: &[&Path],
+    dialect: RolloutDialect,
+    target: Option<&str>,
+) -> (Vec<FileScanEntry>, HashMap<String, Vec<RolloutComponent>>) {
     let mut components: Vec<RolloutComponent> = Vec::new();
     for dir in base_dirs {
         if !dir.exists() {
@@ -509,6 +563,9 @@ fn collect_rollout_groups(
             let Some((session_id, segment_id)) = extract_rollout_ids(stem, dialect) else {
                 continue;
             };
+            if target.is_some_and(|id| id != session_id) {
+                continue;
+            }
             let Ok(metadata) = fs::metadata(path) else {
                 continue;
             };
@@ -586,11 +643,12 @@ fn parse_codex_session_for_components(
     mtime_ms: i64,
     include_events: bool,
     dialect: RolloutDialect,
-    scan_plan: Option<&super::scan_cache::ScanPlan>,
+    context: Option<&AdapterSyncContext>,
     titles: &HashMap<String, String>,
 ) -> Option<RawSession> {
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
-    let mut raw = match parse_rollout_components(components, include_events, dialect) {
+    let cache = context.and_then(|ctx| ctx.rollout_cache.as_deref());
+    let mut raw = match parse_components(components, include_events, dialect, cache) {
         Ok(Some(raw)) => raw,
         Ok(None) => return None,
         Err(e) => {
@@ -599,7 +657,8 @@ fn parse_codex_session_for_components(
                 dialect.source(),
                 entry.stat_target.display()
             );
-            if let Some(plan) = scan_plan {
+            super::scan_cache::incomplete_read();
+            if let Some(plan) = context.and_then(AdapterSyncContext::scan_plan) {
                 plan.record_dirty_source(&entry.session_id);
             }
             return None;
@@ -740,6 +799,7 @@ fn parse_codex_session(path: &Path) -> anyhow::Result<Option<RawSession>> {
     parse_rollout(path, true, RolloutDialect::Codex)
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct PendingCompactionUsage {
     line_index: usize,
     timestamp: i64,
@@ -787,7 +847,7 @@ pub(crate) fn parse_rollout(
     parse_rollout_components(&[component], include_events, dialect)
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct RolloutUsage {
     events: Vec<RawUsageEvent>,
     model: Option<String>,
@@ -827,10 +887,20 @@ impl RolloutUsage {
     }
 }
 
+#[cfg(any(test, feature = "bench"))]
 fn parse_rollout_components(
     components: &[RolloutComponent],
     include_events: bool,
     dialect: RolloutDialect,
+) -> anyhow::Result<Option<RawSession>> {
+    parse_components(components, include_events, dialect, None)
+}
+
+fn parse_components(
+    components: &[RolloutComponent],
+    include_events: bool,
+    dialect: RolloutDialect,
+    cache: Option<&RolloutCache>,
 ) -> anyhow::Result<Option<RawSession>> {
     let Some(primary_component) = components.first() else {
         return Ok(None);
@@ -841,29 +911,60 @@ fn parse_rollout_components(
     let filename_id =
         filename_stem.and_then(|stem| extract_rollout_ids(stem, dialect).map(|(id, _)| id));
 
-    let mut meta_id: Option<String> = None;
-    let mut meta_cwd: Option<String> = None;
-    let mut event_cwd: Option<String> = None;
-    let mut meta_timestamp: Option<i64> = None;
-    let mut seen_matching_meta = false;
-    let mut seen_primary_session_meta = false;
-    let mut topology = (None, Vec::new(), None);
-    let mut messages = Vec::new();
-    let mut usage = RolloutUsage::default();
-    let mut excluded_codex_usage = Vec::new();
+    if let Some(cache) = cache {
+        cache.pending.take();
+    }
+    let cache = cache.filter(|_| {
+        include_events
+            && dialect == RolloutDialect::Codex
+            && components.len() == 1
+            && primary_component.segment_id.is_none()
+            && primary_component.path.extension().is_some_and(|ext| ext == "jsonl")
+    });
+    let mut prefix = checkpoint::Prefix::default();
+    let (mut opened, initial) = if let Some(cache) = cache {
+        let (file, state) =
+            prefix.open(&primary_component.path, &primary_component.session_id, cache)?;
+        (Some(file), state)
+    } else {
+        (None, checkpoint::State::default())
+    };
+    let mut lines = prefix.lines;
+    let mut reusable = true;
     let mut events = Vec::new();
-    let mut provider: Option<String> = None;
-    let mut last_visible_message_seq: Option<u32> = None;
-    let mut user_dedup = CodexUserDedup::default();
+    let checkpoint::State {
+        mut meta_id,
+        mut meta_cwd,
+        mut event_cwd,
+        mut meta_timestamp,
+        mut seen_matching_meta,
+        mut seen_primary_session_meta,
+        mut topology,
+        mut messages,
+        mut usage,
+        mut excluded_codex_usage,
+        mut provider,
+        mut last_visible_message_seq,
+        mut user_dedup,
+        mut previous_totals,
+        mut pending_compaction,
+        mut compacted_since_record,
+    } = initial;
     let mut seen_tool_items = HashSet::new();
     let mut trae_ledger = (dialect == RolloutDialect::Trae).then(TraeMessageLedger::default);
 
-    for component in components {
+    for (index, component) in components.iter().enumerate() {
         let path = &component.path;
         let segment_id = component.segment_id.as_deref();
         let is_base_component = segment_id.is_none();
-        let file = fs::File::open(path)?;
-        let reader: Box<dyn BufRead> = if path.extension().is_some_and(|ext| ext == "zst") {
+        let file = match opened.take() {
+            Some(file) => file,
+            None => fs::File::open(path)?,
+        };
+        let first_line = prefix.lines;
+        let reader: Box<dyn BufRead + '_> = if prefix.enabled {
+            Box::new(BufReader::with_capacity(65536, checkpoint::Reader(file, &mut prefix)))
+        } else if path.extension().is_some_and(|ext| ext == "zst") {
             Box::new(BufReader::new(zstd::stream::read::Decoder::new(file)?))
         } else {
             Box::new(BufReader::new(file))
@@ -871,22 +972,30 @@ fn parse_rollout_components(
         let fallback_timestamp = file_scan::stat_mtime_ms(path).unwrap_or(0);
         let source_path = path.to_string_lossy().to_string();
 
-        let mut previous_totals: Option<CodexUsageTotals> = None;
+        if index > 0 {
+            previous_totals = None;
+            pending_compaction = None;
+            compacted_since_record = false;
+        }
         let mut forked_child_waiting_for_turn_context = false;
         let mut forked_child_inherited_baseline: Option<CodexUsageTotals> = None;
         let mut forked_child_inherited_reported_total: Option<i64> = None;
         let mut skipping_copied_parent_usage = false;
         let mut copied_parent_gate_child_ms: Option<i64> = None;
-        let mut pending_compaction: Option<PendingCompactionUsage> = None;
-        let mut compacted_since_record = false;
-
-        for item in jsonl_indexed(reader.lines()) {
+        for item in jsonl_indexed(reader.lines().inspect(|_| lines += 1)) {
             let (line_index, v) = item?;
+            let line_index = line_index + first_line;
             let msg_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
             let payload = v.get("payload");
             let payload_type =
                 payload.and_then(|p| p.get("type")).and_then(|t| t.as_str()).unwrap_or("");
             let is_token_count = msg_type == "event_msg" && payload_type == "token_count";
+            if cache.is_some()
+                && (is_token_count || msg_type == "token_usage_record")
+                && parse_timestamp(&v).is_none()
+            {
+                reusable = false;
+            }
             if let Some(ledger) = trae_ledger.as_mut()
                 && let Some(turn) = payload.and_then(|p| p.get("turn_id")).and_then(Value::as_str)
             {
@@ -967,6 +1076,7 @@ fn parse_rollout_components(
                         if is_base_component && !seen_primary_session_meta {
                             let has_fork_parent =
                                 payload.get("forked_from_id").and_then(|s| s.as_str()).is_some();
+                            reusable &= !has_fork_parent;
                             let child_ms = payload_id
                                 .as_deref()
                                 .or(filename_id.as_deref())
@@ -1303,6 +1413,49 @@ fn parse_rollout_components(
         }
     }
 
+    if prefix.events > 0 {
+        let offset = u32::try_from(prefix.events)?;
+        for event in &mut events {
+            event.event_seq = event
+                .event_seq
+                .checked_add(offset)
+                .ok_or_else(|| anyhow::anyhow!("Codex event sequence overflow"))?;
+        }
+    }
+    let state = checkpoint::State {
+        meta_id,
+        meta_cwd,
+        event_cwd,
+        meta_timestamp,
+        seen_matching_meta,
+        seen_primary_session_meta,
+        topology,
+        messages,
+        usage,
+        excluded_codex_usage,
+        provider,
+        last_visible_message_seq,
+        user_dedup,
+        previous_totals,
+        pending_compaction,
+        compacted_since_record,
+    };
+    let state = if let Some(cache) = cache.filter(|_| reusable) {
+        let count = prefix.events + events.len();
+        prefix.finish(&primary_component.path, cache, lines, count, state)
+    } else {
+        state
+    };
+    let checkpoint::State {
+        messages,
+        usage,
+        excluded_codex_usage,
+        meta_id,
+        meta_cwd,
+        meta_timestamp,
+        topology,
+        ..
+    } = state;
     let usage_events = usage.events;
     if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
         return Ok(None);
@@ -1763,7 +1916,7 @@ fn extract_content_array(content: Option<&Value>) -> String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct CodexUsageTotals {
     input: i64,
     cached: i64,
@@ -2163,7 +2316,7 @@ enum CodexUserStream {
     DisplayCompletion,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct CodexUserDedup {
     last_seq: Option<u32>,
     streams_seen: u8,

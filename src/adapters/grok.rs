@@ -136,6 +136,9 @@ fn scan_for_sync_impl(
 ) -> anyhow::Result<SyncScanOutput> {
     let (entries, reconcile) = collect_grok_entries(sessions_dir);
     let unified_index = load_unified_log_index(sessions_dir);
+    if unified_index.unavailable {
+        super::scan_cache::incomplete_read();
+    }
     let result = if force {
         let mut sessions = Vec::new();
         let mut stats = SyncScanStats::default();
@@ -232,7 +235,9 @@ fn grok_session_snapshot_with_unified(
     } else {
         local_mtime_ms
     };
-    Some(file_scan::FileScanSnapshot::new(effective_mtime_ms, snapshot))
+    let changed = unified_path
+        .is_some_and(|p| context.is_some_and(|context| context.changed_paths.contains(p)));
+    Some(file_scan::FileScanSnapshot::new(effective_mtime_ms, snapshot).requiring_parse(changed))
 }
 
 fn preserved_rotated_unified_mtime(
@@ -558,10 +563,13 @@ fn collect_grok_workspace(
 
 fn load_summary_probe(session_dir: &Path) -> (Option<String>, Option<String>) {
     let summary_path = session_dir.join("summary.json");
-    let Ok(content) = fs::read_to_string(summary_path) else {
+    let Ok(content) = fs::read_to_string(summary_path).inspect_err(super::scan_cache::check_io)
+    else {
         return (None, None);
     };
-    let Ok(doc) = serde_json::from_str::<Value>(&content) else {
+    let Ok(doc) = serde_json::from_str::<Value>(&content)
+        .inspect_err(|_| super::scan_cache::incomplete_read())
+    else {
         return (None, None);
     };
     let directory = doc
@@ -628,6 +636,7 @@ fn parse_grok_session_for_entry_with_unified(
     {
         Ok(session) => session,
         Err(err) => {
+            crate::adapters::scan_cache::incomplete_read();
             tracing::warn!(
                 "skipping Grok session {} at {}: {err}",
                 entry.session_id,

@@ -13,6 +13,8 @@ use crate::project_scope::ProjectScope;
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "Bind Core Foundation and FSEvents for change tracking")]
 mod fsevents;
+#[cfg(target_os = "macos")]
+pub(super) use fsevents::current_event_id;
 
 impl SyncJob {
     pub(super) fn prepare_scan_plan(&self, source: &str) -> Result<Option<Arc<ScanPlan>>> {
@@ -76,6 +78,7 @@ impl SyncJob {
                 .as_ref()
                 .filter(|root| {
                     !self.options.force
+                        && (self.since_ts.is_some() || self.path_excluder.is_some())
                         && !device_uuid.is_empty()
                         && root.device_uuid == device_uuid
                         && root.ino == ino
@@ -304,7 +307,10 @@ fn enumerate(
     }
 }
 
-fn file_record(path: &Path, meta: &std::fs::Metadata) -> std::io::Result<Option<ScanFile>> {
+pub(super) fn file_record(
+    path: &Path,
+    meta: &std::fs::Metadata,
+) -> std::io::Result<Option<ScanFile>> {
     if !meta.is_file() {
         return Ok(None);
     }

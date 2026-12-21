@@ -228,13 +228,30 @@ where
             continue;
         }
         stats.candidates += 1;
+        #[cfg(unix)]
+        let target_changed = context.target_files.as_ref().is_some_and(|files| {
+            files.observe(&entry.stat_target);
+            if context.source() == "claude-code"
+                && entry.stat_target.components().any(|c| c.as_os_str() == "subagents")
+            {
+                files.observe(&entry.stat_target.with_extension("meta.json"));
+            }
+            files.changed()
+        });
+        #[cfg(not(unix))]
+        let target_changed = false;
         let Some(snapshot) = snapshot_fn(&entry) else {
+            super::scan_cache::incomplete_read();
             stats.rejected_before_parse += 1;
             if let Some(plan) = context.scan_plan() {
                 plan.record_dirty_source(&entry.session_id);
             }
             continue;
         };
+        let changed = target_changed
+            || context.changed_paths.contains(&entry.stat_target)
+            || context.changed_ids.contains(&entry.session_id);
+        let changed = changed || (context.source() == "grok" && snapshot.requires_parse);
         let mtime_ms = snapshot.effective_mtime_ms();
         let observation = existing.contains_key(&entry.session_id).then(|| SourceObservation {
             source_id: entry.session_id.clone(),
@@ -253,6 +270,7 @@ where
 
         if !context.is_force()
             && let Some(old) = existing.get(&entry.session_id)
+            && !changed
             && !snapshot.requires_parse
             && (context.is_usage_only()
                 || old.updated_at == Some(mtime_ms)
@@ -292,6 +310,7 @@ where
             continue;
         }
         if let Some(mut raw) = raw {
+            raw.refresh_session_metadata |= changed;
             raw.source_updated_at = Some(mtime_ms);
             observations.extend(observation);
             let raw =

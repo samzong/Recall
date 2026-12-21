@@ -17,13 +17,6 @@ pub(in crate::adapters) fn push_existing_unique_dir(
     }
 }
 
-pub(in crate::adapters) fn collect_entries(
-    session_dirs: &[PathBuf],
-    format: Format,
-) -> Vec<FileScanEntry> {
-    collect_entries_with_issues(session_dirs, format).0
-}
-
 pub(in crate::adapters) fn collect_entries_with_issues(
     session_dirs: &[PathBuf],
     format: Format,

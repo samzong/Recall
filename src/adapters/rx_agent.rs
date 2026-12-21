@@ -71,13 +71,19 @@ fn entries() -> anyhow::Result<Vec<FileScanEntry>> {
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|home| home.join(".rx")))
         .ok_or_else(|| anyhow::anyhow!("no home dir"))?;
-    Ok(pi_session::collect_entries(&[home.join("sessions")], Format::Pi))
+    let (entries, issues) =
+        pi_session::collect_entries_with_issues(&[home.join("sessions")], Format::Pi);
+    if !issues.is_empty() {
+        super::scan_cache::incomplete_read();
+    }
+    Ok(entries)
 }
 
 fn parse_entry(entry: &FileScanEntry, mtime: i64, include_events: bool) -> Option<RawSession> {
     match parse_session(entry, mtime, include_events) {
         Ok(raw) => raw,
         Err(error) => {
+            super::scan_cache::incomplete_read();
             warn!("failed to parse rx-agent session {}: {error}", entry.stat_target.display());
             None
         }

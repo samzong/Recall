@@ -24,9 +24,20 @@ impl SyncJob {
     pub(super) fn process_raw_session(
         &mut self,
         source_id: &str,
+        raw: adapters::RawSession,
+        existing: &mut ExistingState,
+        purged_excluded_ids: &mut HashSet<String>,
+    ) -> Result<()> {
+        self.process_parsed_session(source_id, raw, existing, purged_excluded_ids, None)
+    }
+
+    pub(super) fn process_parsed_session(
+        &mut self,
+        source_id: &str,
         mut raw: adapters::RawSession,
         existing: &mut ExistingState,
         purged_excluded_ids: &mut HashSet<String>,
+        rollout: Option<adapters::codex::RolloutUpdate>,
     ) -> Result<()> {
         let raw_source_id = raw.source_id.as_str();
         if self.options.target_session.as_deref().is_some_and(|target| target != raw_source_id) {
@@ -70,7 +81,7 @@ impl SyncJob {
         if self.handle_event_backfill(source_id, &mut raw, existing)? {
             return Ok(());
         }
-        self.persist_session(source_id, raw, repo_identity, existing)
+        self.persist_session(source_id, raw, repo_identity, existing, rollout)
     }
 
     fn persist_session(
@@ -79,6 +90,7 @@ impl SyncJob {
         mut raw: adapters::RawSession,
         repo_identity: Option<RepoIdentity>,
         existing: &mut ExistingState,
+        rollout: Option<adapters::codex::RolloutUpdate>,
     ) -> Result<()> {
         let Some(uuid) =
             self.session_to_write(source_id, &mut raw, repo_identity.as_ref(), existing)?
@@ -91,6 +103,7 @@ impl SyncJob {
         }
         let old = existing.paths.get(&raw.source_id);
         let mut data = SessionWrite::from_native(source_id, uuid, raw, repo_identity, old)?;
+        data.rollout = rollout;
         self.store.replace_native_session(&data)?;
         data.resolve_git_head(&mut self.repo_cache)?;
         data.save_git_head(&self.store)?;
@@ -403,6 +416,7 @@ impl SessionWrite {
             topology: SessionTopology { thread_role: raw.thread_role, parents: raw.parent_links },
             metadata_parser_version: raw.metadata_parser_version,
             source_updated_at,
+            rollout: None,
             git_branch: None,
             head_commit: None,
         })
