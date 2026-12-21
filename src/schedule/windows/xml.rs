@@ -323,6 +323,7 @@ fn decode_xml_bytes(raw: &[u8]) -> Result<String> {
 }
 
 #[cfg(target_os = "windows")]
+#[expect(unsafe_code, reason = "Decode console output with the Windows code page")]
 fn decode_windows_console_bytes(raw: &[u8]) -> Option<String> {
     unsafe extern "system" {
         fn GetConsoleOutputCP() -> u32;

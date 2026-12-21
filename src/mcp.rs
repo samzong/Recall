@@ -1,3 +1,5 @@
+#![deny(clippy::print_stdout)]
+
 mod budget;
 mod current_session;
 mod discovery;
@@ -118,6 +120,7 @@ pub(crate) fn run(db: Option<PathBuf>) -> Result<()> {
     runtime.block_on(serve(db))
 }
 
+#[expect(clippy::print_stdout, reason = "The capabilities CLI writes its report to stdout")]
 pub(crate) fn run_capabilities(format: McpCapabilitiesFormat) -> Result<()> {
     let report = mcp_capabilities();
     match format {

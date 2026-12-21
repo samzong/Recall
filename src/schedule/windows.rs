@@ -220,6 +220,7 @@ impl TaskManager {
 }
 
 #[cfg(target_os = "windows")]
+#[expect(unsafe_code, reason = "Read the process session ID through Win32")]
 fn current_logon_type() -> &'static str {
     unsafe extern "system" {
         fn ProcessIdToSessionId(dwProcessId: u32, pSessionId: *mut u32) -> i32;

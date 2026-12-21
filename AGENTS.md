@@ -71,14 +71,14 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 
 | Property | Local | CI |
 | --- | --- | --- |
-| Lockfile consistency, Rust formatting and rustdoc warnings | `make check` | `ci.yml` runs `governance` on Ubuntu |
+| Lockfile consistency, Rust formatting and rustdoc warnings for all features and private items | `make check` | `ci.yml` runs `governance` on Ubuntu |
 | RustSec advisories, yanked crates, sources, licenses, duplicate versions, wildcards and unused dependencies | `make audit` | `governance` |
 | Spelling outside historical fixtures and the frozen CLI contract, workflow syntax and static security rules | `typos` and `make workflows` | `governance` |
 | Clippy on all targets with default and all features, full workspace tests and builds | `make lint`, `make test`, `cargo build --locked --workspace` | `linux`, `macos`, `windows` |
 | Minimum Rust version with default and all features | Use the Rust version in `Cargo.toml` | `msrv` on Ubuntu |
 | Historical adapter fixtures, database migrations, usage ownership and parser-to-export round trips | `make test` | All three platforms log the SHA256 hash of the library test binary. |
 | CLI, MCP, schema, boundary and 1.0 surface contracts | `python3 scripts/check-contracts target/debug/recall` on Linux and macOS | `linux` runs systemd user checks. `macos` runs FSEvents and launchd checks. `windows` runs Task Scheduler and the shared contracts on a clean hosted runner. |
-| All five CI jobs must succeed | Inspect the five job results | `merge-gate` rejects missing, skipped, canceled or failed jobs. |
+| All five core CI jobs and any required release rehearsal must succeed | Inspect CI and the release plan | `merge-gate` rejects missing, skipped, canceled or failed required jobs and a missing rehearsal manifest. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
 | Cross-target release binaries (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
@@ -144,7 +144,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
   Preview with `make release-patch`, `make release-rc` or `make release-version VERSION=1.3.0-rc.1`.
   Add `EXECUTE=1` to create the local `release/v<version>` branch and signed-off commit.
   Preserve previous changelog entries. Open a PR to `main` with the title `chore(release): bump to v<version>`.
-  After CI, independent review and Release rehearsal pass, use `land` to squash the PR with that title.
+  After CI, independent review and the five-platform PR rehearsal pass, use `land` to squash the PR with that title.
   GitHub can append the PR number.
 - Wait for all five CI jobs and `merge-gate` on the exact merge SHA.
   Preview with `make release-tag VERSION=<version> SHA=<merge_sha>`.

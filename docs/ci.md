@@ -18,6 +18,9 @@ Homebrew installs the current versions. For the exact CI versions, see `.github/
 
 Before you push, run `make check`. It checks the lockfile, dependencies, formatting, docs, tests, builds, and contracts.
 It runs Clippy on all targets with default and all features.
+Every lint exception needs a reason. Limit unsafe code to native bindings and SQLite trace helpers.
+Adapters and MCP handlers cannot use `print!` or `println!`. The MCP capabilities command prints its report.
+Rustdoc covers all features and private items.
 Make uses `--locked` where supported, `CARGO_BUILD_WARNINGS=deny`, and `RUSTDOCFLAGS=-Dwarnings`.
 
 CI runs the same checks on pushes to main, pull requests and calls from other workflows.
@@ -34,6 +37,9 @@ Use a clean GitHub-hosted Windows runner because Recall uses Windows known folde
 The fake Git timeout and extension service tests require POSIX.
 
 The `merge-gate` job requires all five CI jobs to succeed.
+On PRs to `main`, `release-plan` compares the proposed merge with its base.
+Changes to Cargo.toml, the Rust toolchain, release scripts or release workflows also require a five-platform rehearsal.
+The gate waits for the archive manifest. Other PRs skip the rehearsal.
 The separate `pull-request` job runs the contribution rules from the trusted base commit.
 
 The active repository ruleset `main` (15013655) prevents deletion of the default branch.

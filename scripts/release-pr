@@ -108,24 +108,32 @@ def prepare(args):
     print(f"make release-tag VERSION={version} SHA=<merged_main_sha> EXECUTE=1")
 
 
-def provenance(repo, sha):
-    def pages(endpoint):
-        response = subprocess.check_output(
-            ["gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
-             f"repos/{repo}/commits/{sha}/{endpoint}"], text=True)
-        return json.loads(response)
+def commit_pages(repo, sha, endpoint):
+    response = subprocess.check_output(
+        ["gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
+         f"repos/{repo}/commits/{sha}/{endpoint}"], text=True)
+    return json.loads(response)
 
-    prs = [pr["number"] for page in pages("pulls") for pr in page
-           if pr["merged_at"] and pr["base"]["ref"] == "main" and pr["merge_commit_sha"] == sha
-           and pr["base"]["repo"]["full_name"].lower() == repo.lower()]
-    require(prs, f"No merged PR on {repo} main has merge commit {sha}.")
-    runs = [run for page in pages("check-runs") for run in page["check_runs"]]
-    for name in sorted(CHECKS):
+
+def require_checks(repo, sha, checks):
+    runs = [run for page in commit_pages(repo, sha, "check-runs") for run in page["check_runs"]]
+    for name in sorted(checks):
         matching = [run for run in runs if run["name"] == name]
         require(matching and all(run["app"]["id"] == 15368 and run["head_sha"] == sha
                                  and run["status"] == "completed" and run["conclusion"] == "success"
                                  for run in matching), f"GitHub Actions did not pass {name} at {sha}.")
-    return prs[0]
+
+
+def provenance(repo, sha, upstream):
+    require(subprocess.run(["git", "merge-base", "--is-ancestor", sha, upstream]).returncode == 0,
+            f"{sha} is not on {repo} main.")
+    prs = [pr for page in commit_pages(repo, sha, "pulls") for pr in page
+           if pr["merged_at"] and pr["base"]["ref"] == "main" and pr["merge_commit_sha"] == sha
+           and pr["base"]["repo"]["full_name"].lower() == repo.lower()]
+    require(len(prs) == 1, f"Expected one merged PR on {repo} main for {sha}.")
+    require_checks(repo, sha, CHECKS)
+    require_checks(repo, prs[0]["head"]["sha"], {"merge-gate", "pull-request", "rehearsal / verify"})
+    return prs[0]["number"]
 
 
 def release_repository(url, requested):
@@ -160,10 +168,8 @@ def tag_release(args):
     require_unused(args.remote, ref)
     upstream = fetch(args.remote)
     require(git("rev-parse", "--verify", f"{sha}^{{commit}}") == sha, f"{sha} is not a commit.")
-    require(subprocess.run(["git", "merge-base", "--is-ancestor", sha, upstream]).returncode == 0,
-            f"{sha} is not on {args.remote}/main.")
     subject = validate_commit(sha, version)
-    pr = provenance(repo, sha)
+    pr = provenance(repo, sha, upstream)
     print(f"version={version} tag={tag} sha={sha} subject={subject} pr={repo}#{pr} "
           f"ci={','.join(sorted(CHECKS))} remote={args.remote}")
     if args.execute:
@@ -171,6 +177,12 @@ def tag_release(args):
         git("tag", "-a", tag, "-m", tag, sha)
         require(git("rev-parse", f"{ref}^{{commit}}") == sha, f"{tag} does not point to {sha}.")
         git("push", "--no-follow-tags", args.remote, f"{ref}:{ref}")
+
+
+def verify_release(args):
+    require(git("rev-parse", "HEAD") == args.sha, "Expected the checked-out release commit.")
+    pr = provenance(args.repo, args.sha, "refs/remotes/origin/main")
+    print(f"Verified {args.repo}#{pr} at {args.sha}.")
 
 
 def main():
@@ -184,13 +196,18 @@ def main():
     tag.add_argument("--sha", required=True)
     tag.add_argument("--repo", default=os.getenv("RELEASE_REPO"))
     tag.set_defaults(run=tag_release)
+    verify = commands.add_parser("verify")
+    verify.add_argument("--repo", required=True)
+    verify.set_defaults(run=verify_release)
     for command in (prep, tag):
         command.add_argument("--remote", default="origin")
         command.add_argument("--execute", action="store_true", default=os.getenv("EXECUTE") == "1")
+    verify.add_argument("--sha", required=True)
     args = parser.parse_args()
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     require(not git("rev-parse", "--show-prefix"), "Run scripts/release-pr from the repository root.")
-    require(args.remote in git("remote").splitlines() and not args.remote.startswith("-"), "Unknown Git remote.")
+    if hasattr(args, "remote"):
+        require(args.remote in git("remote").splitlines() and not args.remote.startswith("-"), "Unknown Git remote.")
     args.run(args)
 
 

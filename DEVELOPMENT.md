@@ -404,13 +404,15 @@ See [AGENTS.md](AGENTS.md#releases) for mandatory candidates and release checks.
 For version `1.2.1`, review the manifest, lockfile and changelog on `release/v1.2.1`.
 Run `make check` and the isolated release smoke test.
 Open a PR to `main` titled `chore(release): bump to v1.2.1`.
-Wait for independent review, CI, Contribution gate and Release rehearsal.
+Wait for independent review, CI, Contribution gate and the `rehearsal / verify` job in CI.
 All five hosts must run the archive and upgrade the previous index.
 Both Linux builds use AlmaLinux 8 with glibc 2.28.
 Squash with `land` and keep the title. GitHub can append the PR number.
 
 Replace `MERGE_SHA` with the full merge SHA from the merged PR.
-Wait for all five CI jobs and `merge-gate` on that SHA.
+Wait for all five core CI jobs and `merge-gate` on that SHA.
+The tag command and release workflow both verify the merged PR and its rehearsal.
+A manual rehearsal cannot replace the PR run.
 Use the same GitHub URL for fetch and push.
 For a local rehearsal, set `RELEASE_REPO=samzong/Recall` and use an absolute path to a temporary bare remote.
 Preview the tag before you push it.

@@ -177,6 +177,7 @@ pub(crate) fn write_file_atomically(
 }
 
 #[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "Preserve file permissions through native ACL APIs")]
 fn copy_access_acl(source: &fs::File, target: &fs::File) -> std::io::Result<()> {
     use std::ffi::{c_char, c_int, c_void};
     use std::os::fd::AsRawFd;
@@ -220,6 +221,7 @@ fn copy_access_acl(source: &fs::File, target: &fs::File) -> std::io::Result<()> 
 }
 
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "Preserve file permissions through native ACL APIs")]
 fn copy_access_acl(source: &fs::File, target: &fs::File) -> std::io::Result<()> {
     use std::ffi::{c_int, c_void};
     use std::os::fd::AsRawFd;

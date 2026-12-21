@@ -1,3 +1,5 @@
+#![deny(clippy::print_stdout)]
+
 macro_rules! event_version {
     ($version:literal $(, $visibility:vis)?) => {
         $($visibility)? const EVENT_PARSER_VERSION: u32 = $version + cfg!(windows) as u32;

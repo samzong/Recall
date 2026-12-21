@@ -96,6 +96,7 @@ pre-release-commit-message = "chore(release): bump to v{{version}}"
 pre-release-hook = ["scripts/regenerate-changelog", "{{version}}"]
 
 [lints.rust]
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 unreachable_pub = "deny"
 unexpected_cfgs = "deny"
@@ -106,6 +107,7 @@ unused_dependencies = "deny"
 
 [lints.clippy]
 allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 assigning_clones = "deny"
 await_holding_lock = "deny"
 borrow_as_ptr = "deny"

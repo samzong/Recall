@@ -12,9 +12,6 @@ on:
         required: false
         default: false
         type: boolean
-      upgrade_from:
-        type: string
-        required: true
     outputs:
       manifest:
         value: ${{ jobs.verify.outputs.manifest }}
@@ -25,7 +22,30 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  baseline:
+    permissions: {contents: read}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.previous.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.ref }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          tag=$(python3 scripts/release-smoke resolve-upgrade-tag --repo "$GITHUB_REPOSITORY" --target-tag "v$version")
+          test -n "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: baseline
     permissions:
       contents: read
     strategy:
@@ -88,7 +108,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          BASELINE: ${{ inputs.upgrade_from }}
+          BASELINE: ${{ needs.baseline.outputs.tag }}
         run: |
           test -n "$BASELINE"
           gh release download "$BASELINE" --repo "$GITHUB_REPOSITORY" --pattern "${{ matrix.artifact }}.*" --dir previous
