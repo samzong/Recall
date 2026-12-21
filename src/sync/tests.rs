@@ -1813,3 +1813,42 @@ fn codex_scan_cache_seeds_with_empty_and_dirty_files_and_retries_dirty() {
     assert!(plan3.issues.is_empty());
     assert!(plan3.changed_sources.contains(dirty_id));
 }
+
+#[test]
+fn scan_cache_rolls_back_stale_root_deletion_and_retries_on_the_same_connection() {
+    let base = tempfile::tempdir().unwrap();
+    let sessions = base.path().join("sessions");
+    let archive = base.path().join("archived_sessions");
+    std::fs::create_dir(&sessions).unwrap();
+    std::fs::create_dir(&archive).unwrap();
+    let job = global_job(&[]);
+    let initial = job.prepare_scan_plan_for_dir("codex", base.path()).unwrap().unwrap();
+    let store = &job.store;
+    store.save_scan_plan("codex", &initial).unwrap();
+
+    let archive = archive.canonicalize().unwrap();
+    let sessions = sessions.canonicalize().unwrap();
+    let mut next = crate::adapters::scan_cache::ScanPlan::default();
+    let mut live = store.scan_root("codex", &sessions).unwrap().unwrap();
+    let previous = live.last_full_scan_ms;
+    live.last_full_scan_ms += 1;
+    next.roots.push(live);
+    store
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER abort_update BEFORE UPDATE ON scan_roots
+         BEGIN SELECT RAISE(ABORT, 'injected scan_roots update failure'); END;",
+        )
+        .unwrap();
+    let error = store.save_scan_plan("codex", &next).unwrap_err();
+    assert!(error.to_string().contains("injected scan_roots update failure"), "{error}");
+    assert!(store.conn.is_autocommit());
+    assert!(store.scan_root("codex", &archive).unwrap().is_some(), "lost stale root");
+    let timestamp = || store.scan_root("codex", &sessions).unwrap().unwrap().last_full_scan_ms;
+    assert_eq!(timestamp(), previous);
+
+    store.conn.execute_batch("DROP TRIGGER abort_update").unwrap();
+    store.save_scan_plan("codex", &next).unwrap();
+    assert!(store.scan_root("codex", &archive).unwrap().is_none());
+    assert_eq!(timestamp(), previous + 1);
+}

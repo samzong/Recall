@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 
+from contract_scan_cache import check_rollback
 from contract_schedule_git import check_schedule_git
 from contract_v1_surface import contract_environment
 from contract_windows import known_folder, prepare_profile
@@ -45,6 +46,7 @@ def check_isolated_boundaries(binary, root, inherited, profile):
         return result
 
     check_fsevents(environment, run)
+    check_rollback(environment, run)
 
     record = {"schema_version": 7, "record_type": "session", "session": {
         "source": "rx-agent", "source_id": "import-contract", "title": "Import boundary",
