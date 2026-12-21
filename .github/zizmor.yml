@@ -9,5 +9,5 @@ rules:
       - ci.yml:162:11
       - dependency-report.yml:20:15
       - archive-rehearsal.yml:21:11
-      - release.yml:95:11
-      - release.yml:103:11
+      - release.yml:96:11
+      - release.yml:104:11
