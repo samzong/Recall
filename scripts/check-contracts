@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 import hashlib
 import json
 import os
@@ -136,6 +136,43 @@ def assert_projects_usage_report(report, expected_project):
             assert_token_totals(model_entry["tokens"])
     assert sum(entry["tokens"]["total_tokens"] for entry in projects) == summary["tokens"]["total_tokens"], report
     assert projects[0]["kind"] == "directory" and projects[0]["project"] == expected_project, projects[0]
+
+
+@contextmanager
+def session_database(database):
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.create_function("recall_sha256", 1, lambda value: hashlib.sha256(value.encode()).hexdigest())
+        yield connection
+
+
+def check_session_duration(run, database, session_id):
+    def set_duration(minutes):
+        with session_database(database) as connection:
+            connection.execute("UPDATE sessions SET duration_minutes = ? WHERE id = ?", (minutes, session_id))
+
+    with session_database(database) as connection:
+        original, = connection.execute("SELECT duration_minutes FROM sessions WHERE id = ?", (session_id,)).fetchone()
+
+    commands = (
+        ("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json"),
+        ("session", "show", "--id", session_id, "--format", "json"),
+        ("export", "--source", "rx-agent", "--project", "all"),
+    )
+    try:
+        for minutes in (-1, 4_294_967_296):
+            set_duration(minutes)
+            for command in commands:
+                result = run(*command, success=False)
+                assert not result.stdout and result.stderr, (minutes, result)
+        for minutes in (None, 0, 5, 4_294_967_295):
+            set_duration(minutes)
+            for command in commands:
+                payload = json.loads(run(*command).stdout)
+                session = payload["sessions"][0] if command[1] == "list" else payload["session"]
+                actual = session["duration_minutes"]
+                assert type(actual) is type(minutes) and actual == minutes, (command, minutes, actual)
+    finally:
+        set_duration(original)
 
 
 def mcp(binary, env, cwd, session_id, future=False):
@@ -296,8 +333,8 @@ def main():
             database = Path(env["APPDATA"]) / "recall" / "recall.db"
         else:
             database, = home.rglob("recall.db")
-        with closing(sqlite3.connect(database)) as connection, connection:
-            connection.create_function("recall_sha256", 1, lambda value: hashlib.sha256(value.encode()).hexdigest())
+        check_session_duration(run, database, session_id)
+        with session_database(database) as connection:
             connection.execute("UPDATE sessions SET repo_remote = 'github.com/recall/contract'")
         mcp(binary, env, home, session_id)
         retract = ("session", "retract", "--id", session_id, "--format", "json")
