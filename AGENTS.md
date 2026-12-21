@@ -78,7 +78,7 @@ The `merge-gate` skill maintains this contract. Green checks cover the propertie
 | Minimum Rust version with default and all features | Use the Rust version in `Cargo.toml` | `msrv` on Ubuntu |
 | Historical adapter fixtures, database migrations, usage ownership and parser-to-export round trips | `make test` | All three platforms log the SHA256 hash of the library test binary. |
 | CLI, MCP, schema, boundary and 1.0 surface contracts | `python3 scripts/check-contracts target/debug/recall` on Linux and macOS | `linux` runs systemd user checks. `macos` runs FSEvents and launchd checks. `windows` runs Task Scheduler and the shared contracts on a clean hosted runner. |
-| All five CI jobs must succeed | Inspect the five job results | `merge-gate` rejects missing, skipped, canceled or failed jobs. Require `pull-request` separately. |
+| All five CI jobs must succeed | Inspect the five job results | `merge-gate` rejects missing, skipped, canceled or failed jobs. |
 | Breaking-change approval, contributor issue assignment, commit sign-off, `Closes #<issue>`, and `## Test evidence` | `.githooks/prepare-commit-msg` adds sign-off. `.githooks/commit-msg` guards release subjects. Neither reads pull request content or labels. | `contribution-gate.yml`: `pull-request` (enforces breaking-change rules for every author, plus contributor rules for non-maintainers) |
 | Cross-target release binaries (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`, `windows-x86_64`), upgrade smoke, and tag validation | `cargo build --release` builds the host target only. Run `python3 scripts/release-smoke local target/release/recall` before tagging. | `release.yml`, with `build-binaries.yml` (runs `scripts/release-smoke archive`, cross-version index upgrade checks, non-empty `CHANGELOG.md` checks, and tag validation) |
 
@@ -104,7 +104,11 @@ Human review owns intent, scope, product semantics, and compatibility decisions.
 - Documentation matches all affected callers.
 - Acceptance evidence binds each claim to exact artifact paths and PIDs (#313).
 
-Required status checks: none enforced as of 2026-12-20. Repository ruleset `main` (15013655) blocks default-branch deletion only.
+As of 2026-12-21, the active repository ruleset `main` (15013655) protects the default branch from deletion.
+It requires both `merge-gate` and `pull-request` from the GitHub Actions app `15368`.
+The pull request branch must be up to date with the default branch before merge.
+No one can bypass this ruleset.
+
 Ledger: Issues labeled `gate-miss` and `gate-false-block`.
 
 ## Boundaries
