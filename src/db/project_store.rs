@@ -69,14 +69,14 @@ impl Store {
         Ok(())
     }
 
-    fn repo_filter_for_indexed_name(&self, value: &str) -> Result<RepoFilter> {
+    fn find_repo_filter_for_indexed_name(&self, value: &str) -> Result<Option<RepoFilter>> {
         let mut stmt =
             self.conn.prepare("SELECT DISTINCT repo_slug FROM sessions WHERE repo_name = ?1")?;
         let rows =
             stmt.query_map(rusqlite::params![value], |row| row.get::<_, Option<String>>(0))?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
         if rows.is_empty() {
-            bail!("no indexed project matches '{value}'; pass a path, owner/repo, or a remote URL");
+            return Ok(None);
         }
 
         let mut slugs: Vec<String> =
@@ -85,10 +85,12 @@ impl Store {
         if slugs.len() > 1 {
             bail!("repo name '{value}' is ambiguous: {}", slugs.join(", "));
         }
-        Ok(slugs
-            .into_iter()
-            .next()
-            .map_or_else(|| RepoFilter::Name(value.to_string()), RepoFilter::Slug))
+        Ok(Some(
+            slugs
+                .into_iter()
+                .next()
+                .map_or_else(|| RepoFilter::Name(value.to_string()), RepoFilter::Slug),
+        ))
     }
 
     pub(crate) fn resolve_scope(&self, project_filter: Option<&str>) -> Result<ScopeResolution> {
@@ -176,17 +178,21 @@ impl Store {
             SelectorForm::Slug(slug) => {
                 ProjectScope::Repository { filter: RepoFilter::Slug(slug), local_root: None }
             }
-            SelectorForm::IndexedName => match self.repo_filter_for_indexed_name(value.trim()) {
-                Ok(filter) => ProjectScope::Repository { filter, local_root: None },
-                Err(repo_error) => {
+            SelectorForm::IndexedName => {
+                if let Some(filter) = self.find_repo_filter_for_indexed_name(value.trim())? {
+                    ProjectScope::Repository { filter, local_root: None }
+                } else {
                     let candidate = value.trim().to_ascii_lowercase();
                     if let Some(group) = groups.iter().find(|group| group.name == candidate) {
                         group.to_scope()
                     } else {
-                        return Err(repo_error);
+                        bail!(
+                            "no indexed project matches '{}'; pass a path, owner/repo, or a remote URL",
+                            value.trim()
+                        );
                     }
                 }
-            },
+            }
         })
     }
 

@@ -111,11 +111,8 @@ pub(crate) fn parse_group_member(raw: &str) -> Result<GroupMember> {
         let home =
             dirs::home_dir().ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?;
         let rest = trimmed.strip_prefix('~').unwrap_or("");
-        let rest = rest.trim_start_matches(['/', '\\']);
-        let path = if rest.is_empty() { home } else { home.join(rest) };
-        let path = path.to_string_lossy();
-        let root = path.strip_suffix(['/', '\\']).unwrap_or(&path);
-        return Ok(GroupMember::Directory(root.to_string()));
+        let path = crate::db::project_store::join_lexical_segments(&home, rest);
+        return Ok(GroupMember::Directory(path));
     }
     if trimmed.starts_with('/')
         || (trimmed.len() >= 3
@@ -154,27 +151,34 @@ pub(crate) fn parse_group_member(raw: &str) -> Result<GroupMember> {
 
 fn parse_org_prefix(prefix: &str, raw: &str) -> Result<GroupMember> {
     let mut rest = prefix.trim().to_ascii_lowercase();
+    let mut had_scheme = false;
     for scheme in ["git+ssh://", "https://", "http://", "ssh://", "git://"] {
         if let Some(stripped) = rest.strip_prefix(scheme) {
             rest = stripped.to_string();
+            had_scheme = true;
             break;
         }
     }
-    if let Some(at) = rest.rfind('@')
-        && !rest[..at].contains('/')
-    {
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    if let Some(at) = rest[..authority_end].rfind('@') {
         rest = rest[at + 1..].to_string();
     }
-    if let Some(colon) = rest.find(':')
-        && !rest[..colon].contains('/')
-    {
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    if had_scheme {
+        if let Some(colon) = rest[..authority_end].rfind(':')
+            && !rest[colon + 1..authority_end].is_empty()
+            && rest[colon + 1..authority_end].bytes().all(|byte| byte.is_ascii_digit())
+        {
+            rest.replace_range(colon..authority_end, "");
+        }
+    } else if let Some(colon) = rest[..authority_end].find(':') {
         rest.replace_range(colon..=colon, "/");
     }
     let rest = rest.trim_matches('/');
     ensure!(!rest.is_empty() && !rest.contains('*'), "invalid org pattern '{raw}'");
     if let Some((host, org)) = rest.split_once('/') {
         ensure!(
-            !host.is_empty() && !org.is_empty() && host.contains('.'),
+            !host.is_empty() && !org.is_empty() && (host == "localhost" || host.contains('.')),
             "invalid host/org pattern '{raw}'"
         );
         return Ok(GroupMember::OrgPrefix { host: Some(host.to_string()), org: org.to_string() });

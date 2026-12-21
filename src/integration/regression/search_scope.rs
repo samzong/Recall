@@ -428,6 +428,29 @@ fn project_group_sql_matches_and_auto_expansion_cover_cross_org_repos() {
     let ambiguous = expand_scope_with_groups(base_repo.clone(), &overlapping);
     assert_eq!(ambiguous.scope, base_repo);
     assert_eq!(ambiguous.ambiguous_groups, vec!["overlap".to_string(), "recall".to_string()]);
+
+    let mut host_raw = BTreeMap::new();
+    host_raw.insert(
+        "ports".to_string(),
+        vec![
+            "https://github.com:8443/recall-org/*".to_string(),
+            "http://localhost:3000/internal/*".to_string(),
+        ],
+    );
+    let host_groups = parse_project_groups(&host_raw).unwrap();
+    let host_scope = host_groups[0].to_scope();
+    assert!(host_scope.matches(SessionScopeFields {
+        directory: None,
+        repo_remote: Some("github.com/recall-org/team"),
+        repo_slug: Some("recall-org/team"),
+        repo_name: Some("team"),
+    }));
+    assert!(host_scope.matches(SessionScopeFields {
+        directory: None,
+        repo_remote: Some("localhost/internal/tool"),
+        repo_slug: Some("internal/tool"),
+        repo_name: Some("tool"),
+    }));
 }
 
 #[test]

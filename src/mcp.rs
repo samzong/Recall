@@ -457,7 +457,8 @@ fn search_message_matches(
         args.session_id.as_deref(),
         u32::try_from(limit).unwrap_or(u32::MAX),
     );
-    let team_matches = team::message_hits(team_answer.hits);
+    let team_hits = crate::team_federation::filter_hits_for_scope(&filters.scope, team_answer.hits);
+    let team_matches = team::message_hits(team_hits);
     if team_only && team_matches.is_empty() {
         return Err(format!(
             "{SESSION_NOT_FOUND} {}",
