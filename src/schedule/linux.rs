@@ -2,15 +2,17 @@ pub(crate) mod units;
 
 #[cfg(target_os = "linux")]
 use super::{Job, ScheduleCommands, checked, log_status};
+#[cfg(any(target_os = "linux", test))]
+use anyhow::{Context, Result};
 #[cfg(target_os = "linux")]
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{bail, ensure};
 #[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use std::fs;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use std::io::Write;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::Command;
@@ -108,7 +110,7 @@ impl UnitManager {
             (&self.service_path, service_content.as_str()),
             (&self.timer_path, timer_content.as_str()),
         ];
-        replace_units(unit_dir, units, || {
+        replace_units(unit_dir, units, |file, path| file.persist(path), || {
             checked(self.systemctl().arg("daemon-reload"))?;
             let timer_props = self.show(&timer_name, &["LoadState", "FragmentPath"])?;
             let load_state = timer_props.get("LoadState").map_or("", String::as_str);
@@ -234,10 +236,11 @@ fn lock_units(directory: &Path) -> Result<fs::File> {
     Ok(lock)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn replace_units(
     directory: &Path,
     units: [(&PathBuf, &str); 2],
+    mut persist: impl FnMut(tempfile::NamedTempFile, &Path) -> Result<fs::File, tempfile::PersistError>,
     validate: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let backup = tempfile::tempdir_in(directory)?;
@@ -255,7 +258,7 @@ fn replace_units(
                         .with_context(|| format!("cannot preserve {}", path.display()));
                 }
             };
-            temporary.persist(path).with_context(|| format!("cannot write {}", path.display()))?;
+            persist(temporary, path).with_context(|| format!("cannot write {}", path.display()))?;
             published.push((path, previous));
         }
         validate()

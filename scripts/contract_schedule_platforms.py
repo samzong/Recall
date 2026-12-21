@@ -57,6 +57,64 @@ def check_linux_schedule(binary, environment, run):
         check_linux_schedule_locked(binary, environment, run)
 
 
+def check_linux_rollback(run, home, env, binary, service, timer, systemctl, in_ci):
+    original = service.read_bytes(), timer.read_bytes()
+    update = dict(env, XDG_STATE_HOME=str(home / "new-state"))
+    install = ("sync", "schedule", "install", "--interval", "45m")
+
+    def restored(scenario):
+        assert service.read_bytes() == original[0], service
+        assert timer.read_bytes() == original[1], timer
+        status = run(env, home, "sync", "schedule", "status")
+        assert {"Installed: recall-sync", "Loaded: yes", "Interval: 3600s"} <= set(status.stdout.splitlines()), status
+        loaded = systemctl("show", timer.name, "-p", "TimersMonotonic", "--value")
+        assert loaded.returncode == 0 and "OnUnitActiveUSec=1h " in loaded.stdout, loaded
+        print(f"PASS: native Linux {scenario} restored both units and kept the 3600s timer active")
+
+    trace = home / "rename.log"
+    if shutil.which("strace"):
+        result = run(update, home, "-o", str(trace), "-s", "4096", "-e", "trace=renameat",
+                     "-e", "inject=renameat:error=EIO:when=2", str(binary), *install,
+                     executable="strace", success=False)
+        calls = [line for line in trace.read_text().splitlines() if line.startswith("renameat(")]
+        assert len(calls) >= 2 and service.name in calls[0] and calls[0].endswith("= 0"), calls
+        assert timer.name in calls[1] and "EIO" in calls[1] and "INJECTED" in calls[1], calls
+        assert f"cannot write {timer}" in result.stderr, result
+        restored("failed second replacement")
+    elif in_ci:
+        raise AssertionError("The Linux rollback contract requires strace")
+    else:
+        print("SKIP: failed second replacement requires strace")
+
+    wrapper = home / "systemctl"
+    wrapper.write_text("""#!/bin/sh
+if [ "$1" = --user ] && [ "$2" = daemon-reload ] && [ ! -e "$HOME/reloaded" ]; then
+    touch "$HOME/reloaded" || exit 1
+    grep -Fq "$XDG_STATE_HOME/" "$SERVICE" && grep -Fxq OnActiveSec=2700s "$TIMER" || exit 1
+    if [ "$FAULT" = reload ]; then
+        echo "rejected test reload" >&2
+        exit 1
+    fi
+    "$SYSTEMCTL" "$@" || exit 1
+    touch "$HOME/validated"
+    exit $?
+fi
+if [ "$2" = show ] && [ "$3" = recall-sync.timer ] && [ -e "$HOME/validated" ]; then
+    echo LoadState=bad-setting
+    exit 0
+fi
+exec "$SYSTEMCTL" "$@"
+""")
+    wrapper.chmod(0o700)
+    for fault, message in (("reload", "rejected test reload"), ("validation", "LoadState=bad-setting")):
+        probe = dict(update, PATH=f"{home}:{env['PATH']}", SYSTEMCTL=shutil.which("systemctl"),
+                     FAULT=fault, SERVICE=str(service), TIMER=str(timer))
+        result = run(probe, home, *install, success=False)
+        assert message in result.stderr, result
+        (home / "reloaded").unlink()
+        restored(f"rejected {fault}")
+
+
 def check_linux_schedule_locked(binary, environment, run):
     import pwd
 
@@ -97,18 +155,21 @@ def check_linux_schedule_locked(binary, environment, run):
     unit_dir = _resolve_linux_unit_dir(systemctl, real_home)
     service_path = unit_dir / service_name
     timer_path = unit_dir / timer_name
-    initial = systemctl("show", timer_name, "-p", "LoadState", "-p", "ActiveState", "-p", "FragmentPath")
-    assert initial.returncode == 0, initial
-    props = dict(line.split("=", 1) for line in initial.stdout.splitlines() if "=" in line)
-    if service_path.exists() or timer_path.exists() or props.get("ActiveState") == "active":
-        existing_service = service_path.read_text(errors="replace") if service_path.exists() else ""
-        assert "recall-systemd-" not in existing_service, (
-            f"A previous native schedule fixture remains installed at {service_path}. "
-            f"Inspect it, then remove it with `systemctl --user disable --now {timer_name}`."
-        )
+    for unit in (service_path, timer_path):
+        initial = systemctl("show", unit.name, "-p", "LoadState", "-p", "ActiveState")
+        assert initial.returncode == 0, initial
+        props = dict(line.split("=", 1) for line in initial.stdout.splitlines() if "=" in line)
+        if (not os.path.lexists(unit) and props.get("LoadState") == "not-found"
+                and props.get("ActiveState") == "inactive"):
+            continue
+        if unit == service_path and unit.is_file() and not unit.is_symlink():
+            assert "recall-systemd-" not in unit.read_text(errors="replace"), (
+                f"A previous native schedule fixture remains installed at {unit}. "
+                f"Inspect it, then remove it with `systemctl --user disable --now {timer_name}`."
+            )
         if in_ci:
-            raise AssertionError(f"Unexpected existing systemd schedule in CI: {service_path}; {props}")
-        print(f"SKIP: native Linux schedule lifecycle; existing user unit: {service_path}")
+            raise AssertionError(f"Unexpected existing systemd schedule in CI: {unit}; {props}")
+        print(f"SKIP: native Linux schedule lifecycle; existing user unit: {unit}")
         return
 
     with tempfile.TemporaryDirectory(prefix="recall-systemd-", dir=None) as temp_dir:
@@ -129,6 +190,7 @@ def check_linux_schedule_locked(binary, environment, run):
 
         result = run(env, home, "sync", "schedule", "status")
         assert f"Not installed: {unit_stem}" in result.stdout and "Loaded: no" in result.stdout, result
+        assert {f"Service: {service_path}", f"Timer: {timer_path}"} <= set(result.stdout.splitlines()), result
         try:
             run(env, home, "sync", "schedule", "install", "--interval", "1h")
             assert service_path.is_file() and timer_path.is_file(), (service_path, timer_path)
@@ -149,6 +211,7 @@ def check_linux_schedule_locked(binary, environment, run):
                 ).fetchone()
                 assert count == 1, count
             print(f"PASS: native Linux schedule first sync; unit={service_path}; binary={local_binary}; indexed={count}\n{result.stdout.strip()}")
+            check_linux_rollback(run, home, env, local_binary, service_path, timer_path, systemctl, in_ci)
             run(env, home, "sync", "schedule", "install", "--interval", "30m")
             result = run(env, home, "sync", "schedule", "status")
             assert "Interval: 1800s" in result.stdout and "Loaded: yes" in result.stdout, result
@@ -157,7 +220,7 @@ def check_linux_schedule_locked(binary, environment, run):
             assert not service_path.exists() and not timer_path.exists(), (service_path, timer_path)
             assert (Path(env["XDG_STATE_HOME"]) / "recall" / "logs").is_dir(), env["XDG_STATE_HOME"]
             active = systemctl("is-active", timer_name)
-            assert active.returncode != 0, active
+            assert active.returncode != 0 and active.stdout.strip() == "inactive", active
         print(f"PASS: native Linux schedule reloaded at 1800s; uninstalled {unit_stem}; units removed; logs retained")
 
 
