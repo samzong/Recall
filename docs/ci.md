@@ -35,7 +35,12 @@ The fake Git timeout and extension service tests require POSIX.
 
 The `merge-gate` job requires all five CI jobs to succeed.
 The separate `pull-request` job runs the contribution rules from the trusted base commit.
-Require both checks together. Before you change the ruleset, read the [release procedure](../DEVELOPMENT.md#cut-a-release).
+
+The active repository ruleset `main` (15013655) prevents deletion of the default branch.
+It requires both `merge-gate` and `pull-request` from the GitHub Actions app `15368`.
+If `main` advances, update your pull request branch before you merge.
+No one can bypass this ruleset.
+For version changes, follow the [release procedure](../DEVELOPMENT.md#cut-a-release) to open a release PR.
 
 Run `make audit` to review the locked dependencies. Cargo and cargo-shear both look for unused dependencies.
 Keep the advisory exception list empty. Only `option-ext` 0.2.0 can use MPL-2.0 through `dirs-sys`. For each duplicate version, try a targeted Cargo update first.
