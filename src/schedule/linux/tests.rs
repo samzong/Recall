@@ -205,3 +205,51 @@ fn rendered_units_roundtrip_special_characters_and_reject_control_chars() {
         .is_err()
     );
 }
+
+#[test]
+fn rollback_after_failed_timer_write() {
+    check_rollback(false);
+}
+
+#[test]
+fn rollback_after_rejected_reload() {
+    check_rollback(true);
+}
+
+fn check_rollback(reject_reload: bool) {
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let service = directory.path().join("recall-sync.service");
+    let timer = directory.path().join("recall-sync.timer");
+    fs::write(&service, b"old service\n").unwrap();
+    fs::write(&timer, b"old timer\n").unwrap();
+    let error = super::replace_units(
+        directory.path(),
+        [(&service, "new service"), (&timer, "new timer")],
+        |file, path| {
+            if path == timer && !reject_reload {
+                assert_eq!(fs::read(&service).unwrap(), b"new service");
+                return file.persist(directory.path());
+            }
+            file.persist(path)
+        },
+        || {
+            assert!(reject_reload);
+            assert_eq!(fs::read(&service).unwrap(), b"new service");
+            assert_eq!(fs::read(&timer).unwrap(), b"new timer");
+            anyhow::bail!("reload rejected")
+        },
+    )
+    .unwrap_err();
+    if reject_reload {
+        assert_eq!(error.to_string(), "reload rejected");
+    } else {
+        assert!(error.downcast_ref::<tempfile::PersistError>().is_some());
+        assert!(error.to_string().contains(&timer.display().to_string()));
+    }
+    drop(error);
+    assert_eq!(fs::read(&service).unwrap(), b"old service\n");
+    assert_eq!(fs::read(&timer).unwrap(), b"old timer\n");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+}
