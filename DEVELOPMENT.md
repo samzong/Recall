@@ -411,6 +411,8 @@ Squash with `land` and keep the title. GitHub can append the PR number.
 
 Replace `MERGE_SHA` with the full merge SHA from the merged PR.
 Wait for all five CI jobs and `merge-gate` on that SHA.
+Use the same GitHub URL for fetch and push.
+For a local rehearsal, set `RELEASE_REPO=samzong/Recall` and use an absolute path to a temporary bare remote.
 Preview the tag before you push it.
 
 ```bash

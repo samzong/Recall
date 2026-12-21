@@ -128,6 +128,24 @@ def provenance(repo, sha):
     return prs[0]
 
 
+def release_repository(url, requested):
+    slug = r"[a-z0-9-]+/[a-z0-9._-]+?"
+    github = (r"(?:https://(?:[^/@:]+@)?github\.com(?::443)?/|git@github\.com:"
+              r"|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)")
+    match = re.fullmatch(github + f"({slug})" + r"(?:\.git)?/?", url, re.ASCII | re.IGNORECASE)
+    if match:
+        repo = match[1]
+        require(requested is None or requested.lower() == repo.lower(),
+                "The requested repository does not match the GitHub remote.")
+    else:
+        require(Path(url).is_absolute() and Path(url).is_dir() and requested,
+                "Use a GitHub remote or specify --repo for a local directory.")
+        repo = requested
+    require(re.fullmatch(slug, repo, re.ASCII | re.IGNORECASE) and repo.split("/")[1] not in (".", ".."),
+            "Specify a valid GitHub owner and repository.")
+    return repo
+
+
 def tag_release(args):
     require(re.fullmatch("v?" + VERSION, args.version), "Specify a valid release version.")
     version = args.version.removeprefix("v")
@@ -138,10 +156,7 @@ def tag_release(args):
     url = git("remote", "get-url", args.remote)
     require(git("remote", "get-url", "--push", "--all", args.remote) == url,
             "Use one URL for both fetch and push.")
-    match = re.fullmatch(r"(?:https://|ssh://git@|git@)github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?", url)
-    repo = args.repo or (match[1] if match else "samzong/Recall")
-    require(re.fullmatch(r"[\w-]+/[\w.-]+", repo) and (not match or match[1].lower() == repo.lower()),
-            "Specify the GitHub repository for this remote.")
+    repo = release_repository(url, args.repo)
     require_unused(args.remote, ref)
     upstream = fetch(args.remote)
     require(git("rev-parse", "--verify", f"{sha}^{{commit}}") == sha, f"{sha} is not a commit.")
@@ -167,7 +182,7 @@ def main():
     tag = commands.add_parser("tag")
     tag.add_argument("--version", required=True)
     tag.add_argument("--sha", required=True)
-    tag.add_argument("--repo")
+    tag.add_argument("--repo", default=os.getenv("RELEASE_REPO"))
     tag.set_defaults(run=tag_release)
     for command in (prep, tag):
         command.add_argument("--remote", default="origin")
