@@ -151,7 +151,7 @@ fn cli_project_selector_normalizes_dot_tilde_and_preserves_symlinks() {
     {
         let link_str = format!("{}/", link_dir.to_string_lossy());
         assert_eq!(
-            store.resolve_cli_project_selector(&link_str).unwrap(),
+            store.resolve_cli_project_selector_with_groups(&link_str, &[]).unwrap(),
             crate::project_scope::ProjectScope::Directory(link_dir.to_string_lossy().into_owned())
         );
     }
@@ -160,8 +160,8 @@ fn cli_project_selector_normalizes_dot_tilde_and_preserves_symlinks() {
     let non_git = temp.path().join("plain-dir");
     std::fs::create_dir_all(&non_git).unwrap();
     std::env::set_current_dir(&non_git).unwrap();
-    let dot_scope = store.resolve_cli_project_selector(".").unwrap();
-    let rel_scope = store.resolve_cli_project_selector("../real-proj/").unwrap();
+    let dot_scope = store.resolve_cli_project_selector_with_groups(".", &[]).unwrap();
+    let rel_scope = store.resolve_cli_project_selector_with_groups("../real-proj/", &[]).unwrap();
     std::env::set_current_dir(&prev).unwrap();
 
     let expected_non_git = std::fs::canonicalize(&non_git).unwrap_or(non_git);
@@ -177,7 +177,7 @@ fn cli_project_selector_normalizes_dot_tilde_and_preserves_symlinks() {
             if std::path::Path::new(dir).file_name() == expected_real.file_name()
     ));
 
-    let tilde = store.resolve_cli_project_selector("~/sub/../final/").unwrap();
+    let tilde = store.resolve_cli_project_selector_with_groups("~/sub/../final/", &[]).unwrap();
     let home = dirs::home_dir().unwrap();
     assert_eq!(
         tilde,
@@ -615,7 +615,7 @@ fn usage_report_locks_json_keys_conservation_and_scope() {
     assert_eq!(global.summary.tokens.total_tokens, 334);
     assert_eq!(global.monthly.len(), 2);
 
-    let dir_scope = store.resolve_cli_project_selector("/tmp/local-tool").unwrap();
+    let dir_scope = store.resolve_cli_project_selector_with_groups("/tmp/local-tool", &[]).unwrap();
     let dir_envelope = dir_scope.envelope();
     let mut dir_report =
         build_usage_report_for_target(&store, None, TimeRange::All, &UsageTarget::Scope(dir_scope))
@@ -629,7 +629,7 @@ fn usage_report_locks_json_keys_conservation_and_scope() {
     assert_eq!(dir_report.summary.sessions, 1);
     assert_eq!(dir_report.summary.tokens.total_tokens, 60);
 
-    let repo_scope = store.resolve_cli_project_selector("acme/app").unwrap();
+    let repo_scope = store.resolve_cli_project_selector_with_groups("acme/app", &[]).unwrap();
     let repo_envelope = repo_scope.envelope();
     let mut repo_report = build_usage_report_for_target(
         &store,

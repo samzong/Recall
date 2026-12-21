@@ -98,7 +98,7 @@ pub(crate) fn run_cli(
     let include_filter = include_owned.as_deref();
     let time_range = parse_time_range(time_filter)?;
     let sources = adapters::source_labels();
-    let scope = store.resolve_scope(project_filter)?.announce();
+    let scope = store.resolve_exact_scope(project_filter)?.announce();
     let options = ExportOptions {
         session_ids: Vec::new(),
         sources: resolve_source_filter(source_filter, &sources)?,

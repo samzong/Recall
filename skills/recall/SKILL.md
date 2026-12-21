@@ -14,7 +14,7 @@ If neither MCP nor the installed CLI is available, stop and offer `brew install 
 ## Scope
 
 - An exact path covers that directory and its children.
-- `owner/repo` or a remote URL covers all worktrees of that repository.
+- `owner/repo`, a remote URL, or `@<group>` (`project_groups`) covers the matching repos.
 - `all` covers every indexed project.
 - The CLI derives an omitted `--project` from its working directory. Recall MCP treats an omitted `project` as global, so pass the current project unless the user explicitly requests all projects.
 

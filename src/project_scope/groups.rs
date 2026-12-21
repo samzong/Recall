@@ -107,6 +107,10 @@ pub(crate) fn parse_project_groups(
 pub(crate) fn parse_group_member(raw: &str) -> Result<GroupMember> {
     let trimmed = raw.trim();
     ensure!(!trimmed.is_empty(), "project group member cannot be empty");
+    ensure!(
+        !trimmed.starts_with('.'),
+        "relative path '{raw}' is not allowed in project_groups; use an absolute path or '~/'"
+    );
     if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
         let home =
             dirs::home_dir().ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?;
@@ -230,7 +234,16 @@ pub(crate) fn expand_scope_with_groups(
     let matched: Vec<&ProjectGroup> = groups.iter().filter(|group| group.matches(fields)).collect();
     match matched.as_slice() {
         [only] => {
-            ScopeResolution { scope: only.to_scope(), inferred: true, ambiguous_groups: Vec::new() }
+            let mut scope = only.to_scope();
+            if let (Some(root), ProjectScope::Group { members, .. }) = (directory, &mut scope) {
+                let fallback = GroupMember::Directory(
+                    root.strip_suffix(['/', '\\']).unwrap_or(root).to_string(),
+                );
+                if !members.contains(&fallback) {
+                    members.push(fallback);
+                }
+            }
+            ScopeResolution { scope, inferred: true, ambiguous_groups: Vec::new() }
         }
         [] => ScopeResolution { scope: base, inferred: true, ambiguous_groups: Vec::new() },
         many => ScopeResolution {
