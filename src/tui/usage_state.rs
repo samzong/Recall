@@ -511,6 +511,7 @@ impl UsageState {
             ProjectScope::Repository { filter, .. } => {
                 Some(filter.column_and_value().1.to_string())
             }
+            ProjectScope::Group { display, .. } => Some(display.clone()),
         }
     }
 }

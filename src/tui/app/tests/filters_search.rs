@@ -35,9 +35,44 @@ fn project_picker_space_toggles_pending_selection_without_committing() {
 
     app.toggle_project_picker_row();
 
-    assert_eq!(app.filters.project, Some("/Users/x/git/samzong/Recall".to_string()));
+    assert_eq!(
+        app.filters.project,
+        Some(crate::tui::search_state::ProjectPickerSelection::Directory(
+            "/Users/x/git/samzong/Recall".to_string()
+        ))
+    );
     assert!(app.filters.project_picker.dirty);
     assert_eq!(app.filters.active.scope, ProjectScope::Global);
+}
+
+#[test]
+fn project_picker_lists_and_applies_configured_project_groups() {
+    use std::collections::BTreeMap;
+
+    let mut raw = BTreeMap::new();
+    raw.insert(
+        "recall".to_string(),
+        vec!["samzong/Recall".to_string(), "recall-org/*".to_string()],
+    );
+    let config = AppConfig { project_groups: raw, ..AppConfig::default() };
+    let mut app = App::empty(vec![("codex".to_string(), "Codex".to_string())], config);
+    app.project_directories = vec![ProjectDirectory {
+        directory: "/Users/x/git/samzong/Recall".to_string(),
+        sessions: 10,
+        last_seen: 2,
+    }];
+
+    let rows = app.project_picker_rows();
+    assert!(matches!(rows[0], ProjectPickerRow::All));
+    assert!(matches!(rows[1], ProjectPickerRow::Group(0)));
+    assert!(matches!(rows[2], ProjectPickerRow::Project(0)));
+
+    app.filters.project_picker.selected = 1;
+    app.toggle_project_picker_row();
+    app.commit_project_picker_filter();
+    assert_eq!(app.filters.draft.scope.kind(), "group");
+    assert_eq!(app.filters.draft.scope.value(), Some("@recall"));
+    assert_eq!(app.draft_project_filter_label(), "@recall");
 }
 
 #[test]

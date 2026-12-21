@@ -392,6 +392,30 @@ pub(crate) fn scope_repo_remote(scope: &crate::project_scope::ProjectScope) -> O
     }
 }
 
+pub(crate) fn filter_hits_for_scope(
+    scope: &crate::project_scope::ProjectScope,
+    hits: Vec<TeamHit>,
+) -> Vec<TeamHit> {
+    if !matches!(scope, crate::project_scope::ProjectScope::Group { .. }) {
+        return hits;
+    }
+    hits.into_iter()
+        .filter(|hit| {
+            let Some(remote) = hit.repo_remote.as_deref() else {
+                return false;
+            };
+            let identity = crate::repo_identity::normalize_remote_url(remote).or_else(|| {
+                remote.split_once('/').map(|(_, slug)| crate::repo_identity::RepoIdentity {
+                    remote: remote.to_string(),
+                    slug: slug.to_string(),
+                    name: slug.rsplit('/').next().unwrap_or(slug).to_string(),
+                })
+            });
+            scope.matches(crate::project_scope::SessionScopeFields::new(None, identity.as_ref()))
+        })
+        .collect()
+}
+
 pub(crate) fn interleave<T>(local: Vec<T>, team: Vec<T>) -> Vec<T> {
     let mut merged = Vec::with_capacity(local.len() + team.len());
     let mut team = team.into_iter();

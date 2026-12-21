@@ -9,7 +9,7 @@ use crate::config::AppConfig;
 use crate::db::search::{RepoFilter, SearchFilters, TimeRange};
 use crate::db::store::{ProjectDirectory, Store};
 use crate::handoff;
-use crate::project_scope::ProjectScope;
+use crate::project_scope::{ProjectGroup, ProjectScope};
 use crate::session_action;
 use crate::transcript;
 use crate::tui::event::{cursor_next, cursor_prev, edit_text};
@@ -90,6 +90,7 @@ pub(crate) struct App {
     last_opened_preview: Option<(u64, std::sync::Arc<tempfile::NamedTempFile>)>,
     pub(crate) exec_on_exit: Option<(ResumeCommand, Option<String>)>,
     pub(crate) project_directories: Vec<ProjectDirectory>,
+    pub(crate) project_groups: Vec<ProjectGroup>,
     pub(crate) search_initialized: bool,
     pub(crate) usage: UsageState,
     pub(crate) icon_mode: crate::tui::source_brand::IconMode,
@@ -157,6 +158,7 @@ impl App {
     }
 
     fn empty(all_sources: Vec<(String, String)>, config: AppConfig) -> Self {
+        let project_groups = config.resolved_project_groups().unwrap_or_default();
         Self {
             filters: FilterState::new(),
             selection: SelectionState::default(),
@@ -203,6 +205,7 @@ impl App {
             last_opened_preview: None,
             exec_on_exit: None,
             project_directories: Vec::new(),
+            project_groups,
             search_initialized: true,
             usage: UsageState::default(),
             icon_mode: crate::tui::source_brand::IconMode::Fallback,
@@ -229,6 +232,7 @@ fn scope_label(scope: &ProjectScope) -> String {
         ProjectScope::Global => "All projects".to_string(),
         ProjectScope::Directory(directory) => short_project_label(directory),
         ProjectScope::Repository { filter, .. } => repo_filter_label(filter),
+        ProjectScope::Group { display, .. } => display.clone(),
     }
 }
 

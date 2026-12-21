@@ -3,36 +3,47 @@ use std::path::Path;
 use crate::db::search::RepoFilter;
 use crate::repo_identity::{GitProbe, RepoIdentity, normalize_remote_url, normalize_slug};
 
+mod groups;
+pub(crate) use groups::{
+    GroupMember, ProjectGroup, expand_scope_with_groups, parse_project_groups, validate_group_name,
+};
+
 const GLOBAL_KEYWORDS: [&str; 2] = ["all", "global"];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProjectScope {
     Global,
-    /// A directory and its children.
     Directory(String),
-    /// A repository identity, spanning every worktree that shares it.
-    /// `local_root` is the checkout the scope was derived from, kept so a
-    /// query can still reach sessions whose repo identity is not backfilled.
-    Repository {
-        filter: RepoFilter,
-        local_root: Option<String>,
-    },
+    Repository { filter: RepoFilter, local_root: Option<String> },
+    Group { name: String, display: String, members: Vec<GroupMember>, raw_members: Vec<String> },
 }
 
 impl ProjectScope {
-    /// Stable discriminator for structured output.
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             ProjectScope::Global => "global",
             ProjectScope::Directory(_) => "directory",
             ProjectScope::Repository { .. } => "repository",
+            ProjectScope::Group { .. } => "group",
         }
     }
 
     pub(crate) fn envelope(&self) -> serde_json::Value {
+        if let Self::Group { name, display, raw_members, .. } = self {
+            return serde_json::json!({
+                "kind": "group",
+                "value": display,
+                "repository": serde_json::Value::Null,
+                "directory": serde_json::Value::Null,
+                "group": {
+                    "name": name,
+                    "members": raw_members,
+                },
+            });
+        }
         let (repository, directory) = match self {
-            Self::Global => (None, None),
+            Self::Global | Self::Group { .. } => (None, None),
             Self::Directory(directory) => (None, Some(directory.as_str())),
             Self::Repository { filter, local_root } => {
                 let identity = match filter {
@@ -63,11 +74,10 @@ impl ProjectScope {
             ProjectScope::Global => None,
             ProjectScope::Directory(directory) => Some(directory),
             ProjectScope::Repository { filter, .. } => Some(filter.column_and_value().1),
+            ProjectScope::Group { display, .. } => Some(display),
         }
     }
 
-    /// The write-side twin of the SQL predicate in `apply_project_scope`; the
-    /// two must agree, or sync would persist sessions that queries then hide.
     pub(crate) fn matches(&self, session: SessionScopeFields<'_>) -> bool {
         match self {
             ProjectScope::Global => true,
@@ -79,6 +89,9 @@ impl ProjectScope {
                     RepoFilter::Name(name) => session.repo_name == Some(name.as_str()),
                 };
                 identity_matches || local_root.as_deref().is_some_and(|root| session.is_under(root))
+            }
+            ProjectScope::Group { members, .. } => {
+                members.iter().any(|member| member.matches(session))
             }
         }
     }
@@ -102,7 +115,7 @@ impl<'a> SessionScopeFields<'a> {
         }
     }
 
-    fn is_under(&self, root: &str) -> bool {
+    pub(super) fn is_under(&self, root: &str) -> bool {
         let Some(directory) = self.directory else {
             return false;
         };
@@ -114,42 +127,55 @@ impl<'a> SessionScopeFields<'a> {
     }
 }
 
-/// Commands report an inferred scope so a narrowed result set is never silent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScopeResolution {
     pub(crate) scope: ProjectScope,
     pub(crate) inferred: bool,
+    pub(crate) ambiguous_groups: Vec<String>,
 }
 
 impl ScopeResolution {
-    /// Announces an inferred non-global scope on stderr, keeping stdout free
-    /// for the requested JSON/JSONL payload.
     pub(crate) fn announce(self) -> ProjectScope {
         if let (true, Some(value)) = (self.inferred, self.scope.value()) {
-            eprintln!("scope: {value} (pass --project all for every project)");
+            if !self.ambiguous_groups.is_empty() {
+                let choices = self
+                    .ambiguous_groups
+                    .iter()
+                    .map(|name| format!("@{name}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                eprintln!(
+                    "scope: {value} (matches multiple groups: {choices}; pass --project @<group> or --project all)"
+                );
+            } else if matches!(self.scope, ProjectScope::Group { .. }) {
+                eprintln!(
+                    "scope: {value} (pass --project . for this repo only, --project all for every project)"
+                );
+            } else {
+                eprintln!("scope: {value} (pass --project all for every project)");
+            }
         }
         self.scope
     }
 }
 
-/// The part of selector precedence that needs no database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SelectorForm {
     Global,
+    Group(String),
     Directory,
     Repository(RepoIdentity),
     Slug(String),
-    /// Not a path, URL, or slug — the store resolves it against indexed repos.
     IndexedName,
 }
 
-/// Callers must still probe indexed directories before honouring `Slug` /
-/// `IndexedName`, because a session directory can be recorded as a relative
-/// path such as `owner/repo`.
 pub(crate) fn classify_selector(value: &str) -> SelectorForm {
     let value = value.trim();
     if GLOBAL_KEYWORDS.iter().any(|keyword| value.eq_ignore_ascii_case(keyword)) {
         return SelectorForm::Global;
+    }
+    if let Some(group) = value.strip_prefix('@') {
+        return SelectorForm::Group(group.trim().to_ascii_lowercase());
     }
     if looks_like_path(value) || Path::new(value).is_dir() {
         return SelectorForm::Directory;
@@ -199,6 +225,11 @@ pub(crate) fn auto_scope() -> ProjectScope {
         eprintln!("Cannot infer project scope: {error}");
         ProjectScope::Global
     })
+}
+
+pub(crate) fn auto_scope_for_groups(groups: &[ProjectGroup]) -> ProjectScope {
+    let base = auto_scope();
+    expand_scope_with_groups(base, groups).scope
 }
 
 fn looks_like_path(value: &str) -> bool {

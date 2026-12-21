@@ -250,6 +250,7 @@ fn wrapped_project_label(scope: &ProjectScope) -> Option<String> {
             Some(label.to_string())
         }
         ProjectScope::Directory(dir) => Some(shorten_wrapped_directory(dir)),
+        ProjectScope::Group { display, .. } => Some(display.clone()),
     }
 }
 

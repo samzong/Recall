@@ -104,6 +104,11 @@ fn validate_scope(scope: &ProjectScope) -> Result<()> {
         ProjectScope::Directory(path) => Some(path),
         ProjectScope::Repository { local_root, .. } => local_root.as_ref(),
         ProjectScope::Global => None,
+        ProjectScope::Group { .. } => {
+            anyhow::bail!(
+                "remote upload scope cannot be a project group; pass a repository, directory, or all"
+            );
+        }
     };
     ensure!(
         path.is_none_or(|path| Path::new(path).is_absolute()),

@@ -49,7 +49,14 @@ pub(crate) enum SourcePickerRow {
 #[derive(Clone, Copy)]
 pub(crate) enum ProjectPickerRow {
     All,
+    Group(usize),
     Project(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectPickerSelection {
+    Group(String),
+    Directory(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,7 +88,7 @@ pub(crate) struct FilterState {
     pub(crate) source_picker: PickerState,
     pub(crate) sources: Vec<String>,
     pub(crate) project_picker: PickerState,
-    pub(crate) project: Option<String>,
+    pub(crate) project: Option<ProjectPickerSelection>,
 }
 
 impl FilterState {
