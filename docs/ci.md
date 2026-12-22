@@ -44,7 +44,7 @@ The fake Git timeout and extension service tests require POSIX.
 The Git timeout contract sets `RECALL_GIT_PROBE_TIMEOUT_SECS=2` to test process-group cleanup and lock release without a 60-second wait. Production keeps the 60-second default.
 
 The `merge-gate` job requires `plan` and `governance` to succeed on every run.
-In `fast` mode, `merge-gate` makes sure that the skipped jobs stayed skipped and rejects `workflow_call` events.
+In `fast` mode, `merge-gate` makes sure that the skipped jobs stayed skipped and rejects reusable workflow calls and non-`main` pushes.
 In `full` mode, `merge-gate` requires all five core jobs to succeed.
 On pull requests to `main`, `plan` requires a five-platform rehearsal for `release/v*` branches and for changes to `Cargo.lock`, `rust-toolchain.toml`, release scripts, release workflows, or release-relevant sections of `Cargo.toml`.
 Changes limited to `[profile.local]`, `[profile.dev]`, `[dev-dependencies]`, or `[lints]` in `Cargo.toml` skip the rehearsal.

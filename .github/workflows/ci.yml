@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -48,11 +48,15 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
+          GITHUB_REF_NAME_FULL: ${{ github.ref }}
+          INPUT_REF: ${{ inputs.ref }}
         run: |
           python3 scripts/ci-plan \
             --event "$EVENT_NAME" \
             --base "$PUSH_BEFORE" \
             --branch "$BRANCH" \
+            --ref "$GITHUB_REF_NAME_FULL" \
+            --input-ref "$INPUT_REF" \
             --expected-pr-head "$PR_HEAD_SHA" \
             --github-output "$GITHUB_OUTPUT"
 
@@ -200,20 +204,26 @@ jobs:
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          INPUT_REF: ${{ inputs.ref }}
         run: |
-          jq -e --arg event "$GITHUB_EVENT_NAME" '
+          jq -e \
+            --arg event "$GITHUB_EVENT_NAME" \
+            --arg ref "$GITHUB_REF_FULL" \
+            --arg input_ref "$INPUT_REF" '
             .plan.result == "success"
             and .governance.result == "success"
             and (
               if .plan.outputs.mode == "fast" then
-                $event != "workflow_call"
+                $input_ref == ""
+                and ($event == "pull_request" or ($event == "push" and $ref == "refs/heads/main"))
                 and .plan.outputs.rehearsal == "false"
                 and ([.linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
               else
                 .plan.outputs.mode == "full"
                 and ([.linux, .macos, .windows, .msrv] | all(.result == "success"))
                 and (
-                  if $event == "pull_request" and .plan.outputs.rehearsal == "true" then
+                  if $event == "pull_request" and $input_ref == "" and .plan.outputs.rehearsal == "true" then
                     .rehearsal.result == "success"
                     and (.rehearsal.outputs.manifest | test("^[0-9a-f]{64}$"))
                   else

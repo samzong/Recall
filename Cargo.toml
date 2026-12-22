@@ -66,7 +66,28 @@ prost = { version = "0.14", default-features = false, features = ["derive", "std
 default = []
 bench = []
 
-[profile.dev.package."*"]
+[profile.dev.package.flate2]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.zstd]
+opt-level = 2
+
+[profile.dev.package.zstd-safe]
+opt-level = 2
+
+[profile.dev.package.zstd-sys]
 opt-level = 2
 
 [profile.release]
