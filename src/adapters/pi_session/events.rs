@@ -90,7 +90,15 @@ fn assistant_call(
             file(&mut event, path, FileOperation::Read, cwd);
             "file_read"
         }
+        ("read_file", Some(path)) if format == Format::StepCode => {
+            file(&mut event, path, FileOperation::Read, cwd);
+            "file_read"
+        }
         ("write" | "edit", Some(path)) if format != Format::Omp => {
+            file(&mut event, path, FileOperation::Write, cwd);
+            "file_write"
+        }
+        ("write_file" | "edit_file", Some(path)) if format == Format::StepCode => {
             file(&mut event, path, FileOperation::Write, cwd);
             "file_write"
         }
@@ -102,11 +110,19 @@ fn assistant_call(
             event.target = event.files.first().map(|file| file.path.clone());
             if event.target.is_some() { "file_write" } else { "tool_call" }
         }
+        ("apply_patch", _) if format == Format::StepCode => {
+            event.files = arg("input").map_or_default(patch_file_evidence);
+            for file in &mut event.files {
+                file.cwd = cwd.map(String::from);
+            }
+            event.target = event.files.first().map(|file| file.path.clone());
+            if event.target.is_some() { "file_write" } else { "tool_call" }
+        }
         ("bash", _) => {
             if let Some(command) = arg("command") {
                 let absolute = |path: &&str| crate::utils::recorded_absolute(path);
                 let dir = match format {
-                    Format::Gjc => arg("cwd").filter(absolute).or(cwd),
+                    Format::Gjc | Format::StepCode => arg("cwd").filter(absolute).or(cwd),
                     Format::Omp => arg("cwd").filter(absolute),
                     _ => cwd,
                 };
@@ -114,7 +130,19 @@ fn assistant_call(
             }
             "command"
         }
+        ("run_command", _) if format == Format::StepCode => {
+            if let Some(command) = arg("command") {
+                let absolute = |path: &&str| crate::utils::recorded_absolute(path);
+                let dir = arg("cwd").filter(absolute).or(cwd);
+                shell(&mut event, command, dir, false);
+            }
+            "command"
+        }
         ("grep", _) => {
+            event.target = arg("pattern").map(String::from);
+            "search"
+        }
+        ("search_files", _) if format == Format::StepCode => {
             event.target = arg("pattern").map(String::from);
             "search"
         }

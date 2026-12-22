@@ -110,13 +110,13 @@ For example, pass `{"query": "retries", "project": "acme/widget"}` to `search_me
 
 ## Supported coding tools
 
-Recall can index, search, and export conversations from these 44 sources. Subsequent syncs update the index incrementally.
+Recall can index, search, and export conversations from these 45 sources. Subsequent syncs update the index incrementally.
 Resume starts the original tool. Recall cannot resume Qoder CLI subagent sessions or Antigravity sessions stored only in `~/.gemini/antigravity-acp/`.
 Usage reports depend on the token counts each tool records.
 
 | Available in Recall | Tools |
 | --- | --- |
-| Search, resume, and usage | Amp, Antigravity CLI, Claude Code, CodeBuddy, CodeWhale, Codex, Copilot CLI, Crush, Devin, Droid, Gemini CLI, GJC, Goose, Grok, JetBrains Junie, Kilo Code, Kimchi, Kimi Code, MiniMax Code, MiMo Code, Mistral Vibe, Muse Code, OMP, OpenClaude, OpenCode, Pi, Prime Agent, Qoder CLI, Qwen Code, rx-agent, Senpi, TRAE CLI, ZCode |
+| Search, resume, and usage | Amp, Antigravity CLI, Claude Code, CodeBuddy, CodeWhale, Codex, Copilot CLI, Crush, Devin, Droid, Gemini CLI, GJC, Goose, Grok, JetBrains Junie, Kilo Code, Kimchi, Kimi Code, MiniMax Code, MiMo Code, Mistral Vibe, Muse Code, OMP, OpenClaude, OpenCode, Pi, Prime Agent, Qoder CLI, Qwen Code, rx-agent, Senpi, StepCode, TRAE CLI, ZCode |
 | Search and usage, with resume for local CLI sessions only | Cline, Cursor. Editor sessions cannot resume through Recall. |
 | Search and usage, no resume | Antigravity desktop, Cherry Studio (Claude Agent sessions only), Copilot Chat, DeepSeek Harness, Roo, Warp, Zed |
 | Search and resume, no usage | Kiro, OpenHands |
@@ -131,6 +131,7 @@ Usage reports depend on the token counts each tool records.
 - Mistral Vibe uses `$VIBE_HOME/logs/session` (default `~/.vibe/logs/session`). Recall reads legacy directories and unified stores.
 - For OpenClaude, Recall reads `~/.openclaude/projects` by default. `OPENCLAUDE_PROJECTS_DIR` takes precedence over `OPENCLAUDE_CONFIG_DIR`. A missing override directory produces an empty scan.
 - rx-agent uses `$RX_HOME/sessions` (default `~/.rx/sessions`). Recall reads version 1 logs across compaction checkpoints.
+- StepCode (`stepcode`) uses `STEP_CODING_AGENT_SESSION_DIR` when set. Otherwise, it checks top-level `sessionDir` in project `<config>/config.toml`, global `config.toml` beside the agent directory, and `$STEP_CODING_AGENT_DIR/sessions` (default `~/.stepcode/agent/sessions`, with `STEPCODE_CONFIG_DIR` replacing `.stepcode`).
 
 </details>
 
