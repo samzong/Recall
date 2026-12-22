@@ -334,7 +334,7 @@ fn mcp_server_info() -> ServerConfig {
     ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
         .with_server_info(Implementation::new("recall", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Read-only memory over the local Recall session index. Search or list past coding sessions, look up which sessions touched a file, then fetch a session when you need the transcript. Discovery tools report whether the current session was resolved and excluded; pass a fresh invocation_nonce when the host provides no session identity. Unknown resolution never guesses or changes results. This server never writes, syncs, waits for transcripts, or mutates the index.",
+            "Read-only memory over the local Recall session index. Search or list past coding sessions, look up which sessions touched a file, then fetch a session when you need the transcript. Only search_sessions, search_messages, list_recent_sessions, and aggregate_messages accept invocation_nonce. If the host provides no session ID, pass a fresh invocation_nonce on each call to these tools. These tools report whether Recall resolved and excluded the current session. Unknown resolution never guesses or changes results. This server never writes, syncs, waits for transcripts, or mutates the index.",
         )
 }
 
