@@ -83,6 +83,18 @@ fn project_opt_field(actual: Option<&str>, reference: Option<&str>) -> Option<Op
     if actual == reference { None } else { Some(actual.map(str::to_string)) }
 }
 
+fn project_repo_relative_field(
+    actual: Option<&str>,
+    primary_ref: Option<&str>,
+    portable_ref: Option<&str>,
+) -> Option<Option<String>> {
+    if actual == primary_ref || (portable_ref.is_some() && actual == portable_ref) {
+        None
+    } else {
+        Some(actual.map(str::to_string))
+    }
+}
+
 pub(super) fn project_coverage(coverage: FileHistoryCoverage) -> McpFileHistoryCoverage {
     let rows = coverage
         .sources
@@ -117,6 +129,7 @@ pub(in crate::mcp) fn project_evidence(
     event_target: Option<&str>,
     target_file: &FileHistoryTarget,
 ) -> McpFileHistoryEvidence {
+    let portable_target_path = target_file.portable_path();
     let files = evidence
         .files
         .iter()
@@ -128,9 +141,10 @@ pub(in crate::mcp) fn project_evidence(
                 absolute_path: (event_target != Some(ft.absolute_path.as_str()))
                     .then(|| ft.absolute_path.clone()),
                 repo_root: project_opt_field(ft.repo_root.as_deref(), event_project),
-                repo_relative_path: project_opt_field(
+                repo_relative_path: project_repo_relative_field(
                     ft.repo_relative_path.as_deref(),
                     target_file.path.as_deref(),
+                    portable_target_path.as_deref(),
                 ),
                 repo_remote: project_opt_field(
                     ft.repo_remote.as_deref(),
@@ -239,5 +253,33 @@ mod tests {
         assert!(json["files"][0]["evidence"]["target"].get("repo_relative_path").is_none());
         assert!(json["files"][1]["evidence"].get("target").is_none());
         assert!(json["files"][1]["evidence"].get("cwd").is_none());
+    }
+
+    #[test]
+    fn repo_relative_projection_matches_portable_windows_reference() {
+        assert_eq!(
+            project_repo_relative_field(
+                Some("src/lib.rs"),
+                Some(r"src\lib.rs"),
+                Some("src/lib.rs"),
+            ),
+            None
+        );
+        assert_eq!(
+            project_repo_relative_field(Some("src/lib.rs"), Some(r"src\lib.rs"), None),
+            Some(Some("src/lib.rs".into()))
+        );
+        assert_eq!(
+            project_repo_relative_field(None, Some(r"src\lib.rs"), Some("src/lib.rs")),
+            Some(None)
+        );
+        assert_eq!(
+            project_repo_relative_field(
+                Some("src/other.rs"),
+                Some(r"src\lib.rs"),
+                Some("src/lib.rs"),
+            ),
+            Some(Some("src/other.rs".into()))
+        );
     }
 }

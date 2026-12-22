@@ -10,7 +10,7 @@ pub(crate) struct FileHistoryTarget {
 }
 
 impl FileHistoryTarget {
-    pub(super) fn portable_path(&self) -> Option<String> {
+    pub(crate) fn portable_path(&self) -> Option<String> {
         self.path
             .as_ref()
             .filter(|_| cfg!(windows))
