@@ -46,6 +46,7 @@ pub(crate) enum Format {
     Gjc,
     Kimchi,
     Senpi,
+    StepCode,
 }
 
 impl Format {
@@ -60,6 +61,7 @@ impl Format {
             Self::Gjc => super::gjc::resolve_session_dirs()?,
             Self::Kimchi => super::kimchi::resolve_session_dirs()?,
             Self::Senpi => super::senpi::resolve_session_dirs()?,
+            Self::StepCode => super::stepcode::resolve_session_dirs()?,
         };
         Ok((dirs, Vec::new(), Vec::new()))
     }
@@ -76,6 +78,14 @@ impl Format {
             Self::Gjc => "gjc",
             Self::Kimchi => "kimchi",
             Self::Senpi => "senpi",
+            Self::StepCode => "stepcode",
+        }
+    }
+
+    fn program(self) -> &'static str {
+        match self {
+            Self::StepCode => "step",
+            _ => self.source(),
         }
     }
 }
@@ -93,6 +103,7 @@ impl SourceAdapter for Format {
             Self::Gjc => "GJC",
             Self::Kimchi => "KMC",
             Self::Senpi => "SNP",
+            Self::StepCode => "STP",
         }
     }
 
@@ -103,11 +114,11 @@ impl SourceAdapter for Format {
             return None;
         }
         let flag = if matches!(self, Self::Pi | Self::Senpi) { "--session" } else { "--resume" };
-        Some(ResumeCommand::new(self.source(), &[flag, source_id]))
+        Some(ResumeCommand::new(self.program(), &[flag, source_id]))
     }
 
     fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(prompt_start(self.source(), prompt))
+        Some(prompt_start(self.program(), prompt))
     }
 
     fn usage_parser_version(&self) -> Option<u32> {
@@ -141,6 +152,8 @@ struct ParsedSession {
     usage_events: Vec<RawUsageEvent>,
     events: Vec<RawSessionEvent>,
     parent_session: Option<String>,
+    parent_session_id: Option<String>,
+    is_subagent: bool,
 }
 
 pub(crate) fn scan_for_sync_output(
@@ -227,19 +240,33 @@ pub(super) fn parse_session_file(
             .unwrap_or(0);
 
     let source_id = parsed.session_id.unwrap_or(entry.session_id);
-    let parent_links = match parsed
+    let mut parent_links = Vec::new();
+    if let Some(parent) = parsed
         .parent_session
         .as_deref()
         .and_then(normalize_parent_id)
         .filter(|parent| parent != &source_id)
     {
-        Some(parent) => vec![ParentLink {
+        parent_links.push(ParentLink {
             relation: ParentRelation::Fork,
             source: format.source().to_string(),
             source_id: parent,
-        }],
-        None => Vec::new(),
-    };
+        });
+    }
+    if format == Format::StepCode
+        && let Some(parent_id) = parsed.parent_session_id.filter(|parent| parent != &source_id)
+    {
+        parent_links.push(ParentLink {
+            relation: ParentRelation::Spawn,
+            source: format.source().to_string(),
+            source_id: parent_id,
+        });
+    }
+    let is_subagent = format == Format::StepCode
+        && (parsed.is_subagent
+            || source_id.starts_with("subagent-")
+            || source_id.starts_with("workflow-"));
+    let thread_role = Some(if is_subagent { ThreadRole::Subagent } else { ThreadRole::Primary });
 
     Ok(Some(RawSession {
         source_id,
@@ -258,7 +285,7 @@ pub(super) fn parse_session_file(
         custom_title: parsed.custom_title,
         summary: None,
         duration_minutes: None,
-        thread_role: Some(ThreadRole::Primary),
+        thread_role,
         parent_links,
         metadata_parser_version: Some(METADATA_PARSER_VERSION),
         refresh_session_metadata: false,
@@ -285,6 +312,8 @@ fn parse_session(
     let mut current_effort: Option<String> = None;
     let mut inherited_usage_cutoff = None;
     let mut parent_session = None;
+    let mut parent_session_id = None;
+    let mut is_subagent = false;
     let mut messages = Vec::new();
     let mut usage_events = Vec::new();
     let mut events = Vec::new();
@@ -297,6 +326,9 @@ fn parse_session(
                 if custom_title.is_none() {
                     custom_title = non_empty_str(entry.get("title")).map(str::to_string);
                 }
+            }
+            "session_info" if format == Format::StepCode => {
+                custom_title = non_empty_str(entry.get("name")).map(|name| name.trim().to_string());
             }
             "session" => {
                 let header_timestamp = parse_entry_timestamp(&entry);
@@ -315,6 +347,19 @@ fn parse_session(
                 started_at = header_timestamp.or(started_at);
                 if format == Format::Omp && custom_title.is_none() {
                     custom_title = non_empty_str(entry.get("title")).map(str::to_string);
+                }
+                if format == Format::StepCode {
+                    if entry.get("origin").and_then(Value::as_str) == Some("subagent") {
+                        is_subagent = true;
+                    }
+                    if let Some(parent_id) = entry
+                        .get("parentSessionId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    {
+                        parent_session_id = Some(parent_id.to_string());
+                    }
                 }
                 if let Some(parent) = entry
                     .get("parentSession")
@@ -388,8 +433,10 @@ fn parse_session(
                 }
             }
             "custom_message"
-                if !matches!(format, Format::PrimeAgent | Format::Gjc | Format::Senpi)
-                    || entry.get("display").and_then(Value::as_bool) != Some(false) =>
+                if !matches!(
+                    format,
+                    Format::PrimeAgent | Format::Gjc | Format::Senpi | Format::StepCode
+                ) || entry.get("display").and_then(Value::as_bool) != Some(false) =>
             {
                 let timestamp = parse_entry_timestamp(&entry).unwrap_or(fallback_timestamp);
                 let content = extract_content(entry.get("content"));
@@ -426,6 +473,8 @@ fn parse_session(
         usage_events,
         events,
         parent_session,
+        parent_session_id,
+        is_subagent,
     })
 }
 
