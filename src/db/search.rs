@@ -2,6 +2,8 @@ use std::fmt::Write as _;
 mod file_history;
 mod fts;
 mod query;
+#[cfg(test)]
+pub(crate) use file_history::FileHistoryMatch;
 pub(crate) use file_history::{
     FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget,
 };
@@ -141,6 +143,8 @@ pub(crate) struct MessageHit {
     pub(crate) session_id: String,
     pub(crate) source_session_id: String,
     pub(crate) source: String,
+    #[serde(skip)]
+    pub(crate) project: Option<String>,
     pub(crate) title: String,
     pub(crate) seq: u32,
     pub(crate) role: String,

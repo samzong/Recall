@@ -1,4 +1,11 @@
+mod projection;
+
 use crate::db::message_store::json_escaped_str_bytes;
+#[cfg(test)]
+pub(super) use projection::COVERAGE_COLUMNS;
+use projection::{
+    McpFileHistoryCoverage, McpFileHistoryEvidence, project_coverage, project_evidence,
+};
 
 use super::*;
 
@@ -8,6 +15,7 @@ pub(super) const FILE_HISTORY_KINDS: [&str; 2] = ["file_write", "file_read"];
 pub(super) const PATH_REQUIRED: &str = "path is required.";
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct FileHistoryArgs {
     #[schemars(
         description = "File path, relative or absolute. Matches an event when the shorter of\nthe two is a whole path suffix of the other, so an absolute path also\nfinds events indexed under a project-relative path and vice versa."
@@ -56,16 +64,21 @@ pub(super) struct FileHistoryArgs {
 pub(super) struct EventHit {
     pub(super) session_id: String,
     pub(super) source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) project: Option<String>,
     pub(super) title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) timestamp: Option<String>,
     pub(super) kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) target: Option<String>,
     pub(super) event_seq: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) evidence: Option<FileHistoryEvidence>,
+    pub(super) evidence: Option<McpFileHistoryEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) visibility: Option<EvidenceVisibility>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,6 +87,7 @@ pub(super) struct EventHit {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub(super) struct EventList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<String>,
     pub(super) events: Vec<EventHit>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,7 +99,7 @@ pub(super) struct EventList {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) ordering: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) coverage: Option<FileHistoryCoverage>,
+    pub(super) coverage: Option<McpFileHistoryCoverage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) team_candidates: Vec<EventHit>,
 }
@@ -178,8 +192,13 @@ fn target_history(
         .iter()
         .map(|hit| {
             let mut event = event_hit(hit.hit.clone());
-            event.target = event.target.map(|target| truncate_chars(&target, EXCERPT_CHAR_CAP).0);
-            event.evidence = Some(hit.evidence.clone());
+            event.target = event.target.map(|t| truncate_chars(&t, EXCERPT_CHAR_CAP).0);
+            event.evidence = Some(project_evidence(
+                &hit.evidence,
+                event.project.as_deref(),
+                event.target.as_deref(),
+                &target,
+            ));
             event
         })
         .collect::<Vec<_>>();
@@ -199,7 +218,7 @@ fn target_history(
         };
     let mut list = EventList {
         target_file: Some(target),
-        coverage: page.coverage.take(),
+        coverage: page.coverage.take().map(project_coverage),
         ordering: Some(
             "known_event_timestamp_desc_then_indexed_event_id_desc; unknown_timestamps_last".into(),
         ),

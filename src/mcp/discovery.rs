@@ -6,6 +6,7 @@ pub(super) const LIST_LIMIT_DEFAULT: u32 = 10;
 pub(super) const LIST_LIMIT_MAX: u32 = 50;
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SearchSessionsArgs {
     #[schemars(description = "Required free-text query.")]
     #[serde(deserialize_with = "deserialize_required_string")]
@@ -31,10 +32,31 @@ pub(super) struct SearchSessionsArgs {
     pub(super) invocation_nonce: Option<String>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SearchMessagesArgs {
-    #[serde(flatten)]
-    pub(super) search: SearchSessionsArgs,
+    #[schemars(description = "Required free-text query.")]
+    #[serde(deserialize_with = "deserialize_required_string")]
+    pub(super) query: String,
+    #[schemars(
+        description = "Optional absolute indexed directory path, or a repo name/owner-repo\nslug/remote URL derived from git identity. A worktree's own directory\nname alone (e.g. \"myrepo--feature\") does not match."
+    )]
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    pub(super) project: Option<String>,
+    #[schemars(
+        description = "Filter by comma-separated source ids or labels, such as claude-code,CUR."
+    )]
+    #[serde(default, deserialize_with = "deserialize_opt_source")]
+    pub(super) source: Option<String>,
+    #[schemars(description = "Maximum hits to return. Defaults to 10, capped at 50.")]
+    #[serde(default, deserialize_with = "deserialize_opt_u32")]
+    #[schemars(range(min = 1, max = 50))]
+    pub(super) limit: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    #[schemars(
+        description = "Optional unique literal copied into this tool call so Recall can verify and exclude the invoking session when no host identity is available. It never affects relevance."
+    )]
+    pub(super) invocation_nonce: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
     #[schemars(
         description = "Optional Recall session_id to search exactly this session, including the invoking session."
@@ -43,6 +65,7 @@ pub(super) struct SearchMessagesArgs {
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ListRecentSessionsArgs {
     #[schemars(
         description = "Optional absolute indexed directory path, or a repo name/owner-repo\nslug/remote URL derived from git identity. A worktree's own directory\nname alone (e.g. \"myrepo--feature\") does not match."
@@ -68,23 +91,43 @@ pub(super) struct ListRecentSessionsArgs {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub(super) struct SessionHit {
     pub(super) session_id: String,
-    pub(super) source_session_id: String,
     pub(super) source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) project: Option<String>,
     pub(super) title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) excerpt: Option<String>,
     pub(super) timestamp: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) locations: Vec<crate::host::Location>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) host: Option<String>,
     #[serde(default, skip_serializing_if = "crate::db::remote_store::is_zero")]
     pub(super) alternative_versions: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub(super) struct HitList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<String>,
     pub(super) hits: Vec<SessionHit>,
     pub(super) current_session: CurrentSession,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub(super) struct McpMessageMatch {
+    pub(super) session_id: String,
+    pub(super) source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) project: Option<String>,
+    pub(super) title: String,
+    pub(super) seq: u32,
+    pub(super) role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) timestamp: Option<i64>,
+    pub(super) excerpt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) host: Option<String>,
+    #[serde(default, skip_serializing_if = "crate::db::remote_store::is_zero")]
+    pub(super) alternative_versions: u32,
 }
 
 pub(super) fn search_ready(
@@ -126,6 +169,7 @@ pub(super) fn search_ready(
         };
         return team::merge_session_hits(list, team, limit, budget);
     }
+    let multi_host = index_has_multiple_hosts(store);
     let list = HitList {
         message: None,
         current_session: current_session.clone(),
@@ -136,7 +180,7 @@ pub(super) fn search_ready(
                     .snippet
                     .as_deref()
                     .map(|text| truncate_chars(&sanitize_lossy_text(text), EXCERPT_CHAR_CAP).0);
-                session_hit(&result.session, excerpt)
+                session_hit(&result.session, excerpt, multi_host)
             })
             .collect(),
     };
@@ -194,6 +238,7 @@ pub(super) fn list_ready(
         };
         return team::merge_session_hits(list, team, limit, budget);
     }
+    let multi_host = index_has_multiple_hosts(store);
     let list = HitList {
         message: None,
         current_session: current_session.clone(),
@@ -204,7 +249,7 @@ pub(super) fn list_ready(
                     .summary
                     .as_deref()
                     .map(|text| truncate_chars(&sanitize_lossy_text(text), EXCERPT_CHAR_CAP).0);
-                session_hit(&session, excerpt)
+                session_hit(&session, excerpt, multi_host)
             })
             .collect(),
     };

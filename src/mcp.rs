@@ -33,8 +33,8 @@ use serde_json::Value;
 use crate::adapters;
 use crate::db::message_store::{MessageRead, MessageWindow};
 use crate::db::search::{
-    FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget, MessageHit,
-    SearchEngine, SearchFilters, SessionEventQuery, TimeRange,
+    FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget, SearchEngine,
+    SearchFilters, SessionEventQuery, TimeRange,
 };
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
@@ -149,7 +149,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search past AI coding sessions across Claude Code, Codex, OpenCode, Cursor, and other indexed tools. Use when the user asks whether they have seen an error, made a decision, or solved a similar problem before. Pass a fresh invocation_nonce when the host does not expose a session ID. current_session.resolution is resolved only after exact Store verification; only then is that session excluded before ranking and limit. Unknown leaves results unchanged. Default calls fit within an 8800-byte UTF-8 response budget. Returns Recall session_id, source-native source_session_id, source, project, title, matched excerpt, and ISO-8601 timestamp.",
+        description = "Search past AI coding sessions across Claude Code, Codex, OpenCode, Cursor, and other indexed tools. Use when the user asks whether they have seen an error, made a decision, or solved a similar problem before. Pass a fresh invocation_nonce when the host does not expose a session ID. current_session.resolution is resolved only after exact Store verification; only then is that session excluded before ranking and limit. Unknown leaves results unchanged. Default calls fit within an 8800-byte UTF-8 response budget. Returns Recall session_id, source, optional project, title, optional matched excerpt, ISO-8601 timestamp, and optional host when multiple hosts exist.",
         annotations(
             title = "Search sessions",
             read_only_hint = true,
@@ -166,7 +166,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search message text by keywords and return individual matches with session_id, source_session_id, source, title, seq, role, timestamp (Unix milliseconds), and an excerpt around the match. Prefer this for specific historical evidence; use get_session with around_seq set to a returned seq for context. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Pass project for project-scoped discovery and a fresh invocation_nonce for self-exclusion. Explicit session_id searches include that session even when it is the invoking session. Sequence anchors refer to the current index, not permanent source identities.",
+        description = "Search message text by keywords and return individual matches with session_id, source, optional project, title, seq, role, optional timestamp (Unix milliseconds), an excerpt around the match, and optional host when multiple hosts exist. Prefer this for specific historical evidence; use get_session with around_seq set to a returned seq for context. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Pass project for project-scoped discovery and a fresh invocation_nonce for self-exclusion. Explicit session_id searches include that session even when it is the invoking session. Sequence anchors refer to the current index, not permanent source identities.",
         annotations(
             title = "Search messages",
             read_only_hint = true,
@@ -223,7 +223,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "List the most recently active indexed sessions, newest first. Use to browse what the user has been working on when there is no search query. Pass a fresh invocation_nonce when the host does not expose a session ID. current_session.resolution is resolved only after exact Store verification; only then is that session excluded before ordering and limit. Unknown leaves results unchanged. Default calls fit within an 8800-byte UTF-8 response budget. Each hit has the same shape as search_sessions: Recall session_id, source-native source_session_id, source, project, title, excerpt (summary when present), and ISO-8601 timestamp.",
+        description = "List the most recently active indexed sessions, newest first. Use to browse what the user has been working on when there is no search query. Pass a fresh invocation_nonce when the host does not expose a session ID. current_session.resolution is resolved only after exact Store verification; only then is that session excluded before ordering and limit. Unknown leaves results unchanged. Default calls fit within an 8800-byte UTF-8 response budget. Each hit has the same shape as search_sessions: Recall session_id, source, optional project, title, optional excerpt (summary when present), ISO-8601 timestamp, and optional host when multiple hosts exist.",
         annotations(
             title = "List recent sessions",
             read_only_hint = true,
@@ -243,7 +243,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Which indexed sessions touched a file. An event matches when its target equals the given path, or when either one ends with `/` or `\\` followed by the other, so relative and absolute forms of the same path find each other. Defaults to file_write and file_read events. Returns session id, source, project, title, kind, name, target, event_seq, truncated summary, event timestamp, and optional visibility and is_meta flags. Set target_project to explicitly use structured target-file evidence across session projects; it is mutually exclusive with project. This mode matches exact file identities, includes all evidence kinds by default, and returns evidence classifications, event_ref, coverage on the first page, and continuation. When Recall Team is active, first-page target_project responses may also include optional team_candidates for teammate sessions without local event_ref. Default calls fit within an 8800-byte UTF-8 response budget and set has_more and next_cursor when target_project trims events to fit. include_command_candidates and cursor require this mode. Command evidence and approval do not prove a write succeeded. Unknown event timestamps sort after known timestamps; ties use indexed event identity. Target-relevant changes invalidate continuation. No sync or native source-file read is performed.",
+        description = "Which indexed sessions touched a file. An event matches when its target equals the given path, or when either one ends with `/` or `\\` followed by the other, so relative and absolute forms of the same path find each other. Defaults to file_write and file_read events. Returns session id, source, optional project, title, kind, optional name, optional target, event_seq, optional truncated summary, optional event timestamp, and optional visibility and is_meta flags. Set target_project to explicitly use structured target-file evidence across session projects; it is mutually exclusive with project. This mode matches exact file identities, includes all evidence kinds by default, and returns evidence classifications, event_ref, tabular coverage ({columns, rows}) on the first page, and continuation. Repeated path fields inside evidence.files omit exact duplicates of event.project, event.target, or target_file fields while preserving cross-worktree differences. When Recall Team is active, first-page target_project responses may also include optional team_candidates for teammate sessions without local event_ref. Default calls fit within an 8800-byte UTF-8 response budget and set has_more and next_cursor when target_project trims events to fit. include_command_candidates and cursor require this mode. Command evidence and approval do not prove a write succeeded. Unknown event timestamps sort after known timestamps; ties use indexed event identity. Target-relevant changes invalidate continuation. No sync or native source-file read is performed.",
         annotations(
             title = "File history",
             read_only_hint = true,
@@ -404,7 +404,7 @@ fn search_sessions_with_context(
 
 #[derive(Serialize)]
 struct MessageMatchList<'a> {
-    matches: Vec<MessageHit>,
+    matches: Vec<McpMessageMatch>,
     current_session: &'a CurrentSession,
     current_session_excluded: bool,
 }
@@ -427,9 +427,8 @@ fn search_message_matches(
         }
         team_only = true;
     }
-    let current = context.resolve(store, args.search.invocation_nonce.as_deref());
-    let (scope, sources) =
-        resolve_filters(store, args.search.project.as_deref(), args.search.source.as_deref())?;
+    let current = context.resolve(store, args.invocation_nonce.as_deref());
+    let (scope, sources) = resolve_filters(store, args.project.as_deref(), args.source.as_deref())?;
     let filters = SearchFilters {
         sources,
         scope,
@@ -441,19 +440,31 @@ fn search_message_matches(
             None
         },
     };
-    let limit = clamp_limit(args.search.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
-    let mut matches = if team_only {
+    let limit = clamp_limit(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
+    let multi_host = index_has_multiple_hosts(store);
+    let matches: Vec<McpMessageMatch> = if team_only {
         Vec::new()
     } else {
         SearchEngine::new(&store.conn)
-            .search_messages(&args.search.query, &filters, args.session_id.as_deref(), limit)
+            .search_messages(&args.query, &filters, args.session_id.as_deref(), limit)
             .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|hit| McpMessageMatch {
+                session_id: hit.session_id,
+                source: hit.source,
+                project: hit.project,
+                title: hit.title,
+                seq: hit.seq,
+                role: hit.role,
+                timestamp: hit.timestamp,
+                excerpt: sanitize_lossy_text(&hit.excerpt),
+                host: mcp_host_label(multi_host, &hit.locations),
+                alternative_versions: hit.alternative_versions,
+            })
+            .collect()
     };
-    for hit in &mut matches {
-        hit.excerpt = sanitize_lossy_text(&hit.excerpt);
-    }
     let team_answer = crate::team_federation::search_messages(
-        &args.search.query,
+        &args.query,
         args.session_id.as_deref(),
         u32::try_from(limit).unwrap_or(u32::MAX),
     );
@@ -465,11 +476,11 @@ fn search_message_matches(
             args.session_id.as_deref().unwrap_or_default()
         ));
     }
-    let full_budget = inline_page_budget(args.search.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
+    let full_budget = inline_page_budget(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
     let reserved = team::serialized_len(&team_matches);
-    let fit_local = |local_matches: Vec<MessageHit>,
+    let fit_local = |local_matches: Vec<McpMessageMatch>,
                      target: usize|
-     -> Result<Vec<MessageHit>, String> {
+     -> Result<Vec<McpMessageMatch>, String> {
         let mut payload = MessageMatchList {
             matches: local_matches,
             current_session: &current,
@@ -488,6 +499,9 @@ fn search_message_matches(
             if skeleton > target {
                 for hit in &mut payload.matches {
                     hit.title = truncate_json_bytes(&hit.title, 48);
+                    if let Some(project) = hit.project.as_mut() {
+                        *project = truncate_json_bytes(project, 96);
+                    }
                 }
                 skeleton = serde_json::to_vec(&payload).map_or(target, |bytes| bytes.len());
             }
@@ -651,16 +665,29 @@ fn store_is_empty(store: &Store) -> bool {
     store.stats().is_ok_and(|(sessions, _)| sessions == 0)
 }
 
-fn session_hit(session: &Session, excerpt: Option<String>) -> SessionHit {
+fn index_has_multiple_hosts(store: &Store) -> bool {
+    store
+        .conn
+        .query_row("SELECT COUNT(*) > 1 FROM hosts", [], |row| row.get::<_, bool>(0))
+        .unwrap_or(false)
+}
+
+fn mcp_host_label(multi_host: bool, locations: &[crate::host::Location]) -> Option<String> {
+    if locations.is_empty() || (!multi_host && locations.len() <= 1) {
+        return None;
+    }
+    Some(crate::host::label(locations))
+}
+
+fn session_hit(session: &Session, excerpt: Option<String>, multi_host: bool) -> SessionHit {
     SessionHit {
         session_id: session.id.clone(),
-        source_session_id: session.source_id.clone(),
         source: session.source.clone(),
         project: session.directory.clone(),
         title: session_title(session),
         excerpt,
         timestamp: iso8601(session.started_at),
-        locations: session.locations.clone(),
+        host: mcp_host_label(multi_host, &session.locations),
         alternative_versions: session.alternative_versions,
     }
 }

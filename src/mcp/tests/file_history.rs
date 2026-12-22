@@ -345,3 +345,154 @@ fn target_file_history_default_limit_converges_bytes_and_pages_losslessly() {
     assert!(page_idx >= 2);
     assert_eq!(collected_seqs, expected_seqs);
 }
+
+#[test]
+fn target_file_history_deduplicates_only_exact_path_matches_and_keeps_tristate_fields() {
+    use crate::types::{FileEvidence, FileEvidenceKind, FileOperation, FileTarget};
+
+    let store = setup();
+    let mut stored = session("s1", "codex", "worktree diff", 5_000);
+    stored.directory = Some("/tmp/wt-a".into());
+    stored.repo_remote = Some("github.com/example/project".into());
+    store.insert_session(&stored).unwrap();
+
+    let mut same_ev = event(
+        0,
+        "file_write",
+        Some("/tmp/wt-a/src/lib.rs"),
+        Some(10_000),
+        Some("same"),
+        Some("Edit"),
+    );
+    same_ev.files = vec![FileEvidence {
+        path: "/tmp/wt-a/src/lib.rs".into(),
+        operation: FileOperation::Write,
+        kind: FileEvidenceKind::Call,
+        cwd: Some("/tmp/wt-a".into()),
+        target: Some(FileTarget {
+            absolute_path: "/tmp/wt-a/src/lib.rs".into(),
+            repo_root: Some("/tmp/wt-a".into()),
+            repo_relative_path: Some("src/lib.rs".into()),
+            repo_remote: Some("github.com/example/project".into()),
+        }),
+    }];
+    let mut cross_ev = event(
+        1,
+        "file_write",
+        Some("/tmp/wt-b/src/lib.rs"),
+        Some(11_000),
+        Some("cross"),
+        Some("Edit"),
+    );
+    cross_ev.files = vec![FileEvidence {
+        path: "src/lib.rs".into(),
+        operation: FileOperation::Write,
+        kind: FileEvidenceKind::Call,
+        cwd: Some("/tmp/wt-b".into()),
+        target: Some(FileTarget {
+            absolute_path: "/tmp/wt-b/src/lib.rs".into(),
+            repo_root: Some("/tmp/wt-b".into()),
+            repo_relative_path: Some("src/lib.rs".into()),
+            repo_remote: Some("github.com/example/project".into()),
+        }),
+    }];
+    persist_events(&store, "codex", "s1", &[same_ev, cross_ev]);
+    let index = ready(store);
+
+    let page = file_history(
+        &index,
+        &FileHistoryArgs {
+            path: "src/lib.rs".into(),
+            target_project: Some("github.com/example/project".into()),
+            limit: Some(10),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let json = to_json(&page);
+    let ev_cross = &json["events"][0]["evidence"];
+    let ev_same = &json["events"][1]["evidence"];
+    assert!(ev_same.get("source_session_id").is_none());
+    assert!(ev_same.as_object().unwrap().contains_key("command_evidence_status"));
+    assert_eq!(ev_same["command_evidence_status"], Value::Null);
+    assert_eq!(ev_same["is_import"], Value::Bool(false));
+    assert_eq!(ev_same["files_truncated"], Value::Bool(false));
+    assert_eq!(ev_same["target_truncated"], Value::Bool(false));
+    assert!(ev_same["files"][0]["evidence"].get("path").is_none());
+    assert!(ev_same["files"][0]["evidence"].get("cwd").is_none());
+    assert_eq!(ev_same["files"][0]["evidence"]["target"], serde_json::json!({}));
+
+    assert_eq!(ev_cross["files"][0]["evidence"]["path"], "src/lib.rs");
+    assert_eq!(ev_cross["files"][0]["evidence"]["cwd"], "/tmp/wt-b");
+    assert_eq!(ev_cross["files"][0]["evidence"]["target"]["repo_root"], "/tmp/wt-b");
+    assert!(ev_cross["files"][0]["evidence"]["target"].get("absolute_path").is_none());
+    assert!(ev_cross["files"][0]["evidence"]["target"].get("repo_remote").is_none());
+}
+
+#[test]
+fn multi_host_indexes_surface_flat_host_label_and_single_host_omits_it() {
+    let store = setup();
+    let host_a = crate::host::Host {
+        id: "11111111-1111-4111-8111-111111111111".into(),
+        name: "MacA".into(),
+        revision: 1,
+    };
+    let host_b = crate::host::Host {
+        id: "22222222-2222-4222-8222-222222222222".into(),
+        name: "MacB".into(),
+        revision: 1,
+    };
+    store.insert_session(&session("s1", "codex", "host test", 1_000)).unwrap();
+    store.insert_messages(&[message("s1", Role::User, "hostneedle", 0)]).unwrap();
+    crate::host::merge_location(
+        &store.conn,
+        "s1",
+        &crate::host::Location {
+            host: host_a,
+            directory: Some("/tmp/demo".into()),
+            source_file_path: Some("/tmp/a.jsonl".into()),
+            observed_at: 1_000,
+        },
+    )
+    .unwrap();
+    let index = ready(store);
+    let single = search_sessions(
+        &index,
+        &SearchSessionsArgs { query: "hostneedle".into(), ..Default::default() },
+    )
+    .unwrap();
+    assert!(single.hits[0].host.is_none());
+    let single_msg = search_message_matches(
+        &index,
+        &SearchMessagesArgs { query: "hostneedle".into(), ..Default::default() },
+        &CurrentSessionContext::default(),
+    )
+    .unwrap();
+    assert!(single_msg["matches"][0].get("host").is_none());
+    assert!(single_msg["matches"][0].get("locations").is_none());
+
+    let IndexState::Ready(store) = &index else { panic!() };
+    crate::host::merge_location(
+        &store.conn,
+        "s1",
+        &crate::host::Location {
+            host: host_b,
+            directory: Some("/tmp/demo".into()),
+            source_file_path: Some("/tmp/b.jsonl".into()),
+            observed_at: 2_000,
+        },
+    )
+    .unwrap();
+    let multi = search_sessions(
+        &index,
+        &SearchSessionsArgs { query: "hostneedle".into(), ..Default::default() },
+    )
+    .unwrap();
+    let host_label = multi.hits[0].host.as_deref().unwrap();
+    assert!(host_label.contains("MacA") && host_label.contains("MacB"), "{host_label}");
+    let multi_detail =
+        get_session(&index, &GetSessionArgs { session_id: "s1".into(), ..Default::default() })
+            .unwrap();
+    let detail_host = multi_detail.host.as_deref().unwrap();
+    assert!(detail_host.contains("MacA") && detail_host.contains("MacB"), "{detail_host}");
+}

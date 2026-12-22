@@ -51,7 +51,6 @@ fn search_reuses_hybrid_search_and_clamps_limit() {
     .unwrap();
     assert_eq!(list.hits.len(), 1);
     assert_eq!(list.hits[0].session_id, "s1");
-    assert_eq!(list.hits[0].source_session_id, "src-s1");
     assert_eq!(list.hits[0].source, "codex");
     assert_eq!(list.hits[0].project.as_deref(), Some("/tmp/demo"));
     assert_eq!(list.hits[0].title, "iterator panic");
@@ -59,7 +58,7 @@ fn search_reuses_hybrid_search_and_clamps_limit() {
     assert_eq!(list.hits[0].timestamp, iso8601(2_000));
     assert!(list.message.is_none());
     assert_eq!(
-        without_fields(&list.hits[0], &["source_session_id"]),
+        to_json(&list.hits[0]),
         serde_json::json!({
             "session_id": "s1",
             "source": "codex",
@@ -69,6 +68,7 @@ fn search_reuses_hybrid_search_and_clamps_limit() {
             "timestamp": iso8601(2_000),
         })
     );
+    assert_eq!(to_json(&list.current_session), serde_json::json!({"resolution": "unknown"}));
 }
 
 #[test]
@@ -85,10 +85,8 @@ fn list_recent_is_newest_first_and_matches_search_shape() {
     .unwrap();
     assert_eq!(list.hits.len(), 2);
     assert_eq!(list.hits[0].session_id, "new");
-    assert_eq!(list.hits[0].source_session_id, "src-new");
     assert_eq!(list.hits[0].excerpt.as_deref(), Some("newer summary"));
     assert_eq!(list.hits[1].session_id, "old");
-    assert_eq!(list.hits[1].source_session_id, "src-old");
 }
 
 #[test]
@@ -427,10 +425,7 @@ fn discovery_and_message_search_sanitize_terminal_noise_and_water_fill_inline_bu
 
     let msg_hits = search_message_matches(
         &index,
-        &SearchMessagesArgs {
-            search: SearchSessionsArgs { query: "keywordneedle".into(), ..Default::default() },
-            session_id: None,
-        },
+        &SearchMessagesArgs { query: "keywordneedle".into(), ..Default::default() },
         &CurrentSessionContext::default(),
     )
     .unwrap();
@@ -442,18 +437,7 @@ fn discovery_and_message_search_sanitize_terminal_noise_and_water_fill_inline_bu
     keys.sort();
     assert_eq!(
         keys,
-        vec![
-            "alternative_versions",
-            "excerpt",
-            "locations",
-            "role",
-            "seq",
-            "session_id",
-            "source",
-            "source_session_id",
-            "timestamp",
-            "title",
-        ]
+        vec!["excerpt", "project", "role", "seq", "session_id", "source", "timestamp", "title"]
     );
     let short_hit = matches.iter().find(|hit| hit["session_id"] == "s00").unwrap();
     let short_excerpt = short_hit["excerpt"].as_str().unwrap();

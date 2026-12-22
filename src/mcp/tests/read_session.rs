@@ -56,7 +56,6 @@ fn get_session_adds_provenance_without_changing_legacy_fields() {
     assert_eq!(
         without_fields(&detail, &["source_session_id", "first_message_seq", "last_message_seq"]),
         serde_json::json!({
-            "message": null,
             "session_id": "s1",
             "source": "codex",
             "project": "/tmp/demo",
@@ -173,7 +172,7 @@ fn get_session_without_events_preserves_json_bytes_and_skips_event_read() {
 
     assert_eq!(
         bytes,
-        br#"{"message":null,"session_id":"s1","source_session_id":"src-s1","source":"codex","project":"/tmp/demo","title":"title","summary":"title summary","timestamp":"1970-01-01T00:00:01.000Z","message_count":1,"returned_messages":1,"first_message_seq":0,"last_message_seq":0,"truncated":false,"messages":"[user] hello"}"#
+        br#"{"session_id":"s1","source_session_id":"src-s1","source":"codex","project":"/tmp/demo","title":"title","summary":"title summary","timestamp":"1970-01-01T00:00:01.000Z","message_count":1,"returned_messages":1,"first_message_seq":0,"last_message_seq":0,"truncated":false,"messages":"[user] hello"}"#
     );
     assert!(detail.events.is_none());
     assert!(detail.returned_events.is_none());

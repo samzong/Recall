@@ -63,26 +63,25 @@ pub(super) fn session_hits(hits: Vec<TeamHit>, local_ids: &[&str]) -> Vec<Sessio
         .take(TEAM_HIT_CAP)
         .map(|hit| SessionHit {
             session_id: hit.session_id.clone(),
-            source_session_id: hit.source_id.clone().unwrap_or_else(|| hit.session_id.clone()),
             source: hit.source.clone(),
             project: None,
             title: title_of(&hit),
             excerpt: excerpt_with_author(&hit)
                 .map(|excerpt| wrapped(&hit.session_id, &excerpt, TEAM_EXCERPT_CHARS)),
             timestamp: iso8601(hit.started_at.unwrap_or(0)),
-            locations: Vec::new(),
+            host: None,
             alternative_versions: 0,
         })
         .collect()
 }
 
-pub(super) fn message_hits(hits: Vec<TeamHit>) -> Vec<MessageHit> {
+pub(super) fn message_hits(hits: Vec<TeamHit>) -> Vec<McpMessageMatch> {
     hits.into_iter()
         .take(TEAM_HIT_CAP)
-        .map(|hit| MessageHit {
+        .map(|hit| McpMessageMatch {
             session_id: hit.session_id.clone(),
-            source_session_id: hit.source_id.clone().unwrap_or_else(|| hit.session_id.clone()),
             source: hit.source.clone(),
+            project: None,
             title: title_of(&hit),
             seq: hit.message_seq.unwrap_or(0),
             role: hit.role.clone().unwrap_or_else(|| "assistant".to_string()),
@@ -92,7 +91,7 @@ pub(super) fn message_hits(hits: Vec<TeamHit>) -> Vec<MessageHit> {
                 &excerpt_with_author(&hit).unwrap_or_default(),
                 TEAM_EXCERPT_CHARS,
             ),
-            locations: Vec::new(),
+            host: None,
             alternative_versions: 0,
         })
         .collect()
@@ -155,7 +154,7 @@ pub(super) fn session_detail(session_id: &str) -> Option<SessionDetail> {
         summary,
         timestamp: Some(iso8601(hit.started_at.unwrap_or(0))),
         message_count: Some(u32::try_from(messages.len()).unwrap_or(u32::MAX)),
-        locations: Vec::new(),
+        host: None,
         alternative_versions: 0,
         returned_messages: messages.len(),
         first_message_seq: first,
