@@ -5,6 +5,7 @@ mod file_history;
 mod filters;
 mod inline_budget;
 mod read_session;
+mod tool_calls;
 
 use super::*;
 use crate::db::store::SessionTopologyWrite;
@@ -173,6 +174,8 @@ fn tools_advertise_read_only_closed_world() {
         RecallMcp::get_session_tool_attr().annotations.unwrap(),
         RecallMcp::list_recent_sessions_tool_attr().annotations.unwrap(),
         RecallMcp::file_history_tool_attr().annotations.unwrap(),
+        RecallMcp::aggregate_messages_tool_attr().annotations.unwrap(),
+        RecallMcp::search_tool_calls_tool_attr().annotations.unwrap(),
     ] {
         assert_eq!(notes.read_only_hint, Some(true));
         assert_eq!(notes.idempotent_hint, Some(true));
@@ -421,6 +424,8 @@ fn mcp_deserializers_accept_dual_forms_preserve_schemas_and_block_corrupted_retr
         "list_recent_sessions",
         "get_session",
         "file_history",
+        "aggregate_messages",
+        "search_tool_calls",
     ] {
         assert_eq!(
             tool(name)["inputSchema"]["additionalProperties"],
@@ -453,6 +458,12 @@ fn mcp_deserializers_accept_dual_forms_preserve_schemas_and_block_corrupted_retr
     assert!(
         serde_json::from_value::<FileHistoryArgs>(
             serde_json::json!({"path": "a.rs", "unknown_flag": true})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<SearchToolCallsArgs>(
+            serde_json::json!({"status": "error", "unknown_flag": true})
         )
         .is_err()
     );

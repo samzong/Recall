@@ -16,7 +16,7 @@ use crate::adapters::{
 };
 use crate::db::store::IndexedSessionMeta;
 
-event_version!(3);
+event_version!(4);
 const METADATA_PARSER_VERSION: u32 = 3;
 
 const TRANSCRIPT_RELATIVE_PATH: &[&str] = &[".system_generated", "logs", "transcript.jsonl"];

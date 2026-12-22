@@ -7,6 +7,7 @@ mod literal;
 mod neighbors;
 mod query;
 mod regex_match;
+mod tool_calls;
 pub(crate) use aggregate::{AggregateBucket, AggregateGroupBy};
 #[cfg(test)]
 pub(crate) use file_history::FileHistoryMatch;
@@ -20,6 +21,10 @@ pub(crate) use filters::{
 };
 pub(crate) use neighbors::{MAX_AROUND_NEIGHBORS, NeighborExcerpt};
 use query::{apply_filters, apply_target_path_match, qualified_session_columns};
+pub(crate) use tool_calls::{
+    ToolCallGroupBy, ToolCallHit, ToolCallKindFilter, ToolCallSearchQuery, ToolCallSessionBucket,
+    ToolCallStatusFilter, ToolCallToolBucket,
+};
 
 use std::collections::HashMap;
 

@@ -40,10 +40,13 @@ fn parse_antigravity_transcript_extracts_user_and_assistant_text() {
     assert_eq!(session.events[1].files[0].operation, FileOperation::Read);
     assert_eq!(session.events[0].source_event_id.as_deref(), Some("line:1:part:0"));
     assert_eq!(session.events[0].message_seq, Some(0));
-    assert!(
-        session.events.iter().all(|event| event.status.is_none() && event.tool_call_id.is_none())
-    );
-    assert_eq!(session.events[2].kind, "native_record");
+    assert!(session.events[0].status.is_none());
+    assert_eq!(session.events[0].tool_call_id.as_deref(), Some("line:1:part:0"));
+    assert_eq!(session.events[1].tool_call_id.as_deref(), Some("line:1:part:1"));
+    assert_eq!(session.events[2].kind, "tool_result");
+    assert_eq!(session.events[2].name.as_deref(), Some("replace_file_content"));
+    assert_eq!(session.events[2].tool_call_id.as_deref(), Some("line:1:part:0"));
+    assert_eq!(session.events[2].status.as_deref(), Some("success"));
     assert!(session.events[2].files.is_empty());
     assert!(session.events[2].attrs_json.as_deref().unwrap().contains("truncated_fields"));
     let tool_only = jsonl.lines().nth(1).unwrap().replace("DONE", "RUNNING");
@@ -1124,4 +1127,39 @@ fn antigravity_unknown_labels_keep_concrete_models() {
         let parsed = usage::parse_antigravity_db(&db, "session", &HashSet::new(), Some(1)).unwrap();
         assert_eq!(parsed.usage_events[0].model, expected);
     }
+}
+
+#[test]
+fn parse_antigravity_transcript_pairs_tool_outputs_and_extracts_error_and_exit_code() {
+    let jsonl = r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-22T03:00:00Z","content":"Run checks"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-22T03:00:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"cargo test","Cwd":"/repo"}},{"name":"read_file","args":{"Path":"/repo/missing.rs"}},{"name":"call_mcp_tool","args":{"ToolName":"foo"}}]}
+{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","exit_code":1,"created_at":"2026-12-22T03:00:02Z","content":"Command exited with code 1.\nassertion failed"}
+{"step_index":3,"source":"MODEL","type":"GENERIC","status":"ERROR","error":"file does not exist","created_at":"2026-12-22T03:00:03Z","content":"Encountered error in step execution: file does not exist"}
+{"step_index":4,"source":"MODEL","type":"GENERIC","status":"CANCELED","created_at":"2026-12-22T03:00:04Z","content":"cancelled by user"}
+"#;
+    let session = parse_antigravity_transcript_reader(
+        Cursor::new(jsonl),
+        "agy-errors",
+        Some("/tmp/transcript.jsonl"),
+        Some("/repo"),
+        true,
+        "antigravity",
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(session.events.len(), 6);
+    let results: Vec<_> =
+        session.events.iter().filter(|event| event.kind == "tool_result").collect();
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0].name.as_deref(), Some("run_command"));
+    assert_eq!(results[0].tool_call_id, session.events[0].tool_call_id);
+    assert_eq!(results[0].status.as_deref(), Some("error"));
+    assert_eq!(results[1].name.as_deref(), Some("read_file"));
+    assert_eq!(results[1].tool_call_id, session.events[1].tool_call_id);
+    assert_eq!(results[1].status.as_deref(), Some("error"));
+    assert_eq!(results[1].summary.as_deref(), Some("file does not exist"));
+    assert_eq!(results[2].name.as_deref(), Some("call_mcp_tool"));
+    assert_eq!(results[2].tool_call_id, session.events[2].tool_call_id);
+    assert_eq!(results[2].status.as_deref(), Some("cancelled"));
 }

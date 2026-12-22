@@ -1,0 +1,324 @@
+use super::*;
+use crate::db::search::{MatchMode, TimeBounds, TimeRange};
+use crate::db::store::Store;
+use crate::project_scope::ProjectScope;
+use crate::types::{Message, RawSessionEvent, Role, Session};
+
+fn sample_session(id: &str, source: &str, directory: &str, started_at: i64) -> Session {
+    Session {
+        id: id.to_string(),
+        source: source.to_string(),
+        source_id: format!("native-{id}"),
+        title: format!("Title {id}"),
+        directory: Some(directory.to_string()),
+        started_at,
+        updated_at: Some(started_at + 10_000),
+        message_count: 3,
+        entrypoint: None,
+        custom_title: None,
+        summary: None,
+        duration_minutes: None,
+        source_file_path: None,
+        is_import: false,
+        repo_remote: Some("github.com/samzong/Recall".to_string()),
+        repo_slug: Some("samzong/Recall".to_string()),
+        repo_name: Some("Recall".to_string()),
+        locations: Vec::new(),
+        alternative_versions: 0,
+    }
+}
+
+fn insert_events(
+    store: &Store,
+    session_id: &str,
+    source: &str,
+    source_id: &str,
+    events: &[RawSessionEvent],
+    version: u32,
+) {
+    let tx = store.conn.unchecked_transaction().unwrap();
+    crate::db::event_store::replace_session_events(
+        &tx,
+        session_id,
+        source,
+        source_id,
+        events,
+        Some(version),
+        None,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+}
+
+#[derive(Clone, Copy)]
+struct EventFixture<'a> {
+    seq: u32,
+    kind: &'a str,
+    name: Option<&'a str>,
+    target: Option<&'a str>,
+    status: Option<&'a str>,
+    summary: Option<&'a str>,
+    tool_call_id: Option<&'a str>,
+    timestamp: i64,
+    message_seq: Option<u32>,
+}
+
+fn raw_event(spec: EventFixture<'_>) -> RawSessionEvent {
+    RawSessionEvent {
+        event_seq: spec.seq,
+        timestamp: Some(spec.timestamp),
+        kind: spec.kind.to_string(),
+        actor: if spec.kind == "tool_result" { "tool" } else { "assistant" }.to_string(),
+        name: spec.name.map(str::to_string),
+        status: spec.status.map(str::to_string),
+        target: spec.target.map(str::to_string),
+        message_seq: spec.message_seq,
+        summary: spec.summary.map(str::to_string),
+        source_path: None,
+        source_event_id: Some(format!("ev-{}", spec.seq)),
+        tool_call_id: spec.tool_call_id.map(str::to_string),
+        is_meta: None,
+        visibility: None,
+        attrs_json: Some("{\"ok\":true}".to_string()),
+        parser_version: 1,
+        files: Vec::new(),
+        command_evidence_status: None,
+    }
+}
+
+fn base_query() -> ToolCallSearchQuery {
+    ToolCallSearchQuery {
+        status: ToolCallStatusFilter::Error,
+        tools: Vec::new(),
+        kind: None,
+        query: None,
+        match_mode: MatchMode::Literal,
+        sources: None,
+        scope: ProjectScope::Global,
+        time_range: TimeRange::All,
+        time_bounds: TimeBounds::default(),
+        session_ids: None,
+        thread_role: None,
+        excluded_session_id: None,
+        group_by: ToolCallGroupBy::Events,
+        around: 0,
+        limit: 10,
+    }
+}
+
+#[test]
+fn search_tool_calls_pairs_names_targets_next_same_tool_and_compressed_payloads() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_session(&sample_session("s1", "codex", "/repo", 1_000)).unwrap();
+    store
+        .insert_messages(&[
+            Message {
+                session_id: "s1".into(),
+                role: Role::User,
+                content: "run cargo test".into(),
+                timestamp: Some(1_000),
+                seq: 0,
+            },
+            Message {
+                session_id: "s1".into(),
+                role: Role::Assistant,
+                content: "cargo failed with SIGBUS".into(),
+                timestamp: Some(2_000),
+                seq: 1,
+            },
+            Message {
+                session_id: "s1".into(),
+                role: Role::Assistant,
+                content: "fixed by switching binary".into(),
+                timestamp: Some(3_000),
+                seq: 2,
+            },
+        ])
+        .unwrap();
+
+    let events = vec![
+        raw_event(EventFixture {
+            seq: 0,
+            kind: "command",
+            name: Some("exec_command"),
+            target: Some("cargo test"),
+            status: Some("completed"),
+            summary: None,
+            tool_call_id: Some("c1"),
+            timestamp: 2_000,
+            message_seq: Some(1),
+        }),
+        raw_event(EventFixture {
+            seq: 1,
+            kind: "tool_result",
+            name: None,
+            target: None,
+            status: Some("error"),
+            summary: Some(
+                r#"[{"type":"input_text","text":"Script failed\nWall time 0.2 seconds\nOutput:\n"},{"type":"input_text","text":"Script error:\nSIGBUS in worker"}]"#,
+            ),
+            tool_call_id: Some("c1"),
+            timestamp: 2_100,
+            message_seq: Some(1),
+        }),
+        raw_event(EventFixture {
+            seq: 2,
+            kind: "command",
+            name: Some("exec_command"),
+            target: Some("cargo test --lib"),
+            status: Some("completed"),
+            summary: None,
+            tool_call_id: Some("c2"),
+            timestamp: 2_500,
+            message_seq: Some(1),
+        }),
+        raw_event(EventFixture {
+            seq: 3,
+            kind: "tool_result",
+            name: None,
+            target: None,
+            status: Some("error"),
+            summary: Some("still failing"),
+            tool_call_id: Some("c2"),
+            timestamp: 2_600,
+            message_seq: Some(1),
+        }),
+        raw_event(EventFixture {
+            seq: 4,
+            kind: "command",
+            name: Some("exec_command"),
+            target: Some("cargo test --lib"),
+            status: Some("completed"),
+            summary: None,
+            tool_call_id: Some("c3"),
+            timestamp: 3_000,
+            message_seq: Some(2),
+        }),
+        raw_event(EventFixture {
+            seq: 5,
+            kind: "tool_result",
+            name: None,
+            target: None,
+            status: Some("success"),
+            summary: Some("ok"),
+            tool_call_id: Some("c3"),
+            timestamp: 3_100,
+            message_seq: Some(2),
+        }),
+    ];
+    insert_events(&store, "s1", "codex", "native-s1", &events, 7);
+
+    let mut q = base_query();
+    q.query = Some("sigbus".to_string());
+    q.around = 1;
+    let out = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
+
+    assert!(out.scan_complete);
+    assert_eq!(out.search_scope, Some("payload"));
+    assert_eq!(out.calls.len(), 1);
+    let hit = &out.calls[0];
+    assert_eq!(hit.tool, "exec_command");
+    assert_eq!(hit.kind, "command");
+    assert_eq!(hit.target.as_deref(), Some("cargo test"));
+    assert_eq!(hit.status.as_deref(), Some("error"));
+    assert_eq!(hit.error_excerpt.as_deref(), Some("Script error:\nSIGBUS in worker"));
+    assert_eq!(
+        hit.next_same_tool,
+        Some(NextSameTool { status: Some("error".into()), event_seq: 3 })
+    );
+    assert_eq!(hit.context_before.len(), 1);
+    assert_eq!(hit.context_after.len(), 1);
+    assert!(hit.event_ref.is_some());
+
+    let mut q_all_err = base_query();
+    let all_err = SearchEngine::new(&store.conn).search_tool_calls(&q_all_err).unwrap();
+    assert_eq!(all_err.calls.len(), 2);
+    assert_eq!(
+        all_err.calls[0].next_same_tool,
+        Some(NextSameTool { status: Some("success".into()), event_seq: 5 })
+    );
+
+    q_all_err.group_by = ToolCallGroupBy::Tool;
+    let grouped_tool = SearchEngine::new(&store.conn).search_tool_calls(&q_all_err).unwrap();
+    assert_eq!(grouped_tool.total_calls, Some(2));
+    assert_eq!(grouped_tool.total_sessions, Some(1));
+    assert_eq!(grouped_tool.tool_buckets.len(), 1);
+    assert_eq!(grouped_tool.tool_buckets[0].tool, "exec_command");
+    assert_eq!(grouped_tool.tool_buckets[0].count, 2);
+
+    q_all_err.group_by = ToolCallGroupBy::Session;
+    let grouped_session = SearchEngine::new(&store.conn).search_tool_calls(&q_all_err).unwrap();
+    assert_eq!(grouped_session.session_buckets.len(), 1);
+    assert_eq!(grouped_session.session_buckets[0].count, 2);
+    assert!(grouped_session.session_buckets[0].latest_event_ref.is_some());
+}
+
+#[test]
+fn status_any_query_stays_metadata_only_and_rejects_keywords_mode() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_session(&sample_session("s1", "claude-code", "/repo", 1_000)).unwrap();
+    let events = vec![
+        raw_event(EventFixture {
+            seq: 0,
+            kind: "command",
+            name: Some("Bash"),
+            target: Some("git status"),
+            status: None,
+            summary: None,
+            tool_call_id: Some("c1"),
+            timestamp: 2_000,
+            message_seq: Some(0),
+        }),
+        raw_event(EventFixture {
+            seq: 1,
+            kind: "tool_result",
+            name: None,
+            target: None,
+            status: Some("success"),
+            summary: Some("secret_body_only_token"),
+            tool_call_id: Some("c1"),
+            timestamp: 2_100,
+            message_seq: Some(0),
+        }),
+    ];
+    insert_events(&store, "s1", "claude-code", "native-s1", &events, 1);
+
+    let mut q = base_query();
+    q.status = ToolCallStatusFilter::Any;
+    q.query = Some("secret_body_only_token".to_string());
+    let meta_only = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
+    assert_eq!(meta_only.search_scope, Some("metadata_only"));
+    assert!(meta_only.calls.is_empty());
+
+    q.query = Some("git status".to_string());
+    let meta_hit = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
+    assert_eq!(meta_hit.calls.len(), 1);
+
+    q.query = Some("secret_body_only_token".to_string());
+    q.session_ids = Some(vec!["s1".to_string()]);
+    let scoped_payload = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
+    assert_eq!(scoped_payload.search_scope, Some("payload"));
+    assert_eq!(scoped_payload.calls.len(), 1);
+
+    q.match_mode = MatchMode::Keywords;
+    assert!(SearchEngine::new(&store.conn).search_tool_calls(&q).is_err());
+}
+
+#[test]
+fn schema_v43_creates_partial_error_and_tool_call_indexes() {
+    let store = Store::open_in_memory().unwrap();
+    let indexes: Vec<String> = store
+        .conn
+        .prepare(
+            "SELECT name FROM sqlite_master
+             WHERE type = 'index' AND tbl_name = 'session_events'
+             ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(indexes.iter().any(|name| name == "idx_session_events_errors"));
+    assert!(indexes.iter().any(|name| name == "idx_session_events_tool_call"));
+}

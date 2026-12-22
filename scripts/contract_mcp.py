@@ -36,6 +36,14 @@ TOOLS = {
             "invocation_nonce",
         },
     ),
+    "search_tool_calls": (
+        set(),
+        {
+            "status", "tool", "kind", "query", "match", "project", "source", "since",
+            "until", "session_id", "session_ids", "thread_role", "group_by", "around",
+            "limit", "invocation_nonce",
+        },
+    ),
 }
 
 
@@ -162,6 +170,29 @@ def check_mcp(binary, env, cwd, session_id, future=False):
             93,
         )
         assert regex_bad.get("isError") is True, regex_bad
+        tc_err = send(
+            "tools/call",
+            {
+                "name": "search_tool_calls",
+                "arguments": {"status": "error", "group_by": "tool"},
+            },
+            94,
+        )
+        assert not tc_err.get("isError", False), tc_err
+        tc_sc = tc_err["structuredContent"]
+        assert tc_sc["index_scope"] == "local_only", tc_sc
+        assert tc_sc["status"] == "error", tc_sc
+        assert tc_sc["group_by"] == "tool", tc_sc
+        assert tc_sc["scan_complete"] is True, tc_sc
+        tc_bad_match = send(
+            "tools/call",
+            {
+                "name": "search_tool_calls",
+                "arguments": {"query": "adapter", "match": "keywords"},
+            },
+            95,
+        )
+        assert tc_bad_match.get("isError") is True, tc_bad_match
         process.stdin.write(
             json.dumps(
                 {

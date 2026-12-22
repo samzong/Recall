@@ -16,7 +16,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 42;
+pub(crate) const SCHEMA_VERSION: i64 = 43;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
@@ -147,6 +147,27 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     if version < 42 {
         migrate_v42(conn)?;
     }
+    if version < 43 {
+        migrate_v43(conn)?;
+    }
+    Ok(())
+}
+
+fn migrate_v43(conn: &Connection) -> anyhow::Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if read_schema_version(&tx)? >= 43 {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_session_events_errors
+             ON session_events(session_id, timestamp DESC, id DESC)
+             WHERE status IN ('error', 'failed');
+         CREATE INDEX IF NOT EXISTS idx_session_events_tool_call
+             ON session_events(session_id, tool_call_id)
+             WHERE tool_call_id IS NOT NULL;
+         PRAGMA user_version = 43;",
+    )?;
+    tx.commit()?;
     Ok(())
 }
 

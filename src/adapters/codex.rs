@@ -32,7 +32,7 @@ pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
-event_version!(6);
+event_version!(7);
 const METADATA_PARSER_VERSION: u32 = 3;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
@@ -1644,7 +1644,11 @@ fn collect_codex_response_item_event(
     } else {
         return;
     };
-    event.status = payload.get("status").and_then(Value::as_str).map(String::from);
+    event.status = if payload_type.ends_with("_output") {
+        codex_output_status(payload)
+    } else {
+        payload.get("status").and_then(Value::as_str).map(String::from)
+    };
     event.command_evidence_status = command_evidence_status;
     event.tool_call_id = codex_tool_call_id(payload);
     event.attrs_json = Some(payload.to_string());
@@ -1779,6 +1783,109 @@ fn codex_output_summary(payload: &Value) -> Option<String> {
         .iter()
         .find_map(|key| payload.get(*key))
         .map(codex_value_summary)
+}
+
+fn codex_output_status(payload: &Value) -> Option<String> {
+    if let Some(status) =
+        payload.get("status").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+    {
+        return Some(status.to_string());
+    }
+    if let Some(is_error) = payload.get("is_error").and_then(Value::as_bool) {
+        return Some(if is_error { "error" } else { "success" }.to_string());
+    }
+    for key in ["output", "result", "content"] {
+        if let Some(value) = payload.get(key)
+            && let Some(status) = codex_output_value_status(value)
+        {
+            return Some(status.to_string());
+        }
+    }
+    None
+}
+
+fn codex_output_value_status(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::String(text) => codex_output_text_status(text),
+        Value::Object(map) => codex_output_object_status(map),
+        Value::Array(items) => {
+            let texts: Vec<&str> =
+                items.iter().filter_map(|item| item.get("text").and_then(Value::as_str)).collect();
+            let first = *texts.first()?;
+            if first == "Script failed"
+                || first.starts_with("Script failed\n")
+                || first.starts_with("Script failed\r\n")
+            {
+                return Some("error");
+            }
+            if first == "Script completed"
+                || first.starts_with("Script completed\n")
+                || first.starts_with("Script completed\r\n")
+            {
+                for text in texts.iter().skip(1) {
+                    if let Some(status) = codex_output_text_status(text)
+                        && status == "error"
+                    {
+                        return Some("error");
+                    }
+                }
+                return Some("success");
+            }
+            for text in texts {
+                if let Some(status) = codex_output_text_status(text) {
+                    return Some(status);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn codex_output_object_status(map: &serde_json::Map<String, Value>) -> Option<&'static str> {
+    if let Some(is_error) = map.get("is_error").and_then(Value::as_bool) {
+        return Some(if is_error { "error" } else { "success" });
+    }
+    if let Some(code) = map.get("exit_code").and_then(Value::as_i64) {
+        return Some(if code == 0 { "success" } else { "error" });
+    }
+    if let Some(code) =
+        map.get("metadata").and_then(|meta| meta.get("exit_code")).and_then(Value::as_i64)
+    {
+        return Some(if code == 0 { "success" } else { "error" });
+    }
+    None
+}
+
+fn codex_output_text_status(text: &str) -> Option<&'static str> {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{')
+        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed)
+        && let Some(status) = codex_output_object_status(&map)
+    {
+        return Some(status);
+    }
+    for line in trimmed.lines().take(4) {
+        let line = line.trim();
+        for prefix in [
+            "Exit code:",
+            "Process exited with code ",
+            "Command exited with code ",
+            "Command exited with status ",
+        ] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                let token = rest
+                    .trim_start()
+                    .split(|ch: char| !(ch.is_ascii_digit() || ch == '-'))
+                    .next()
+                    .unwrap_or("");
+                if let Ok(code) = token.parse::<i64>() {
+                    return Some(if code == 0 { "success" } else { "error" });
+                }
+            }
+        }
+    }
+    None
 }
 
 fn codex_value_summary(value: &Value) -> String {
@@ -4294,5 +4401,59 @@ mod tests {
         assert_eq!(raw.usage_events.len(), 2);
         assert_eq!(raw.usage_events[0].effort.as_deref(), Some("high"));
         assert_eq!(raw.usage_events[1].effort.as_deref(), Some("xhigh"));
+    }
+
+    #[test]
+    fn codex_output_status_detects_structured_failures_without_prose_false_positives() {
+        let script_failed = serde_json::json!({
+            "type": "custom_tool_call_output",
+            "call_id": "c1",
+            "output": [
+                {"type": "input_text", "text": "Script failed\nWall time 0.1 seconds\nOutput:\n"},
+                {"type": "input_text", "text": "Script error:\nCommand blocked by PreToolUse hook"}
+            ]
+        });
+        assert_eq!(codex_output_status(&script_failed).as_deref(), Some("error"));
+
+        let script_ok_with_error_prose = serde_json::json!({
+            "type": "custom_tool_call_output",
+            "call_id": "c2",
+            "output": [
+                {"type": "input_text", "text": "Script completed\nWall time 0.2 seconds\nOutput:\n"},
+                {"type": "input_text", "text": "fn handle_error() { println!(\"error: failed\"); }"}
+            ]
+        });
+        assert_eq!(codex_output_status(&script_ok_with_error_prose).as_deref(), Some("success"));
+
+        let script_with_nonzero_json_exit = serde_json::json!({
+            "type": "custom_tool_call_output",
+            "call_id": "c3",
+            "output": [
+                {"type": "input_text", "text": "Script completed\nWall time 0.4 seconds\nOutput:\n"},
+                {"type": "input_text", "text": "{\"chunk_id\":\"ab\",\"exit_code\":2,\"output\":\"boom\"}"}
+            ]
+        });
+        assert_eq!(codex_output_status(&script_with_nonzero_json_exit).as_deref(), Some("error"));
+
+        let shell_nonzero_header = serde_json::json!({
+            "type": "function_call_output",
+            "call_id": "c4",
+            "output": "Process exited with code 1\nOutput:\nfatal: not a git repository"
+        });
+        assert_eq!(codex_output_status(&shell_nonzero_header).as_deref(), Some("error"));
+
+        let shell_zero_header = serde_json::json!({
+            "type": "function_call_output",
+            "call_id": "c5",
+            "output": "Exit code: 0\nOutput:\nerror count: 0"
+        });
+        assert_eq!(codex_output_status(&shell_zero_header).as_deref(), Some("success"));
+
+        let json_metadata_exit = serde_json::json!({
+            "type": "function_call_output",
+            "call_id": "c6",
+            "output": "{\"output\":\"denied\",\"metadata\":{\"exit_code\":126}}"
+        });
+        assert_eq!(codex_output_status(&json_metadata_exit).as_deref(), Some("error"));
     }
 }

@@ -87,7 +87,7 @@ def seed_legacy_index(home, env, database, record, run):
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 42, current_version
+        assert current_version == 43, current_version
         remove_post_v34_schema(connection)
         remove_short_projection(connection)
         remove_discovery_cache(connection)

@@ -1,10 +1,8 @@
 use anyhow::Result;
 
 use crate::adapters;
-use crate::cli::search_args::SearchArgs;
-use crate::db::search::{
-    AggregateGroupBy, FileHistoryQuery, SearchEngine, SessionEventQuery, TimeBounds,
-};
+use crate::cli::search_args::{SearchArgs, SearchGroupBy};
+use crate::db::search::{FileHistoryQuery, SearchEngine, SessionEventQuery, TimeBounds};
 use crate::db::store::Store;
 
 use super::{SearchFormat, parse_time_range, resolve_source_filter};
@@ -20,7 +18,7 @@ pub(super) fn run_file_history(args: &SearchArgs) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("--file path cannot be empty"))?;
     let group_by_session = match args.group_by {
         None => false,
-        Some(AggregateGroupBy::Session) => true,
+        Some(SearchGroupBy::Session) => true,
         Some(other) => {
             anyhow::bail!("--file supports only --group-by session (got {})", other.as_str())
         }

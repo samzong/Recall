@@ -174,15 +174,15 @@ struct TestSearchCli {
 }
 
 #[test]
-fn cli_regex_flag_sets_match_mode_and_conflicts_with_match() {
-    let parsed = TestSearchCli::try_parse_from(["search", "foo.*", "--messages", "--regex"]);
-    assert!(parsed.is_ok(), "expected --regex to parse");
+fn cli_match_regex_sets_match_mode_and_rejects_removed_regex_flag() {
+    let parsed =
+        TestSearchCli::try_parse_from(["search", "foo.*", "--messages", "--match", "regex"]);
+    assert!(parsed.is_ok(), "expected --match regex to parse");
     if let Ok(cli) = parsed {
         assert_eq!(cli.args.effective_match_mode(MatchMode::Keywords), MatchMode::Regex);
         assert!(cli.args.has_explicit_match_mode());
     }
 
-    let conflict =
-        TestSearchCli::try_parse_from(["search", "foo.*", "--regex", "--match", "literal"]);
-    assert!(conflict.is_err(), "expected --regex and --match to conflict");
+    let removed = TestSearchCli::try_parse_from(["search", "foo.*", "--messages", "--regex"]);
+    assert!(removed.is_err(), "expected removed --regex flag to fail");
 }

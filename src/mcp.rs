@@ -9,6 +9,7 @@ mod input;
 mod read_session;
 mod search_messages;
 mod team;
+mod tool_calls;
 
 use aggregate::*;
 use budget::*;
@@ -18,6 +19,7 @@ use file_history::*;
 use input::*;
 use read_session::*;
 use search_messages::*;
+use tool_calls::*;
 
 #[cfg(test)]
 mod tests;
@@ -178,7 +180,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search message text and return individual matches with session_id, source, optional project, title, seq, role, optional timestamp (Unix milliseconds), excerpt, optional inline context_before/context_after when around=1..2, and optional host when multiple hosts exist. Supports role, thread_role, since/until time bounds, exclude, or_queries, match modes (keywords, all, literal, regex), session_id or comma-separated session_ids, and per_session_limit (1-5). Advanced filters search the local index only and set index_scope=local_only. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Explicit session_id or session_ids include those sessions even when invoking.",
+        description = "Search message text and return individual matches with session_id, source, optional project, title, seq, role, optional timestamp (Unix milliseconds), excerpt, optional inline context_before/context_after when around=1..2, and optional host when multiple hosts exist. Tool output and tool errors are not message text; use search_tool_calls. Supports role, thread_role, since/until time bounds, exclude, or_queries, match modes (keywords, all, literal, regex), session_id or comma-separated session_ids, and per_session_limit (1-5). Advanced filters search the local index only and set index_scope=local_only. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Explicit session_id or session_ids include those sessions even when invoking.",
         annotations(
             title = "Search messages",
             read_only_hint = true,
@@ -285,6 +287,25 @@ impl RecallMcp {
                 .map_err(|message| serde_json::json!({"message": message, "buckets": []})),
         )
     }
+
+    #[tool(
+        description = "Find tool calls and shell commands by outcome. Use status=error for failures. Supports tool, kind (tool_call or command), optional query with match=literal (default) or regex (matches tool and target, plus output/error payload when status=error or session_id/session_ids is set), since/until time bounds, project, source, thread_role, session_id or comma-separated session_ids, group_by (events, tool, or session), and around (0-2 neighboring messages when group_by=events). Returns paired tool, target, status, error_excerpt, event_ref (for get_session), message_seq, next_same_tool, and scan_complete. Local index only (index_scope=local_only); default calls fit within an 8800-byte UTF-8 response budget.",
+        annotations(
+            title = "Search tool calls",
+            read_only_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    fn search_tool_calls(
+        &self,
+        Parameters(args): Parameters<SearchToolCallsArgs>,
+    ) -> CallToolResult {
+        json_result(
+            search_tool_calls_ready(&lock_index(&self.index), &args, &self.current_session)
+                .map_err(|message| serde_json::json!({"message": message, "calls": []})),
+        )
+    }
 }
 
 #[cfg(feature = "bench")]
@@ -334,7 +355,7 @@ fn mcp_server_info() -> ServerConfig {
     ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
         .with_server_info(Implementation::new("recall", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Read-only memory over the local Recall session index. Search or list past coding sessions, look up which sessions touched a file, then fetch a session when you need the transcript. Only search_sessions, search_messages, list_recent_sessions, and aggregate_messages accept invocation_nonce. If the host provides no session ID, pass a fresh invocation_nonce on each call to these tools. These tools report whether Recall resolved and excluded the current session. Unknown resolution never guesses or changes results. This server never writes, syncs, waits for transcripts, or mutates the index.",
+            "Read-only memory over the local Recall session index. Search or list past coding sessions, look up which sessions touched a file, find tool calls and failures, then fetch a session when you need the transcript. Only search_sessions, search_messages, list_recent_sessions, aggregate_messages, and search_tool_calls accept invocation_nonce. If the host provides no session ID, pass a fresh invocation_nonce on each call to these tools. These tools report whether Recall resolved and excluded the current session. Unknown resolution never guesses or changes results. This server never writes, syncs, waits for transcripts, or mutates the index.",
         )
 }
 

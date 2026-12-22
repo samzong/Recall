@@ -31,6 +31,7 @@ When the host mounts `recall` MCP as lazy, call `call_mcp_tool` with `ServerName
   - Event evidence reads: pass `event_ref` with optional `evidence_part` (`"payload"` default), `max_bytes` (`8,800` default, max `65,536`), and `cursor`. Do not combine with message selectors, `tail`, `include_events`, `max_messages`, or `max_chars`; do not pass `evidence_part`/`max_bytes` without `event_ref`.
 - `file_history`: `{ path: string, target_project?: string, include_command_candidates?: bool, cursor?: string, project?: string, source?: string, kind?: string, since?: string, until?: string, group_by?: "events"|"session", limit?: 1..50 }`. Never combine `target_project` with `project`; `include_command_candidates` and `cursor` require `target_project`; `cursor` is invalid with `group_by: "session"`.
 - `aggregate_messages`: `{ query?: string, or_queries?: string, match?: "all"|"keywords"|"literal"|"regex", project?: string, source?: string, role?: "user"|"assistant", thread_role?: "primary"|"subagent"|"unknown", since?: string, until?: string, exclude?: string, session_id?: string, session_ids?: string, group_by?: "project"|"source"|"day"|"week"|"session"|"role", limit?: 1..50, invocation_nonce?: string }`. Scans 100% of matching local messages (`index_scope: "local_only"`). `match` defaults to `"all"` when `query` is set. When time bounds or `day`/`week` grouping are active, null-timestamp messages are excluded from totals and reported in `inferred_timestamp_messages` / `inferred_timestamp_sessions`.
+- `search_tool_calls`: `{ status?: "error"|"success"|"cancelled"|"any", tool?: string, kind?: "tool_call"|"command", query?: string, match?: "literal"|"regex", project?: string, source?: string, since?: string, until?: string, session_id?: string, session_ids?: string, thread_role?: "primary"|"subagent"|"unknown", group_by?: "events"|"tool"|"session", around?: 0..2, limit?: 1..50, invocation_nonce?: string }`. Use `status: "error"` for failures. `query` matches tool name and target, plus output/error payload when `status: "error"` or `session_id`/`session_ids` is set (`search_scope` reports `"payload"` or `"metadata_only"`). Returns paired `tool`, `target`, `error_excerpt`, `event_ref` (for `get_session`), `message_seq`, `next_same_tool`, and `scan_complete`.
 
 ## Scheduled Sync
 
@@ -56,8 +57,10 @@ recall session list --project /absolute/project/path --source <sources> --since 
 recall search "<keywords>" --messages --project owner/repo --role user --since 7d --match all --per-session-limit 2 --around 1 --limit 10 --format json
 recall search "<keywords>" --messages --session-id <session-id> --exclude noise --or-query "<alt>" --format json
 recall search "<keywords>" --messages --count --group-by project --since 30d --format json
-recall search "fn\s+[a-z_]+\(" --messages --regex --project owner/repo --since 30d --format json
+recall search "fn\s+[a-z_]+\(" --messages --match regex --project owner/repo --since 30d --format json
 recall search --file src/main.rs --target-project owner/repo --group-by session --format json
+recall search --failed "<error text>" --tool bash --project owner/repo --since 7d --format json
+recall search --failed --group-by tool --project owner/repo --since 7d --format json
 recall session show --id <session-id> --event-ref '<event_ref>' --evidence-part payload --format json
 recall session show --id <session-id> --messages --around-seq <seq> --before 3 --after 3 --format json
 recall session show --id <session-id> --messages --cursor '<next_cursor>' --format json
