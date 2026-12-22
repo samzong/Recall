@@ -23,6 +23,28 @@ struct SourceSummary {
     error: Option<String>,
 }
 
+pub(crate) fn build_commit() -> Option<&'static str> {
+    normalize_commit(option_env!("RECALL_GIT_COMMIT"))
+}
+
+fn normalize_commit(raw: Option<&str>) -> Option<&str> {
+    let trimmed = raw?.trim();
+    if trimmed.len() < 7
+        || trimmed.len() > 40
+        || !trimmed.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(&trimmed[..7])
+}
+
+fn format_version_banner(version: &str, commit: Option<&str>) -> String {
+    match commit {
+        Some(commit) => format!("Recall {version} ({commit})"),
+        None => format!("Recall {version}"),
+    }
+}
+
 pub(crate) fn run(format: InfoFormat) -> Result<()> {
     let labels = adapters::source_labels();
     let mut config = AppConfig::load()?;
@@ -39,6 +61,8 @@ pub(crate) fn run(format: InfoFormat) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "commit": build_commit(),
                 "protocol_version": crate::PROTOCOL_VERSION,
                 "scope": crate::project_scope::try_info_scope().ok().map(|scope| scope.envelope()),
                 "schemas": {
@@ -62,6 +86,9 @@ pub(crate) fn run(format: InfoFormat) -> Result<()> {
         );
         return Ok(());
     }
+
+    println!("{}", format_version_banner(env!("CARGO_PKG_VERSION"), build_commit()));
+    println!();
 
     if let Some(remote) = &remote {
         let provider = remote
@@ -224,5 +251,27 @@ mod tests {
         assert_eq!(rows[1].label, "future-agent");
         assert_eq!(rows[1].sessions, 3);
         assert_eq!(rows[1].messages, 4);
+    }
+
+    #[test]
+    fn normalize_commit_accepts_hex_and_rejects_invalid_values() {
+        assert_eq!(
+            normalize_commit(Some("b95b3413ae7efd2e22972fbfe2aa0c138e8c3cce")),
+            Some("b95b341")
+        );
+        assert_eq!(normalize_commit(Some("  b95b341\n")), Some("b95b341"));
+        assert_eq!(normalize_commit(Some("b95b34")), None);
+        assert_eq!(normalize_commit(Some("not-hex")), None);
+        assert_eq!(normalize_commit(Some("")), None);
+        assert_eq!(normalize_commit(None), None);
+    }
+
+    #[test]
+    fn format_version_banner_handles_present_and_absent_commit() {
+        assert_eq!(
+            format_version_banner("1.3.0-rc.1", Some("b95b341")),
+            "Recall 1.3.0-rc.1 (b95b341)"
+        );
+        assert_eq!(format_version_banner("1.3.0-rc.1", None), "Recall 1.3.0-rc.1");
     }
 }

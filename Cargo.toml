@@ -79,6 +79,11 @@ opt-level = "z"
 [profile.release.package.ureq]
 opt-level = "z"
 
+[profile.local]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
 [profile.bench]
 lto = "thin"
 

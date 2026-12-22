@@ -74,7 +74,7 @@ doc: ## Generate API documentation
 .PHONY: install uninstall
 
 install: ## Install binaries to ~/.cargo/bin
-	$(CARGO) install --path . --locked
+	$(CARGO) install --path . --locked --profile local
 	@if [ -d "$(HOME)/.zsh/completions" ]; then \
 		"$(HOME)/.cargo/bin/recall" completions zsh > "$(HOME)/.zsh/completions/_recall"; \
 		printf '$(GREEN)  ✓ Updated ~/.zsh/completions/_recall$(RESET)\n'; \
