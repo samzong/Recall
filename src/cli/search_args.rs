@@ -54,7 +54,7 @@ impl SearchGroupBy {
             Self::Tool => Ok(ToolCallGroupBy::Tool),
             Self::Session => Ok(ToolCallGroupBy::Session),
             other => anyhow::bail!(
-                "--group-by {} is not supported with --calls/--failed; expected events, tool, or session",
+                "--group-by {} is not supported with --calls; expected events, tool, or session",
                 other.as_str()
             ),
         }
@@ -73,7 +73,7 @@ pub(crate) enum SearchMode {
 #[derive(Args)]
 pub(crate) struct SearchArgs {
     #[arg(
-        help = "Search query text (optional with --messages --count/--group-by, --file, or --calls/--failed)"
+        help = "Search query text (optional with --messages --count/--group-by, --file, or --calls)"
     )]
     pub(crate) query: Option<String>,
 
@@ -173,7 +173,7 @@ pub(crate) struct SearchArgs {
         long = "match",
         help_heading = "Text Search",
         value_enum,
-        help = "Match mode: keywords, all, literal, or regex (calls/failed accept literal or regex)"
+        help = "Match mode: keywords, all, literal, or regex (--calls accepts literal or regex)"
     )]
     pub(crate) match_mode: Option<MatchMode>,
     #[arg(
@@ -187,7 +187,7 @@ pub(crate) struct SearchArgs {
         long,
         help_heading = "Text Search",
         value_parser = clap::value_parser!(u32).range(0..=2),
-        help = "Include 1 or 2 neighboring messages before and after each match (--messages or --calls/--failed)"
+        help = "Include 1 or 2 neighboring messages before and after each match (--messages or --calls)"
     )]
     pub(crate) around: Option<u32>,
     #[arg(
@@ -200,7 +200,7 @@ pub(crate) struct SearchArgs {
         long,
         help_heading = "Text Search",
         value_enum,
-        help = "Group counts by dimension (messages: project/source/day/week/session/role; --file: session; --calls/--failed: events/tool/session)"
+        help = "Group counts by dimension (messages: project/source/day/week/session/role; --file: session; --calls: events/tool/session)"
     )]
     pub(crate) group_by: Option<SearchGroupBy>,
 
@@ -220,7 +220,7 @@ pub(crate) struct SearchArgs {
     #[arg(
         long,
         help_heading = "File History",
-        help = "Filter by event kind (--file: any event kind; --calls/--failed: tool_call or command)"
+        help = "Filter by event kind (--file: any event kind; --calls: tool_call or command)"
     )]
     pub(crate) kind: Option<String>,
     #[arg(
@@ -245,12 +245,6 @@ pub(crate) struct SearchArgs {
     #[arg(
         long,
         help_heading = "Tool Calls",
-        help = "Search failed tool calls and shell commands (shorthand for --calls --status error)"
-    )]
-    pub(crate) failed: bool,
-    #[arg(
-        long,
-        help_heading = "Tool Calls",
         value_enum,
         help = "Filter tool call outcome: error, success, cancelled, or any (requires --calls)"
     )]
@@ -258,7 +252,7 @@ pub(crate) struct SearchArgs {
     #[arg(
         long,
         help_heading = "Tool Calls",
-        help = "Filter by comma-separated tool names (requires --calls or --failed)"
+        help = "Filter by comma-separated tool names (requires --calls)"
     )]
     pub(crate) tool: Option<String>,
 }
@@ -273,10 +267,6 @@ impl SearchArgs {
     }
 
     pub(crate) fn effective_tool_call_status(&self) -> ToolCallStatusFilter {
-        if self.failed {
-            ToolCallStatusFilter::Error
-        } else {
-            self.status.unwrap_or(ToolCallStatusFilter::Any)
-        }
+        self.status.unwrap_or(ToolCallStatusFilter::Any)
     }
 }

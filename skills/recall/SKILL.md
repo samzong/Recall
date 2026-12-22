@@ -59,8 +59,8 @@ recall search "<keywords>" --messages --session-id <session-id> --exclude noise 
 recall search "<keywords>" --messages --count --group-by project --since 30d --format json
 recall search "fn\s+[a-z_]+\(" --messages --match regex --project owner/repo --since 30d --format json
 recall search --file src/main.rs --target-project owner/repo --group-by session --format json
-recall search --failed "<error text>" --tool bash --project owner/repo --since 7d --format json
-recall search --failed --group-by tool --project owner/repo --since 7d --format json
+recall search --calls --status error "<error text>" --tool bash --project owner/repo --since 7d --format json
+recall search --calls --status error --group-by tool --project owner/repo --since 7d --format json
 recall session show --id <session-id> --event-ref '<event_ref>' --evidence-part payload --format json
 recall session show --id <session-id> --messages --around-seq <seq> --before 3 --after 3 --format json
 recall session show --id <session-id> --messages --cursor '<next_cursor>' --format json

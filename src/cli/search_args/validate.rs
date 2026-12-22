@@ -33,7 +33,6 @@ impl SearchArgs {
             include_command_candidates,
             cursor,
             calls,
-            failed,
             status,
             tool,
         } = self;
@@ -49,11 +48,11 @@ impl SearchArgs {
         }
 
         let file_mode = file.is_some();
-        let calls_mode = *calls || *failed;
+        let calls_mode = *calls;
         let agg_requested = *count || (group_by.is_some() && !file_mode && !calls_mode);
 
         if file_mode && calls_mode {
-            anyhow::bail!("--file cannot be combined with --calls or --failed");
+            anyhow::bail!("--file cannot be combined with --calls");
         }
         if file_mode && *messages {
             anyhow::bail!("--file cannot be combined with --messages");
@@ -62,21 +61,16 @@ impl SearchArgs {
             anyhow::bail!("--file cannot be combined with --count");
         }
         if calls_mode && *messages {
-            anyhow::bail!("--calls and --failed cannot be combined with --messages");
+            anyhow::bail!("--calls cannot be combined with --messages");
         }
         if calls_mode && *count {
             anyhow::bail!(
-                "--calls and --failed cannot be combined with --count; use --group-by tool or --group-by session"
-            );
-        }
-        if *failed && status.is_some() {
-            anyhow::bail!(
-                "--failed cannot be combined with --status; use --calls --status <status>"
+                "--calls cannot be combined with --count; use --group-by tool or --group-by session"
             );
         }
         if agg_requested && !*messages {
             anyhow::bail!(
-                "--count and --group-by require --messages (or combine --group-by with --file or --calls/--failed)"
+                "--count and --group-by require --messages (or combine --group-by with --file or --calls)"
             );
         }
 
@@ -98,16 +92,16 @@ impl SearchArgs {
             SearchMode::Sessions => {
                 reject_if(role.is_some(), "--role requires --messages")?;
                 reject_if(per_session_limit.is_some(), "--per-session-limit requires --messages")?;
-                reject_if(around.is_some(), "--around requires --messages or --calls/--failed")?;
+                reject_if(around.is_some(), "--around requires --messages or --calls")?;
                 reject_if(target_project.is_some(), "--target-project requires --file")?;
-                reject_if(kind.is_some(), "--kind requires --file or --calls/--failed")?;
+                reject_if(kind.is_some(), "--kind requires --file or --calls")?;
                 reject_if(
                     *include_command_candidates,
                     "--include-command-candidates requires --file --target-project",
                 )?;
                 reject_if(cursor.is_some(), "--cursor requires --file --target-project")?;
                 reject_if(status.is_some(), "--status requires --calls")?;
-                reject_if(tool.is_some(), "--tool requires --calls or --failed")?;
+                reject_if(tool.is_some(), "--tool requires --calls")?;
                 reject_if(!has_query, "query is required for session search")?;
                 let _ = (
                     project,
@@ -125,14 +119,14 @@ impl SearchArgs {
             }
             SearchMode::Messages => {
                 reject_if(target_project.is_some(), "--target-project requires --file")?;
-                reject_if(kind.is_some(), "--kind requires --file or --calls/--failed")?;
+                reject_if(kind.is_some(), "--kind requires --file or --calls")?;
                 reject_if(
                     *include_command_candidates,
                     "--include-command-candidates requires --file --target-project",
                 )?;
                 reject_if(cursor.is_some(), "--cursor requires --file --target-project")?;
                 reject_if(status.is_some(), "--status requires --calls")?;
-                reject_if(tool.is_some(), "--tool requires --calls or --failed")?;
+                reject_if(tool.is_some(), "--tool requires --calls")?;
                 reject_if(
                     !has_query,
                     "query is required for message search unless --count or --group-by is set",
@@ -168,14 +162,14 @@ impl SearchArgs {
                     "--around cannot be combined with --count or --group-by",
                 )?;
                 reject_if(target_project.is_some(), "--target-project requires --file")?;
-                reject_if(kind.is_some(), "--kind requires --file or --calls/--failed")?;
+                reject_if(kind.is_some(), "--kind requires --file or --calls")?;
                 reject_if(
                     *include_command_candidates,
                     "--include-command-candidates requires --file --target-project",
                 )?;
                 reject_if(cursor.is_some(), "--cursor requires --file --target-project")?;
                 reject_if(status.is_some(), "--status requires --calls")?;
-                reject_if(tool.is_some(), "--tool requires --calls or --failed")?;
+                reject_if(tool.is_some(), "--tool requires --calls")?;
                 reject_if(!has_query && match_mode.is_some(), "--match requires a query")?;
                 if let Some(dim) = group_by {
                     dim.to_aggregate()?;
@@ -246,20 +240,14 @@ impl SearchArgs {
             SearchMode::ToolCalls => {
                 reject_if(
                     *local_only,
-                    "--local-only is not supported with --calls/--failed; tool call search always queries the local index",
+                    "--local-only is not supported with --calls; tool call search always queries the local index",
                 )?;
-                reject_if(role.is_some(), "--role cannot be combined with --calls or --failed")?;
-                reject_if(
-                    !exclude.is_empty(),
-                    "--exclude cannot be combined with --calls or --failed",
-                )?;
-                reject_if(
-                    !or_query.is_empty(),
-                    "--or-query cannot be combined with --calls or --failed",
-                )?;
+                reject_if(role.is_some(), "--role cannot be combined with --calls")?;
+                reject_if(!exclude.is_empty(), "--exclude cannot be combined with --calls")?;
+                reject_if(!or_query.is_empty(), "--or-query cannot be combined with --calls")?;
                 reject_if(
                     per_session_limit.is_some(),
-                    "--per-session-limit cannot be combined with --calls or --failed",
+                    "--per-session-limit cannot be combined with --calls",
                 )?;
                 reject_if(target_project.is_some(), "--target-project requires --file")?;
                 reject_if(
@@ -271,9 +259,7 @@ impl SearchArgs {
                 if let Some(mode) = match_mode
                     && !matches!(mode, MatchMode::Literal | MatchMode::Regex)
                 {
-                    anyhow::bail!(
-                        "--calls and --failed support only --match literal or --match regex"
-                    );
+                    anyhow::bail!("--calls supports only --match literal or --match regex");
                 }
                 if let Some(raw_kind) = kind.as_deref() {
                     ToolCallKindFilter::parse_str(raw_kind)?;
@@ -337,7 +323,8 @@ mod tests {
             SearchMode::FileHistory
         );
         assert_eq!(
-            resolve(&["search", "--failed", "SIGBUS", "--group-by", "tool"]).unwrap(),
+            resolve(&["search", "--calls", "--status", "error", "SIGBUS", "--group-by", "tool"])
+                .unwrap(),
             SearchMode::ToolCalls
         );
         assert_eq!(
@@ -347,12 +334,12 @@ mod tests {
 
         assert!(resolve(&["search", "--file", "src/mcp.rs", "--local-only"]).is_err());
         assert!(resolve(&["search", "--messages", "--count", "--local-only"]).is_err());
-        assert!(resolve(&["search", "--failed", "--local-only"]).is_err());
+        assert!(resolve(&["search", "--calls", "--local-only"]).is_err());
         assert!(resolve(&["search", "auth", "--count"]).is_err());
         assert!(resolve(&["search", "auth", "--group-by", "project"]).is_err());
-        assert!(resolve(&["search", "--failed", "--status", "error"]).is_err());
-        assert!(resolve(&["search", "--failed", "--match", "keywords", "err"]).is_err());
-        assert!(resolve(&["search", "--failed", "--group-by", "tool", "--around", "1"]).is_err());
+        assert!(resolve(&["search", "--failed"]).is_err());
+        assert!(resolve(&["search", "--calls", "--match", "keywords", "err"]).is_err());
+        assert!(resolve(&["search", "--calls", "--group-by", "tool", "--around", "1"]).is_err());
         assert!(resolve(&["search", "auth", "--messages", "--regex"]).is_err());
     }
 }
