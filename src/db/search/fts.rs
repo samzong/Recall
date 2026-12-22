@@ -1,7 +1,7 @@
 mod messages;
 mod prefetch;
 
-use super::filters::{MatchMode, apply_message_filters, normalized_or_queries};
+use super::filters::{MatchMode, apply_message_filters, normalized_or_queries_for_mode};
 use super::neighbors::attach_neighbors;
 use super::query::{
     ExtraAllPredicates, apply_extra_all_predicates, apply_session_candidates, apply_short_cjk,
@@ -36,7 +36,15 @@ impl SearchEngine<'_> {
         if limit == Some(0) {
             return Ok(Vec::new());
         }
-        let extra = normalized_or_queries(&filters.or_queries)?;
+        let extra = normalized_or_queries_for_mode(&filters.or_queries, filters.match_mode)?;
+        if filters.match_mode == MatchMode::Regex {
+            let mut queries = Vec::with_capacity(1 + extra.len());
+            queries.push(query);
+            for alt in &extra {
+                queries.push(alt.as_str());
+            }
+            return self.regex_session_search(&queries, filters, limit);
+        }
         if extra.is_empty() {
             return self.single_session_search(query, filters, limit);
         }

@@ -37,6 +37,7 @@ pub(crate) enum MatchMode {
     Keywords,
     All,
     Literal,
+    Regex,
 }
 
 impl MatchMode {
@@ -45,8 +46,11 @@ impl MatchMode {
             "keywords" => Ok(Self::Keywords),
             "all" => Ok(Self::All),
             "literal" => Ok(Self::Literal),
+            "regex" => Ok(Self::Regex),
             other => {
-                anyhow::bail!("invalid match mode '{other}'; expected keywords, all, or literal")
+                anyhow::bail!(
+                    "invalid match mode '{other}'; expected keywords, all, literal, or regex"
+                )
             }
         }
     }
@@ -56,6 +60,7 @@ impl MatchMode {
             Self::Keywords => "keywords",
             Self::All => "all",
             Self::Literal => "literal",
+            Self::Regex => "regex",
         }
     }
 }
@@ -350,12 +355,14 @@ fn find_unicode_ci_char_offset(haystack: &str, needle: &str) -> Option<usize> {
     Some(haystack_lower[..byte_pos].chars().count())
 }
 
-pub(crate) fn normalized_or_queries(raw: &[String]) -> anyhow::Result<Vec<String>> {
+pub(crate) fn normalized_or_queries_for_mode(
+    raw: &[String],
+    mode: MatchMode,
+) -> anyhow::Result<Vec<String>> {
     let cleaned: Vec<String> = raw
         .iter()
-        .map(|item| item.trim())
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
+        .filter(|item| !item.trim().is_empty())
+        .map(|item| if mode == MatchMode::Regex { item.clone() } else { item.trim().to_string() })
         .collect();
     anyhow::ensure!(
         cleaned.len() <= MAX_OR_QUERIES,

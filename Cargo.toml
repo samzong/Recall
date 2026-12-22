@@ -50,6 +50,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 walkdir = "2"
 globset = "0.4"
+regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "syntax", "perf", "hybrid", "nfa", "unicode-perl", "unicode-case", "unicode-word-boundary"] }
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 uuid = { version = "1", features = ["v4"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
 crossterm = "0.29"

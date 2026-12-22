@@ -161,7 +161,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search past AI coding sessions across Claude Code, Codex, OpenCode, Cursor, and other indexed tools. Supports since/until time bounds, thread_role, exclude, or_queries, and match modes (keywords, all, literal); advanced filters search the local index only and set index_scope=local_only. Pass a fresh invocation_nonce when the host does not expose a session ID; current_session.resolution is resolved only after exact Store verification. Default calls fit within an 8800-byte UTF-8 response budget. Returns Recall session_id, source, optional project, title, optional matched excerpt, ISO-8601 timestamp, and optional host when multiple hosts exist.",
+        description = "Search past AI coding sessions across Claude Code, Codex, OpenCode, Cursor, and other indexed tools. Supports since/until time bounds, thread_role, exclude, or_queries, and match modes (keywords, all, literal, regex); advanced filters search the local index only and set index_scope=local_only. Pass a fresh invocation_nonce when the host does not expose a session ID; current_session.resolution is resolved only after exact Store verification. Default calls fit within an 8800-byte UTF-8 response budget. Returns Recall session_id, source, optional project, title, optional matched excerpt, ISO-8601 timestamp, and optional host when multiple hosts exist.",
         annotations(
             title = "Search sessions",
             read_only_hint = true,
@@ -178,7 +178,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search message text and return individual matches with session_id, source, optional project, title, seq, role, optional timestamp (Unix milliseconds), excerpt, optional inline context_before/context_after when around=1..2, and optional host when multiple hosts exist. Supports role, thread_role, since/until time bounds, exclude, or_queries, match modes (keywords, all, literal), session_id or comma-separated session_ids, and per_session_limit (1-5). Advanced filters search the local index only and set index_scope=local_only. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Explicit session_id or session_ids include those sessions even when invoking.",
+        description = "Search message text and return individual matches with session_id, source, optional project, title, seq, role, optional timestamp (Unix milliseconds), excerpt, optional inline context_before/context_after when around=1..2, and optional host when multiple hosts exist. Supports role, thread_role, since/until time bounds, exclude, or_queries, match modes (keywords, all, literal, regex), session_id or comma-separated session_ids, and per_session_limit (1-5). Advanced filters search the local index only and set index_scope=local_only. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Explicit session_id or session_ids include those sessions even when invoking.",
         annotations(
             title = "Search messages",
             read_only_hint = true,

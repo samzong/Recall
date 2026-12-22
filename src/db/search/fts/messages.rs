@@ -21,7 +21,17 @@ impl SearchEngine<'_> {
             "around must be between 0 and {}",
             super::super::MAX_AROUND_NEIGHBORS
         );
-        let extra = normalized_or_queries(&filters.or_queries)?;
+        let extra = normalized_or_queries_for_mode(&filters.or_queries, filters.match_mode)?;
+        if filters.match_mode == MatchMode::Regex {
+            let mut queries = Vec::with_capacity(1 + extra.len());
+            queries.push(query);
+            for alt in &extra {
+                queries.push(alt.as_str());
+            }
+            let mut hits = self.regex_message_search(&queries, filters, session_id, limit)?;
+            attach_neighbors(self.conn, &mut hits, filters.around)?;
+            return Ok(hits);
+        }
         let fetch_limit =
             if extra.is_empty() { limit } else { limit.saturating_mul(2).clamp(20, 100) };
         let rows = if extra.is_empty() {

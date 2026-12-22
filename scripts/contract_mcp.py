@@ -142,6 +142,26 @@ def check_mcp(binary, env, cwd, session_id, future=False):
         assert fh_grouped["structuredContent"]["index_scope"] == "local_only", fh_grouped
         assert fh_grouped["structuredContent"]["total_sessions"] == 0, fh_grouped
         assert fh_grouped["structuredContent"]["coverage"]["sources"]["rows"][0][0] == "rx-agent", fh_grouped
+        regex_ok = send(
+            "tools/call",
+            {
+                "name": "search_messages",
+                "arguments": {"query": "adapt[a-z]+", "match": "regex", "source": "rx-agent"},
+            },
+            92,
+        )
+        assert not regex_ok.get("isError", False), regex_ok
+        assert regex_ok["structuredContent"]["index_scope"] == "local_only", regex_ok
+        assert len(regex_ok["structuredContent"]["matches"]) >= 1, regex_ok
+        regex_bad = send(
+            "tools/call",
+            {
+                "name": "search_messages",
+                "arguments": {"query": "[unclosed", "match": "regex"},
+            },
+            93,
+        )
+        assert regex_bad.get("isError") is True, regex_bad
         process.stdin.write(
             json.dumps(
                 {
