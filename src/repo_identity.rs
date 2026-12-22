@@ -358,6 +358,18 @@ fn host_looks_like_host(host: &str) -> bool {
 }
 
 pub(crate) const GIT_METADATA_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+const GIT_METADATA_PROBE_TIMEOUT_ENV: &str = "RECALL_GIT_PROBE_TIMEOUT_SECS";
+const MAX_GIT_METADATA_PROBE_TIMEOUT_SECS: u64 = 600;
+
+fn parse_git_metadata_probe_timeout(raw: Option<&str>) -> Duration {
+    raw.and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|&seconds| (1..=MAX_GIT_METADATA_PROBE_TIMEOUT_SECS).contains(&seconds))
+        .map_or(GIT_METADATA_PROBE_TIMEOUT, Duration::from_secs)
+}
+
+fn git_metadata_probe_timeout() -> Duration {
+    parse_git_metadata_probe_timeout(std::env::var(GIT_METADATA_PROBE_TIMEOUT_ENV).ok().as_deref())
+}
 
 fn git_output<const N: usize>(args: [&str; N], probe: GitProbe) -> Result<Option<String>> {
     probe_output(
@@ -378,7 +390,7 @@ fn git_output<const N: usize>(args: [&str; N], probe: GitProbe) -> Result<Option
             .env_remove("GIT_PREFIX")
             .env_remove("GIT_SHALLOW_FILE")
             .args(args),
-        GIT_METADATA_PROBE_TIMEOUT,
+        git_metadata_probe_timeout(),
         probe,
     )
 }

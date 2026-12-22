@@ -5,8 +5,8 @@ rules:
       - contribution-gate.yml:6:3
   self-repository:
     ignore:
-      - ci.yml:40:15
-      - ci.yml:162:11
+      - ci.yml:82:15
+      - ci.yml:189:11
       - dependency-report.yml:20:15
       - archive-rehearsal.yml:21:11
       - release.yml:96:11

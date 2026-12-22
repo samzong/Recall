@@ -66,6 +66,9 @@ prost = { version = "0.14", default-features = false, features = ["derive", "std
 default = []
 bench = []
 
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = true

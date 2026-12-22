@@ -173,3 +173,14 @@ fn resolves_symlink_before_parent_components() {
         temp.path().canonicalize().unwrap().join("actual/file.rs")
     );
 }
+
+#[test]
+fn git_metadata_probe_timeout_defaults_to_60s_and_bounds_override() {
+    assert_eq!(parse_git_metadata_probe_timeout(None), Duration::from_secs(60));
+    assert_eq!(parse_git_metadata_probe_timeout(Some("")), Duration::from_secs(60));
+    assert_eq!(parse_git_metadata_probe_timeout(Some("0")), Duration::from_secs(60));
+    assert_eq!(parse_git_metadata_probe_timeout(Some("601")), Duration::from_secs(60));
+    assert_eq!(parse_git_metadata_probe_timeout(Some("abc")), Duration::from_secs(60));
+    assert_eq!(parse_git_metadata_probe_timeout(Some("2")), Duration::from_secs(2));
+    assert_eq!(parse_git_metadata_probe_timeout(Some(" 600 ")), Duration::from_secs(600));
+}
