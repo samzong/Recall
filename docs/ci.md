@@ -23,11 +23,17 @@ Adapters and MCP handlers cannot use `print!` or `println!`. The MCP capabilitie
 Rustdoc covers all features and private items.
 Make uses `--locked` where supported, `CARGO_BUILD_WARNINGS=deny`, and `RUSTDOCFLAGS=-Dwarnings`.
 
-CI runs the same checks on pushes to main, pull requests and calls from other workflows.
-The `governance` job runs formatting, dependency, spelling, workflow and documentation checks.
+CI runs on pushes to `main`, pull requests, and calls from other workflows.
+The `plan` job runs `scripts/ci-plan` to choose `fast` or `full` mode and to decide whether a pull request needs a release rehearsal.
+Pull requests cancel older runs on the same pull request. Pushes to `main` and workflow calls do not cancel in-progress runs.
+If a push or pull request changes only documentation, `website/`, or static asset files, `plan` selects `fast` mode.
+In `fast` mode, `governance` runs `typos` and makes sure that the `website/` entry files exist when `website/` changed. CI skips `linux`, `macos`, `windows`, `msrv`, and `rehearsal`.
+Changes to `skills/`, `examples/`, `tests/`, `scripts/`, workflows, or Rust files always run in `full` mode.
+In `full` mode, `governance` runs formatting, dependency, spelling, workflow, plan self-test, and documentation checks.
 The `msrv` job reads the minimum Rust version from `Cargo.toml`.
-The `linux`, `macos` and `windows` jobs each run both Clippy commands, all workspace tests, a workspace build and the shared contracts.
-Each job logs the SHA256 hash of its library test binary.
+The `linux` job runs both Clippy commands, all workspace tests, a workspace build, and the shared contracts.
+The `macos` and `windows` jobs compile and run all workspace tests, a workspace build, and platform contracts with `RUSTFLAGS=-Dwarnings`.
+Each platform job logs the SHA256 hash of its library test binary.
 
 Linux needs a systemd user manager. macOS tests FSEvents and launchd.
 On Linux and macOS, the schedule test leaves an existing personal schedule in place.
@@ -35,11 +41,14 @@ It skips the lifecycle test locally and fails on GitHub Actions.
 Windows runs Task Scheduler separately before the shared contracts.
 Use a clean GitHub-hosted Windows runner because Recall uses Windows known folders even if you change `HOME`.
 The fake Git timeout and extension service tests require POSIX.
+The Git timeout contract sets `RECALL_GIT_PROBE_TIMEOUT_SECS=2` to test process-group cleanup and lock release without a 60-second wait. Production keeps the 60-second default.
 
-The `merge-gate` job requires all five CI jobs to succeed.
-On PRs to `main`, `release-plan` compares the proposed merge with its base.
-Changes to Cargo.toml, the Rust toolchain, release scripts or release workflows also require a five-platform rehearsal.
-The gate waits for the archive manifest. Other PRs skip the rehearsal.
+The `merge-gate` job requires `plan` and `governance` to succeed on every run.
+In `fast` mode, `merge-gate` makes sure that the skipped jobs stayed skipped and rejects reusable workflow calls and non-`main` pushes.
+In `full` mode, `merge-gate` requires all five core jobs to succeed.
+On pull requests to `main`, `plan` requires a five-platform rehearsal for `release/v*` branches and for changes to `Cargo.lock`, `rust-toolchain.toml`, release scripts, release workflows, or release-relevant sections of `Cargo.toml`.
+Changes limited to `[profile.local]`, `[profile.dev]`, `[dev-dependencies]`, or `[lints]` in `Cargo.toml` skip the rehearsal.
+The gate waits for the archive manifest when a rehearsal runs. Other pull requests skip the rehearsal.
 The separate `pull-request` job runs the contribution rules from the trusted base commit.
 
 The active repository ruleset `main` (15013655) prevents deletion of the default branch.
