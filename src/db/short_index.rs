@@ -50,6 +50,11 @@ pub(super) fn terms(content: &str) -> String {
 }
 
 pub(super) fn query(tokens: &[String]) -> String {
+    query_mode(tokens, false)
+}
+
+pub(super) fn query_mode(tokens: &[String], require_all: bool) -> String {
+    let joiner = if require_all { " AND " } else { " OR " };
     tokens
         .iter()
         .filter_map(|token| {
@@ -57,7 +62,7 @@ pub(super) fn query(tokens: &[String]) -> String {
             Some(gram(chars.next()?, chars.next()))
         })
         .collect::<Vec<_>>()
-        .join(" OR ")
+        .join(joiner)
 }
 
 pub(super) fn migrate_v26(conn: &Connection) -> Result<()> {

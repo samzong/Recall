@@ -290,6 +290,23 @@ impl Store {
         Self::open_at(&Self::default_db_path()?)
     }
 
+    pub(crate) fn open_for_read() -> Result<Self> {
+        Self::open_for_read_at(&Self::default_db_path()?)
+    }
+
+    pub(crate) fn open_for_read_at(path: &Path) -> Result<Self> {
+        if !path.try_exists()? {
+            return Self::open_at(path);
+        }
+        match Self::open_read_only_at(path) {
+            Ok(store) => Ok(store),
+            Err(error) if error.to_string().contains("requires_index_upgrade") => {
+                Self::open_at(path)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(crate) fn open_event_preview_at(path: &Path) -> Result<Self> {
         if !path.try_exists()? {
             return Self::open_in_memory();
@@ -321,6 +338,7 @@ impl Store {
             "PRAGMA query_only=ON;
              PRAGMA foreign_keys=ON;",
         )?;
+        crate::db::search::register_search_functions(&conn)?;
         Ok(Self::from_connection(conn))
     }
 
@@ -329,6 +347,7 @@ impl Store {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         crate::db::schema::init(&conn)?;
+        crate::db::search::register_search_functions(&conn)?;
         Ok(Self::from_connection(conn))
     }
 
@@ -346,6 +365,7 @@ impl Store {
         )?;
         backup_before_remote_migration(&conn, path)?;
         crate::db::schema::init(&conn)?;
+        crate::db::search::register_search_functions(&conn)?;
         Ok(Self::from_connection(conn))
     }
 }

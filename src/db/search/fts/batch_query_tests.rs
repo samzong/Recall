@@ -75,8 +75,15 @@ fn aggregate_join_matches_legacy_ties_filters_orphans_and_pages() {
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap();
-        let actual =
-            engine.fts_table_search("messages_fts", "\"needle\"*".into(), &filter, None).unwrap();
+        let actual = engine
+            .fts_table_search(
+                "messages_fts",
+                "\"needle\"*".into(),
+                &filter,
+                None,
+                &ExtraAllPredicates::default(),
+            )
+            .unwrap();
         assert_eq!(
             expected,
             actual.iter().map(|hit| (hit.session_id.clone(), hit.message_id)).collect::<Vec<_>>()

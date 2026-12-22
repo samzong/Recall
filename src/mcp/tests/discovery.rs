@@ -266,6 +266,7 @@ fn discovery_scope_does_not_change_exact_current_session_resolution() {
             source: Some("claude-code".into()),
             limit: Some(1),
             invocation_nonce: None,
+            ..Default::default()
         },
         &context("codex", "src-current"),
     )

@@ -4,9 +4,22 @@ import subprocess
 import threading
 
 TOOLS = {
-    "search_sessions": ({"query"}, {"query", "project", "source", "limit", "invocation_nonce"}),
-    "search_messages": ({"query"}, {"query", "project", "source", "limit", "invocation_nonce", "session_id"}),
-    "list_recent_sessions": (set(), {"project", "source", "limit", "invocation_nonce"}),
+    "search_sessions": (
+        {"query"},
+        {"query", "project", "source", "limit", "invocation_nonce", "since", "until", "thread_role", "exclude", "or_queries", "match"},
+    ),
+    "search_messages": (
+        {"query"},
+        {
+            "query", "project", "source", "limit", "invocation_nonce", "session_id", "session_ids",
+            "role", "thread_role", "since", "until", "exclude", "or_queries", "match",
+            "per_session_limit", "around",
+        },
+    ),
+    "list_recent_sessions": (
+        set(),
+        {"project", "source", "limit", "invocation_nonce", "since", "until", "thread_role"},
+    ),
     "get_session": ({"session_id"}, {"session_id", "event_ref", "evidence_part", "max_bytes", "max_messages", "tail", "include_events", "from_seq", "to_seq", "around_seq", "before", "after", "max_chars", "cursor"}),
     "file_history": ({"path"}, {"path", "project", "source", "kind", "limit", "target_project", "include_command_candidates", "cursor"}),
 }
@@ -60,6 +73,11 @@ def check_mcp(binary, env, cwd, session_id, future=False):
             assert set(schema.get("required", [])) == required, tool
             assert fields <= schema["properties"].keys(), tool
             assert schema.get("additionalProperties") is False, tool
+            for flat_field in ("session_ids", "exclude", "or_queries"):
+                if flat_field in schema["properties"]:
+                    prop = schema["properties"][flat_field]
+                    prop_type = prop.get("type")
+                    assert prop_type == "string" or (isinstance(prop_type, list) and "string" in prop_type), (tool["name"], flat_field, prop)
             assert tool["annotations"]["readOnlyHint"] is True, tool
         result = send("tools/call", {"name": "get_session", "arguments": {"session_id": session_id}}, 3)
         if future:

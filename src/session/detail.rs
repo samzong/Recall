@@ -41,7 +41,7 @@ pub(super) fn cmd_session_show(
     role: SessionRoleFilter,
     format: SessionDetailFormat,
 ) -> Result<()> {
-    let store = Store::open()?;
+    let store = Store::open_for_read()?;
     let sources = adapters::source_labels();
     let session = match resolve_session_ref(&store, &sources, selector) {
         Ok(session) => session,

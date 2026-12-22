@@ -91,6 +91,8 @@ pub(super) fn message_hits(hits: Vec<TeamHit>) -> Vec<McpMessageMatch> {
                 &excerpt_with_author(&hit).unwrap_or_default(),
                 TEAM_EXCERPT_CHARS,
             ),
+            context_before: Vec::new(),
+            context_after: Vec::new(),
             host: None,
             alternative_versions: 0,
         })

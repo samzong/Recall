@@ -6,6 +6,7 @@ mod discovery;
 mod file_history;
 mod input;
 mod read_session;
+mod search_messages;
 mod team;
 
 use budget::*;
@@ -14,6 +15,7 @@ use discovery::*;
 use file_history::*;
 use input::*;
 use read_session::*;
+use search_messages::*;
 
 #[cfg(test)]
 mod tests;
@@ -33,8 +35,9 @@ use serde_json::Value;
 use crate::adapters;
 use crate::db::message_store::{MessageRead, MessageWindow};
 use crate::db::search::{
-    FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget, SearchEngine,
-    SearchFilters, SessionEventQuery, TimeRange,
+    FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget,
+    MAX_AROUND_NEIGHBORS, MatchMode, MessageRoleFilter, NeighborExcerpt, SearchEngine,
+    SearchFilters, SessionEventQuery, TimeBounds, TimeRange, parse_thread_role_str,
 };
 use crate::db::store::Store;
 use crate::project_scope::ProjectScope;
@@ -114,6 +117,13 @@ impl IndexState {
     }
 }
 
+pub(crate) fn resolve_invocation_nonce(
+    store: &Store,
+    invocation_nonce: Option<&str>,
+) -> Option<String> {
+    CurrentSessionContext::from_env().resolve(store, invocation_nonce).session_id
+}
+
 pub(crate) fn run(db: Option<PathBuf>) -> Result<()> {
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build()?;
@@ -149,7 +159,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search past AI coding sessions across Claude Code, Codex, OpenCode, Cursor, and other indexed tools. Use when the user asks whether they have seen an error, made a decision, or solved a similar problem before. Pass a fresh invocation_nonce when the host does not expose a session ID. current_session.resolution is resolved only after exact Store verification; only then is that session excluded before ranking and limit. Unknown leaves results unchanged. Default calls fit within an 8800-byte UTF-8 response budget. Returns Recall session_id, source, optional project, title, optional matched excerpt, ISO-8601 timestamp, and optional host when multiple hosts exist.",
+        description = "Search past AI coding sessions across Claude Code, Codex, OpenCode, Cursor, and other indexed tools. Supports since/until time bounds, thread_role, exclude, or_queries, and match modes (keywords, all, literal); advanced filters search the local index only and set index_scope=local_only. Pass a fresh invocation_nonce when the host does not expose a session ID; current_session.resolution is resolved only after exact Store verification. Default calls fit within an 8800-byte UTF-8 response budget. Returns Recall session_id, source, optional project, title, optional matched excerpt, ISO-8601 timestamp, and optional host when multiple hosts exist.",
         annotations(
             title = "Search sessions",
             read_only_hint = true,
@@ -166,7 +176,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Search message text by keywords and return individual matches with session_id, source, optional project, title, seq, role, optional timestamp (Unix milliseconds), an excerpt around the match, and optional host when multiple hosts exist. Prefer this for specific historical evidence; use get_session with around_seq set to a returned seq for context. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Pass project for project-scoped discovery and a fresh invocation_nonce for self-exclusion. Explicit session_id searches include that session even when it is the invoking session. Sequence anchors refer to the current index, not permanent source identities.",
+        description = "Search message text and return individual matches with session_id, source, optional project, title, seq, role, optional timestamp (Unix milliseconds), excerpt, optional inline context_before/context_after when around=1..2, and optional host when multiple hosts exist. Supports role, thread_role, since/until time bounds, exclude, or_queries, match modes (keywords, all, literal), session_id or comma-separated session_ids, and per_session_limit (1-5). Advanced filters search the local index only and set index_scope=local_only. Limit defaults to 10, maximum 50, and default calls fit within an 8800-byte UTF-8 response budget. Explicit session_id or session_ids include those sessions even when invoking.",
         annotations(
             title = "Search messages",
             read_only_hint = true,
@@ -223,7 +233,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "List the most recently active indexed sessions, newest first. Use to browse what the user has been working on when there is no search query. Pass a fresh invocation_nonce when the host does not expose a session ID. current_session.resolution is resolved only after exact Store verification; only then is that session excluded before ordering and limit. Unknown leaves results unchanged. Default calls fit within an 8800-byte UTF-8 response budget. Each hit has the same shape as search_sessions: Recall session_id, source, optional project, title, optional excerpt (summary when present), ISO-8601 timestamp, and optional host when multiple hosts exist.",
+        description = "List the most recently active indexed sessions, newest first. Supports since/until active-time bounds and thread_role; advanced filters search the local index only and set index_scope=local_only. Pass a fresh invocation_nonce when the host does not expose a session ID. Default calls fit within an 8800-byte UTF-8 response budget. Each hit has Recall session_id, source, optional project, title, optional excerpt (summary when present), ISO-8601 timestamp, and optional host when multiple hosts exist.",
         annotations(
             title = "List recent sessions",
             read_only_hint = true,
@@ -371,12 +381,13 @@ fn empty_hits(message: impl Into<String>) -> HitList {
     HitList {
         message: Some(message.into()),
         hits: Vec::new(),
+        index_scope: None,
         current_session: CurrentSession::unknown(),
     }
 }
 
 fn empty_hits_with_current(message: impl Into<String>, current_session: CurrentSession) -> HitList {
-    HitList { message: Some(message.into()), hits: Vec::new(), current_session }
+    HitList { message: Some(message.into()), hits: Vec::new(), index_scope: None, current_session }
 }
 
 #[cfg(test)]
@@ -400,143 +411,6 @@ fn search_sessions_with_context(
                 .map_err(|message| Box::new(empty_hits_with_current(message, current_session)))
         }
     }
-}
-
-#[derive(Serialize)]
-struct MessageMatchList<'a> {
-    matches: Vec<McpMessageMatch>,
-    current_session: &'a CurrentSession,
-    current_session_excluded: bool,
-}
-
-fn search_message_matches(
-    index: &IndexState,
-    args: &SearchMessagesArgs,
-    context: &CurrentSessionContext,
-) -> std::result::Result<Value, String> {
-    let store = match index {
-        IndexState::Ready(store) => store,
-        IndexState::Unavailable { message, .. } => return Err(message.clone()),
-    };
-    let mut team_only = false;
-    if let Some(id) = args.session_id.as_deref()
-        && store.get_session_by_id(id).map_err(|e| e.to_string())?.is_none()
-    {
-        if !crate::team_federation::is_installed() {
-            return Err(format!("{SESSION_NOT_FOUND} {id}"));
-        }
-        team_only = true;
-    }
-    let current = context.resolve(store, args.invocation_nonce.as_deref());
-    let (scope, sources) = resolve_filters(store, args.project.as_deref(), args.source.as_deref())?;
-    let filters = SearchFilters {
-        sources,
-        scope,
-        time_range: TimeRange::All,
-        thread_role: None,
-        excluded_session_id: if args.session_id.is_none() {
-            current.session_id.clone()
-        } else {
-            None
-        },
-    };
-    let limit = clamp_limit(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
-    let multi_host = index_has_multiple_hosts(store);
-    let matches: Vec<McpMessageMatch> = if team_only {
-        Vec::new()
-    } else {
-        SearchEngine::new(&store.conn)
-            .search_messages(&args.query, &filters, args.session_id.as_deref(), limit)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|hit| McpMessageMatch {
-                session_id: hit.session_id,
-                source: hit.source,
-                project: hit.project,
-                title: hit.title,
-                seq: hit.seq,
-                role: hit.role,
-                timestamp: hit.timestamp,
-                excerpt: sanitize_lossy_text(&hit.excerpt),
-                host: mcp_host_label(multi_host, &hit.locations),
-                alternative_versions: hit.alternative_versions,
-            })
-            .collect()
-    };
-    let team_answer = crate::team_federation::search_messages(
-        &args.query,
-        args.session_id.as_deref(),
-        u32::try_from(limit).unwrap_or(u32::MAX),
-    );
-    let team_hits = crate::team_federation::filter_hits_for_scope(&filters.scope, team_answer.hits);
-    let team_matches = team::message_hits(team_hits);
-    if team_only && team_matches.is_empty() {
-        return Err(format!(
-            "{SESSION_NOT_FOUND} {}",
-            args.session_id.as_deref().unwrap_or_default()
-        ));
-    }
-    let full_budget = inline_page_budget(args.limit, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX);
-    let reserved = team::serialized_len(&team_matches);
-    let fit_local = |local_matches: Vec<McpMessageMatch>,
-                     target: usize|
-     -> Result<Vec<McpMessageMatch>, String> {
-        let mut payload = MessageMatchList {
-            matches: local_matches,
-            current_session: &current,
-            current_session_excluded: filters.excluded_session_id.is_some(),
-        };
-        if serde_json::to_vec(&payload).map_or(0, |bytes| bytes.len()) > target {
-            let mut excerpts: Vec<String> =
-                payload.matches.iter_mut().map(|hit| std::mem::take(&mut hit.excerpt)).collect();
-            let mut skeleton = serde_json::to_vec(&payload).map_or(target, |bytes| bytes.len());
-            if skeleton.saturating_add(4_400) > target {
-                for hit in &mut payload.matches {
-                    hit.title = truncate_json_bytes(&sanitize_lossy_text(&hit.title), 160);
-                }
-                skeleton = serde_json::to_vec(&payload).map_or(target, |bytes| bytes.len());
-            }
-            if skeleton > target {
-                for hit in &mut payload.matches {
-                    hit.title = truncate_json_bytes(&hit.title, 48);
-                    if let Some(project) = hit.project.as_mut() {
-                        *project = truncate_json_bytes(project, 96);
-                    }
-                }
-                skeleton = serde_json::to_vec(&payload).map_or(target, |bytes| bytes.len());
-            }
-            water_fill_strings(&mut excerpts, target.saturating_sub(skeleton));
-            for (hit, excerpt) in payload.matches.iter_mut().zip(excerpts) {
-                hit.excerpt = excerpt;
-            }
-        }
-        while payload.matches.len() > 1 && enforce_inline_budget(&payload, target).is_err() {
-            payload.matches.pop();
-        }
-        enforce_inline_budget(&payload, target)?;
-        Ok(payload.matches)
-    };
-    let fitted = if reserved > 0 {
-        fit_local(matches.clone(), full_budget.saturating_sub(reserved))
-            .or_else(|_| fit_local(matches, full_budget))?
-    } else {
-        fit_local(matches, full_budget)?
-    };
-    let mut payload = MessageMatchList {
-        matches: fitted,
-        current_session: &current,
-        current_session_excluded: filters.excluded_session_id.is_some(),
-    };
-    let local_count = payload.matches.len();
-    payload.matches.extend(team_matches);
-    payload.matches.truncate(limit.max(local_count.min(1)));
-    while payload.matches.len() > local_count
-        && enforce_inline_budget(&payload, full_budget).is_err()
-    {
-        payload.matches.pop();
-    }
-    enforce_inline_budget(&payload, full_budget)?;
-    serde_json::to_value(&payload).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

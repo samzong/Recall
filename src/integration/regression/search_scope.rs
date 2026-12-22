@@ -57,16 +57,10 @@ fn search_with_repo_filter_matches_sibling_worktrees() {
     }
 
     let engine = SearchEngine::new(&store.conn);
-    let filters = SearchFilters {
-        sources: None,
-        time_range: TimeRange::All,
-        scope: ProjectScope::Repository {
-            filter: RepoFilter::Slug("samzong/Recall".to_string()),
-            local_root: None,
-        },
-        thread_role: None,
-        excluded_session_id: None,
-    };
+    let filters = SearchFilters::new(ProjectScope::Repository {
+        filter: RepoFilter::Slug("samzong/Recall".to_string()),
+        local_root: None,
+    });
     let results = engine.search("parser", &filters, 10).unwrap();
     let mut ids: Vec<String> = results.into_iter().map(|result| result.session.id).collect();
     ids.sort();
