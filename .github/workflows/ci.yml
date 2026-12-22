@@ -45,7 +45,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
           GITHUB_REF_NAME_FULL: ${{ github.ref }}

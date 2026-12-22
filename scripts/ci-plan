@@ -90,33 +90,33 @@ def cargo_toml_affects_release(base_text: str | None, head_text: str | None) -> 
     return release_relevant_cargo_toml(base_doc) != release_relevant_cargo_toml(head_doc)
 
 
-def git_output(*args: str, cwd: Path = ROOT) -> str:
-    return subprocess.check_output(["git", *args], cwd=cwd, text=True).rstrip("\n")
+def git_output(*args: str, cwd: Path | None = None) -> str:
+    return subprocess.check_output(["git", *args], cwd=cwd or ROOT, text=True).rstrip("\n")
 
 
-def git_changed_files(base: str, head: str, cwd: Path = ROOT) -> list[str]:
+def git_changed_files(base: str, head: str, cwd: Path | None = None) -> list[str]:
     raw = subprocess.check_output(
         ["git", "diff", "--no-renames", "--name-only", "-z", base, head],
-        cwd=cwd,
+        cwd=cwd or ROOT,
     )
     return [entry.decode("utf-8", errors="surrogateescape") for entry in raw.split(b"\0") if entry]
 
 
-def git_commit_exists(rev: str, cwd: Path = ROOT) -> bool:
+def git_commit_exists(rev: str, cwd: Path | None = None) -> bool:
     if not rev or set(rev) == {"0"}:
         return False
     return subprocess.run(
         ["git", "cat-file", "-e", f"{rev}^{{commit}}"],
-        cwd=cwd,
+        cwd=cwd or ROOT,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ).returncode == 0
 
 
-def git_show_file(rev: str, path: str, cwd: Path = ROOT) -> str | None:
+def git_show_file(rev: str, path: str, cwd: Path | None = None) -> str | None:
     result = subprocess.run(
         ["git", "show", f"{rev}:{path}"],
-        cwd=cwd,
+        cwd=cwd or ROOT,
         capture_output=True,
         text=True,
     )
@@ -151,6 +151,10 @@ def plan_for_changes(
     if event == "pull_request" and branch.startswith("release/v"):
         return {"mode": "full", "rehearsal": "true", "website_changed": website_changed}
 
+    if changed_files is None:
+        rehearsal = "true" if event == "pull_request" else "false"
+        return {"mode": "full", "rehearsal": rehearsal, "website_changed": "false"}
+
     if not changed_files:
         return {"mode": "full", "rehearsal": "false", "website_changed": "false"}
 
@@ -179,28 +183,29 @@ def compute_plan(
     expected_pr_head: str | None,
     ref: str,
     input_ref: str,
+    cwd: Path | None = None,
 ) -> dict[str, str]:
     if not allows_fast_lane(event, ref, input_ref):
         return plan_for_changes(event, None, branch, False, ref=ref, input_ref=input_ref)
 
     if event == "pull_request":
         if expected_pr_head:
-            actual_pr_head = git_output("rev-parse", f"{head}^2")
+            actual_pr_head = git_output("rev-parse", f"{head}^2", cwd=cwd)
             if actual_pr_head != expected_pr_head:
                 raise SystemExit(
                     f"HEAD^2 ({actual_pr_head}) does not match expected PR head ({expected_pr_head})"
                 )
-        base = base or f"{head}^1"
+        base = f"{head}^1"
 
-    if not base or not git_commit_exists(base):
+    if not base or not git_commit_exists(base, cwd=cwd):
         return plan_for_changes(event, None, branch, True, ref=ref, input_ref=input_ref)
 
-    changed_files = git_changed_files(base, head)
+    changed_files = git_changed_files(base, head, cwd=cwd)
     cargo_release_change = False
     if event == "pull_request" and "Cargo.toml" in changed_files:
         cargo_release_change = cargo_toml_affects_release(
-            git_show_file(base, "Cargo.toml"),
-            git_show_file(head, "Cargo.toml"),
+            git_show_file(base, "Cargo.toml", cwd=cwd),
+            git_show_file(head, "Cargo.toml", cwd=cwd),
         )
     return plan_for_changes(
         event,
@@ -273,6 +278,16 @@ def self_test() -> None:
     assert plan_for_changes("pull_request", [".github/workflows/ci.yml"], "chore/ci", False)["mode"] == "full"
     assert plan_for_changes("pull_request", None, "chore/x", False) == {
         "mode": "full",
+        "rehearsal": "true",
+        "website_changed": "false",
+    }
+    assert plan_for_changes("pull_request", [], "chore/x", False) == {
+        "mode": "full",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
+    assert plan_for_changes("push", None, "main", False, ref="refs/heads/main") == {
+        "mode": "full",
         "rehearsal": "false",
         "website_changed": "false",
     }
@@ -326,6 +341,30 @@ def self_test() -> None:
         renamed = git_changed_files("HEAD~1", "HEAD", cwd=repo)
         assert set(renamed) == {"src/code.rs", "docs/code.md"}, renamed
         assert plan_for_changes("pull_request", renamed, "docs/rename", False)["mode"] == "full"
+
+        git("checkout", "-q", "-b", "pr-branch", "HEAD~1")
+        (repo / "docs").mkdir(exist_ok=True)
+        (repo / "docs" / "only.md").write_text("hello\n")
+        git("add", "docs/only.md")
+        git("commit", "-q", "-m", "docs")
+        pr_head = git_output("rev-parse", "HEAD", cwd=repo)
+        git("checkout", "-q", "HEAD~1")
+        git("merge", "-q", "--no-ff", pr_head, "-m", "synthetic pr merge")
+        sync_plan = compute_plan(
+            event="pull_request",
+            base="deadbeef" * 5,
+            head="HEAD",
+            branch="docs/sync",
+            expected_pr_head=pr_head,
+            ref="refs/pull/1/merge",
+            input_ref="",
+            cwd=repo,
+        )
+        assert sync_plan == {
+            "mode": "fast",
+            "rehearsal": "false",
+            "website_changed": "false",
+        }, sync_plan
 
     base_toml = """
 [package]
