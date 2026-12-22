@@ -355,7 +355,7 @@ impl SyncJob {
             Err(error) => {
                 self.scan_errors += 1;
                 if self.options.emit {
-                    eprintln!("Error scanning {label}: {error}");
+                    self.progress.eprintln(&format!("Error scanning {label}: {error}"));
                 }
                 return Ok(None);
             }

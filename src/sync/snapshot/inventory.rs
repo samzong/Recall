@@ -10,6 +10,18 @@ use super::{Input, Inventory};
 use crate::adapters::scan_cache::{Stamp, stamp};
 use crate::adapters::{self, paths};
 use crate::sync::scan_cache;
+
+fn is_wal_path(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()).is_some_and(|n| n.ends_with("-wal"))
+}
+
+pub(super) fn inventory_stamp(path: &Path) -> std::io::Result<Option<Stamp>> {
+    let meta = stamp(path)?;
+    if is_wal_path(path) && meta.as_ref().is_some_and(Stamp::is_empty) {
+        return Ok(None);
+    }
+    Ok(meta)
+}
 pub(super) fn inputs(source: &str) -> Option<Vec<Input>> {
     use Input::*;
     let home = dirs::home_dir()?;
@@ -124,59 +136,101 @@ fn relevant(source: &str, path: &Path) -> bool {
     }
 }
 
-impl Inventory {
-    pub(super) fn collect(&mut self, source: &str) -> Result<()> {
-        let mut files = Vec::new();
-        for root in &self.roots {
-            let path = match root {
-                Input::Tree(path, _) | Input::Brain(path) | Input::File(path) => path,
-            };
-            ensure!(path.is_absolute() && !path.is_symlink());
-            let before = stamp(path)?;
-            let present = before.is_some();
-            files.push((path.to_owned(), before));
-            if !present {
-                continue;
-            }
-            match root {
-                Input::File(_) => (),
-                Input::Tree(_, depth) => {
-                    for entry in WalkDir::new(path).min_depth(1).max_depth(*depth) {
-                        let entry = entry?;
-                        if entry.path_is_symlink() {
-                            ensure!(
-                                !relevant(source, entry.path())
-                                    && matches!(source, "codex" | "pi" | "rx-agent")
-                            );
-                        }
-                        if entry.file_type().is_dir() || relevant(source, entry.path()) {
-                            let meta = stamp(entry.path())?;
-                            ensure!(meta.is_some());
-                            files.push((entry.into_path(), meta));
-                        }
+fn collect_files(source: &str, roots: &[Input]) -> Result<Vec<(PathBuf, Option<Stamp>)>> {
+    let mut files = Vec::new();
+    for root in roots {
+        let path = match root {
+            Input::Tree(path, _) | Input::Brain(path) | Input::File(path) => path,
+        };
+        ensure!(path.is_absolute() && !path.is_symlink());
+        let before = inventory_stamp(path)?;
+        let present = before.is_some();
+        files.push((path.to_owned(), before));
+        if !present {
+            continue;
+        }
+        match root {
+            Input::File(_) => (),
+            Input::Tree(_, depth) => {
+                for entry in WalkDir::new(path).min_depth(1).max_depth(*depth) {
+                    let entry = entry?;
+                    if entry.path_is_symlink() {
+                        ensure!(
+                            !relevant(source, entry.path())
+                                && matches!(source, "codex" | "pi" | "rx-agent")
+                        );
+                    }
+                    if entry.file_type().is_dir() || relevant(source, entry.path()) {
+                        let meta = inventory_stamp(entry.path())?;
+                        ensure!(meta.is_some() || is_wal_path(entry.path()));
+                        files.push((entry.into_path(), meta));
                     }
                 }
-                Input::Brain(_) => {
-                    for entry in fs::read_dir(path)? {
-                        let dir = entry?.path();
-                        ensure!(!dir.is_symlink());
-                        if dir
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
-                        {
-                            for name in ["transcript.jsonl", "transcript_full.jsonl"] {
-                                let file = dir.join(".system_generated/logs").join(name);
-                                let meta = stamp(&file)?;
-                                files.push((file, meta));
-                            }
+            }
+            Input::Brain(_) => {
+                for entry in fs::read_dir(path)? {
+                    let dir = entry?.path();
+                    ensure!(!dir.is_symlink());
+                    if dir
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+                    {
+                        for name in ["transcript.jsonl", "transcript_full.jsonl"] {
+                            let file = dir.join(".system_generated/logs").join(name);
+                            let meta = inventory_stamp(&file)?;
+                            files.push((file, meta));
                         }
                     }
                 }
             }
         }
-        self.files = files;
+    }
+    Ok(files)
+}
+
+fn partition_inventory(
+    files: &[(PathBuf, Option<Stamp>)],
+) -> (HashSet<&Path>, std::collections::HashMap<&Path, &Option<Stamp>>) {
+    let mut dirs = HashSet::new();
+    let mut entries = std::collections::HashMap::new();
+    for (path, meta) in files {
+        if meta.as_ref().is_some_and(Stamp::is_dir) {
+            dirs.insert(path.as_path());
+        } else if meta.is_some() || !is_wal_path(path) {
+            entries.insert(path.as_path(), meta);
+        }
+    }
+    (dirs, entries)
+}
+
+impl Inventory {
+    pub(super) fn collect(&mut self, source: &str) -> Result<()> {
+        self.files = collect_files(source, &self.roots)?;
         Ok(())
+    }
+
+    pub(super) fn stabilize(&mut self, source: &str) -> Result<bool> {
+        let changed: HashSet<PathBuf> = self.changes()?.into_iter().map(Path::to_owned).collect();
+        if changed.is_empty() {
+            return Ok(true);
+        }
+        let dirs_only = self.files.iter().all(|(path, expected)| {
+            !changed.contains(path) || expected.as_ref().is_some_and(Stamp::is_dir)
+        });
+        if !dirs_only {
+            return Ok(false);
+        }
+        let Ok(fresh) = collect_files(source, &self.roots) else {
+            return Ok(false);
+        };
+        let (old_dirs, old_files) = partition_inventory(&self.files);
+        let (new_dirs, new_files) = partition_inventory(&fresh);
+        if old_dirs == new_dirs && old_files == new_files {
+            self.files = fresh;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub(super) fn codex_delta(
@@ -201,7 +255,7 @@ impl Inventory {
                     return None;
                 }
                 titles_changed = true;
-                refreshed.push((index, stamp(path).ok()?));
+                refreshed.push((index, inventory_stamp(path).ok()?));
                 continue;
             }
             let meta = fs::symlink_metadata(path).ok()?;
@@ -320,7 +374,7 @@ impl Inventory {
                 continue;
             }
             if previous.as_ref().is_none_or(Stamp::is_dir) {
-                if stamp(path).ok()?.as_ref() != previous.as_ref() {
+                if inventory_stamp(path).ok()?.as_ref() != previous.as_ref() {
                     return None;
                 }
             } else if path.file_name()?.to_str()?.contains(id)
@@ -343,7 +397,7 @@ impl Inventory {
                     move || -> Result<_> {
                         let mut changed = Vec::new();
                         for (path, expected) in chunk {
-                            if &stamp(path)? != expected {
+                            if &inventory_stamp(path)? != expected {
                                 changed.push(path.as_path());
                             }
                         }

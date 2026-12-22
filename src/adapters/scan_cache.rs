@@ -138,6 +138,10 @@ mod target {
         pub(crate) fn is_dir(&self) -> bool {
             self.7 & 0o170000 == 0o040000
         }
+
+        pub(crate) fn is_empty(&self) -> bool {
+            self.2 == 0
+        }
     }
 
     impl From<&fs::Metadata> for Stamp {

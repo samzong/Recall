@@ -1,6 +1,8 @@
 mod inventory;
 mod target;
-use inventory::inputs;
+#[cfg(test)]
+mod tests;
+use inventory::{inputs, inventory_stamp};
 pub(super) use target::Target;
 
 use std::collections::{BTreeMap, HashSet};
@@ -254,7 +256,7 @@ impl SyncJob {
                 {
                     for (path, expected) in &mut previous.files {
                         if changed.contains(path) {
-                            *expected = stamp(path)?;
+                            *expected = inventory_stamp(path)?;
                         }
                     }
                     return Ok(Snapshot {
@@ -286,7 +288,7 @@ impl SyncJob {
                 inventory
                     .files
                     .iter()
-                    .filter(|(p, s)| prior.get(p) != Some(s))
+                    .filter(|(p, s)| prior.get(p).and_then(Option::as_ref) != s.as_ref())
                     .map(|(p, _)| p.clone()),
             );
         }
@@ -397,15 +399,37 @@ impl Snapshot {
                 .files
                 .iter()
                 .filter(|(path, _)| self.changed.contains(path))
-                .all(|(path, expected)| stamp(path).is_ok_and(|now| now == *expected))
+                .all(|(path, expected)| inventory_stamp(path).is_ok_and(|now| now == *expected))
         } else {
-            self.inventory.changes()?.is_empty()
+            self.inventory.stabilize(source)?
         };
-        if self.failures != adapters::scan_cache::incomplete_reads() || !stable {
-            conn.execute(
-                "UPDATE sync_snapshots SET clean=0 WHERE source=?1 AND clean=1",
-                [source],
-            )?;
+        let incomplete = self.failures != adapters::scan_cache::incomplete_reads();
+        if incomplete || !stable {
+            if !incomplete && self.delta.is_none() {
+                let blob = serde_json::to_vec(&self.inventory)?;
+                let tx = rusqlite::Transaction::new_unchecked(
+                    conn,
+                    rusqlite::TransactionBehavior::Immediate,
+                )?;
+                if data_version(&tx)? == self.version {
+                    tx.execute(
+                        "INSERT INTO sync_snapshots (source,clean,inventory) VALUES (?1,0,?2)
+                         ON CONFLICT(source) DO UPDATE SET clean=0, inventory=excluded.inventory",
+                        params![source, blob],
+                    )?;
+                } else {
+                    tx.execute(
+                        "UPDATE sync_snapshots SET clean=0 WHERE source=?1 AND clean=1",
+                        [source],
+                    )?;
+                }
+                tx.commit()?;
+            } else {
+                conn.execute(
+                    "UPDATE sync_snapshots SET clean=0 WHERE source=?1 AND clean=1",
+                    [source],
+                )?;
+            }
             return Ok(());
         }
         self.inventory.candidates = candidates;
