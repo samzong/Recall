@@ -239,7 +239,7 @@ def main():
         assert project_scope == "/fixture/rx-project", listed
         hits = json.loads(run("search", "adapter", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert hits["sessions"][0]["id"] == session_id, hits
-        failed_calls = json.loads(run("search", "--failed", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
+        failed_calls = json.loads(run("search", "--calls", "--status", "error", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert failed_calls["protocol_version"] == 2 and failed_calls["status"] == "error" and failed_calls["scan_complete"] is True, failed_calls
         rejected_file_local = run("search", "--file", "src/parser.rs", "--local-only", success=False)
         assert not rejected_file_local.stdout and "not supported" in rejected_file_local.stderr, rejected_file_local
