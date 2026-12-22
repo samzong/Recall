@@ -205,6 +205,9 @@ def main():
             database, = home.rglob("recall.db")
         check_rx_append(database, run, transcript, turns, ID)
         info = json.loads(run("info", "--format", "json").stdout)
+        assert info["version"] == version, info
+        if (ROOT / ".git").exists():
+            assert isinstance(info.get("commit"), str) and len(info["commit"]) == 7 and all(c in "0123456789abcdef" for c in info["commit"]), info
         assert info["protocol_version"] == 2, info
         assert info["schemas"] == {"export_record": 7, "database": 42}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
