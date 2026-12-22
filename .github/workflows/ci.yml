@@ -14,12 +14,54 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_BUILD_WARNINGS: deny
   CARGO_TERM_COLOR: always
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      rehearsal: ${{ steps.plan.outputs.rehearsal }}
+      website_changed: ${{ steps.plan.outputs.website_changed }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - &assert-ref
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.ref || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          GITHUB_REF_NAME_FULL: ${{ github.ref }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          python3 scripts/ci-plan \
+            --event "$EVENT_NAME" \
+            --base "$PUSH_BEFORE" \
+            --branch "$BRANCH" \
+            --ref "$GITHUB_REF_NAME_FULL" \
+            --input-ref "$INPUT_REF" \
+            --expected-pr-head "$PR_HEAD_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
   governance:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -31,21 +73,35 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - &assert-ref
-        shell: bash
-        env:
-          EXPECTED: ${{ inputs.ref || github.sha }}
-        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
-      - run: rustup toolchain install --no-self-update
-      - uses: ./.github/actions/quality-tools
-      - run: cargo metadata --locked --format-version 1 > /dev/null
-      - run: make audit
-      - run: typos
-      - run: make workflows
-      - run: cargo fmt --all -- --check
-      - run: make doc
+      - *assert-ref
+      - if: needs.plan.outputs.mode == 'fast'
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112
+        with:
+          tool: typos@1.53.0
+      - if: needs.plan.outputs.mode == 'fast'
+        run: typos
+      - if: needs.plan.outputs.mode == 'full'
+        run: rustup toolchain install --no-self-update
+      - if: needs.plan.outputs.mode == 'full'
+        uses: ./.github/actions/quality-tools
+      - if: needs.plan.outputs.mode == 'full'
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - if: needs.plan.outputs.mode == 'full'
+        run: make audit
+      - if: needs.plan.outputs.mode == 'full'
+        run: typos
+      - if: needs.plan.outputs.mode == 'full'
+        run: make workflows
+      - if: needs.plan.outputs.mode == 'full'
+        run: cargo fmt --all -- --check
+      - if: needs.plan.outputs.mode == 'full'
+        run: make doc
+      - if: needs.plan.outputs.website_changed == 'true'
+        run: python3 scripts/ci-plan --verify-website
 
   linux:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env: &strict
@@ -68,10 +124,8 @@ jobs:
             sleep 0.1
           done
           XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
-      - &lint
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - &lint-all
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - &test
         run: cargo test --locked --workspace
       - &test-hash
@@ -85,6 +139,8 @@ jobs:
       - run: python3 scripts/check-contracts target/debug/recall
 
   macos:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: macos-latest
     timeout-minutes: 40
     env: *strict
@@ -93,14 +149,14 @@ jobs:
       - *assert-ref
       - run: rustup toolchain install --no-self-update
       - *cache
-      - *lint
-      - *lint-all
       - *test
       - *test-hash
       - *build
       - run: TMPDIR=/tmp python3 scripts/check-contracts target/debug/recall
 
   windows:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: windows-latest
     timeout-minutes: 45
     env: *strict
@@ -109,8 +165,6 @@ jobs:
       - *assert-ref
       - run: rustup toolchain install --no-self-update
       - *cache
-      - *lint
-      - *lint-all
       - *test
       - *test-hash
       - *build
@@ -118,6 +172,8 @@ jobs:
       - run: python scripts/check-contracts target/debug/recall.exe
 
   msrv:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -131,34 +187,9 @@ jobs:
       - run: cargo check --locked --workspace --all-targets
       - run: cargo check --locked --workspace --all-targets --all-features
 
-  release-plan:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      required: ${{ steps.paths.outputs.required }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - *assert-ref
-      - id: paths
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
-          if git diff --quiet HEAD^1 HEAD -- Cargo.toml rust-toolchain.toml scripts/regenerate-changelog \
-            'scripts/release-*' .github/workflows/archive-rehearsal.yml .github/workflows/build-binaries.yml '.github/workflows/release*.yml'; then
-            echo "required=false" >> "$GITHUB_OUTPUT"
-          else
-            test "$?" = 1
-            echo "required=true" >> "$GITHUB_OUTPUT"
-          fi
-
   rehearsal:
-    needs: release-plan
-    if: needs.release-plan.outputs.required == 'true'
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.rehearsal == 'true'
     uses: ./.github/workflows/build-binaries.yml
     with:
       ref: ${{ github.sha }}
@@ -166,25 +197,40 @@ jobs:
 
   merge-gate:
     if: always()
-    needs: [governance, msrv, linux, macos, windows, release-plan, rehearsal]
+    needs: [plan, governance, msrv, linux, macos, windows, rehearsal]
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          INPUT_REF: ${{ inputs.ref }}
         run: |
-          jq -e --arg event "$GITHUB_EVENT_NAME" '
-            (del(."release-plan", .rehearsal) |
-              keys == ["governance","linux","macos","msrv","windows"] and all(.[]; .result == "success"))
-            and (if $event == "pull_request" then
-              ."release-plan".result == "success" and
-              (if ."release-plan".outputs.required == "true" then
-                .rehearsal.result == "success" and (.rehearsal.outputs.manifest | test("^[0-9a-f]{64}$"))
+          jq -e \
+            --arg event "$GITHUB_EVENT_NAME" \
+            --arg ref "$GITHUB_REF_FULL" \
+            --arg input_ref "$INPUT_REF" '
+            .plan.result == "success"
+            and .governance.result == "success"
+            and (
+              if .plan.outputs.mode == "fast" then
+                $input_ref == ""
+                and ($event == "pull_request" or ($event == "push" and $ref == "refs/heads/main"))
+                and .plan.outputs.rehearsal == "false"
+                and ([.linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
               else
-                ."release-plan".outputs.required == "false" and .rehearsal.result == "skipped"
-              end)
-            else
-              ."release-plan".result == "skipped" and .rehearsal.result == "skipped"
-            end)
+                .plan.outputs.mode == "full"
+                and ([.linux, .macos, .windows, .msrv] | all(.result == "success"))
+                and (
+                  if $event == "pull_request" and $input_ref == "" and .plan.outputs.rehearsal == "true" then
+                    .rehearsal.result == "success"
+                    and (.rehearsal.outputs.manifest | test("^[0-9a-f]{64}$"))
+                  else
+                    .plan.outputs.rehearsal == "false"
+                    and .rehearsal.result == "skipped"
+                  end
+                )
+              end
+            )
           ' <<< "$RESULTS"

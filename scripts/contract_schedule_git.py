@@ -62,13 +62,18 @@ def check_schedule_git(binary, environment):
     fake_git = fake_bin / "git"
     fake_git.write_text('#!/bin/sh\necho $$ > "$RECALL_PROBE_HOME/parent.pid"\nsleep 120 &\necho $! > "$RECALL_PROBE_HOME/child.pid"\nwait\n')
     fake_git.chmod(0o755)
-    probe_env = dict(env, PATH=str(fake_bin) + os.pathsep + env["PATH"], RECALL_PROBE_HOME=str(home))
+    probe_env = dict(
+        env,
+        PATH=str(fake_bin) + os.pathsep + env["PATH"],
+        RECALL_PROBE_HOME=str(home),
+        RECALL_GIT_PROBE_TIMEOUT_SECS="2",
+    )
     started = time.monotonic()
     try:
-        result = run(probe_env, home, "sync", "--source", "rx-agent", "--project", "all", success=False, timeout=80)
+        result = run(probe_env, home, "sync", "--source", "rx-agent", "--project", "all", success=False, timeout=20)
         elapsed = time.monotonic() - started
-        assert 60 <= elapsed < 75, elapsed
-        assert str(repository) in result.stderr and "Git metadata probe timed out after 60s" in result.stderr, result
+        assert 1.5 <= elapsed < 15, elapsed
+        assert str(repository) in result.stderr and "Git metadata probe timed out after 2s" in result.stderr, result
         pids = [int((home / name).read_text()) for name in ("parent.pid", "child.pid")]
         deadline = time.monotonic() + 5
         for pid in pids:
