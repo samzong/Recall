@@ -197,7 +197,13 @@ where
 pub(crate) fn is_discovery_tool(name: &str) -> bool {
     matches!(
         name.rsplit("__").next(),
-        Some("search_sessions" | "search_messages" | "list_recent_sessions")
+        Some(
+            "search_sessions"
+                | "search_messages"
+                | "list_recent_sessions"
+                | "aggregate_messages"
+                | "search_tool_calls"
+        )
     )
 }
 
@@ -309,5 +315,15 @@ mod tests {
         );
         assert!(!over_bytes.complete);
         assert_eq!(over_bytes.bytes_read, 0);
+    }
+
+    #[test]
+    fn discovery_tool_check_includes_search_tool_calls_and_aggregate_messages() {
+        assert!(is_discovery_tool("search_tool_calls"));
+        assert!(is_discovery_tool("mcp__recall__search_tool_calls"));
+        assert!(is_discovery_tool("aggregate_messages"));
+        assert!(is_discovery_tool("mcp__recall__aggregate_messages"));
+        assert!(is_discovery_tool("search_messages"));
+        assert!(!is_discovery_tool("get_session"));
     }
 }

@@ -15,7 +15,7 @@ use crate::adapters::events::{
 use crate::adapters::{RawMessage, RawSession};
 use crate::types::{FileEvidence, FileOperation, ParentLink, ParentRelation, Role, ThreadRole};
 
-type StepToolCalls = HashMap<i64, Vec<(usize, Vec<(String, String)>)>>;
+type ExpectedToolOutputs = HashMap<i64, Vec<(usize, String, String)>>;
 
 pub(super) fn parse_antigravity_transcript(
     path: &Path,
@@ -48,8 +48,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
     let mut events = Vec::new();
     let mut subagent_parent_id: Option<String> = None;
     let mut saw_user_input = false;
-    let mut responses_by_step: StepToolCalls = HashMap::new();
-    let mut widest_calls: usize = 0;
+    let mut expected_outputs: ExpectedToolOutputs = HashMap::new();
     let mut pending_calls: Vec<(String, String)> = Vec::new();
     let mut answered_calls: HashSet<String> = HashSet::new();
 
@@ -152,12 +151,19 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                 if current_calls.is_empty() {
                     pending_calls.clear();
                 } else {
-                    widest_calls = widest_calls.max(current_calls.len());
                     if let Some(step_index) = v.get("step_index").and_then(Value::as_i64) {
-                        responses_by_step
-                            .entry(step_index)
-                            .or_default()
-                            .push((line_index, current_calls.clone()));
+                        for (idx, (call_id, tool_name)) in current_calls.iter().enumerate() {
+                            if let Some(expected_step) = i64::try_from(idx + 1)
+                                .ok()
+                                .and_then(|offset| step_index.checked_add(offset))
+                            {
+                                expected_outputs.entry(expected_step).or_default().push((
+                                    line_index,
+                                    call_id.clone(),
+                                    tool_name.clone(),
+                                ));
+                            }
+                        }
                     }
                     pending_calls = current_calls;
                 }
@@ -167,8 +173,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                 let paired = pair_antigravity_tool_output(
                     &v,
                     line_index,
-                    &responses_by_step,
-                    widest_calls,
+                    &expected_outputs,
                     &pending_calls,
                     &mut answered_calls,
                 );
@@ -303,36 +308,26 @@ pub(super) fn extract_user_request(content: &str) -> String {
 fn pair_antigravity_tool_output(
     v: &Value,
     line_index: usize,
-    responses_by_step: &StepToolCalls,
-    widest_calls: usize,
+    expected_outputs: &ExpectedToolOutputs,
     pending_calls: &[(String, String)],
     answered_calls: &mut HashSet<String>,
 ) -> Option<(String, String)> {
-    let mut best: Option<(usize, &(String, String))> = None;
-    if let Some(step_index) = v.get("step_index").and_then(Value::as_i64) {
-        for offset in 1..=widest_calls {
-            let Ok(offset_i64) = i64::try_from(offset) else {
-                break;
-            };
-            let Some(responses) = responses_by_step.get(&(step_index - offset_i64)) else {
+    let mut best: Option<(usize, (&str, &str))> = None;
+    if let Some(step_index) = v.get("step_index").and_then(Value::as_i64)
+        && let Some(candidates) = expected_outputs.get(&step_index)
+    {
+        for (resp_line, call_id, tool_name) in candidates {
+            if answered_calls.contains(call_id) {
                 continue;
-            };
-            for (resp_line, calls) in responses {
-                let Some(candidate) = calls.get(offset - 1) else {
-                    continue;
-                };
-                if answered_calls.contains(&candidate.0) {
-                    continue;
-                }
-                let gap = line_index.abs_diff(*resp_line);
-                if best.is_none_or(|(best_gap, _)| gap < best_gap) {
-                    best = Some((gap, candidate));
-                }
+            }
+            let gap = line_index.abs_diff(*resp_line);
+            if best.is_none_or(|(best_gap, _)| gap < best_gap) {
+                best = Some((gap, (call_id.as_str(), tool_name.as_str())));
             }
         }
     }
     let matched = best
-        .map(|(_, pair)| pair.clone())
+        .map(|(_, (call_id, tool_name))| (call_id.to_string(), tool_name.to_string()))
         .or_else(|| pending_calls.iter().find(|(id, _)| !answered_calls.contains(id)).cloned())?;
     answered_calls.insert(matched.0.clone());
     Some(matched)

@@ -227,6 +227,7 @@ pub(super) fn search_tool_calls_ready(
     let mut calls = result.calls;
     for hit in &mut calls {
         hit.title = sanitize_lossy_text(&hit.title);
+        hit.tool = sanitize_lossy_text(&hit.tool);
         if let Some(target) = hit.target.as_mut() {
             *target = sanitize_lossy_text(target);
         }
@@ -236,6 +237,14 @@ pub(super) fn search_tool_calls_ready(
         for neighbor in hit.context_before.iter_mut().chain(hit.context_after.iter_mut()) {
             neighbor.excerpt = sanitize_lossy_text(&neighbor.excerpt);
         }
+    }
+    let mut tool_buckets = result.tool_buckets;
+    for bucket in &mut tool_buckets {
+        bucket.tool = sanitize_lossy_text(&bucket.tool);
+    }
+    let mut session_buckets = result.session_buckets;
+    for bucket in &mut session_buckets {
+        bucket.title = sanitize_lossy_text(&bucket.title);
     }
 
     let mut payload = ToolCallResponse {
@@ -249,8 +258,8 @@ pub(super) fn search_tool_calls_ready(
         total_sessions: result.total_sessions,
         buckets_truncated: result.buckets_truncated,
         calls: (group_by == ToolCallGroupBy::Events).then_some(calls),
-        tool_buckets: (group_by == ToolCallGroupBy::Tool).then_some(result.tool_buckets),
-        session_buckets: (group_by == ToolCallGroupBy::Session).then_some(result.session_buckets),
+        tool_buckets: (group_by == ToolCallGroupBy::Tool).then_some(tool_buckets),
+        session_buckets: (group_by == ToolCallGroupBy::Session).then_some(session_buckets),
         current_session: &current,
         current_session_excluded: excluded,
     };
@@ -289,12 +298,23 @@ fn fit_tool_calls_payload(payload: &mut ToolCallResponse<'_>, budget: usize) -> 
     if let Some(calls) = payload.calls.as_mut() {
         for hit in calls.iter_mut() {
             hit.title = truncate_json_bytes(&hit.title, 96);
+            hit.tool = truncate_json_bytes(&hit.tool, 96);
             if let Some(target) = hit.target.as_mut() {
                 *target = truncate_json_bytes(target, 120);
             }
             if let Some(excerpt) = hit.error_excerpt.as_mut() {
                 *excerpt = truncate_json_bytes(excerpt, 160);
             }
+        }
+    }
+    if let Some(buckets) = payload.session_buckets.as_mut() {
+        for bucket in buckets.iter_mut() {
+            bucket.title = truncate_json_bytes(&bucket.title, 96);
+        }
+    }
+    if let Some(buckets) = payload.tool_buckets.as_mut() {
+        for bucket in buckets.iter_mut() {
+            bucket.tool = truncate_json_bytes(&bucket.tool, 96);
         }
     }
     while payload.calls.as_ref().is_some_and(|items| items.len() > 1)

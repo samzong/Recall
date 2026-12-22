@@ -322,3 +322,57 @@ fn schema_v43_creates_partial_error_and_tool_call_indexes() {
     assert!(indexes.iter().any(|name| name == "idx_session_events_errors"));
     assert!(indexes.iter().any(|name| name == "idx_session_events_tool_call"));
 }
+
+#[test]
+fn search_tool_calls_applies_excluded_session_id_even_with_session_ids_and_charges_raw_payload_bytes()
+ {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_session(&sample_session("s1", "codex", "/repo", 1_000)).unwrap();
+    store.insert_session(&sample_session("s2", "codex", "/repo", 2_000)).unwrap();
+
+    let mut ev1 = raw_event(EventFixture {
+        seq: 0,
+        kind: "tool_result",
+        name: Some("bash"),
+        status: Some("error"),
+        target: Some("cmd1"),
+        summary: Some("tiny err"),
+        tool_call_id: Some("c1"),
+        message_seq: None,
+        timestamp: 1_100,
+    });
+    ev1.attrs_json = Some(format!("{{\"blob\":\"{}\"}}", "x".repeat(20_000)));
+    insert_events(&store, "s1", "codex", "native-s1", &[ev1], 7);
+
+    let ev2 = raw_event(EventFixture {
+        seq: 0,
+        kind: "tool_result",
+        name: Some("bash"),
+        status: Some("error"),
+        target: Some("cmd2"),
+        summary: Some("other err"),
+        tool_call_id: Some("c2"),
+        message_seq: None,
+        timestamp: 2_100,
+    });
+    insert_events(&store, "s2", "codex", "native-s2", &[ev2], 7);
+
+    let mut q = base_query();
+    q.status = ToolCallStatusFilter::Error;
+    q.session_ids = Some(vec!["s1".to_string(), "s2".to_string()]);
+    q.excluded_session_id = Some("s1".to_string());
+    let filtered = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
+    assert_eq!(filtered.calls.len(), 1);
+    assert_eq!(filtered.calls[0].session_id, "s2");
+
+    let mut budget_q = base_query();
+    budget_q.status = ToolCallStatusFilter::Error;
+    budget_q.session_ids = Some(vec!["s1".to_string()]);
+    budget_q.query = Some("no_match_token".to_string());
+    let tight =
+        RegexScanBudget { max_bytes: 1_024, max_duration: std::time::Duration::from_secs(5) };
+    let budgeted =
+        SearchEngine::new(&store.conn).search_tool_calls_with_budget(&budget_q, tight).unwrap();
+    assert!(!budgeted.scan_complete);
+    assert!(budgeted.calls.is_empty());
+}

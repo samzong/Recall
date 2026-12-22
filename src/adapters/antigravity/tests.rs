@@ -1163,3 +1163,26 @@ fn parse_antigravity_transcript_pairs_tool_outputs_and_extracts_error_and_exit_c
     assert_eq!(results[2].tool_call_id, session.events[2].tool_call_id);
     assert_eq!(results[2].status.as_deref(), Some("cancelled"));
 }
+
+#[test]
+fn parse_antigravity_transcript_handles_extreme_step_index_without_underflow() {
+    let jsonl = format!(
+        "{}\n{}\n",
+        r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-22T03:00:01Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"true"}}]}"#,
+        format_args!(
+            r#"{{"step_index":{},"source":"MODEL","type":"GENERIC","status":"ERROR","error":"boom","created_at":"2026-12-22T03:00:02Z"}}"#,
+            i64::MIN
+        )
+    );
+    let session = parse_antigravity_transcript_reader(
+        Cursor::new(jsonl),
+        "agy-min-step",
+        Some("/tmp/transcript.jsonl"),
+        Some("/repo"),
+        true,
+        "antigravity",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(session.events.len(), 2);
+}

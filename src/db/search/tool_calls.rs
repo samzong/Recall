@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::OptionalExtension;
 
 use self::sql::{
-    PairedCallMeta, TextMatcher, build_tool_call_sql, clean_excerpt, encode_event_ref,
-    find_next_same_tool, is_sqlite_interrupted, load_event_summary, lookup_paired_call,
-    normalize_status_label, resolve_call_kind, truncate_chars_plain,
+    PairedCallMeta, SummaryLoad, TextMatcher, build_tool_call_sql, clean_excerpt, encode_event_ref,
+    find_next_same_tool, is_anyhow_sqlite_interrupted, is_sqlite_interrupted,
+    load_event_summary_bounded, lookup_paired_call, normalize_status_label, resolve_call_kind,
+    truncate_chars_plain,
 };
 pub(crate) use self::types::{
     NextSameTool, ToolCallGroupBy, ToolCallHit, ToolCallKindFilter, ToolCallSearchQuery,
@@ -135,7 +136,19 @@ impl SearchEngine<'_> {
 
             let paired = if candidate.kind == "tool_result" {
                 if let Some(call_id) = candidate.tool_call_id.as_deref() {
-                    lookup_paired_call(self.conn, &mut pair_cache, &candidate.session_id, call_id)?
+                    match lookup_paired_call(
+                        self.conn,
+                        &mut pair_cache,
+                        &candidate.session_id,
+                        call_id,
+                    ) {
+                        Ok(meta) => meta,
+                        Err(err) if is_anyhow_sqlite_interrupted(&err) => {
+                            scan_complete = false;
+                            break;
+                        }
+                        Err(err) => return Err(err),
+                    }
                 } else {
                     None
                 }
@@ -179,26 +192,28 @@ impl SearchEngine<'_> {
             let message_seq =
                 candidate.message_seq.or_else(|| paired.as_ref().and_then(|meta| meta.message_seq));
 
-            let mut loaded_summary: Option<String> = None;
+            let mut loaded_summary: Option<Option<String>> = None;
             if let Some(text_matcher) = &matcher {
                 let mut matched = text_matcher.matches(&tool)
                     || target.as_deref().is_some_and(|t| text_matcher.matches(t));
                 if !matched && scan_payloads {
-                    let summary_text = load_event_summary(
+                    let summary_text = match load_event_summary_bounded(
                         self.conn,
                         candidate.event_id,
                         candidate.payload_state,
                         candidate.summary.as_deref(),
-                    )?;
-                    let bytes = summary_text.as_deref().map_or(0, str::len);
-                    if tracker.charge(bytes).is_err() {
-                        scan_complete = false;
-                        break;
-                    }
+                        &mut tracker,
+                    )? {
+                        SummaryLoad::Loaded(text) => text,
+                        SummaryLoad::BudgetExceeded | SummaryLoad::Interrupted => {
+                            scan_complete = false;
+                            break;
+                        }
+                    };
                     if let Some(ref text) = summary_text {
                         matched = text_matcher.matches(text);
                     }
-                    loaded_summary = summary_text;
+                    loaded_summary = Some(summary_text);
                 } else if tracker.tick_skip().is_err() {
                     scan_complete = false;
                     break;
@@ -217,28 +232,49 @@ impl SearchEngine<'_> {
             match query.group_by {
                 ToolCallGroupBy::Events => {
                     let raw_summary = match loaded_summary {
-                        Some(text) => Some(text),
-                        None => load_event_summary(
+                        Some(text) => text,
+                        None => match load_event_summary_bounded(
                             self.conn,
                             candidate.event_id,
                             candidate.payload_state,
                             candidate.summary.as_deref(),
-                        )?,
+                            &mut tracker,
+                        )? {
+                            SummaryLoad::Loaded(text) => text,
+                            SummaryLoad::BudgetExceeded | SummaryLoad::Interrupted => {
+                                scan_complete = false;
+                                break;
+                            }
+                        },
                     };
                     let error_excerpt = raw_summary
                         .as_deref()
                         .and_then(|text| clean_excerpt(text, ERROR_EXCERPT_CHARS));
-                    let next_same_tool = find_next_same_tool(
+                    let next_same_tool = match find_next_same_tool(
                         self.conn,
                         &mut pair_cache,
                         &candidate.session_id,
                         candidate.event_seq,
                         candidate.tool_call_id.as_deref(),
                         &tool,
-                    )?;
+                    ) {
+                        Ok(next) => next,
+                        Err(err) if is_anyhow_sqlite_interrupted(&err) => {
+                            scan_complete = false;
+                            break;
+                        }
+                        Err(err) => return Err(err),
+                    };
                     let (context_before, context_after) = match (query.around, message_seq) {
                         (around, Some(seq)) if around > 0 => {
-                            load_neighbors(self.conn, &candidate.session_id, seq, around)?
+                            match load_neighbors(self.conn, &candidate.session_id, seq, around) {
+                                Ok(neighbors) => neighbors,
+                                Err(err) if is_anyhow_sqlite_interrupted(&err) => {
+                                    scan_complete = false;
+                                    break;
+                                }
+                                Err(err) => return Err(err),
+                            }
                         }
                         _ => (Vec::new(), Vec::new()),
                     };

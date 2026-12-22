@@ -6,6 +6,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::super::TimeRange;
 use super::super::filters::{MatchMode, contains_unicode_ci};
+use super::super::regex_match::budget::ScanTracker;
 use super::super::regex_match::compile_bounded_regex;
 use super::{NextSameTool, ToolCallSearchQuery, ToolCallStatusFilter};
 use crate::db::event_store::{EventReference, payload};
@@ -152,7 +153,8 @@ pub(super) fn build_tool_call_sql(query: &ToolCallSearchQuery) -> (String, Vec<S
             params.push(Box::new(id.clone()));
         }
         param_idx += session_ids.len();
-    } else if let Some(excluded) = query.excluded_session_id.as_deref() {
+    }
+    if let Some(excluded) = query.excluded_session_id.as_deref() {
         let _formatted = write!(sql, " AND s.id != ?{param_idx}");
         params.push(Box::new(excluded.to_string()));
         param_idx += 1;
@@ -271,17 +273,47 @@ pub(super) fn find_next_same_tool(
     Ok(None)
 }
 
-pub(super) fn load_event_summary(
+pub(super) enum SummaryLoad {
+    Loaded(Option<String>),
+    BudgetExceeded,
+    Interrupted,
+}
+
+pub(super) fn load_event_summary_bounded(
     conn: &rusqlite::Connection,
     event_id: i64,
     payload_state: i64,
     inline_summary: Option<&str>,
-) -> anyhow::Result<Option<String>> {
+    tracker: &mut ScanTracker,
+) -> anyhow::Result<SummaryLoad> {
     if payload_state == 0 {
-        return Ok(inline_summary.map(str::to_string));
+        let bytes = inline_summary.map_or(0, str::len);
+        if tracker.charge(bytes).is_err() {
+            return Ok(SummaryLoad::BudgetExceeded);
+        }
+        return Ok(SummaryLoad::Loaded(inline_summary.map(str::to_string)));
     }
-    let (_, summary) = payload::read(conn, event_id)?;
-    Ok(summary)
+    let mut stmt =
+        conn.prepare_cached("SELECT raw_bytes FROM session_event_payloads WHERE event_id = ?1")?;
+    let raw_bytes: Option<u64> = match stmt.query_row([event_id], |row| row.get(0)).optional() {
+        Ok(value) => value,
+        Err(err) if is_sqlite_interrupted(&err) => return Ok(SummaryLoad::Interrupted),
+        Err(err) => return Err(err.into()),
+    };
+    let charge_bytes = raw_bytes.map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX));
+    if tracker.charge(charge_bytes).is_err() {
+        return Ok(SummaryLoad::BudgetExceeded);
+    }
+    match payload::read(conn, event_id) {
+        Ok((_, summary)) => Ok(SummaryLoad::Loaded(summary)),
+        Err(err) if is_sqlite_interrupted(&err) => Ok(SummaryLoad::Interrupted),
+        Err(err) => Err(err.into()),
+    }
+}
+
+pub(super) fn is_anyhow_sqlite_interrupted(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.downcast_ref::<rusqlite::Error>().is_some_and(is_sqlite_interrupted))
 }
 
 pub(super) fn resolve_call_kind(kind: &str) -> &'static str {

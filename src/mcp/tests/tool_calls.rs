@@ -77,3 +77,64 @@ fn mcp_search_tool_calls_filters_errors_groups_by_tool_and_fits_budget() {
     );
     assert!(bad_match.is_err());
 }
+
+#[test]
+fn mcp_search_tool_calls_sanitizes_ansi_and_truncates_oversized_session_bucket_titles() {
+    let store = setup();
+    let huge_title = format!("\u{1b}[31mALERT\u{1b}[0m\r{}", "A".repeat(12_000));
+    store.insert_session(&session("s-ansi", "codex", &huge_title, 2_000)).unwrap();
+    let mut call_ev = event(
+        0,
+        "tool_call",
+        Some("arg"),
+        Some(2_100),
+        None,
+        Some("\u{1b}[32mtool\rname\u{1b}[0m"),
+    );
+    call_ev.tool_call_id = Some("c-ansi".into());
+    let mut res_ev = event(1, "tool_result", None, Some(2_200), Some("boom"), None);
+    res_ev.status = Some("error".into());
+    res_ev.tool_call_id = Some("c-ansi".into());
+    let tx = store.conn.unchecked_transaction().unwrap();
+    crate::db::event_store::replace_session_events(
+        &tx,
+        "s-ansi",
+        "codex",
+        "s-ansi",
+        &[call_ev, res_ev],
+        Some(7),
+        None,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    let index = IndexState::Ready(store);
+    let sessions = search_tool_calls_ready(
+        &index,
+        &SearchToolCallsArgs {
+            status: Some("error".into()),
+            group_by: Some("session".into()),
+            ..Default::default()
+        },
+        &CurrentSessionContext::default(),
+    )
+    .unwrap();
+    let title = sessions["session_buckets"][0]["title"].as_str().unwrap();
+    assert!(!title.contains('\u{1b}'));
+    assert!(!title.contains('\r'));
+    assert!(title.len() <= 100);
+
+    let tools = search_tool_calls_ready(
+        &index,
+        &SearchToolCallsArgs {
+            status: Some("error".into()),
+            group_by: Some("tool".into()),
+            ..Default::default()
+        },
+        &CurrentSessionContext::default(),
+    )
+    .unwrap();
+    let tool = tools["tool_buckets"][0]["tool"].as_str().unwrap();
+    assert!(!tool.contains('\u{1b}'));
+    assert!(!tool.contains('\r'));
+}
