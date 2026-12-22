@@ -50,6 +50,14 @@ impl MatchMode {
             }
         }
     }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Keywords => "keywords",
+            Self::All => "all",
+            Self::Literal => "literal",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -1,14 +1,17 @@
 use std::fmt::Write as _;
+mod aggregate;
 mod file_history;
 mod filters;
 mod fts;
 mod literal;
 mod neighbors;
 mod query;
+pub(crate) use aggregate::{AggregateBucket, AggregateGroupBy};
 #[cfg(test)]
 pub(crate) use file_history::FileHistoryMatch;
 pub(crate) use file_history::{
-    FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget,
+    FileHistoryCoverage, FileHistoryEvidence, FileHistoryPage, FileHistoryQuery,
+    FileHistorySessionSummary, FileHistoryTarget, FileHistoryTimeSpec,
 };
 pub(crate) use filters::{
     MatchMode, MessageRoleFilter, TimeBounds, apply_session_time_bounds, parse_thread_role_str,
@@ -85,6 +88,7 @@ pub(crate) struct SessionEventQuery<'a> {
     pub(crate) target: &'a str,
     pub(crate) sources: Option<&'a [String]>,
     pub(crate) scope: &'a ProjectScope,
+    pub(crate) time_bounds: TimeBounds,
     pub(crate) limit: usize,
 }
 
@@ -248,6 +252,12 @@ impl<'a> SearchEngine<'a> {
             ..SearchFilters::new(query.scope.clone())
         };
         apply_filters(&mut sql, &mut params, &mut param_idx, &filters);
+        file_history::apply_event_time_bounds(
+            &mut sql,
+            &mut params,
+            &mut param_idx,
+            query.time_bounds,
+        );
 
         write!(
             sql,

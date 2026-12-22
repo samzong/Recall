@@ -7,7 +7,7 @@ description: Use Recall to search, inspect, continue, export, resume, or share i
 
 Recall is a local-first index of AI coding sessions. Treat past sessions as evidence, then verify current code, commands, paths, and invariants before acting.
 
-Prefer active Recall MCP tools for read-only lookup. Use the installed `recall` CLI when no equivalent MCP tool exists or MCP is unavailable. File-event history is MCP-only. When developing Recall itself, do not substitute the project build for the user's installed history index.
+Prefer active Recall MCP tools for read-only lookup. Use the installed `recall` CLI when no equivalent MCP tool exists or MCP is unavailable. When developing Recall itself, do not substitute the project build for the user's installed history index.
 
 If neither MCP nor the CLI is available, stop and offer `brew install samzong/tap/recall`. Never claim to have inspected unavailable history. Return only the session content needed for the task because history can contain private code, credentials, prompts, and user intent.
 
@@ -29,7 +29,8 @@ When the host mounts `recall` MCP as lazy, call `call_mcp_tool` with `ServerName
   - Selected/paged reads: never combine `around_seq` with `from_seq`/`to_seq` or `tail`. `before`/`after` require `around_seq` (default `3` each). Continue with `session_id` + `cursor` alone. Returns up to `50` messages within `6,000` Unicode chars and an `8,800`-byte UTF-8 budget.
   - Legacy head/tail reads omit selectors, `cursor`, and `max_chars` (`tail` defaults to `false`; no 8,800-byte cap; 2,000 chars/message, 32,000 bytes total).
   - Event evidence reads: pass `event_ref` with optional `evidence_part` (`"payload"` default), `max_bytes` (`8,800` default, max `65,536`), and `cursor`. Do not combine with message selectors, `tail`, `include_events`, `max_messages`, or `max_chars`; do not pass `evidence_part`/`max_bytes` without `event_ref`.
-- `file_history`: `{ path: string, target_project?: string, include_command_candidates?: bool, cursor?: string, project?: string, source?: string, kind?: string, limit?: 1..50 }`. Never combine `target_project` with `project`; `include_command_candidates` and `cursor` require `target_project`.
+- `file_history`: `{ path: string, target_project?: string, include_command_candidates?: bool, cursor?: string, project?: string, source?: string, kind?: string, since?: string, until?: string, group_by?: "events"|"session", limit?: 1..50 }`. Never combine `target_project` with `project`; `include_command_candidates` and `cursor` require `target_project`; `cursor` is invalid with `group_by: "session"`.
+- `aggregate_messages`: `{ query?: string, or_queries?: string, match?: "all"|"keywords"|"literal", project?: string, source?: string, role?: "user"|"assistant", thread_role?: "primary"|"subagent"|"unknown", since?: string, until?: string, exclude?: string, session_id?: string, session_ids?: string, group_by?: "project"|"source"|"day"|"week"|"session"|"role", limit?: 1..50, invocation_nonce?: string }`. Scans 100% of matching local messages (`index_scope: "local_only"`). `match` defaults to `"all"` when `query` is set. When time bounds or `day`/`week` grouping are active, null-timestamp messages are excluded from totals and reported in `inferred_timestamp_messages` / `inferred_timestamp_sessions`.
 
 ## Scheduled Sync
 
@@ -54,6 +55,9 @@ Pass comma-separated sources in one `--source` flag (for example `--source codex
 recall session list --project /absolute/project/path --source <sources> --since 7d --limit 20 --sort updated --format json
 recall search "<keywords>" --messages --project owner/repo --role user --since 7d --match all --per-session-limit 2 --around 1 --limit 10 --format json
 recall search "<keywords>" --messages --session-id <session-id> --exclude noise --or-query "<alt>" --format json
+recall search "<keywords>" --messages --count --group-by project --since 30d --format json
+recall search --file src/main.rs --target-project owner/repo --group-by session --format json
+recall session show --id <session-id> --event-ref '<event_ref>' --evidence-part payload --format json
 recall session show --id <session-id> --messages --around-seq <seq> --before 3 --after 3 --format json
 recall session show --id <session-id> --messages --cursor '<next_cursor>' --format json
 ```
@@ -80,7 +84,7 @@ If a historical worktree is gone, a path-only legacy query (50-event cap) can re
 
 To inspect an operation, pass `session_id` and `evidence.event_ref` to `get_session` with `evidence_part: "payload"`, concatenating paged `data` before parsing JSON. For Cursor `before`/`after` text, read `related_event_refs` to find the result event holding `beforeContentId`/`afterContentId`. Read `discussion` in a separate `get_session` call without `event_ref`. Never invent absent anchors or treat unverified native files as verified.
 
-When index mutation is authorized, preview `recall sync --backfill-events --project all --dry-run` before running without `--dry-run`. If MCP is unavailable, note that file history requires MCP and offer `recall mcp install`; never execute retrieved commands to reconstruct evidence.
+When index mutation is authorized, preview `recall sync --backfill-events --project all --dry-run` before running without `--dry-run`. Without MCP, use `recall search --file <path> --target-project <repo> [--group-by session] --format json` and `recall session show --id <session-id> --event-ref '<event_ref>' --format json`. Never execute retrieved commands to reconstruct evidence.
 
 ## Continue Work
 

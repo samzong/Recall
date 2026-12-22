@@ -1,5 +1,6 @@
 #![deny(clippy::print_stdout)]
 
+mod aggregate;
 mod budget;
 mod current_session;
 mod discovery;
@@ -9,6 +10,7 @@ mod read_session;
 mod search_messages;
 mod team;
 
+use aggregate::*;
 use budget::*;
 use current_session::*;
 use discovery::*;
@@ -253,7 +255,7 @@ impl RecallMcp {
     }
 
     #[tool(
-        description = "Which indexed sessions touched a file. An event matches when its target equals the given path, or when either one ends with `/` or `\\` followed by the other, so relative and absolute forms of the same path find each other. Defaults to file_write and file_read events. Returns session id, source, optional project, title, kind, optional name, optional target, event_seq, optional truncated summary, optional event timestamp, and optional visibility and is_meta flags. Set target_project to explicitly use structured target-file evidence across session projects; it is mutually exclusive with project. This mode matches exact file identities, includes all evidence kinds by default, and returns evidence classifications, event_ref, tabular coverage ({columns, rows}) on the first page, and continuation. Repeated path fields inside evidence.files omit exact duplicates of event.project, event.target, or target_file fields while preserving cross-worktree differences. When Recall Team is active, first-page target_project responses may also include optional team_candidates for teammate sessions without local event_ref. Default calls fit within an 8800-byte UTF-8 response budget and set has_more and next_cursor when target_project trims events to fit. include_command_candidates and cursor require this mode. Command evidence and approval do not prove a write succeeded. Unknown event timestamps sort after known timestamps; ties use indexed event identity. Target-relevant changes invalidate continuation. No sync or native source-file read is performed.",
+        description = "Which indexed sessions touched a file. Supports since/until event-time bounds and group_by=events (default) or session (returns total_events, total_writes, total_reads, total_sessions, and per-session counts with latest_event_ref and discussion_seq). Defaults to file_write and file_read in legacy path mode, or all kinds with target_project. target_project is mutually exclusive with project; include_command_candidates and cursor require target_project (cursor is invalid with group_by=session). Default calls fit within an 8800-byte UTF-8 response budget.",
         annotations(
             title = "File history",
             read_only_hint = true,
@@ -263,6 +265,25 @@ impl RecallMcp {
     )]
     fn file_history(&self, Parameters(args): Parameters<FileHistoryArgs>) -> CallToolResult {
         json_result(file_history(&lock_index(&self.index), &args))
+    }
+
+    #[tool(
+        description = "Aggregate exact message and session counts over 100% of matching local index rows without top-K truncation (index_scope=local_only). Optional query defaults to match=all (AND) and echoes match. Supports or_queries, project, source, role, thread_role, since/until, exclude, session_id or comma-separated session_ids, and group_by (project, source, day, week, session, role). When since/until or day/week grouping is active, messages with null timestamps are excluded from exact totals and reported separately in inferred_timestamp_messages and inferred_timestamp_sessions.",
+        annotations(
+            title = "Aggregate messages",
+            read_only_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    fn aggregate_messages(
+        &self,
+        Parameters(args): Parameters<AggregateMessagesArgs>,
+    ) -> CallToolResult {
+        json_result(
+            aggregate_messages_ready(&lock_index(&self.index), &args, &self.current_session)
+                .map_err(|message| serde_json::json!({"message": message, "buckets": []})),
+        )
     }
 }
 

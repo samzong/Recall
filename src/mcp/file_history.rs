@@ -1,4 +1,5 @@
 mod projection;
+mod rollup;
 
 use crate::db::message_store::json_escaped_str_bytes;
 #[cfg(test)]
@@ -6,6 +7,8 @@ pub(super) use projection::COVERAGE_COLUMNS;
 use projection::{
     McpFileHistoryCoverage, McpFileHistoryEvidence, project_coverage, project_evidence,
 };
+pub(super) use rollup::McpFileHistorySession;
+use rollup::build_grouped_event_list;
 
 use super::*;
 
@@ -55,9 +58,24 @@ pub(super) struct FileHistoryArgs {
     pub(super) include_command_candidates: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_opt_opaque_json")]
     #[schemars(
-        description = "Opaque next_cursor from structured file history. Repeat the same path, target_project, source, kind and candidate selection; target-relevant index changes invalidate it. Only valid with target_project."
+        description = "Opaque next_cursor from structured file history. Repeat the same path, target_project, source, kind, since/until, and candidate selection; target-relevant index changes invalidate it. Only valid with target_project and event grouping."
     )]
     pub(super) cursor: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    #[schemars(
+        description = "Inclusive lower event-time bound: today, <N>h, <N>d, week, month, YYYY-MM-DD, or RFC3339."
+    )]
+    pub(super) since: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    #[schemars(
+        description = "Exclusive upper event-time bound: today, <N>h, <N>d, week, month, YYYY-MM-DD, or RFC3339."
+    )]
+    pub(super) until: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    #[schemars(
+        description = "Grouping mode: events (default) or session (one summary row per session with counts, latest_event_ref with target_project, and discussion_seq)."
+    )]
+    pub(super) group_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
@@ -90,6 +108,18 @@ pub(super) struct EventList {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<String>,
     pub(super) events: Vec<EventHit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) index_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) total_events: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) total_writes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) total_reads: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) total_sessions: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) sessions: Vec<McpFileHistorySession>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) target_file: Option<FileHistoryTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,8 +146,20 @@ pub(super) fn file_history_ready(
     if path.is_empty() {
         return Err(PATH_REQUIRED.to_string());
     }
+    let group_by_session = match opt_trimmed(args.group_by.as_deref()) {
+        None | Some("events") => false,
+        Some("session") => true,
+        Some(other) => {
+            return Err(format!("invalid group_by '{other}'; expected events or session"));
+        }
+    };
+    if group_by_session && args.cursor.is_some() {
+        return Err("cursor cannot be combined with group_by=session".to_string());
+    }
+    let time_bounds = TimeBounds::parse(args.since.as_deref(), args.until.as_deref())
+        .map_err(|e| e.to_string())?;
     if let Some(project) = &args.target_project {
-        return target_history(store, args, project, path);
+        return target_history(store, args, project, path, time_bounds, group_by_session);
     }
     if args.include_command_candidates.is_some() || args.cursor.is_some() {
         return Err("include_command_candidates and cursor require target_project".to_string());
@@ -128,25 +170,39 @@ pub(super) fn file_history_ready(
     };
     let (scope, sources) = resolve_filters(store, args.project.as_deref(), args.source.as_deref())?;
     let limit = clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
+    let local_only = !time_bounds.is_empty() || group_by_session;
+    let index_scope = local_only.then(|| "local_only".to_string());
+    let query = SessionEventQuery {
+        kinds: Some(kinds.as_slice()),
+        target: path,
+        sources: sources.as_deref(),
+        scope: &scope,
+        time_bounds,
+        limit,
+    };
+    if group_by_session {
+        let summary = SearchEngine::new(&store.conn)
+            .list_session_events_grouped(&query)
+            .map_err(|error| error.to_string())?;
+        return build_grouped_event_list(store, summary, None, args.limit, index_scope);
+    }
     let hits = SearchEngine::new(&store.conn)
-        .list_session_events(&SessionEventQuery {
-            kinds: Some(kinds.as_slice()),
-            target: path,
-            sources: sources.as_deref(),
-            scope: &scope,
-            limit,
-        })
+        .list_session_events(&query)
         .map_err(|error| error.to_string())?;
     let local_ids: Vec<&str> = hits.iter().map(|hit| hit.session.id.as_str()).collect();
-    let (team, team_notice) = federated_file_events(
-        path,
-        crate::team_federation::scope_repo_remote(&scope),
-        Some(&scope),
-        limit,
-        &local_ids,
-        sources.as_deref(),
-        Some(&kinds),
-    );
+    let (team, team_notice) = if local_only {
+        (Vec::new(), None)
+    } else {
+        federated_file_events(
+            path,
+            crate::team_federation::scope_repo_remote(&scope),
+            Some(&scope),
+            limit,
+            &local_ids,
+            sources.as_deref(),
+            Some(&kinds),
+        )
+    };
     let budget = inline_page_budget(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
     if hits.is_empty() {
         let message = if store_is_empty(store) { EMPTY_INDEX } else { SEARCH_EMPTY };
@@ -154,10 +210,12 @@ pub(super) fn file_history_ready(
             Some(notice) => format!("{message} {notice}"),
             None => message.to_string(),
         };
-        return team::merge_event_hits(empty_events(message), team, limit, budget);
+        let mut empty = empty_events(message);
+        empty.index_scope = index_scope;
+        return team::merge_event_hits(empty, team, limit, budget);
     }
     let events = hits.into_iter().map(event_hit).collect();
-    let mut list = EventList { events, ..Default::default() };
+    let mut list = EventList { events, index_scope, ..Default::default() };
     let reserved = team::serialized_len(&team);
     fit_event_list(&mut list, budget.saturating_sub(reserved));
     team::merge_event_hits(list, team, limit, budget)
@@ -168,6 +226,8 @@ fn target_history(
     args: &FileHistoryArgs,
     project: &str,
     path: &str,
+    time_bounds: TimeBounds,
+    group_by_session: bool,
 ) -> Result<EventList, String> {
     if args.project.is_some() {
         return Err("project and target_project cannot be combined".to_string());
@@ -181,8 +241,26 @@ fn target_history(
         sources,
         kind: opt_trimmed(args.kind.as_deref()).map(str::to_string),
         include_command_candidates: args.include_command_candidates.unwrap_or(false),
+        time_bounds,
+        time_spec: crate::db::search::FileHistoryTimeSpec::from_raw(
+            args.since.as_deref(),
+            args.until.as_deref(),
+        ),
     };
     let limit = clamp_limit(args.limit, EVENT_LIMIT_DEFAULT, EVENT_LIMIT_MAX);
+    let local_only = !time_bounds.is_empty() || group_by_session;
+    let index_scope = local_only.then(|| "local_only".to_string());
+    if group_by_session {
+        let summary =
+            engine.file_history_sessions(&query, limit).map_err(|error| error.to_string())?;
+        return build_grouped_event_list(
+            store,
+            summary,
+            Some(query.target),
+            args.limit,
+            index_scope,
+        );
+    }
     let mut page = engine
         .file_history_page(&query, limit, args.cursor.as_deref())
         .map_err(|error| error.to_string())?;
@@ -203,7 +281,9 @@ fn target_history(
         })
         .collect::<Vec<_>>();
     let local_ids: Vec<&str> = events.iter().map(|event| event.session_id.as_str()).collect();
-    let (team_candidates, team_notice) =
+    let (team_candidates, team_notice) = if local_only {
+        (Vec::new(), None)
+    } else {
         match (args.cursor.as_deref(), target.repo_remote.as_deref(), target.path.as_deref()) {
             (None, Some(repo_remote), Some(rel_path)) => federated_file_events(
                 rel_path,
@@ -215,9 +295,11 @@ fn target_history(
                 query.kind.as_ref().map(std::slice::from_ref),
             ),
             _ => (Vec::new(), None),
-        };
+        }
+    };
     let mut list = EventList {
         target_file: Some(target),
+        index_scope,
         coverage: page.coverage.take().map(project_coverage),
         ordering: Some(
             "known_event_timestamp_desc_then_indexed_event_id_desc; unknown_timestamps_last".into(),

@@ -29,6 +29,41 @@ struct RelatedSessionJson {
     started_at: i64,
 }
 
+pub(super) fn cmd_session_show_event_evidence(
+    selector: &SessionSelector,
+    event_ref: &str,
+    part: crate::event_evidence::EvidencePart,
+    cursor: Option<&str>,
+    max_bytes: Option<u32>,
+    format: SessionDetailFormat,
+) -> Result<()> {
+    let store = Store::open_for_read()?;
+    let sources = adapters::source_labels();
+    let session = resolve_session_ref(&store, &sources, selector)?;
+    let max_bytes = max_bytes.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+    let page =
+        crate::event_evidence::read(&store, &session.id, event_ref, part, cursor, max_bytes)?;
+    let mut value = serde_json::to_value(&page)?;
+    match format {
+        SessionDetailFormat::Json | SessionDetailFormat::Jsonl => {
+            value["protocol_version"] = crate::PROTOCOL_VERSION.into();
+            let output = if matches!(format, SessionDetailFormat::Json) {
+                serde_json::to_string_pretty(&value)?
+            } else {
+                serde_json::to_string(&value)?
+            };
+            println!("{output}");
+        }
+        SessionDetailFormat::Text => {
+            println!("{}", value["data"].as_str().unwrap_or_default());
+            if let Some(next_cursor) = value["next_cursor"].as_str() {
+                eprintln!("Continue with --cursor '{}'.", next_cursor.replace('\'', "'\\''"));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
 pub(super) fn cmd_session_show(
     local_only: bool,

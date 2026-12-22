@@ -118,6 +118,7 @@ fn query_events(
             target,
             sources: None,
             scope: &ProjectScope::Global,
+            time_bounds: super::TimeBounds::default(),
             limit: 50,
         })
         .unwrap()
@@ -291,6 +292,8 @@ fn file_history_pages_target_evidence_across_session_projects() {
         sources: None,
         kind: None,
         include_command_candidates: false,
+        time_bounds: super::TimeBounds::default(),
+        time_spec: Default::default(),
     };
     assert!(engine.resolve_file_history_target("project", "src/lib.rs").is_err());
     assert!(engine.resolve_file_history_target("project--feature", "src/lib.rs").is_err());

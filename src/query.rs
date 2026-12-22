@@ -1,3 +1,6 @@
+mod aggregate_cli;
+mod file_history_cli;
+
 use anyhow::Result;
 
 use crate::adapters;
@@ -46,10 +49,25 @@ fn resolve_excluded_session(
 }
 
 pub(crate) fn run_search_args(args: &SearchArgs) -> Result<()> {
-    if args.messages { run_message_search(args) } else { run_search(args) }
+    if args.file.is_some() {
+        return file_history_cli::run_file_history(args);
+    }
+    if args.count || args.group_by.is_some() {
+        return aggregate_cli::run_aggregate(args);
+    }
+    let query =
+        args.query.as_deref().map(str::trim).filter(|q| !q.is_empty()).ok_or_else(|| {
+            anyhow::anyhow!("query is required unless --file, --count, or --group-by is specified")
+        })?;
+    if args.messages {
+        run_message_search(args, query)
+    } else {
+        anyhow::ensure!(args.role.is_none(), "--role requires --messages, --count, or --group-by");
+        run_search(args, query)
+    }
 }
 
-fn run_message_search(args: &SearchArgs) -> Result<()> {
+fn run_message_search(args: &SearchArgs, query: &str) -> Result<()> {
     let store = Store::open_for_read()?;
     let session_ids = expand_session_ids(&args.session_id)?;
     let single_session = if session_ids.len() == 1 { Some(session_ids[0].as_str()) } else { None };
@@ -82,7 +100,7 @@ fn run_message_search(args: &SearchArgs) -> Result<()> {
         thread_role: args.thread_role,
         role: args.role,
         exclude: args.exclude.clone(),
-        match_mode: args.match_mode,
+        match_mode: args.match_mode.unwrap_or_default(),
         session_ids: multi_sessions,
         or_queries: args.or_query.clone(),
         per_session_limit: args.per_session_limit,
@@ -106,17 +124,12 @@ fn run_message_search(args: &SearchArgs) -> Result<()> {
     let mut matches = if team_only {
         Vec::new()
     } else {
-        SearchEngine::new(&store.conn).search_messages(
-            &args.query,
-            &filters,
-            single_session,
-            limit,
-        )?
+        SearchEngine::new(&store.conn).search_messages(query, &filters, single_session, limit)?
     };
 
     if !local_only {
         let team = crate::team_federation::search_messages(
-            &args.query,
+            query,
             single_session,
             u32::try_from(limit).unwrap_or(u32::MAX),
         );
@@ -190,19 +203,20 @@ fn run_message_search(args: &SearchArgs) -> Result<()> {
     Ok(())
 }
 
-fn run_search(args: &SearchArgs) -> Result<()> {
+fn run_search(args: &SearchArgs, query: &str) -> Result<()> {
     let session_ids = expand_session_ids(&args.session_id)?;
+    let match_mode = args.match_mode.unwrap_or_default();
     let has_extra_session_filters = !session_ids.is_empty()
         || !args.exclude.is_empty()
         || !args.or_query.is_empty()
         || args.thread_role.is_some()
-        || args.match_mode != crate::db::search::MatchMode::Keywords
+        || match_mode != crate::db::search::MatchMode::Keywords
         || args.exclude_session.is_some()
         || args.invocation_nonce.is_some();
 
     if matches!(args.format, SearchFormat::Json) && !has_extra_session_filters {
         return session::run_session_list(&session::SessionListArgs {
-            query: Some(args.query.clone()),
+            query: Some(query.to_string()),
             source: args.source.clone(),
             time: args.time.clone(),
             since: args.since.clone(),
@@ -243,7 +257,7 @@ fn run_search(args: &SearchArgs) -> Result<()> {
         time_bounds,
         thread_role: args.thread_role,
         exclude: args.exclude.clone(),
-        match_mode: args.match_mode,
+        match_mode: args.match_mode.unwrap_or_default(),
         session_ids: (!session_ids.is_empty()).then_some(session_ids),
         or_queries: args.or_query.clone(),
         excluded_session_id,
@@ -251,12 +265,12 @@ fn run_search(args: &SearchArgs) -> Result<()> {
     };
     let local_only = args.local_only || filters.has_advanced_filters();
 
-    let mut results = engine.search(&args.query, &filters, limit)?;
+    let mut results = engine.search(query, &filters, limit)?;
     if !local_only {
         let repo_hint =
             crate::team_federation::scope_repo_remote(&filters.scope).map(str::to_string);
         let team = crate::team_federation::search_sessions(
-            &args.query,
+            query,
             args.source.as_deref(),
             repo_hint.as_deref(),
             u32::try_from(limit).unwrap_or(u32::MAX),

@@ -201,6 +201,8 @@ fn session_duration_bounds_across_read_paths() -> Result<()> {
         sources: None,
         kind: None,
         include_command_candidates: false,
+        time_bounds: crate::db::search::TimeBounds::default(),
+        time_spec: Default::default(),
     };
     let scope = ProjectScope::Global;
     let filters = SearchFilters::new(ProjectScope::Global);

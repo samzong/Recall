@@ -21,7 +21,21 @@ TOOLS = {
         {"project", "source", "limit", "invocation_nonce", "since", "until", "thread_role"},
     ),
     "get_session": ({"session_id"}, {"session_id", "event_ref", "evidence_part", "max_bytes", "max_messages", "tail", "include_events", "from_seq", "to_seq", "around_seq", "before", "after", "max_chars", "cursor"}),
-    "file_history": ({"path"}, {"path", "project", "source", "kind", "limit", "target_project", "include_command_candidates", "cursor"}),
+    "file_history": (
+        {"path"},
+        {
+            "path", "project", "source", "kind", "limit", "target_project",
+            "include_command_candidates", "cursor", "since", "until", "group_by",
+        },
+    ),
+    "aggregate_messages": (
+        set(),
+        {
+            "query", "or_queries", "match", "project", "source", "role", "thread_role",
+            "since", "until", "exclude", "session_id", "session_ids", "group_by", "limit",
+            "invocation_nonce",
+        },
+    ),
 }
 
 
@@ -102,6 +116,32 @@ def check_mcp(binary, env, cwd, session_id, future=False):
             payload = result["structuredContent"]
             encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             assert len(encoded) <= 8800, ("default file_history bytes", len(encoded))
+        agg = send(
+            "tools/call",
+            {"name": "aggregate_messages", "arguments": {"query": "adapter", "group_by": "source"}},
+            90,
+        )
+        assert not agg.get("isError", False), agg
+        agg_sc = agg["structuredContent"]
+        assert agg_sc["index_scope"] == "local_only", agg_sc
+        assert agg_sc["match"] == "all", agg_sc
+        assert agg_sc["total_messages"] >= 1, agg_sc
+        fh_grouped = send(
+            "tools/call",
+            {
+                "name": "file_history",
+                "arguments": {
+                    "path": "src/lib.rs",
+                    "target_project": "github.com/recall/contract",
+                    "group_by": "session",
+                },
+            },
+            91,
+        )
+        assert not fh_grouped.get("isError", False), fh_grouped
+        assert fh_grouped["structuredContent"]["index_scope"] == "local_only", fh_grouped
+        assert fh_grouped["structuredContent"]["total_sessions"] == 0, fh_grouped
+        assert fh_grouped["structuredContent"]["coverage"]["sources"]["rows"][0][0] == "rx-agent", fh_grouped
         process.stdin.write(
             json.dumps(
                 {
