@@ -161,14 +161,15 @@ impl SyncJob {
             return;
         }
         if let Some(issue) = issues.first() {
-            eprintln!(
+            self.progress.eprintln(&format!(
                 "Reconciliation skipped for {label}: inventory {state} at {} ({:?}; {} issue(s)).",
                 issue.path.display(),
                 issue.category,
                 issues.len()
-            );
+            ));
         } else {
-            eprintln!("Reconciliation skipped for {label}: inventory {state}.");
+            self.progress
+                .eprintln(&format!("Reconciliation skipped for {label}: inventory {state}."));
         }
     }
 

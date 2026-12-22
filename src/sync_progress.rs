@@ -111,6 +111,14 @@ impl SyncProgress {
         }
     }
 
+    pub(crate) fn eprintln(&self, text: &str) {
+        if self.line.is_some() {
+            self.with_line(|line| line.print_notice(text));
+        } else {
+            eprintln!("{text}");
+        }
+    }
+
     pub(crate) fn finish(&mut self) {
         self.with_line(Line::clear);
         if let Some(line) = &self.line
@@ -166,6 +174,13 @@ impl Line {
         self.clear();
         eprintln!("{text}");
         let _flush = io::stderr().flush();
+    }
+
+    fn print_notice(&mut self, text: &str) {
+        self.clear_render();
+        eprintln!("{text}");
+        let _flush = io::stderr().flush();
+        self.redraw_transient();
     }
 
     fn overwrite(&mut self, text: &str) {

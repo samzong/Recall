@@ -63,7 +63,7 @@ impl SyncJob {
             {
                 self.backfill_report()?.failed_writes += 1;
                 if self.options.emit {
-                    eprintln!("Event backfill failed for {source}: {error}");
+                    self.progress.eprintln(&format!("Event backfill failed for {source}: {error}"));
                 }
             }
         }
