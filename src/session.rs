@@ -50,18 +50,33 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             max_chars,
             cursor,
             role,
+            event_ref,
+            evidence_part,
+            max_bytes,
             format,
-        } => cmd_session_show(
-            local_only,
-            &selector,
-            messages,
-            include.as_deref(),
-            &MessageWindow { from_seq, to_seq, around_seq, before, after },
-            max_chars,
-            cursor.as_deref(),
-            role,
-            format,
-        ),
+        } => {
+            if let Some(event_ref) = event_ref {
+                return cmd_session_show_event_evidence(
+                    &selector,
+                    &event_ref,
+                    evidence_part.into(),
+                    cursor.as_deref(),
+                    max_bytes,
+                    format,
+                );
+            }
+            cmd_session_show(
+                local_only,
+                &selector,
+                messages,
+                include.as_deref(),
+                &MessageWindow { from_seq, to_seq, around_seq, before, after },
+                max_chars,
+                cursor.as_deref(),
+                role,
+                format,
+            )
+        }
         SessionCommands::Export {
             ids,
             source,

@@ -196,7 +196,7 @@ pub(crate) fn print_search_results_json(
         })
         .collect();
     let list_args = SessionListArgs {
-        query: Some(args.query.clone()),
+        query: args.query.clone(),
         source: args.source.clone(),
         time: args.time.clone(),
         since: args.since.clone(),

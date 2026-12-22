@@ -1,3 +1,4 @@
+mod aggregate;
 mod discovery;
 mod evidence;
 mod file_history;

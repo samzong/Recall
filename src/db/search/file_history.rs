@@ -1,10 +1,34 @@
 use std::fmt::Write as _;
+mod coverage;
+mod rollup;
 mod target;
 
+pub(crate) use rollup::FileHistorySessionSummary;
 pub(crate) use target::FileHistoryTarget;
 
-use super::{SearchEngine, SessionEventHit, qualified_session_columns};
+use super::{SearchEngine, SessionEventHit, TimeBounds, qualified_session_columns};
 use crate::db::store::{SESSION_COLUMNS, hydrate_sessions, session_base_from_row};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct FileHistoryTimeSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) since: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) until: Option<String>,
+}
+
+impl FileHistoryTimeSpec {
+    pub(crate) fn from_raw(since: Option<&str>, until: Option<&str>) -> Self {
+        let normalize = |value: Option<&str>| {
+            value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase)
+        };
+        Self { since: normalize(since), until: normalize(until) }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.since.is_none() && self.until.is_none()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct FileHistoryQuery {
@@ -12,6 +36,21 @@ pub(crate) struct FileHistoryQuery {
     pub(crate) sources: Option<Vec<String>>,
     pub(crate) kind: Option<String>,
     pub(crate) include_command_candidates: bool,
+    #[serde(skip)]
+    pub(crate) time_bounds: TimeBounds,
+    #[serde(default)]
+    pub(crate) time_spec: FileHistoryTimeSpec,
+}
+
+impl FileHistoryQuery {
+    fn matches_cursor(&self, cursor_query: &Self, cursor_bounds: TimeBounds) -> bool {
+        self.target == cursor_query.target
+            && self.sources == cursor_query.sources
+            && self.kind == cursor_query.kind
+            && self.include_command_candidates == cursor_query.include_command_candidates
+            && self.time_spec == cursor_query.time_spec
+            && (!self.time_spec.is_empty() || self.time_bounds == cursor_bounds)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -73,6 +112,7 @@ pub(crate) struct FileHistoryPage {
     pub(crate) next_cursor: Option<String>,
     pub(crate) coverage: Option<FileHistoryCoverage>,
     query: FileHistoryQuery,
+    resolved_time_bounds: TimeBounds,
     snapshot: FileHistorySnapshot,
 }
 
@@ -85,6 +125,7 @@ impl FileHistoryPage {
         Ok(serde_json::to_string(&FileHistoryCursor {
             version: 1,
             query: self.query.clone(),
+            resolved_time_bounds: self.resolved_time_bounds,
             snapshot: self.snapshot.clone(),
             last_unknown_time: hit.hit.timestamp.is_none(),
             last_timestamp: hit.hit.timestamp.unwrap_or(0),
@@ -104,10 +145,38 @@ struct FileHistorySnapshot {
 struct FileHistoryCursor {
     version: u8,
     query: FileHistoryQuery,
+    #[serde(default)]
+    resolved_time_bounds: TimeBounds,
     snapshot: FileHistorySnapshot,
     last_unknown_time: bool,
     last_timestamp: i64,
     last_event_id: i64,
+}
+
+pub(crate) fn apply_event_time_bounds(
+    sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    param_idx: &mut usize,
+    bounds: TimeBounds,
+) {
+    if let Some(since_ms) = bounds.since_ms {
+        let idx = *param_idx;
+        let _formatted = write!(
+            sql,
+            " AND ((e.timestamp IS NOT NULL AND e.timestamp >= ?{idx}) OR (e.timestamp IS NULL AND COALESCE(s.updated_at, s.started_at) >= ?{idx}))"
+        );
+        params.push(Box::new(since_ms));
+        *param_idx += 1;
+    }
+    if let Some(until_ms) = bounds.until_ms {
+        let idx = *param_idx;
+        let _formatted = write!(
+            sql,
+            " AND ((e.timestamp IS NOT NULL AND e.timestamp < ?{idx}) OR (e.timestamp IS NULL AND s.started_at < ?{idx}))"
+        );
+        params.push(Box::new(until_ms));
+        *param_idx += 1;
+    }
 }
 
 fn file_history_predicate() -> &'static str {
@@ -166,21 +235,32 @@ impl SearchEngine<'_> {
                 write!(filter, " AND e.source IN ({})", placeholders.join(","))?;
             }
         }
-        let mut remaining_bytes = 64 * 1024 * 1024;
-        let refs: Vec<&dyn rusqlite::types::ToSql> = parameters.iter().map(AsRef::as_ref).collect();
-        let snapshot = tx.query_row(
-            &format!("SELECT (SELECT index_id FROM file_history_state WHERE id = 1), COUNT(*), COALESCE(MAX(e.id), 0) FROM session_events e NOT INDEXED WHERE {filter}"),
-            refs.as_slice(),
-            |row| Ok(FileHistorySnapshot { index_id: row.get(0)?, events: row.get(1)?, last_event_id: row.get(2)? }),
-        )?;
-        let continuation = if let Some(cursor) = cursor {
+        let parsed_cursor = if let Some(cursor) = cursor {
             anyhow::ensure!(cursor.len() <= 16384, "invalid file history cursor");
             let cursor: FileHistoryCursor = serde_json::from_str(cursor)
                 .map_err(|_| anyhow::anyhow!("invalid file history cursor"))?;
             anyhow::ensure!(
-                cursor.version == 1 && cursor.query == *query && cursor.last_event_id > 0,
+                cursor.version == 1
+                    && query.matches_cursor(&cursor.query, cursor.resolved_time_bounds)
+                    && cursor.last_event_id > 0,
                 "file history cursor does not match this query"
             );
+            Some(cursor)
+        } else {
+            None
+        };
+        let effective_bounds =
+            parsed_cursor.as_ref().map_or(query.time_bounds, |cursor| cursor.resolved_time_bounds);
+        let mut param_idx = parameters.len() + 1;
+        apply_event_time_bounds(&mut filter, &mut parameters, &mut param_idx, effective_bounds);
+        let mut remaining_bytes = 64 * 1024 * 1024;
+        let refs: Vec<&dyn rusqlite::types::ToSql> = parameters.iter().map(AsRef::as_ref).collect();
+        let snapshot = tx.query_row(
+            &format!("SELECT (SELECT index_id FROM file_history_state WHERE id = 1), COUNT(*), COALESCE(MAX(e.id), 0) FROM session_events e NOT INDEXED JOIN sessions s ON s.id = e.session_id WHERE {filter}"),
+            refs.as_slice(),
+            |row| Ok(FileHistorySnapshot { index_id: row.get(0)?, events: row.get(1)?, last_event_id: row.get(2)? }),
+        )?;
+        let continuation = if let Some(cursor) = parsed_cursor {
             anyhow::ensure!(
                 cursor.snapshot == snapshot,
                 "file history cursor is stale; query the target again"
@@ -287,6 +367,7 @@ impl SearchEngine<'_> {
             Some(serde_json::to_string(&FileHistoryCursor {
                 version: 1,
                 query: query.clone(),
+                resolved_time_bounds: effective_bounds,
                 snapshot: snapshot.clone(),
                 last_unknown_time: last.hit.timestamp.is_none(),
                 last_timestamp: last.hit.timestamp.unwrap_or(0),
@@ -362,75 +443,8 @@ impl SearchEngine<'_> {
             next_cursor,
             coverage,
             query: query.clone(),
+            resolved_time_bounds: effective_bounds,
             snapshot,
-        })
-    }
-
-    fn file_history_coverage(
-        &self,
-        sources: Option<&[String]>,
-    ) -> anyhow::Result<FileHistoryCoverage> {
-        let selected = |source: &str| {
-            sources.is_none_or(|sources| sources.iter().any(|selected| selected == source))
-        };
-        let mut coverage = std::collections::BTreeMap::new();
-        let adapters = crate::adapters::all_adapters();
-        for adapter in &adapters {
-            if sources.is_some() && selected(adapter.id()) {
-                coverage.insert(
-                    adapter.id().to_string(),
-                    FileHistorySourceCoverage {
-                        source: adapter.id().to_string(),
-                        registered: true,
-                        supports_event_backfill: crate::adapters::source_supports_event_backfill(
-                            adapter.id(),
-                        ),
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-        let mut stmt = self.conn.prepare("SELECT s.source, COUNT(*), SUM(s.is_import), SUM(p.session_id IS NULL) FROM sessions s LEFT JOIN event_session_state p ON p.session_id = s.id GROUP BY s.source")?;
-        for row in stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, u64>(1)?,
-                row.get::<_, u64>(2)?,
-                row.get::<_, u64>(3)?,
-            ))
-        })? {
-            let (source, indexed_sessions, imported_sessions, sessions_without_parser_state) = row?;
-            if !selected(&source) {
-                continue;
-            }
-            let entry =
-                coverage.entry(source.clone()).or_insert_with(|| FileHistorySourceCoverage {
-                    registered: adapters.iter().any(|adapter| adapter.id() == source),
-                    supports_event_backfill: crate::adapters::source_supports_event_backfill(
-                        &source,
-                    ),
-                    source,
-                    ..Default::default()
-                });
-            entry.indexed_sessions = indexed_sessions;
-            entry.imported_sessions = imported_sessions;
-            entry.sessions_without_parser_state = sessions_without_parser_state;
-        }
-        let mut stmt = self.conn.prepare("SELECT source, parser_version, COUNT(*) FROM event_session_state GROUP BY source, parser_version")?;
-        for row in stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?, row.get::<_, u64>(2)?))
-        })? {
-            let (source, version, count) = row?;
-            if let Some(entry) = coverage.get_mut(&source) {
-                entry.observed_parser_versions.insert(version, count);
-            }
-        }
-        Ok(FileHistoryCoverage {
-            scope: "selected_sources_all_indexed_sessions".to_string(),
-            native_source_scan: "not_performed".to_string(),
-            parser_currency: "recorded_versions_only".to_string(),
-            import_coverage: "unknown".to_string(),
-            sources: coverage.into_values().collect(),
         })
     }
 }

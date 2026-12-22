@@ -94,10 +94,31 @@ pub(crate) enum SessionCommands {
         after: Option<u32>,
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=32000), help = "Page message content within this Unicode character budget")]
         max_chars: Option<u32>,
-        #[arg(long, conflicts_with_all = ["from_seq", "to_seq", "around_seq", "before", "after", "role"], help = "Continue a previous message page")]
+        #[arg(long, conflicts_with_all = ["from_seq", "to_seq", "around_seq", "before", "after", "role"], help = "Continue a previous message or evidence page")]
         cursor: Option<String>,
         #[arg(long, value_enum, default_value_t = SessionRoleFilter::All)]
         role: SessionRoleFilter,
+        #[arg(
+            long,
+            conflicts_with_all = ["messages", "include", "from_seq", "to_seq", "around_seq", "before", "after", "max_chars", "role"],
+            help = "Read indexed file-event evidence copied from file history"
+        )]
+        event_ref: Option<String>,
+        #[arg(
+            long,
+            requires = "event_ref",
+            value_enum,
+            default_value_t = EvidencePartArg::Payload,
+            help = "Evidence part to read with --event-ref"
+        )]
+        evidence_part: EvidencePartArg,
+        #[arg(
+            long,
+            requires = "event_ref",
+            value_parser = clap::value_parser!(u32).range(1024..=65536),
+            help = "Maximum UTF-8 bytes per evidence page (1024-65536)"
+        )]
+        max_bytes: Option<u32>,
         #[arg(long, value_enum, default_value_t = SessionDetailFormat::Text)]
         format: SessionDetailFormat,
     },
@@ -292,4 +313,21 @@ pub(crate) enum SessionRoleFilter {
     All,
     User,
     Assistant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum EvidencePartArg {
+    Payload,
+    Before,
+    After,
+}
+
+impl From<EvidencePartArg> for crate::event_evidence::EvidencePart {
+    fn from(value: EvidencePartArg) -> Self {
+        match value {
+            EvidencePartArg::Payload => Self::Payload,
+            EvidencePartArg::Before => Self::Before,
+            EvidencePartArg::After => Self::After,
+        }
+    }
 }
