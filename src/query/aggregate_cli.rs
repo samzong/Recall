@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use crate::adapters;
-use crate::cli::search_args::SearchArgs;
+use crate::cli::search_args::{SearchArgs, SearchGroupBy};
 use crate::db::search::{MatchMode, SearchEngine, SearchFilters, TimeBounds};
 use crate::db::store::Store;
 
@@ -22,8 +22,9 @@ pub(super) fn run_aggregate(args: &SearchArgs) -> Result<()> {
         .filter(|q| !q.trim().is_empty())
         .map(|q| if match_mode == MatchMode::Regex { q } else { q.trim() });
     if query.is_none() && args.has_explicit_match_mode() {
-        anyhow::bail!("--match and --regex require a query");
+        anyhow::bail!("--match requires a query");
     }
+    let group_by = args.group_by.map(SearchGroupBy::to_aggregate).transpose()?;
     let store = Store::open_for_read()?;
     let session_ids = expand_session_ids(&args.session_id)?;
     let single_session = if session_ids.len() == 1 { Some(session_ids[0].as_str()) } else { None };
@@ -71,7 +72,7 @@ pub(super) fn run_aggregate(args: &SearchArgs) -> Result<()> {
         query,
         &filters,
         single_session,
-        args.group_by,
+        group_by,
         limit,
     )?;
 

@@ -1,5 +1,5 @@
 mod aggregate;
-mod budget;
+pub(in crate::db::search) mod budget;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -35,21 +35,25 @@ enum SqlPrefilter {
     Short(String),
 }
 
+pub(in crate::db::search) fn compile_bounded_regex(pattern: &str) -> anyhow::Result<Regex> {
+    anyhow::ensure!(!pattern.is_empty(), "regex pattern cannot be empty");
+    Regex::builder()
+        .syntax(SyntaxConfig::new().nest_limit(REGEX_NEST_LIMIT))
+        .configure(
+            MetaConfig::new()
+                .nfa_size_limit(Some(REGEX_MAX_NFA_BYTES))
+                .dfa_size_limit(Some(REGEX_MAX_DFA_BYTES))
+                .hybrid_cache_capacity(REGEX_MAX_DFA_BYTES),
+        )
+        .build(pattern)
+        .map_err(|error| anyhow::anyhow!("invalid regex '{pattern}': {error}"))
+}
+
 fn compile_patterns(patterns: &[&str]) -> anyhow::Result<Vec<CompiledPattern>> {
     anyhow::ensure!(!patterns.is_empty(), "regex pattern cannot be empty");
     let mut compiled = Vec::with_capacity(patterns.len());
     for pattern in patterns {
-        anyhow::ensure!(!pattern.is_empty(), "regex pattern cannot be empty");
-        let regex = Regex::builder()
-            .syntax(SyntaxConfig::new().nest_limit(REGEX_NEST_LIMIT))
-            .configure(
-                MetaConfig::new()
-                    .nfa_size_limit(Some(REGEX_MAX_NFA_BYTES))
-                    .dfa_size_limit(Some(REGEX_MAX_DFA_BYTES))
-                    .hybrid_cache_capacity(REGEX_MAX_DFA_BYTES),
-            )
-            .build(pattern)
-            .map_err(|error| anyhow::anyhow!("invalid regex '{pattern}': {error}"))?;
+        let regex = compile_bounded_regex(pattern)?;
         let cjk_branches = extract_cjk_branches(pattern);
         compiled.push(CompiledPattern { regex, cjk_branches });
     }

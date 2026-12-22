@@ -119,7 +119,7 @@ def parse_help(text: str) -> dict:
                         item.strip() for item in alias_match.group(1).split(",") if item.strip()
                     )
                     aliases[current_command] = sorted(existing)
-        elif section == "Options":
+        elif section not in (None, "Usage", "Arguments", "Commands"):
             match = OPTION_LINE_RE.match(line)
             if match:
                 options.extend(OPTION_TOKEN_RE.findall(match.group(1)))

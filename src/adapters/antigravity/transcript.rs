@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -13,6 +14,8 @@ use crate::adapters::events::{
 };
 use crate::adapters::{RawMessage, RawSession};
 use crate::types::{FileEvidence, FileOperation, ParentLink, ParentRelation, Role, ThreadRole};
+
+type ExpectedToolOutputs = HashMap<i64, Vec<(usize, String, String)>>;
 
 pub(super) fn parse_antigravity_transcript(
     path: &Path,
@@ -45,6 +48,9 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
     let mut events = Vec::new();
     let mut subagent_parent_id: Option<String> = None;
     let mut saw_user_input = false;
+    let mut expected_outputs: ExpectedToolOutputs = HashMap::new();
+    let mut pending_calls: Vec<(String, String)> = Vec::new();
+    let mut answered_calls: HashSet<String> = HashSet::new();
 
     for (line_index, line) in reader.lines().enumerate() {
         let line = line?;
@@ -73,7 +79,10 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                     .and_then(|index| u32::try_from(index).ok()),
                 parser_version: EVENT_PARSER_VERSION,
             };
-            if source == "MODEL" && event_type == "PLANNER_RESPONSE" {
+            if event_type == "USER_INPUT" {
+                pending_calls.clear();
+            } else if source == "MODEL" && event_type == "PLANNER_RESPONSE" {
+                let mut current_calls = Vec::new();
                 for (index, call) in
                     v.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate()
                 {
@@ -85,6 +94,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                         continue;
                     };
                     let args = call.get("args");
+                    let call_id = format!("line:{line_index}:part:{index}");
                     let mut event = tool_call_event(
                         context(crate::adapters::sequence(events.len()), index),
                         name.to_string(),
@@ -92,6 +102,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                     );
                     event.kind = "tool_call".to_string();
                     event.target = None;
+                    event.tool_call_id = Some(call_id.clone());
                     let file = match name {
                         "replace_file_content" => Some(("TargetFile", FileOperation::Write)),
                         "view_file" => Some(("AbsolutePath", FileOperation::Read)),
@@ -135,17 +146,61 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                     }
                     event.attrs_json = Some(v.to_string());
                     events.push(event);
+                    current_calls.push((call_id, name.to_string()));
                 }
-            } else if source == "MODEL" && event_type == "GENERIC" {
-                let mut event = tool_result_event(
-                    context(crate::adapters::sequence(events.len()), 0),
-                    Some(event_type.to_string()),
-                    v.get("content").and_then(Value::as_str).map(str::to_string),
+                if current_calls.is_empty() {
+                    pending_calls.clear();
+                } else {
+                    if let Some(step_index) = v.get("step_index").and_then(Value::as_i64) {
+                        for (idx, (call_id, tool_name)) in current_calls.iter().enumerate() {
+                            if let Some(expected_step) = i64::try_from(idx + 1)
+                                .ok()
+                                .and_then(|offset| step_index.checked_add(offset))
+                            {
+                                expected_outputs.entry(expected_step).or_default().push((
+                                    line_index,
+                                    call_id.clone(),
+                                    tool_name.clone(),
+                                ));
+                            }
+                        }
+                    }
+                    pending_calls = current_calls;
+                }
+            } else if event_type == "GENERIC"
+                || (source == "MODEL" && event_type != "PLANNER_RESPONSE")
+            {
+                let paired = pair_antigravity_tool_output(
+                    &v,
+                    line_index,
+                    &expected_outputs,
+                    &pending_calls,
+                    &mut answered_calls,
                 );
-                event.kind = "native_record".to_string();
-                event.actor = "assistant".to_string();
-                event.attrs_json = Some(v.to_string());
-                events.push(event);
+                let summary = antigravity_output_summary(&v);
+                let status = antigravity_output_status(&v);
+                if let Some((call_id, tool_name)) = paired {
+                    let mut event = tool_result_event(
+                        context(crate::adapters::sequence(events.len()), 0),
+                        Some(tool_name),
+                        summary,
+                    );
+                    event.tool_call_id = Some(call_id);
+                    event.status = status;
+                    event.attrs_json = Some(v.to_string());
+                    events.push(event);
+                } else if source == "MODEL" && event_type == "GENERIC" {
+                    let mut event = tool_result_event(
+                        context(crate::adapters::sequence(events.len()), 0),
+                        Some(event_type.to_string()),
+                        summary,
+                    );
+                    event.kind = "native_record".to_string();
+                    event.actor = "assistant".to_string();
+                    event.status = status;
+                    event.attrs_json = Some(v.to_string());
+                    events.push(event);
+                }
             }
         }
         if event_type == "USER_INPUT" {
@@ -248,6 +303,77 @@ pub(super) fn extract_user_request(content: &str) -> String {
         return content.trim().to_string();
     };
     content[request_start..request_start + end].trim().to_string()
+}
+
+fn pair_antigravity_tool_output(
+    v: &Value,
+    line_index: usize,
+    expected_outputs: &ExpectedToolOutputs,
+    pending_calls: &[(String, String)],
+    answered_calls: &mut HashSet<String>,
+) -> Option<(String, String)> {
+    let mut best: Option<(usize, (&str, &str))> = None;
+    if let Some(step_index) = v.get("step_index").and_then(Value::as_i64)
+        && let Some(candidates) = expected_outputs.get(&step_index)
+    {
+        for (resp_line, call_id, tool_name) in candidates {
+            if answered_calls.contains(call_id) {
+                continue;
+            }
+            let gap = line_index.abs_diff(*resp_line);
+            if best.is_none_or(|(best_gap, _)| gap < best_gap) {
+                best = Some((gap, (call_id.as_str(), tool_name.as_str())));
+            }
+        }
+    }
+    let matched = best
+        .map(|(_, (call_id, tool_name))| (call_id.to_string(), tool_name.to_string()))
+        .or_else(|| pending_calls.iter().find(|(id, _)| !answered_calls.contains(id)).cloned())?;
+    answered_calls.insert(matched.0.clone());
+    Some(matched)
+}
+
+fn antigravity_has_error_value(v: &Value) -> bool {
+    match v.get("error") {
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Null) | None => false,
+        Some(_) => true,
+    }
+}
+
+fn antigravity_output_summary(v: &Value) -> Option<String> {
+    v.get("error")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .or_else(|| v.get("content").and_then(Value::as_str))
+        .map(str::to_string)
+}
+
+fn antigravity_output_status(v: &Value) -> Option<String> {
+    let has_error = antigravity_has_error_value(v);
+    let exit_code = v.get("exit_code").and_then(Value::as_i64);
+    match v.get("status").and_then(Value::as_str) {
+        Some("ERROR" | "INVALID") => Some("error".to_string()),
+        Some("CANCELED" | "CANCELLED") => Some("cancelled".to_string()),
+        Some("RUNNING") => Some("in_progress".to_string()),
+        Some("DONE") => {
+            if has_error || exit_code.is_some_and(|code| code != 0) {
+                Some("error".to_string())
+            } else {
+                Some("success".to_string())
+            }
+        }
+        _ => {
+            if has_error || exit_code.is_some_and(|code| code != 0) {
+                Some("error".to_string())
+            } else if exit_code == Some(0) {
+                Some("success".to_string())
+            } else {
+                None
+            }
+        }
+    }
 }
 
 fn parse_created_at(v: &Value) -> Option<i64> {

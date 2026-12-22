@@ -30,7 +30,7 @@ enum Commands {
         command: crate::remote::RemoteCommands,
     },
     #[command(about = "Search indexed coding sessions")]
-    Search(search_args::SearchArgs),
+    Search(Box<search_args::SearchArgs>),
     #[command(about = "Operate on indexed sessions")]
     Session {
         #[command(subcommand)]

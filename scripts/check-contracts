@@ -209,7 +209,7 @@ def main():
         if (ROOT / ".git").exists():
             assert isinstance(info.get("commit"), str) and len(info["commit"]) == 7 and all(c in "0123456789abcdef" for c in info["commit"]), info
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 42}, info
+        assert info["schemas"] == {"export_record": 7, "database": 43}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed
@@ -239,6 +239,10 @@ def main():
         assert project_scope == "/fixture/rx-project", listed
         hits = json.loads(run("search", "adapter", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert hits["sessions"][0]["id"] == session_id, hits
+        failed_calls = json.loads(run("search", "--failed", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
+        assert failed_calls["protocol_version"] == 2 and failed_calls["status"] == "error" and failed_calls["scan_complete"] is True, failed_calls
+        rejected_file_local = run("search", "--file", "src/parser.rs", "--local-only", success=False)
+        assert not rejected_file_local.stdout and "not supported" in rejected_file_local.stderr, rejected_file_local
         for with_scope in [False, True]:
             records = [json.loads(line) for line in run("export", "--source", "rx-agent", "--project", "all", *(["--with-scope"] if with_scope else [])).stdout.splitlines()]
             if with_scope:

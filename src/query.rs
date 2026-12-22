@@ -1,10 +1,11 @@
 mod aggregate_cli;
 mod file_history_cli;
+mod tool_calls_cli;
 
 use anyhow::Result;
 
 use crate::adapters;
-use crate::cli::search_args::SearchArgs;
+use crate::cli::search_args::{SearchArgs, SearchMode};
 use crate::db::search::{MessageHit, SearchEngine, SearchFilters, TimeBounds, TimeRange};
 use crate::db::store::Store;
 use crate::session::{self, SessionListFormat, SessionSort};
@@ -49,26 +50,34 @@ fn resolve_excluded_session(
 }
 
 pub(crate) fn run_search_args(args: &SearchArgs) -> Result<()> {
-    if args.file.is_some() {
-        return file_history_cli::run_file_history(args);
-    }
-    if args.count || args.group_by.is_some() {
-        return aggregate_cli::run_aggregate(args);
-    }
-    let match_mode = args.effective_match_mode(crate::db::search::MatchMode::Keywords);
-    let query = args
-        .query
-        .as_deref()
-        .filter(|q| !q.trim().is_empty())
-        .map(|q| if match_mode == crate::db::search::MatchMode::Regex { q } else { q.trim() })
-        .ok_or_else(|| {
-            anyhow::anyhow!("query is required unless --file, --count, or --group-by is specified")
-        })?;
-    if args.messages {
-        run_message_search(args, query)
-    } else {
-        anyhow::ensure!(args.role.is_none(), "--role requires --messages, --count, or --group-by");
-        run_search(args, query)
+    match args.resolve_mode()? {
+        SearchMode::FileHistory => file_history_cli::run_file_history(args),
+        SearchMode::ToolCalls => tool_calls_cli::run_tool_calls(args),
+        SearchMode::MessageAggregate => aggregate_cli::run_aggregate(args),
+        SearchMode::Messages => {
+            let match_mode = args.effective_match_mode(crate::db::search::MatchMode::Keywords);
+            let query =
+                args.query
+                    .as_deref()
+                    .filter(|q| !q.trim().is_empty())
+                    .map(|q| {
+                        if match_mode == crate::db::search::MatchMode::Regex { q } else { q.trim() }
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("query is required for message search"))?;
+            run_message_search(args, query)
+        }
+        SearchMode::Sessions => {
+            let match_mode = args.effective_match_mode(crate::db::search::MatchMode::Keywords);
+            let query =
+                args.query
+                    .as_deref()
+                    .filter(|q| !q.trim().is_empty())
+                    .map(|q| {
+                        if match_mode == crate::db::search::MatchMode::Regex { q } else { q.trim() }
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("query is required for session search"))?;
+            run_search(args, query)
+        }
     }
 }
 
