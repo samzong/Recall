@@ -40,9 +40,12 @@ impl App {
                 Some("Imported session: not resumable on this machine".to_string());
             return;
         }
-        let Some(command) =
-            session_action::command_for(source_action, &session.source, &session.source_id)
-        else {
+        let Some(command) = session_action::command_for(
+            source_action,
+            &session.source,
+            &session.source_id,
+            session.source_file_path.as_deref(),
+        ) else {
             self.status_message =
                 Some(format!("{} not supported for {}", source_action.title(), session.source));
             return;

@@ -110,13 +110,13 @@ For example, pass `{"query": "retries", "project": "acme/widget"}` to `search_me
 
 ## Supported coding tools
 
-Recall can index, search, and export conversations from these 45 sources. Subsequent syncs update the index incrementally.
+Recall can index, search, and export conversations from these 46 sources. Subsequent syncs update the index incrementally.
 Resume starts the original tool. Recall cannot resume Qoder CLI subagent sessions or Antigravity sessions stored only in `~/.gemini/antigravity-acp/`.
 Usage reports depend on the token counts each tool records.
 
 | Available in Recall | Tools |
 | --- | --- |
-| Search, resume, and usage | Amp, Antigravity CLI, Claude Code, CodeBuddy, CodeWhale, Codex, Copilot CLI, Crush, Devin, Droid, Gemini CLI, GJC, Goose, Grok, JetBrains Junie, Kilo Code, Kimchi, Kimi Code, MiniMax Code, MiMo Code, Mistral Vibe, Muse Code, OMP, OpenClaude, OpenCode, Pi, Prime Agent, Qoder CLI, Qwen Code, rx-agent, Senpi, StepCode, TRAE CLI, ZCode |
+| Search, resume, and usage | Amp, Antigravity CLI, Claude Code, CodeBuddy, CodeWhale, Codex, Copilot CLI, Crush, Devin, Droid, Gemini CLI, GJC, Goose, Grok, Hermes Agent, JetBrains Junie, Kilo Code, Kimchi, Kimi Code, MiniMax Code, MiMo Code, Mistral Vibe, Muse Code, OMP, OpenClaude, OpenCode, Pi, Prime Agent, Qoder CLI, Qwen Code, rx-agent, Senpi, StepCode, TRAE CLI, ZCode |
 | Search and usage, with resume for local CLI sessions only | Cline, Cursor. Editor sessions cannot resume through Recall. |
 | Search and usage, no resume | Antigravity desktop, Cherry Studio (Claude Agent sessions only), Copilot Chat, DeepSeek Harness, Roo, Warp, Zed |
 | Search and resume, no usage | Kiro, OpenHands |
@@ -128,6 +128,7 @@ Usage reports depend on the token counts each tool records.
 - Cherry Studio (`cherry-studio`) stores Claude Agent sessions in `Data/Agents/.claude/projects` under its data directory. Recall skips plain chats and other runtimes. Set `CHERRY_STUDIO_DATA_DIR` for portable installations. The defaults are `~/Library/Application Support/CherryStudio` on macOS, `${XDG_CONFIG_HOME:-~/.config}/CherryStudio` on Linux, and `%APPDATA%\CherryStudio` on Windows.
 - For CodeWhale, Recall reads `~/.codewhale/sessions` and legacy DeepSeek-TUI sessions in `~/.deepseek/sessions`. Recall prefers the CodeWhale copy of a duplicate session. An absolute `CODEWHALE_HOME` disables legacy discovery.
 - Recall skips Grok `subagent` and `subagent_resume` sessions.
+- Hermes Agent (`hermes-agent`) reads `state.db` from `$HERMES_HOME` (default `~/.hermes` on Unix or `%LOCALAPPDATA%\hermes` on Windows, with `HERMES_DATA_DIR_SUFFIX` appended) and each live named profile under `profiles/<name>/state.db`. Recall skips `source = 'tool'` sessions. Named-profile resume uses `hermes -p <name> --resume <id>`.
 - Mistral Vibe uses `$VIBE_HOME/logs/session` (default `~/.vibe/logs/session`). Recall reads legacy directories and unified stores.
 - For OpenClaude, Recall reads `~/.openclaude/projects` by default. `OPENCLAUDE_PROJECTS_DIR` takes precedence over `OPENCLAUDE_CONFIG_DIR`. A missing override directory produces an empty scan.
 - rx-agent uses `$RX_HOME/sessions` (default `~/.rx/sessions`). Recall reads version 1 logs across compaction checkpoints.
@@ -148,6 +149,7 @@ Recall reports recorded token counts. It does not estimate missing counts or dol
 - `recall usage --projects` and the Projects tab cover all indexed projects. To see only local sessions associated with one directory, run `recall usage --project <dir>`.
 - Qoder CLI requires nonzero token counts. Recall separates fresh input, cache reads, and cache writes when input totals include cached tokens.
 - Mistral Vibe records session totals without a breakdown by model or provider.
+- Hermes Agent usage reads `session_model_usage` (main-loop and auxiliary tasks) and adds only positive residuals from `sessions`. Reasoning tokens are subtracted from `output_tokens` so totals match Hermes Agent without double counting.
 - Grok reports usage in `updates.jsonl`. Recall reconciles interrupted turns with `unified.jsonl` and falls back to `_meta.totalTokens` when necessary. If all three records are missing, Recall omits usage for that turn.
 - Copilot Chat reports usage only when VS Code records token counts in replayed chat requests.
 - Cline uses separate token counts for VS Code tasks. For CLI sessions, Recall subtracts cache reads and writes from gross input.

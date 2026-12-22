@@ -66,6 +66,7 @@ ICONS: list[tuple[str, int, tuple[int, int, int]] | tuple[str, int, tuple[int, i
     ("copilotchat", 43, (94, 129, 172), "copilot"),
     ("agydesktop", 44, (56, 189, 248), "agy"),
     ("stepcode", 45, (104, 192, 255)),
+    ("hermes", 46, (201, 148, 62)),
 ]
 
 

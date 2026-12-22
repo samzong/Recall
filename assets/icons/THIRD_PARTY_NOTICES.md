@@ -59,6 +59,7 @@ identify third-party tools and do not imply affiliation or endorsement.
 | `senpi` | `senpi` | Reuses `pi` mark with distinct brand tint for Senpi (`code-yeongyu/senpi`) |
 | `stepcode` | `stepcode` | Simplified 3×3 stepped mark derived from StepCode (`stepfun-ai/Step-Code`, MIT) |
 | `rxagent` | `rx-agent` | Rx (`samzong/Rx`) |
+| `hermes` | `hermes-agent` | Simplified monochrome silhouette inspired by Hermes Agent (`NousResearch/hermes-agent`) |
 
 ## MIT License (icon packaging & build script)
 

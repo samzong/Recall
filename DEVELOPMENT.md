@@ -355,6 +355,44 @@ telemetry entries and replaces project paths with `/tmp/stepcode-project`.
 Live StepFun provider traffic, real spawned subagent transcripts, interactive TUI layout,
 and non-macOS platforms remain unverified.
 
+### Hermes Agent acceptance
+
+Use an isolated `HOME`, `HERMES_HOME`, and XDG directories with Hermes Agent
+v1.0.8 (`hermes`). Create a disposable project with `acceptance.txt` containing
+`HERMES_ACCEPTANCE_ALPHA`. Point `config.yaml` and `.env` inside `HERMES_HOME`
+at an OpenAI-compatible provider (for example `OPENAI_BASE_URL` and
+`OPENAI_API_KEY` matching `--base-url`). Run `hermes chat --yolo --ignore-rules
+-Q --source cli -q ...` to read `acceptance.txt`, run `pwd` with `terminal`,
+replace the marker with `HERMES_ACCEPTANCE_BETA` using `patch` or `write_file`,
+and reply `HERMES_RECALL_DONE`. Run `hermes chat --resume <session_id>` and
+confirm `HERMES_RECALL_RESUMED`. Stop the isolated gateway when finished.
+
+With the same `HERMES_HOME` and isolated Recall XDG directories, run:
+
+```bash
+target/debug/recall sync --source hermes-agent --project all
+target/debug/recall session list --source hermes-agent --project all --format json
+target/debug/recall search HERMES_RECALL_DONE --source hermes-agent --project all
+target/debug/recall session show --source hermes-agent --source-id "$session_id" --include metadata,messages,usage,events --format json
+target/debug/recall session export --source hermes-agent --source-id "$session_id" --include metadata,messages,usage,events --reject-secrets
+target/debug/recall usage --source hermes-agent --project all --json
+target/debug/recall session resume --source hermes-agent --source-id "$session_id" --print-command
+```
+
+Discovery follows `HERMES_HOME` (if it points at `<root>/profiles/<name>`, only
+that profile's `state.db` is scanned; otherwise `<root>/state.db` and live
+sorted `<root>/profiles/<name>/state.db`, skipping `default`, hidden entries,
+and `.deleted` tombstones). When `HERMES_HOME` is unset, Recall uses
+`~/.hermes` on Unix or `%LOCALAPPDATA%\hermes` on Windows with
+`HERMES_DATA_DIR_SUFFIX` appended. Recall opens every `state.db` read-only.
+
+The fixture in `tests/fixtures/hermes-agent/session.json` came from a real
+macOS arm64 Hermes Agent v1.0.8 (schema v35) session on 2026-12-22, with
+temporary paths and the provider URL replaced. Delete the temporary Hermes
+runtime, project, and Recall index after validation. Linux, Windows, live
+multi-profile gateway sessions, and interactive TUI layout need separate
+validation.
+
 ## CI
 
 Follow the [CI guide](docs/ci.md) to install the tools. Before you push, run `make check`.
