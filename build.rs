@@ -16,8 +16,7 @@ fn main() {
         return;
     };
     let root = PathBuf::from(manifest_dir);
-    let commit = resolve_git_commit(&root).or_else(|| resolve_git_cli(&root));
-    if let Some(short) = commit {
+    if let Some(short) = resolve_git_commit(&root) {
         println!("cargo:rustc-env=RECALL_GIT_COMMIT={short}");
     }
 }
@@ -68,13 +67,13 @@ fn resolve_git_commit(root: &Path) -> Option<String> {
         }
         watch_if_exists(&packed_refs);
 
-        if let Some(sha) = read_ref_sha(&local_ref).or_else(|| read_ref_sha(&shared_ref)) {
-            return Some(sha);
-        }
-        return read_packed_ref_sha(&packed_refs, ref_name);
+        return read_ref_sha(&local_ref)
+            .or_else(|| read_ref_sha(&shared_ref))
+            .or_else(|| read_packed_ref_sha(&packed_refs, ref_name))
+            .or_else(|| resolve_git_cli(&git_dir));
     }
 
-    normalize_hex_commit(trimmed)
+    normalize_hex_commit(trimmed).or_else(|| resolve_git_cli(&git_dir))
 }
 
 fn resolve_path(base: &Path, raw: &str) -> PathBuf {
@@ -103,10 +102,10 @@ fn read_packed_ref_sha(packed_refs: &Path, target_ref: &str) -> Option<String> {
     None
 }
 
-fn resolve_git_cli(root: &Path) -> Option<String> {
+fn resolve_git_cli(git_dir: &Path) -> Option<String> {
     let output = Command::new("git")
+        .env("GIT_DIR", git_dir)
         .args(["rev-parse", "--verify", "HEAD"])
-        .current_dir(root)
         .output()
         .ok()?;
     if !output.status.success() {
