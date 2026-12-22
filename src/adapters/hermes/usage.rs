@@ -151,6 +151,22 @@ pub(super) fn append_summary_usage(
         (session.tokens.clone(), false, format!("session_summary:{}", session.id))
     };
 
+    let raw_input = tokens.input;
+    let raw_output = tokens.output;
+    let raw_cache_read = tokens.cache_read;
+    let raw_cache_write = tokens.cache_write;
+    let raw_reasoning = tokens.reasoning;
+    let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens) =
+        tokens.into_disjoint();
+    if input_tokens == 0
+        && output_tokens == 0
+        && cache_read_tokens == 0
+        && cache_write_tokens == 0
+        && reasoning_tokens == 0
+    {
+        return;
+    }
+
     let timestamp = session.effective_updated_at().or(session.started_at).unwrap_or(0);
     let model = non_empty(session.model.as_deref()).unwrap_or("unknown").to_string();
     let provider = non_empty(session.billing_provider.as_deref()).unwrap_or("unknown").to_string();
@@ -160,16 +176,14 @@ pub(super) fn append_summary_usage(
         "billing_base_url": session.billing_base_url,
         "billing_mode": session.billing_mode,
         "api_call_count": session.api_call_count,
-        "input_tokens": tokens.input,
-        "output_tokens": tokens.output,
-        "cache_read_tokens": tokens.cache_read,
-        "cache_write_tokens": tokens.cache_write,
-        "reasoning_tokens": tokens.reasoning,
+        "input_tokens": raw_input,
+        "output_tokens": raw_output,
+        "cache_read_tokens": raw_cache_read,
+        "cache_write_tokens": raw_cache_write,
+        "reasoning_tokens": raw_reasoning,
         "source": if is_derived { "sessions_residual" } else { "sessions_summary" },
     })
     .to_string();
-    let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens) =
-        tokens.into_disjoint();
     let event_seq = u32::try_from(usage_events.len()).unwrap_or(u32::MAX);
     let base = if is_derived {
         RawUsageEvent::derived(event_key, event_seq, timestamp, USAGE_PARSER_VERSION)

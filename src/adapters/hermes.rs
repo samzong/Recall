@@ -47,6 +47,9 @@ impl SourceAdapter for HermesAdapter {
     }
 
     fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
+        if source_id.is_empty() || source_id.starts_with(['-', '@']) {
+            return None;
+        }
         Some(ResumeCommand::new("hermes", &["--resume", source_id]))
     }
 
@@ -55,6 +58,9 @@ impl SourceAdapter for HermesAdapter {
         source_id: &str,
         source_file_path: Option<&str>,
     ) -> Option<ResumeCommand> {
+        if source_id.is_empty() || source_id.starts_with(['-', '@']) {
+            return None;
+        }
         if let Some(profile) =
             source_file_path.and_then(|path| profile_name_from_db_path(Path::new(path)))
         {

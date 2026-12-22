@@ -12,17 +12,21 @@ use crate::types::{ParentRelation, ThreadRole, TokenSource};
 #[test]
 fn discovers_default_and_named_profiles_and_skips_deleted() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join(".hermes");
-    let coder = root.join("profiles/coder");
-    let alpha = root.join("profiles/alpha");
-    let default_profile = root.join("profiles/default");
-    let removed = root.join("profiles/removed");
+    let root = if cfg!(windows) {
+        dir.path().join("AppData").join("Local").join("hermes")
+    } else {
+        dir.path().join(".hermes")
+    };
+    let coder = root.join("profiles").join("coder");
+    let alpha = root.join("profiles").join("alpha");
+    let default_profile = root.join("profiles").join("default");
+    let removed = root.join("profiles").join("removed");
     for path in [&root, &coder, &alpha, &default_profile, &removed] {
         fs::create_dir_all(path).unwrap();
         fs::write(path.join("state.db"), []).unwrap();
     }
-    fs::create_dir_all(root.join("profiles/.deleted")).unwrap();
-    fs::write(root.join("profiles/.deleted/removed"), b"deleted\n").unwrap();
+    fs::create_dir_all(root.join("profiles").join(".deleted")).unwrap();
+    fs::write(root.join("profiles").join(".deleted").join("removed"), b"deleted\n").unwrap();
 
     let discovered = discover_db_paths(None, Some(dir.path()), None, "");
     assert_eq!(
@@ -33,7 +37,11 @@ fn discovers_default_and_named_profiles_and_skips_deleted() {
     let scoped = discover_db_paths(Some(&coder), Some(dir.path()), None, "");
     assert_eq!(scoped, vec![coder.join("state.db")]);
 
-    let suffixed_root = dir.path().join(".hermes-dev");
+    let suffixed_root = if cfg!(windows) {
+        dir.path().join("AppData").join("Local").join("hermes-dev")
+    } else {
+        dir.path().join(".hermes-dev")
+    };
     fs::create_dir_all(&suffixed_root).unwrap();
     fs::write(suffixed_root.join("state.db"), []).unwrap();
     assert_eq!(
@@ -63,6 +71,13 @@ fn resume_and_start_commands_handle_profiles_and_dash_prompts() {
     assert_eq!(
         adapter.start_command("-leading".into()).unwrap().args,
         vec!["chat", "--query=-leading"]
+    );
+    assert!(adapter.resume_command("").is_none());
+    assert!(adapter.resume_command("-bad").is_none());
+    assert!(
+        adapter
+            .resume_command_for_session("@bad", Some("/Users/x/.hermes/profiles/coder/state.db"))
+            .is_none()
     );
 }
 

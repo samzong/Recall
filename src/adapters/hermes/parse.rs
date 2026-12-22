@@ -208,7 +208,7 @@ pub(super) fn load_visible_message_counts(
              WHERE m.session_id IN ({placeholders})
                AND m.role IN ('user', 'assistant')
                AND {visibility}
-               AND NULLIF(TRIM(COALESCE(m.content, '')), '') IS NOT NULL
+               AND NULLIF(TRIM(COALESCE(m.content, ''), char(9, 10, 11, 12, 13, 32)), '') IS NOT NULL
              GROUP BY m.session_id"
         );
         let mut stmt = conn.prepare(&sql)?;
