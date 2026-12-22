@@ -1,6 +1,63 @@
 # Changelog
 
 
+## [1.3.0-rc.1](https://github.com/samzong/Recall/compare/v1.2.0...v1.3.0-rc.1) (2026-12-22)
+
+
+[Back up your index](https://github.com/samzong/Recall/blob/v1.3.0-rc.1/README.md#back-up-and-restore-the-index) before you run this candidate. Recall 1.2.0 cannot open the upgraded index.
+To return to 1.2.0, restore the backup. Changes after the backup stay in the newer index.
+
+### Features
+
+* **website:** publish the Recall blog and linked command guides ([#565](https://github.com/samzong/Recall/issues/565))
+* **tui:** show agent icons in the usage dashboard ([#569](https://github.com/samzong/Recall/issues/569))
+* **website:** showcase Recall in a terminal interface ([#570](https://github.com/samzong/Recall/issues/570))
+* **tui:** show agent icons in handoff and selection popups ([#573](https://github.com/samzong/Recall/issues/573))
+* **scope:** support multi-repo project groups in search, TUI, MCP and usage ([#619](https://github.com/samzong/Recall/issues/619))
+* **mcp:** trim default responses before budget fit and reject unknown fields ([#622](https://github.com/samzong/Recall/issues/622))
+* **search:** add message filters, covering indexes, and inline context ([#623](https://github.com/samzong/Recall/issues/623))
+* **search:** add message aggregation and cli file-history parity ([#624](https://github.com/samzong/Recall/issues/624))
+* **search:** add bounded regex matching across cli and mcp ([#625](https://github.com/samzong/Recall/issues/625))
+
+
+### Fixes
+
+* **pages:** reuse the build artifact when retrying a deployment ([#561](https://github.com/samzong/Recall/issues/561))
+* **session:** isolate restored aliases and refresh usage ownership ([#581](https://github.com/samzong/Recall/issues/581))
+* **sync:** check database values and restore failed unit updates ([#592](https://github.com/samzong/Recall/issues/592))
+* **release:** require archive execution and inspect glibc versions ([#600](https://github.com/samzong/Recall/issues/600))
+* **sync:** release unscheduled FSEvents streams without invalidation ([#609](https://github.com/samzong/Recall/issues/609))
+* **ci:** use Node 24 actions for artifacts and Pages ([#615](https://github.com/samzong/Recall/issues/615))
+* **scope:** harden project group defaults, local_root fallback, validation and docs ([#620](https://github.com/samzong/Recall/issues/620))
+
+
+### Performance
+
+* **tui:** speed up startup, search and conversation loading ([#575](https://github.com/samzong/Recall/issues/575))
+* **sync:** speed up incremental and single-session indexing ([#614](https://github.com/samzong/Recall/issues/614))
+
+
+### Refactors
+
+* remove unreachable Rust branches and unused website code ([#574](https://github.com/samzong/Recall/issues/574))
+* **core:** remove duplicate adapter, search and TUI code ([#576](https://github.com/samzong/Recall/issues/576))
+* **adapters:** unify scan dispatch and remove unused full scans ([#577](https://github.com/samzong/Recall/issues/577))
+* **sync:** simplify session writes, restore and remote transfers ([#579](https://github.com/samzong/Recall/issues/579))
+* **events:** simplify file history and evidence paging ([#582](https://github.com/samzong/Recall/issues/582))
+* **adapters:** share usage and tool event parsing across session formats ([#583](https://github.com/samzong/Recall/issues/583))
+* **db:** share usage ownership and rollup calculations ([#584](https://github.com/samzong/Recall/issues/584))
+* **adapters:** check numeric bounds and simplify session parsing ([#593](https://github.com/samzong/Recall/issues/593))
+* **adapters:** check session data and isolate Gemini home tests ([#594](https://github.com/samzong/Recall/issues/594))
+* **core:** check numeric bounds and replace share files atomically ([#599](https://github.com/samzong/Recall/issues/599))
+* **core:** replace chrono with jiff and upgrade rmcp ([#603](https://github.com/samzong/Recall/issues/603))
+
+
+### Documentation
+
+* **website:** add the Recall Intelligence blog post ([#568](https://github.com/samzong/Recall/issues/568))
+* **ci:** document required checks on the default branch ([#612](https://github.com/samzong/Recall/issues/612))
+
+
 ## [1.2.1-rc.1](https://github.com/samzong/Recall/compare/v1.2.0...v1.2.1-rc.1) (2026-12-21)
 
 
