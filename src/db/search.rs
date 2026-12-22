@@ -1,12 +1,20 @@
 use std::fmt::Write as _;
 mod file_history;
+mod filters;
 mod fts;
+mod literal;
+mod neighbors;
 mod query;
 #[cfg(test)]
 pub(crate) use file_history::FileHistoryMatch;
 pub(crate) use file_history::{
     FileHistoryCoverage, FileHistoryEvidence, FileHistoryQuery, FileHistoryTarget,
 };
+pub(crate) use filters::{
+    MatchMode, MessageRoleFilter, TimeBounds, apply_session_time_bounds, parse_thread_role_str,
+    register_search_functions,
+};
+pub(crate) use neighbors::{MAX_AROUND_NEIGHBORS, NeighborExcerpt};
 use query::{apply_filters, apply_target_path_match, qualified_session_columns};
 
 use std::collections::HashMap;
@@ -26,8 +34,16 @@ pub(crate) struct SearchEngine<'a> {
 pub(crate) struct SearchFilters {
     pub(crate) sources: Option<Vec<String>>,
     pub(crate) time_range: TimeRange,
+    pub(crate) time_bounds: TimeBounds,
     pub(crate) scope: ProjectScope,
     pub(crate) thread_role: Option<ThreadRoleFilter>,
+    pub(crate) role: Option<MessageRoleFilter>,
+    pub(crate) exclude: Vec<String>,
+    pub(crate) match_mode: MatchMode,
+    pub(crate) session_ids: Option<Vec<String>>,
+    pub(crate) or_queries: Vec<String>,
+    pub(crate) per_session_limit: Option<u32>,
+    pub(crate) around: u32,
     pub(crate) excluded_session_id: Option<String>,
 }
 
@@ -37,9 +53,29 @@ impl SearchFilters {
             scope,
             sources: None,
             time_range: TimeRange::All,
+            time_bounds: TimeBounds::default(),
             thread_role: None,
+            role: None,
+            exclude: Vec::new(),
+            match_mode: MatchMode::Keywords,
+            session_ids: None,
+            or_queries: Vec::new(),
+            per_session_limit: None,
+            around: 0,
             excluded_session_id: None,
         }
+    }
+
+    pub(crate) fn has_advanced_filters(&self) -> bool {
+        !self.time_bounds.is_empty()
+            || self.role.is_some()
+            || self.thread_role.is_some()
+            || !self.exclude.is_empty()
+            || self.match_mode != MatchMode::Keywords
+            || self.session_ids.is_some()
+            || !self.or_queries.is_empty()
+            || self.per_session_limit.is_some()
+            || self.around > 0
     }
 }
 
@@ -152,6 +188,10 @@ pub(crate) struct MessageHit {
     pub(crate) excerpt: String,
     pub(crate) locations: Vec<crate::host::Location>,
     pub(crate) alternative_versions: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) context_before: Vec<NeighborExcerpt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) context_after: Vec<NeighborExcerpt>,
 }
 
 impl<'a> SearchEngine<'a> {
@@ -322,6 +362,9 @@ fn message_excerpt(marked: &str) -> String {
     }
     excerpt
 }
+
+#[cfg(test)]
+mod filter_tests;
 
 #[cfg(test)]
 mod punctuation_tests;

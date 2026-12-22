@@ -6,6 +6,10 @@ use crate::event_evidence::EvidencePart;
 
 const SOURCE_CORRUPTION_ERR: &str = "invalid source parameter: nested call_mcp_tool argument serialization corrupted this value. Do NOT retry the same payload unchanged; pass a comma-separated string such as \"codex,claude-code\".";
 
+const LIST_CORRUPTION_ERR: &str = "invalid list parameter: nested call_mcp_tool argument serialization corrupted this value. Do NOT retry the same payload unchanged; pass a plain delimited string or omit the parameter.";
+
+const EMPTY_SESSION_IDS_ERR: &str = "invalid session_ids parameter: pass at least one non-empty session_id or omit session_ids. Do NOT retry the same payload unchanged.";
+
 const OPAQUE_TOKEN_ERR: &str = "invalid opaque parameter: nested call_mcp_tool argument serialization corrupted cursor or event_ref. Copy the exact opaque JSON string from the previous response or run the recall CLI instead. Do NOT retry the same payload unchanged.";
 
 pub(super) fn deserialize_opt_u32<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
@@ -160,6 +164,101 @@ fn parse_source_array(items: &[Value]) -> Result<String, &'static str> {
         joined.push(trimmed);
     }
     Ok(joined.join(","))
+}
+
+pub(super) fn deserialize_opt_csv_list<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    match Value::deserialize(deserializer)? {
+        Value::Null => Ok(None),
+        Value::String(text) => parse_session_id_csv(&text).map(Some).map_err(de::Error::custom),
+        Value::Array(items) => parse_strict_id_array(&items).map(Some).map_err(de::Error::custom),
+        Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
+            Err(de::Error::custom(LIST_CORRUPTION_ERR))
+        }
+    }
+}
+
+pub(super) fn deserialize_opt_lines_list<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    match Value::deserialize(deserializer)? {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(parse_free_text_lines(&text)),
+        Value::Array(items) => parse_free_text_array(&items).map(Some).map_err(de::Error::custom),
+        Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
+            Err(de::Error::custom(LIST_CORRUPTION_ERR))
+        }
+    }
+}
+
+fn parse_session_id_csv(text: &str) -> Result<Vec<String>, &'static str> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(EMPTY_SESSION_IDS_ERR);
+    }
+    if matches!(trimmed, "true" | "false" | "null") || trimmed.starts_with('{') {
+        return Err(LIST_CORRUPTION_ERR);
+    }
+    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        let items: Vec<Value> = serde_json::from_str(trimmed).map_err(|_| LIST_CORRUPTION_ERR)?;
+        return parse_strict_id_array(&items);
+    }
+    let values: Vec<String> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect();
+    if values.is_empty() { Err(EMPTY_SESSION_IDS_ERR) } else { Ok(values) }
+}
+
+fn parse_strict_id_array(items: &[Value]) -> Result<Vec<String>, &'static str> {
+    if items.is_empty() {
+        return Err(LIST_CORRUPTION_ERR);
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::String(text) = item else {
+            return Err(LIST_CORRUPTION_ERR);
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() || matches!(trimmed, "true" | "false" | "null" | "[]" | "{}") {
+            return Err(LIST_CORRUPTION_ERR);
+        }
+        out.push(trimmed.to_string());
+    }
+    Ok(out)
+}
+
+fn parse_free_text_lines(text: &str) -> Option<Vec<String>> {
+    let values: Vec<String> =
+        text.lines().map(str::trim).filter(|item| !item.is_empty()).map(str::to_string).collect();
+    if values.is_empty() { None } else { Some(values) }
+}
+
+fn parse_free_text_array(items: &[Value]) -> Result<Vec<String>, &'static str> {
+    if items.is_empty() {
+        return Err(LIST_CORRUPTION_ERR);
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::String(text) = item else {
+            return Err(LIST_CORRUPTION_ERR);
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err(LIST_CORRUPTION_ERR);
+        }
+        out.push(trimmed.to_string());
+    }
+    Ok(out)
 }
 
 pub(super) fn deserialize_opt_opaque_json<'de, D>(

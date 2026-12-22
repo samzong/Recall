@@ -27,7 +27,7 @@ pub(crate) fn run(format: InfoFormat) -> Result<()> {
     let labels = adapters::source_labels();
     let mut config = AppConfig::load()?;
     config.normalize_sources(&labels);
-    let store = Store::open()?;
+    let store = Store::open_for_read()?;
     let source_stats = store.indexed_source_stats()?;
     let remote = crate::remote::load_settings()?;
 

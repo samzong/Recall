@@ -31,7 +31,13 @@ fn mixed_language_session_candidates_are_fused_before_limit() {
     assert!(hits.iter().any(|hit| hit.session_id == "z-both"));
     let single = engine.fts_search("技术路线", &filters(), Some(5)).unwrap();
     let direct = engine
-        .fts_table_search("messages_fts_trigram", "\"技术路线\"".into(), &filters(), Some(5))
+        .fts_table_search(
+            "messages_fts_trigram",
+            "\"技术路线\"".into(),
+            &filters(),
+            Some(5),
+            &super::query::ExtraAllPredicates::default(),
+        )
         .unwrap();
     assert_eq!(
         single.iter().map(|h| &h.session_id).collect::<Vec<_>>(),

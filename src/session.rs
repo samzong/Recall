@@ -31,7 +31,7 @@ use detail::*;
 pub(crate) use export::write_file_atomically;
 use export::*;
 use forget::{cmd_session_forget, cmd_session_unforget};
-pub(crate) use list::run_session_list;
+pub(crate) use list::{print_search_results_json, run_session_list};
 use retract::cmd_session_retract;
 
 pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {

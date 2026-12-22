@@ -61,7 +61,7 @@ pub(super) fn tokenize_query(query: &str) -> Vec<String> {
         .collect()
 }
 
-fn fts5_term(token: &str, prefix: bool) -> String {
+pub(super) fn fts5_term(token: &str, prefix: bool) -> String {
     let mut term = String::from("\"");
     term.push_str(&token.replace('"', "\"\""));
     term.push('"');
@@ -71,27 +71,31 @@ fn fts5_term(token: &str, prefix: bool) -> String {
     term
 }
 
-pub(super) fn trigram_fts5_query(tokens: &[String]) -> String {
+pub(super) fn trigram_fts5_query(tokens: &[String], require_all: bool) -> String {
+    let joiner = if require_all { " AND " } else { " OR " };
     tokens
         .iter()
         .filter(|token| token_uses_trigram(token))
         .map(|token| fts5_term(token, false))
         .collect::<Vec<_>>()
-        .join(" OR ")
+        .join(joiner)
 }
 
-pub(super) fn unicode61_fts5_query(tokens: &[String]) -> String {
+pub(super) fn unicode61_fts5_query(tokens: &[String], require_all: bool) -> String {
+    let joiner = if require_all { " AND " } else { " OR " };
     let last = tokens.len().saturating_sub(1);
     tokens
         .iter()
         .enumerate()
-        .filter(|(_, token)| !token_uses_trigram(token))
+        .filter(|(_, token)| {
+            !token_uses_trigram(token) && (!require_all || !is_short_cjk_token(token))
+        })
         .map(|(index, token)| {
-            let prefix = index == last && token.chars().count() >= 2;
+            let prefix = !require_all && index == last && token.chars().count() >= 2;
             fts5_term(token, prefix)
         })
         .collect::<Vec<_>>()
-        .join(" OR ")
+        .join(joiner)
 }
 
 pub(super) fn token_uses_trigram(token: &str) -> bool {
@@ -140,14 +144,60 @@ pub(super) fn apply_short_cjk(
     params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
     param_idx: &mut usize,
     tokens: &[String],
+    require_all: bool,
 ) {
     let mut clauses = Vec::new();
     for token in tokens {
-        clauses.push(format!("INSTR(LOWER(m.content), ?{}) > 0", *param_idx));
+        clauses.push(format!("recall_contains_ci(m.content, ?{})", *param_idx));
         params.push(Box::new(token.clone()));
         *param_idx += 1;
     }
-    let _formatted = write!(sql, " AND ({})", clauses.join(" OR "));
+    let joiner = if require_all { " AND " } else { " OR " };
+    let _formatted = write!(sql, " AND ({})", clauses.join(joiner));
+}
+
+#[derive(Default)]
+pub(super) struct ExtraAllPredicates<'a> {
+    pub(super) trigram_fts: Option<&'a str>,
+    pub(super) short_cjk: &'a [String],
+}
+
+impl ExtraAllPredicates<'_> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.trigram_fts.is_none() && self.short_cjk.is_empty()
+    }
+}
+
+pub(super) fn apply_extra_all_predicates(
+    conn: &rusqlite::Connection,
+    sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    param_idx: &mut usize,
+    extra: &ExtraAllPredicates<'_>,
+) -> anyhow::Result<()> {
+    if let Some(trigram_q) = extra.trigram_fts {
+        write!(
+            sql,
+            " AND m.id IN (SELECT rowid FROM messages_fts_trigram WHERE messages_fts_trigram MATCH ?{})",
+            *param_idx
+        )?;
+        params.push(Box::new(trigram_q.to_string()));
+        *param_idx += 1;
+    }
+    if !extra.short_cjk.is_empty() {
+        if crate::db::short_index::ready(conn)? {
+            write!(
+                sql,
+                " AND m.id IN (SELECT rowid FROM messages_fts_short WHERE messages_fts_short MATCH ?{})",
+                *param_idx
+            )?;
+            params.push(Box::new(crate::db::short_index::query_mode(extra.short_cjk, true)));
+            *param_idx += 1;
+        } else {
+            apply_short_cjk(sql, params, param_idx, extra.short_cjk, true);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn apply_session_candidates(

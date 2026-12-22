@@ -21,8 +21,25 @@ pub(crate) struct SessionListArgs {
     pub(crate) query: Option<String>,
     #[arg(long, help = "Filter by comma-separated source ids or labels")]
     pub(crate) source: Option<String>,
-    #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
+    #[arg(
+        long,
+        value_parser = crate::query::parse_time_range_arg,
+        conflicts_with_all = ["since", "until"],
+        help = "Filter by time range"
+    )]
     pub(crate) time: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "time",
+        help = "Inclusive lower active-time bound: today, <N>h, <N>d, week, month, YYYY-MM-DD, or RFC3339"
+    )]
+    pub(crate) since: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "time",
+        help = "Exclusive upper active-time bound: today, <N>h, <N>d, week, month, YYYY-MM-DD, or RFC3339"
+    )]
+    pub(crate) until: Option<String>,
     #[arg(long, help = "Filter by a path, owner/repo, a remote URL, or all")]
     pub(crate) project: Option<String>,
     #[arg(long, value_enum, help = "Filter by topology thread role")]

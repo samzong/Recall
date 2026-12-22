@@ -18,8 +18,10 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
     let sources = adapters::source_labels();
     let resolved_source = resolve_source_filter(source_filter, &sources)?;
     let time_range = parse_time_range(time_filter)?;
+    let time_bounds =
+        crate::db::search::TimeBounds::parse(args.since.as_deref(), args.until.as_deref())?;
 
-    let store = Store::open()?;
+    let store = if sync { Store::open()? } else { Store::open_for_read()? };
     let scope = store.resolve_scope(project_filter)?.announce();
 
     if sync {
@@ -36,6 +38,7 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
         let filters = SearchFilters {
             sources: resolved_source.clone(),
             time_range,
+            time_bounds,
             thread_role,
             ..SearchFilters::new(scope.clone())
         };
@@ -55,9 +58,10 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
             SessionSort::Updated => SessionListSort::Updated,
         };
         store
-            .list_indexed_sessions(
+            .list_indexed_sessions_with_bounds(
                 resolved_source.as_deref(),
                 time_range,
+                time_bounds,
                 &scope,
                 thread_role,
                 effective_limit,
@@ -69,7 +73,11 @@ pub(crate) fn run_session_list(args: &SessionListArgs) -> Result<()> {
             .collect::<Vec<_>>()
     };
 
-    let rows = merge_team_rows(rows, query, &scope, source_filter, args, effective_limit);
+    let rows = if time_bounds.is_empty() {
+        merge_team_rows(rows, query, &scope, source_filter, args, effective_limit)
+    } else {
+        rows
+    };
 
     match format {
         SessionListFormat::Table => print_session_list_table(&rows, &sources),
@@ -96,7 +104,7 @@ fn merge_team_rows(
 ) -> Vec<SessionListRow> {
     if args.local_only
         || args.offset > 0
-        || args.thread_role == Some(crate::db::search::ThreadRoleFilter::Subagent)
+        || args.thread_role.is_some()
         || (query.is_none() && args.sort == Some(SessionSort::Oldest))
     {
         return rows;
@@ -169,6 +177,41 @@ fn print_session_list_table(rows: &[SessionListRow], sources: &[(String, String)
             println!("  match: {}", snippet.chars().take(160).collect::<String>());
         }
     }
+}
+
+pub(crate) fn print_search_results_json(
+    store: &Store,
+    results: &[crate::types::SearchResult],
+    sources: &[(String, String)],
+    args: &crate::cli::search_args::SearchArgs,
+    scope: &ProjectScope,
+    limit: usize,
+) -> Result<()> {
+    let rows: Vec<SessionListRow> = results
+        .iter()
+        .map(|result| SessionListRow {
+            session: result.session.clone(),
+            snippet: result.snippet.clone(),
+            is_team: false,
+        })
+        .collect();
+    let list_args = SessionListArgs {
+        query: Some(args.query.clone()),
+        source: args.source.clone(),
+        time: args.time.clone(),
+        since: args.since.clone(),
+        until: args.until.clone(),
+        project: args.project.clone(),
+        thread_role: args.thread_role,
+        limit,
+        offset: 0,
+        all: false,
+        sync: false,
+        local_only: args.local_only,
+        sort: Some(SessionSort::Relevance),
+        format: SessionListFormat::Json,
+    };
+    print_session_list_json(store, &rows, sources, &list_args, scope)
 }
 
 fn print_session_list_json(

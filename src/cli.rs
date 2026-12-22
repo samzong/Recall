@@ -1,4 +1,5 @@
 mod export_args;
+pub(crate) mod search_args;
 pub(crate) mod session_args;
 pub(crate) mod usage_args;
 
@@ -29,24 +30,7 @@ enum Commands {
         command: crate::remote::RemoteCommands,
     },
     #[command(about = "Search indexed coding sessions")]
-    Search {
-        #[arg(help = "Search query text")]
-        query: String,
-        #[arg(long, help = "Filter by comma-separated source ids or labels")]
-        source: Option<String>,
-        #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
-        time: Option<String>,
-        #[arg(long, help = "Filter by a path, owner/repo, a remote URL, @group, or all")]
-        project: Option<String>,
-        #[arg(long, value_enum, default_value_t = crate::query::SearchFormat::Text)]
-        format: crate::query::SearchFormat,
-        #[arg(long, help = "Return keyword matches with message sequence anchors")]
-        messages: bool,
-        #[arg(long, requires = "messages", help = "Search within one Recall session")]
-        session_id: Option<String>,
-        #[arg(long, requires = "messages", value_parser = clap::value_parser!(u32).range(1..=50), help = "Maximum message matches (default 10, maximum 50)")]
-        limit: Option<u32>,
-    },
+    Search(search_args::SearchArgs),
     #[command(about = "Operate on indexed sessions")]
     Session {
         #[command(subcommand)]
@@ -314,36 +298,7 @@ pub(crate) fn run() -> Result<()> {
         }
         Some(Commands::BenchDumpSessions) => crate::bench::dump_sessions()?,
         Some(Commands::ScheduledRun(args)) => schedule::run_scheduled(args)?,
-        Some(Commands::Search {
-            query,
-            source,
-            time,
-            project,
-            format,
-            messages,
-            session_id,
-            limit,
-        }) => {
-            if messages {
-                crate::query::run_message_search(
-                    &query,
-                    source.as_deref(),
-                    time.as_deref(),
-                    project.as_deref(),
-                    session_id.as_deref(),
-                    limit.unwrap_or(10) as usize,
-                    format,
-                )?;
-            } else {
-                crate::query::run_search(
-                    &query,
-                    source.as_deref(),
-                    time.as_deref(),
-                    project.as_deref(),
-                    format,
-                )?;
-            }
-        }
+        Some(Commands::Search(args)) => crate::query::run_search_args(&args)?,
         Some(Commands::Usage(args)) => crate::usage::run_cli(args)?,
         Some(Commands::Export(args)) => args.run()?,
         Some(Commands::Import { file, dry_run }) => crate::import::run_cli(&file, dry_run)?,

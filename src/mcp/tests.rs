@@ -1,6 +1,7 @@
 mod discovery;
 mod evidence;
 mod file_history;
+mod filters;
 mod inline_budget;
 mod read_session;
 
