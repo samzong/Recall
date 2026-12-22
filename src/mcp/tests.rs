@@ -319,7 +319,7 @@ fn mcp_deserializers_accept_dual_forms_preserve_schemas_and_block_corrupted_retr
         let m_args: SearchMessagesArgs =
             serde_json::from_value(serde_json::json!({"query": "hello", "source": raw_source}))
                 .unwrap();
-        assert_eq!(m_args.search.source.as_deref(), Some("codex,claude-code"));
+        assert_eq!(m_args.source.as_deref(), Some("codex,claude-code"));
     }
 
     let fh_args: FileHistoryArgs = serde_json::from_value(serde_json::json!({
@@ -412,6 +412,48 @@ fn mcp_deserializers_accept_dual_forms_preserve_schemas_and_block_corrupted_retr
         let err = serde_json::from_value::<FileHistoryArgs>(payload).unwrap_err().to_string();
         assert!(err.contains("Do NOT retry"));
     }
+
+    for name in [
+        "search_sessions",
+        "search_messages",
+        "list_recent_sessions",
+        "get_session",
+        "file_history",
+    ] {
+        assert_eq!(
+            tool(name)["inputSchema"]["additionalProperties"],
+            serde_json::json!(false),
+            "{name} schema must reject unknown properties"
+        );
+    }
+    assert!(
+        serde_json::from_value::<SearchSessionsArgs>(
+            serde_json::json!({"query": "q", "unknown_flag": true})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<SearchMessagesArgs>(
+            serde_json::json!({"query": "q", "unknown_flag": true})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<ListRecentSessionsArgs>(serde_json::json!({"unknown_flag": true}))
+            .is_err()
+    );
+    assert!(
+        serde_json::from_value::<GetSessionArgs>(
+            serde_json::json!({"session_id": "s1", "unknown_flag": true})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<FileHistoryArgs>(
+            serde_json::json!({"path": "a.rs", "unknown_flag": true})
+        )
+        .is_err()
+    );
 }
 
 #[test]

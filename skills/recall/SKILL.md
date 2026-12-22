@@ -22,7 +22,7 @@ If neither MCP nor the installed CLI is available, stop and offer `brew install 
 
 When the host mounts `recall` MCP as lazy, call `call_mcp_tool` with `ServerName: "recall"` and the signatures below. Do not call `read_file` on `mcp/recall/*.json` before calling a tool. If a tool call returns a schema or argument error, read `mcp/recall/<tool>.json` for that tool. If `call_mcp_tool` turns nested arguments into `[]`, `boolean`, or `null`, do not retry the same payload. Pass flat string scalars instead, or use the installed `recall` CLI.
 
-Use these tool signatures with `ServerName: "recall"`:
+Use these tool signatures with `ServerName: "recall"`. Unknown arguments are rejected:
 
 - `search_messages`: `{ query: string, project?: string, source?: string, limit?: 1..50, invocation_nonce?: string, session_id?: string }`. `limit` defaults to `10`. If you pass `session_id`, the search includes that session even when it is current.
 - `search_sessions`: `{ query: string, project?: string, source?: string, limit?: 1..50, invocation_nonce?: string }`. `limit` defaults to `10`.
@@ -44,14 +44,7 @@ Use these tool signatures with `ServerName: "recall"`:
 
 Run install or uninstall only when the user explicitly requests a schedule change; run status only when the user asks to inspect it.
 
-Local and remote schedules are independent user-level jobs (macOS LaunchAgents,
-Linux `systemd --user` timers, and Windows Task Scheduler tasks). The remote
-schedule runs `recall remote sync` against the saved scope. Connect the remote before installing its schedule. A
-disconnected scheduled run fails with exit code 1. Use status to find its last
-exit code and stderr log path. Install starts the first run immediately.
-Uninstall retains logs and the connection. The remote schedule preserves HOME
-and configured AWS credential and configuration file paths. It does not copy
-credential values or load shell profiles.
+Local and remote schedules are independent user-level jobs (macOS LaunchAgents, Linux `systemd --user` timers, Windows Task Scheduler). The remote schedule runs `recall remote sync` against the saved scope. Connect the remote first; a disconnected run exits 1. Check `status` for last exit code and stderr log path. Install runs immediately; uninstall keeps logs and connection. Remote schedules keep `HOME` and AWS config paths without copying secrets or loading shell profiles.
 
 ## Find Sessions
 
@@ -63,7 +56,7 @@ Selected and paged MCP reads return up to 50 messages within 6,000 Unicode conte
 
 `first_message_byte_offset` locates a partial first message in its UTF-8 content. A stale cursor requires a fresh search or selection. Sequence numbers locate the current index and are not permanent source-message identities.
 
-Use `session_id` as Recall's index identity and `source_session_id` as the native tool's identity. `get_session` reports the returned message range with `first_message_seq` and `last_message_seq`.
+Use `session_id` as Recall's index identity and `source_session_id` (returned by `get_session`) as the native tool's identity. `get_session` reports the returned message range with `first_message_seq` and `last_message_seq`.
 
 Set `include_events: true` only when structured evidence is needed. Events cover the returned message range plus unanchored events, and both count and text are bounded. Inspect returned counts and truncation flags before treating messages or events as complete. This event-summary mode omits raw arguments, results, and source paths. Use explicit `event_ref` evidence reads below for the preserved payload.
 
@@ -108,7 +101,7 @@ Use MCP `file_history` with `target_project` and an exact repository-relative or
 
 Start with `{"target_project":"owner/repo","path":"src/main.rs","include_command_candidates":true}` and omit `limit` to use the default inline byte budget per page. Omit `kind` to include all event kinds in this mode. Without `include_command_candidates`, commands are excluded. Follow `next_cursor` with the same selectors until `has_more` is false, and restart after a stale cursor.
 
-Inspect per-hit truncation flags and retain `coverage` from the first page because continuation pages omit it. Coverage applies to all indexed sessions of the selected sources, with no native source scan. It does not prove complete history or current parsers.
+Inspect per-hit truncation flags and retain `coverage` from page 1 (`coverage.sources` is a lossless `{columns, rows}` table; omitted `evidence.files` paths match `event.project`, `event.target`, or `target_file`, while differing worktree paths stay present). Coverage covers indexed sessions only, with no native source scan.
 
 When a historical worktree is gone and target identity is unresolved, a path-only legacy query can reveal a recorded absolute path. Retry target mode with that exact path to obtain an evidence reference. Treat suffix matches as candidates; legacy discovery has a 50-event cap and is not exhaustive.
 

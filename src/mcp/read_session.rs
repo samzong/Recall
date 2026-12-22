@@ -8,6 +8,7 @@ pub(super) const GET_EVENT_FIELD_CHAR_CAP: usize = 200;
 pub(super) const GET_EVENT_TEXT_CHAR_CAP: usize = 10_000;
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct GetSessionArgs {
     #[serde(default, deserialize_with = "deserialize_opt_opaque_json")]
     pub(super) event_ref: Option<String>,
@@ -71,17 +72,26 @@ pub(super) struct GetSessionArgs {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub(super) struct SessionDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) source_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) timestamp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message_count: Option<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) locations: Vec<crate::host::Location>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) host: Option<String>,
     #[serde(default, skip_serializing_if = "crate::db::remote_store::is_zero")]
     pub(super) alternative_versions: u32,
     pub(super) returned_messages: usize,
@@ -104,17 +114,27 @@ pub(super) struct SessionDetail {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub(super) struct SessionEventDetail {
     pub(super) event_seq: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) timestamp: Option<String>,
     pub(super) kind: String,
     pub(super) actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message_seq: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) source_event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) is_meta: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) visibility: Option<EvidenceVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) summary: Option<String>,
 }
 
@@ -141,6 +161,7 @@ pub(super) fn get_ready(
     let mut preloaded_events = None;
     let mut next_cursor = None;
     let mut first_message_byte_offset = None;
+    let host = mcp_host_label(index_has_multiple_hosts(store), &session.locations);
     let (text, returned, truncated, first_message_seq, last_message_seq) = if paging {
         if args.tail {
             return Err("tail cannot be combined with message selection or cursor".to_string());
@@ -163,6 +184,7 @@ pub(super) fn get_ready(
             &mut title,
             summary.as_deref(),
             &timestamp,
+            host.as_deref(),
             preloaded_events.as_ref().is_some_and(|records| !records.is_empty()),
             args.include_events,
         );
@@ -238,7 +260,7 @@ pub(super) fn get_ready(
         summary,
         timestamp: Some(timestamp),
         message_count: Some(session.message_count),
-        locations: session.locations.clone(),
+        host,
         alternative_versions: session.alternative_versions,
         returned_messages: returned,
         first_message_seq,
@@ -274,6 +296,7 @@ fn paged_message_byte_budget(
     title: &mut String,
     summary: Option<&str>,
     timestamp: &str,
+    host: Option<&str>,
     has_events: bool,
     include_events: bool,
 ) -> usize {
@@ -300,7 +323,7 @@ fn paged_message_byte_budget(
         summary: summary.map(str::to_string),
         timestamp: Some(timestamp.to_string()),
         message_count: Some(session.message_count),
-        locations: session.locations.clone(),
+        host: host.map(str::to_string),
         alternative_versions: session.alternative_versions,
         returned_messages: 50,
         first_message_seq: Some(u32::MAX),

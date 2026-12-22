@@ -61,6 +61,7 @@ pub(crate) fn run_message_search(
             session_id: hit.session_id.clone(),
             source_session_id: session.source_id.clone(),
             source: hit.source.clone(),
+            project: session.directory.clone(),
             title: session.title.clone(),
             seq: hit.message_seq.unwrap_or(0),
             role: hit.role.clone().unwrap_or_else(|| "assistant".to_string()),

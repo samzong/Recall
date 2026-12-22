@@ -256,7 +256,7 @@ impl SearchEngine<'_> {
             None => ("messages m".into(), "m.content".into(), "1=1".into(), String::new()),
         };
         let mut sql = format!(
-            "SELECT m.id, m.session_id, s.source_id, s.source, s.title, m.seq, m.role, m.timestamp, {excerpt} FROM {from} JOIN sessions s ON s.id=m.session_id WHERE {predicate}"
+            "SELECT m.id, m.session_id, s.source_id, s.source, s.title, m.seq, m.role, m.timestamp, {excerpt}, s.directory FROM {from} JOIN sessions s ON s.id=m.session_id WHERE {predicate}"
         );
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         if let Some((_, query)) = fts {
@@ -314,7 +314,7 @@ impl SearchEngine<'_> {
         }
         write!(sql,
             " ORDER BY m.session_id,m.seq,m.id LIMIT {limit}
-             ) SELECT m.id,m.session_id,s.source_id,s.source,s.title,m.seq,m.role,m.timestamp,m.content
+             ) SELECT m.id,m.session_id,s.source_id,s.source,s.title,m.seq,m.role,m.timestamp,m.content,s.directory
                FROM hits h JOIN messages m ON m.id=h.id JOIN sessions s ON s.id=h.session_id
                ORDER BY h.session_id,h.seq,h.id"
         )?;
@@ -335,6 +335,7 @@ impl SearchEngine<'_> {
                     session_id: row.get(1)?,
                     source_session_id: row.get(2)?,
                     source: row.get(3)?,
+                    project: row.get(9)?,
                     title: row.get::<_, String>(4)?.chars().take(200).collect(),
                     seq: row.get(5)?,
                     role: row.get(6)?,

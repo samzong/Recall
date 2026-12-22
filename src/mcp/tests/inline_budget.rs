@@ -30,10 +30,7 @@ fn oversized_metadata_respects_inline_budget_contract() {
             "search_messages",
             to_json(search_message_matches(
                 &index,
-                &SearchMessagesArgs {
-                    search: SearchSessionsArgs { query: "needle".into(), ..Default::default() },
-                    session_id: None,
-                },
+                &SearchMessagesArgs { query: "needle".into(), ..Default::default() },
                 &CurrentSessionContext::default(),
             )),
         ),
@@ -109,18 +106,20 @@ fn file_history_coverage_defaults_to_indexed_sources() {
     };
     let page = file_history(&index, &args).unwrap();
     let sources = page.coverage.unwrap().sources;
-    assert_eq!(sources.len(), 1);
-    assert_eq!(sources[0].source, "codex");
-    assert!(sources[0].registered && sources[0].supports_event_backfill);
-    assert_eq!(sources[0].indexed_sessions, 1);
+    assert_eq!(sources.columns, COVERAGE_COLUMNS);
+    assert_eq!(sources.rows.len(), 1);
+    assert_eq!(sources.rows[0][0], "codex");
+    assert_eq!(sources.rows[0][1], true);
+    assert_eq!(sources.rows[0][2], true);
+    assert_eq!(sources.rows[0][3], 1);
     let explicit =
         file_history(&index, &FileHistoryArgs { source: Some("claude-code".into()), ..args })
             .unwrap();
     let sources = explicit.coverage.unwrap().sources;
-    assert_eq!(sources.len(), 1);
-    assert_eq!(sources[0].source, "claude-code");
-    assert!(sources[0].registered);
-    assert_eq!(sources[0].indexed_sessions, 0);
+    assert_eq!(sources.rows.len(), 1);
+    assert_eq!(sources.rows[0][0], "claude-code");
+    assert_eq!(sources.rows[0][1], true);
+    assert_eq!(sources.rows[0][3], 0);
 }
 
 #[test]

@@ -42,6 +42,9 @@ Treat a change as breaking when it alters any surface below:
 - Breaking an extension protocol, a remote synchronization object format, or a documented `config.json` key.
 - Dropping automatic lossless SQLite upgrades from an earlier `1.x` schema version.
 
+MCP tool responses serve agents, not extensions.
+A change to MCP response fields is not a breaking change, and ships in a minor `-rc.N` release first.
+
 For extension updates, `install` selects the source and `upgrade` preserves it.
 Recall 1.2.0 treats enforcement of this rule as a compatible fix.
 Leave installations without a recorded source unchanged until the user runs `install` again.
@@ -150,7 +153,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
   Preview with `make release-tag VERSION=<version> SHA=<merge_sha>`.
   After all pre-release checks pass, add `EXECUTE=1` to create and push only the annotated tag.
 - Compatible fixes and new adapters can ship as `1.x.y` after pre-release checks pass.
-- If a release changes `SCHEMA_VERSION`, remote synchronization object formats, `config.json` structure, extension protocols, or release workflows, publish `-rc.N` first.
+- If a release changes `SCHEMA_VERSION`, remote synchronization object formats, `config.json` structure, extension protocols, MCP response shapes, or release workflows, publish `-rc.N` first.
 - Promote a tested `-rc.N` candidate to `1.x.y` without functional changes.
 - Before tagging, run `make check` and `python3 scripts/release-smoke local target/release/recall` in an isolated scratch directory.
 - Do not run an unreleased binary against the live user `recall.db`.

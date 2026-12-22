@@ -10,9 +10,10 @@ pub(super) enum CurrentSessionResolution {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub(super) struct CurrentSession {
     pub(super) resolution: CurrentSessionResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) source: Option<String>,
-    pub(super) source_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,12 +29,7 @@ pub(super) struct CurrentSessionContext {
 
 impl CurrentSession {
     pub(super) fn unknown() -> Self {
-        Self {
-            resolution: CurrentSessionResolution::Unknown,
-            session_id: None,
-            source: None,
-            source_session_id: None,
-        }
+        Self { resolution: CurrentSessionResolution::Unknown, session_id: None, source: None }
     }
 
     pub(super) fn resolved(session: &Session) -> Self {
@@ -41,7 +37,6 @@ impl CurrentSession {
             resolution: CurrentSessionResolution::Resolved,
             session_id: Some(session.id.clone()),
             source: Some(session.source.clone()),
-            source_session_id: Some(session.source_id.clone()),
         }
     }
 }
