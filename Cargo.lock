@@ -1454,6 +1454,8 @@ dependencies = [
  "prost",
  "pulldown-cmark",
  "ratatui",
+ "regex-automata",
+ "regex-syntax",
  "ring",
  "rmcp",
  "rusqlite",

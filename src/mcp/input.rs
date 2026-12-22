@@ -239,7 +239,7 @@ fn parse_strict_id_array(items: &[Value]) -> Result<Vec<String>, &'static str> {
 
 fn parse_free_text_lines(text: &str) -> Option<Vec<String>> {
     let values: Vec<String> =
-        text.lines().map(str::trim).filter(|item| !item.is_empty()).map(str::to_string).collect();
+        text.lines().filter(|item| !item.trim().is_empty()).map(str::to_string).collect();
     if values.is_empty() { None } else { Some(values) }
 }
 
@@ -252,11 +252,10 @@ fn parse_free_text_array(items: &[Value]) -> Result<Vec<String>, &'static str> {
         let Value::String(text) = item else {
             return Err(LIST_CORRUPTION_ERR);
         };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
+        if text.trim().is_empty() {
             return Err(LIST_CORRUPTION_ERR);
         }
-        out.push(trimmed.to_string());
+        out.push(text.clone());
     }
     Ok(out)
 }

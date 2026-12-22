@@ -6,6 +6,7 @@ mod fts;
 mod literal;
 mod neighbors;
 mod query;
+mod regex_match;
 pub(crate) use aggregate::{AggregateBucket, AggregateGroupBy};
 #[cfg(test)]
 pub(crate) use file_history::FileHistoryMatch;

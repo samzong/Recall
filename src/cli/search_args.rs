@@ -60,6 +60,12 @@ pub(crate) struct SearchArgs {
     pub(crate) match_mode: Option<MatchMode>,
     #[arg(
         long,
+        conflicts_with_all = ["match_mode", "file"],
+        help = "Treat query as a bounded regular expression (shorthand for --match regex)"
+    )]
+    pub(crate) regex: bool,
+    #[arg(
+        long,
         requires = "messages",
         value_parser = clap::value_parser!(u32).range(1..=5),
         help = "Maximum matches per session (1-5)"
@@ -83,7 +89,7 @@ pub(crate) struct SearchArgs {
     #[arg(
         long,
         value_name = "PATH",
-        conflicts_with_all = ["query", "messages", "role", "thread_role", "session_id", "exclude_session", "invocation_nonce", "match_mode", "around", "per_session_limit", "count", "or_query", "exclude"],
+        conflicts_with_all = ["query", "messages", "role", "thread_role", "session_id", "exclude_session", "invocation_nonce", "match_mode", "regex", "around", "per_session_limit", "count", "or_query", "exclude"],
         help = "Find indexed file history for this path"
     )]
     pub(crate) file: Option<String>,
@@ -117,4 +123,14 @@ pub(crate) struct SearchArgs {
     pub(crate) invocation_nonce: Option<String>,
     #[arg(long, help = "Search only the local index without contacting Team")]
     pub(crate) local_only: bool,
+}
+
+impl SearchArgs {
+    pub(crate) fn effective_match_mode(&self, default_mode: MatchMode) -> MatchMode {
+        if self.regex { MatchMode::Regex } else { self.match_mode.unwrap_or(default_mode) }
+    }
+
+    pub(crate) fn has_explicit_match_mode(&self) -> bool {
+        self.regex || self.match_mode.is_some()
+    }
 }

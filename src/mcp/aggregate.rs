@@ -20,7 +20,7 @@ pub(super) struct AggregateMessagesArgs {
     pub(super) or_queries: Option<Vec<String>>,
     #[serde(default, rename = "match", deserialize_with = "deserialize_opt_string")]
     #[schemars(
-        description = "Match mode when query is provided: all (default AND), keywords (OR), or literal."
+        description = "Match mode when query is provided: all (default AND), keywords (OR), literal, or regex."
     )]
     pub(super) r#match: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
@@ -113,7 +113,18 @@ pub(super) fn aggregate_messages_ready(
     if args.session_id.is_some() && args.session_ids.is_some() {
         return Err("session_id and session_ids cannot be combined".to_string());
     }
-    let query = opt_trimmed(args.query.as_deref());
+    let match_mode = args
+        .r#match
+        .as_deref()
+        .map(MatchMode::parse_str)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(MatchMode::All);
+    let query = args
+        .query
+        .as_deref()
+        .filter(|q| !q.trim().is_empty())
+        .map(|q| if match_mode == MatchMode::Regex { q } else { q.trim() });
     if query.is_none() && args.r#match.is_some() {
         return Err("match requires query".to_string());
     }
@@ -131,13 +142,6 @@ pub(super) fn aggregate_messages_ready(
         .map(parse_thread_role_str)
         .transpose()
         .map_err(|e| e.to_string())?;
-    let match_mode = args
-        .r#match
-        .as_deref()
-        .map(MatchMode::parse_str)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or(MatchMode::All);
     let group_by = args
         .group_by
         .as_deref()

@@ -56,7 +56,7 @@ pub(super) struct SearchSessionsArgs {
     )]
     pub(super) or_queries: Option<Vec<String>>,
     #[serde(default, rename = "match", deserialize_with = "deserialize_opt_string")]
-    #[schemars(description = "Match mode: keywords (default OR), all (AND), or literal.")]
+    #[schemars(description = "Match mode: keywords (default OR), all (AND), literal, or regex.")]
     pub(super) r#match: Option<String>,
 }
 
@@ -125,7 +125,7 @@ pub(super) struct SearchMessagesArgs {
     )]
     pub(super) or_queries: Option<Vec<String>>,
     #[serde(default, rename = "match", deserialize_with = "deserialize_opt_string")]
-    #[schemars(description = "Match mode: keywords (default OR), all (AND), or literal.")]
+    #[schemars(description = "Match mode: keywords (default OR), all (AND), literal, or regex.")]
     pub(super) r#match: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_u32")]
     #[schemars(

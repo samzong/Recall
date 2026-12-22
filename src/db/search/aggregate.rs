@@ -6,7 +6,7 @@ use jiff::tz::TimeZone;
 
 use super::filters::{
     CjkPrefilter, MatchMode, TimeBounds, apply_message_filters, cjk_prefilter_for_literal,
-    normalized_or_queries,
+    normalized_or_queries_for_mode,
 };
 use super::query::{
     apply_filters, apply_short_cjk, fts5_term, short_cjk_tokens, token_uses_trigram,
@@ -91,8 +91,11 @@ impl SearchEngine<'_> {
         let _snapshot =
             self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         anyhow::ensure!((1..=50).contains(&limit), "limit must be between 1 and 50");
-        let trimmed_query = query.map(str::trim).filter(|q| !q.is_empty());
-        let extra_queries = normalized_or_queries(&filters.or_queries)?;
+        let trimmed_query = query
+            .filter(|q| !q.trim().is_empty())
+            .map(|q| if filters.match_mode == MatchMode::Regex { q } else { q.trim() });
+        let extra_queries =
+            normalized_or_queries_for_mode(&filters.or_queries, filters.match_mode)?;
         if trimmed_query.is_none() && !extra_queries.is_empty() {
             anyhow::bail!("or_queries requires query");
         }
@@ -104,6 +107,25 @@ impl SearchEngine<'_> {
         let mut base_filters = filters.clone();
         base_filters.time_range = TimeRange::All;
         base_filters.time_bounds = TimeBounds::default();
+
+        if filters.match_mode == MatchMode::Regex
+            && let Some(primary) = trimmed_query
+        {
+            let mut all_queries = Vec::with_capacity(1 + extra_queries.len());
+            all_queries.push(primary);
+            for alt in &extra_queries {
+                all_queries.push(alt.as_str());
+            }
+            return self.regex_aggregate_messages(
+                &all_queries,
+                &base_filters,
+                session_id,
+                effective_bounds,
+                time_axis,
+                group_by,
+                limit,
+            );
+        }
 
         let from = if trimmed_query.is_none() && filters.exclude.is_empty() {
             "sessions s JOIN messages m INDEXED BY idx_messages_session ON m.session_id = s.id"
@@ -454,7 +476,11 @@ fn effective_time_bounds(time_range: TimeRange, explicit: TimeBounds) -> TimeBou
     TimeBounds { since_ms: time_range.millis_ago(), until_ms: None }
 }
 
-fn format_time_bucket_key(ts_ms: i64, tz: &TimeZone, by_week: bool) -> anyhow::Result<String> {
+pub(super) fn format_time_bucket_key(
+    ts_ms: i64,
+    tz: &TimeZone,
+    by_week: bool,
+) -> anyhow::Result<String> {
     let ts = Timestamp::from_millisecond(ts_ms)
         .map_err(|error| anyhow::anyhow!("invalid message timestamp {ts_ms}: {error}"))?;
     let date = ts.to_zoned_datetime(tz.clone()).date();

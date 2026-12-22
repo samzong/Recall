@@ -55,8 +55,13 @@ pub(crate) fn run_search_args(args: &SearchArgs) -> Result<()> {
     if args.count || args.group_by.is_some() {
         return aggregate_cli::run_aggregate(args);
     }
-    let query =
-        args.query.as_deref().map(str::trim).filter(|q| !q.is_empty()).ok_or_else(|| {
+    let match_mode = args.effective_match_mode(crate::db::search::MatchMode::Keywords);
+    let query = args
+        .query
+        .as_deref()
+        .filter(|q| !q.trim().is_empty())
+        .map(|q| if match_mode == crate::db::search::MatchMode::Regex { q } else { q.trim() })
+        .ok_or_else(|| {
             anyhow::anyhow!("query is required unless --file, --count, or --group-by is specified")
         })?;
     if args.messages {
@@ -100,7 +105,7 @@ fn run_message_search(args: &SearchArgs, query: &str) -> Result<()> {
         thread_role: args.thread_role,
         role: args.role,
         exclude: args.exclude.clone(),
-        match_mode: args.match_mode.unwrap_or_default(),
+        match_mode: args.effective_match_mode(crate::db::search::MatchMode::Keywords),
         session_ids: multi_sessions,
         or_queries: args.or_query.clone(),
         per_session_limit: args.per_session_limit,
@@ -205,7 +210,7 @@ fn run_message_search(args: &SearchArgs, query: &str) -> Result<()> {
 
 fn run_search(args: &SearchArgs, query: &str) -> Result<()> {
     let session_ids = expand_session_ids(&args.session_id)?;
-    let match_mode = args.match_mode.unwrap_or_default();
+    let match_mode = args.effective_match_mode(crate::db::search::MatchMode::Keywords);
     let has_extra_session_filters = !session_ids.is_empty()
         || !args.exclude.is_empty()
         || !args.or_query.is_empty()
@@ -257,7 +262,7 @@ fn run_search(args: &SearchArgs, query: &str) -> Result<()> {
         time_bounds,
         thread_role: args.thread_role,
         exclude: args.exclude.clone(),
-        match_mode: args.match_mode.unwrap_or_default(),
+        match_mode: args.effective_match_mode(crate::db::search::MatchMode::Keywords),
         session_ids: (!session_ids.is_empty()).then_some(session_ids),
         or_queries: args.or_query.clone(),
         excluded_session_id,
