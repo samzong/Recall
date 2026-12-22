@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
 
@@ -23,6 +24,13 @@ fn test_inventory(roots: Vec<Input>) -> Inventory {
     }
 }
 
+fn backdate_dir(path: &Path) {
+    fs::File::open(path)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        .unwrap();
+}
+
 #[test]
 fn stabilize_accepts_readonly_wal_sidecar_churn_and_rejects_new_files() {
     let root = tempfile::tempdir().unwrap();
@@ -40,6 +48,7 @@ fn stabilize_accepts_readonly_wal_sidecar_churn_and_rejects_new_files() {
             .unwrap();
     }
 
+    backdate_dir(&conversations);
     let mut inventory = test_inventory(vec![Input::Tree(conversations.clone(), 1)]);
     inventory.collect("antigravity").unwrap();
 
@@ -50,9 +59,12 @@ fn stabilize_accepts_readonly_wal_sidecar_churn_and_rejects_new_files() {
         assert_eq!(count, 1);
     }
 
+    assert_eq!(inventory.changes().unwrap(), vec![conversations.as_path()]);
     assert!(inventory.stabilize("antigravity").unwrap());
     assert!(inventory.changes().unwrap().is_empty());
 
+    backdate_dir(&conversations);
+    inventory.collect("antigravity").unwrap();
     let added = conversations.join("22222222-2222-4222-8222-222222222222.db");
     fs::write(&added, b"new").unwrap();
     assert!(!inventory.stabilize("antigravity").unwrap());
