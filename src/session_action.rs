@@ -30,9 +30,12 @@ pub(crate) fn command_for(
     action: SessionAction,
     source: &str,
     source_id: &str,
+    source_file_path: Option<&str>,
 ) -> Option<ResumeCommand> {
     match action {
-        SessionAction::Resume => adapters::resume_command_for(source, source_id),
+        SessionAction::Resume => {
+            adapters::resume_command_for_session(source, source_id, source_file_path)
+        }
         SessionAction::OpenApp => adapters::app_command_for(source, source_id),
     }
 }

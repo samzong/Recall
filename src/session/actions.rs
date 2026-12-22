@@ -342,10 +342,13 @@ pub(super) fn cmd_session_command(
     if session.is_import || !store.has_native_binding(&session.id)? {
         anyhow::bail!("imported session is not resumable on this machine");
     }
-    let command = session_action::command_for(action, &session.source, &session.source_id)
-        .ok_or_else(|| {
-            anyhow::anyhow!("{} is not supported for {}", action.label(), session.source)
-        })?;
+    let command = session_action::command_for(
+        action,
+        &session.source,
+        &session.source_id,
+        session.source_file_path.as_deref(),
+    )
+    .ok_or_else(|| anyhow::anyhow!("{} is not supported for {}", action.label(), session.source))?;
 
     if print_command {
         match format {

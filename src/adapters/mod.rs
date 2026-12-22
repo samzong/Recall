@@ -27,6 +27,7 @@ pub(crate) mod gemini;
 pub(crate) mod gjc;
 pub(crate) mod goose;
 pub(crate) mod grok;
+pub(crate) mod hermes;
 pub(crate) mod invocation_probe;
 pub(crate) mod json_util;
 pub(crate) mod junie;
@@ -93,6 +94,13 @@ pub(crate) trait SourceAdapter {
         None
     }
     fn resume_command(&self, source_id: &str) -> Option<ResumeCommand>;
+    fn resume_command_for_session(
+        &self,
+        source_id: &str,
+        _source_file_path: Option<&str>,
+    ) -> Option<ResumeCommand> {
+        self.resume_command(source_id)
+    }
     fn app_command(&self, _source_id: &str) -> Option<ResumeCommand> {
         None
     }
@@ -338,6 +346,7 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
         Box::new(mistral_vibe::MistralVibeAdapter),
         Box::new(zcode::ZcodeAdapter),
         Box::new(goose::GooseAdapter),
+        Box::new(hermes::HermesAdapter),
         Box::new(droid::DroidAdapter),
         Box::new(amp::AmpAdapter),
         Box::new(openhands::OpenHandsAdapter),
@@ -351,8 +360,15 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
     ]
 }
 
-pub(crate) fn resume_command_for(source: &str, source_id: &str) -> Option<ResumeCommand> {
-    all_adapters().iter().find(|a| a.id() == source).and_then(|a| a.resume_command(source_id))
+pub(crate) fn resume_command_for_session(
+    source: &str,
+    source_id: &str,
+    source_file_path: Option<&str>,
+) -> Option<ResumeCommand> {
+    all_adapters()
+        .iter()
+        .find(|a| a.id() == source)
+        .and_then(|a| a.resume_command_for_session(source_id, source_file_path))
 }
 
 pub(crate) fn app_command_for(source: &str, source_id: &str) -> Option<ResumeCommand> {
@@ -381,6 +397,7 @@ pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
             | "mistral-vibe"
             | "zcode"
             | "goose"
+            | "hermes-agent"
             | "openhands"
             | "kimi-code"
             | "grok"
