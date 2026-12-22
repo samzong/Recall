@@ -105,13 +105,13 @@ MCP 默认搜索已索引的所有项目。`project` 只缩小本地查询范围
 
 ## 支持的编程工具
 
-Recall 可以索引、搜索和导出以下 44 个来源的会话。后续同步会增量更新索引。
+Recall 可以索引、搜索和导出以下 45 个来源的会话。后续同步会增量更新索引。
 续聊会启动原工具。Qoder CLI 的子 Agent 会话以及仅保存在 `~/.gemini/antigravity-acp/` 的 Antigravity 会话无法续聊。
 能否统计用量取决于原工具是否记录了 Token 数。
 
 | 可用功能 | 工具 |
 | --- | --- |
-| 搜索、续聊、用量统计 | Amp, Antigravity CLI, Claude Code, CodeBuddy, CodeWhale, Codex, Copilot CLI, Crush, Devin, Droid, Gemini CLI, GJC, Goose, Grok, JetBrains Junie, Kilo Code, Kimchi, Kimi Code, MiniMax Code, MiMo Code, Mistral Vibe, Muse Code, OMP, OpenClaude, OpenCode, Pi, Prime Agent, Qoder CLI, Qwen Code, rx-agent, Senpi, TRAE CLI, ZCode |
+| 搜索、续聊、用量统计 | Amp, Antigravity CLI, Claude Code, CodeBuddy, CodeWhale, Codex, Copilot CLI, Crush, Devin, Droid, Gemini CLI, GJC, Goose, Grok, JetBrains Junie, Kilo Code, Kimchi, Kimi Code, MiniMax Code, MiMo Code, Mistral Vibe, Muse Code, OMP, OpenClaude, OpenCode, Pi, Prime Agent, Qoder CLI, Qwen Code, rx-agent, Senpi, StepCode, TRAE CLI, ZCode |
 | 搜索、用量统计，仅本机 CLI 会话可续聊 | Cline、Cursor。编辑器里的会话不能通过 Recall 续聊。 |
 | 搜索、用量统计，不支持续聊 | Antigravity 桌面版、Cherry Studio（仅 Claude Agent 会话）、Copilot Chat、DeepSeek Harness、Roo、Warp、Zed |
 | 搜索、续聊，无用量统计 | Kiro、OpenHands |
@@ -126,6 +126,7 @@ Recall 可以索引、搜索和导出以下 44 个来源的会话。后续同步
 - Mistral Vibe 使用 `$VIBE_HOME/logs/session`，默认是 `~/.vibe/logs/session`。Recall 同时读取旧版目录和统一存储。
 - OpenClaude 默认使用 `~/.openclaude/projects`。`OPENCLAUDE_PROJECTS_DIR` 优先于 `OPENCLAUDE_CONFIG_DIR`。如果指定的目录不存在，扫描结果为空。
 - rx-agent 使用 `$RX_HOME/sessions`，默认是 `~/.rx/sessions`。Recall 可以跨上下文压缩检查点读取第 1 版日志。
+- StepCode（`stepcode`）优先使用 `STEP_CODING_AGENT_SESSION_DIR`。未设置时，会同时扫描项目 `<配置目录>/config.toml` 顶层 `sessionDir`、agent 目录旁的全局 `config.toml` 顶层 `sessionDir`，以及 `$STEP_CODING_AGENT_DIR/sessions`（默认 `~/.stepcode/agent/sessions`，可用 `STEPCODE_CONFIG_DIR` 覆盖 `.stepcode`）。
 
 </details>
 

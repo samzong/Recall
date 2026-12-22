@@ -317,6 +317,44 @@ It retains the session header, model selection, prompts, tool calls, results, an
 It omits system prompts and harness diagnostics. Project paths use `/tmp/kimchi-project`.
 Native resume returned `KIMCHI_RECALL_INPUT=42`. Other platforms, interactive layout, and Ferment-specific storage remain unverified.
 
+### StepCode acceptance
+
+Verified with StepCode `0.3.0` (`stepfun-ai/Step-Code`) on macOS arm64 on 2026-12-22.
+Extract the official `step-0.3.0-darwin-arm64.tar.gz` archive into a temporary directory
+and verify its SHA-256 checksum. Use an isolated `HOME` and XDG directories.
+Configure a custom `openai-completions` provider in `$HOME/.stepcode/models.json`
+(beside the agent directory, not inside it) pointing at a local loopback OpenAI-compatible
+SSE stub or a live BYOK endpoint.
+
+From a disposable project, run `step --no-update-check --no-extensions --no-skills
+--no-prompt-templates --no-context-files --no-approve --name "StepCode acceptance"
+--provider <provider> --model <model> -p <prompt>` with `STEP_NON_INTERACTIVE_APPROVAL=allow`.
+Exercise `read_file`, `run_command`, `edit_file`, `apply_patch`, and `search_files`,
+then reply `STEPCODE_RECALL_DONE`. Run `step --resume <id> -p <prompt>` from the same
+project directory and confirm it recalls the edited value without tools.
+
+With the same isolated environment, run `recall sync --source stepcode --project all`,
+`recall session list --source stepcode --project all --format json`,
+`recall search STEPCODE_RECALL_DONE --source stepcode --project all --format json`,
+`recall session show --source stepcode --source-id <id> --include metadata,messages,usage,events --format json`,
+`recall session export --source stepcode --source-id <id> --include metadata,messages,usage,events --reject-secrets`,
+`recall usage --source stepcode --project all --json`, and
+`recall session resume --source stepcode --source-id <id> --print-command`.
+
+Confirm `session_info` sets the title, hidden `custom_message` entries (`display: false`)
+stay out of messages, child sessions (`origin: "subagent"`, `subagent-*`, `workflow-*`)
+map to `subagent` with `parentSessionId` linked as `spawn`, and resume prints
+`step --resume <id>`.
+Recall checks `STEP_CODING_AGENT_SESSION_DIR` exclusively when set; otherwise it scans
+unique existing directories from project `<config>/config.toml` top-level `sessionDir`,
+global `config.toml` beside the agent directory, and `$STEP_CODING_AGENT_DIR/sessions`
+(default `$HOME/.stepcode/agent/sessions`, with `STEPCODE_CONFIG_DIR` overriding `.stepcode`).
+
+The fixture in `tests/fixtures/stepcode/session.jsonl` omits internal `type: "custom"`
+telemetry entries and replaces project paths with `/tmp/stepcode-project`.
+Live StepFun provider traffic, real spawned subagent transcripts, interactive TUI layout,
+and non-macOS platforms remain unverified.
+
 ## CI
 
 Follow the [CI guide](docs/ci.md) to install the tools. Before you push, run `make check`.

@@ -49,6 +49,7 @@ pub(crate) mod prime_agent;
 mod raw_session;
 pub(crate) mod scan_cache;
 pub(crate) mod senpi;
+pub(crate) mod stepcode;
 pub(crate) use raw_session::RawSession;
 pub(crate) mod qoder;
 pub(crate) mod qwen;
@@ -314,6 +315,7 @@ pub(crate) fn all_adapters() -> Vec<Box<dyn SourceAdapter>> {
         Box::new(pi_session::Format::Gjc),
         Box::new(pi_session::Format::Kimchi),
         Box::new(pi_session::Format::Senpi),
+        Box::new(pi_session::Format::StepCode),
         Box::new(rx_agent::RxAgentAdapter),
         Box::new(antigravity::AntigravityAdapter::Cli),
         Box::new(antigravity::AntigravityAdapter::Desktop),
@@ -400,6 +402,7 @@ pub(crate) fn source_supports_event_backfill(source_id: &str) -> bool {
             | "gjc"
             | "kimchi"
             | "senpi"
+            | "stepcode"
             | "rx-agent"
             | "muse-code"
             | "codebuddy"

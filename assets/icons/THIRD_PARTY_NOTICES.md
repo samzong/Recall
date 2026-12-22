@@ -57,6 +57,7 @@ identify third-party tools and do not imply affiliation or endorsement.
 | `primeagent` | `prime-agent` | Prime Intellect (proprietary) |
 | `gjc` | `gjc` | Simplified monochrome silhouette inspired by Gajae Code (`Yeachan-Heo/gajae-code`) |
 | `senpi` | `senpi` | Reuses `pi` mark with distinct brand tint for Senpi (`code-yeongyu/senpi`) |
+| `stepcode` | `stepcode` | Simplified 3×3 stepped mark derived from StepCode (`stepfun-ai/Step-Code`, MIT) |
 | `rxagent` | `rx-agent` | Rx (`samzong/Rx`) |
 
 ## MIT License (icon packaging & build script)
