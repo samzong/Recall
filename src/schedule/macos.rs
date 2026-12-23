@@ -11,6 +11,13 @@ use std::time::{Duration, Instant};
 impl Job {
     fn label(self) -> &'static str {
         match self {
+            Self::LocalSync => "io.github.recall-org.recall.sync",
+            Self::RemoteSync => "io.github.recall-org.recall.remote-sync",
+        }
+    }
+
+    fn legacy_label(self) -> &'static str {
+        match self {
             Self::LocalSync => "io.github.samzong.recall.sync",
             Self::RemoteSync => "io.github.samzong.recall.remote-sync",
         }
@@ -20,6 +27,7 @@ impl Job {
 struct Agent {
     job: Job,
     plist: PathBuf,
+    legacy_plist: PathBuf,
     stdout: PathBuf,
     stderr: PathBuf,
     domain: String,
@@ -34,22 +42,32 @@ impl Agent {
     }
 
     fn for_home(job: Job, home: &Path, domain: String) -> Self {
+        let launch_agents = home.join("Library/LaunchAgents");
         let logs = home.join("Library/Logs/recall");
         Self {
             job,
-            plist: home.join("Library/LaunchAgents").join(format!("{}.plist", job.label())),
+            plist: launch_agents.join(format!("{}.plist", job.label())),
+            legacy_plist: launch_agents.join(format!("{}.plist", job.legacy_label())),
             stdout: logs.join(format!("{}.stdout.log", job.log_name())),
             stderr: logs.join(format!("{}.stderr.log", job.log_name())),
             domain,
         }
     }
 
-    fn target(&self) -> String {
-        format!("{}/{}", self.domain, self.job.label())
+    fn target_for(&self, label: &str) -> String {
+        format!("{}/{label}", self.domain)
     }
 
-    fn loaded_job(&self) -> Result<Option<String>> {
-        let output = Command::new("/bin/launchctl").args(["print", &self.target()]).output()?;
+    fn target(&self) -> String {
+        self.target_for(self.job.label())
+    }
+
+    fn legacy_target(&self) -> String {
+        self.target_for(self.job.legacy_label())
+    }
+
+    fn loaded_target(&self, target: &str) -> Result<Option<String>> {
+        let output = Command::new("/bin/launchctl").args(["print", target]).output()?;
         if output.status.success() {
             Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
         } else if output.status.code() == Some(113) {
@@ -59,18 +77,21 @@ impl Agent {
         }
     }
 
-    fn bootout(&self) -> Result<()> {
-        if self.loaded_job()?.is_none() {
+    fn loaded_job(&self) -> Result<Option<String>> {
+        self.loaded_target(&self.target())
+    }
+
+    fn bootout_target(&self, target: &str) -> Result<()> {
+        if self.loaded_target(target)?.is_none() {
             return Ok(());
         }
-        let target = self.target();
-        let output = Command::new("/bin/launchctl").args(["bootout", &target]).output()?;
+        let output = Command::new("/bin/launchctl").args(["bootout", target]).output()?;
         if !output.status.success() && output.status.code() != Some(113) {
             return command_error(&format!("launchctl bootout {target}"), &output);
         }
         let timeout = Duration::from_secs(30);
         let deadline = Instant::now() + timeout;
-        while self.loaded_job()?.is_some() {
+        while self.loaded_target(target)?.is_some() {
             anyhow::ensure!(
                 Instant::now() < deadline,
                 "LaunchAgent {target} is still loaded after {}s waiting for bootout",
@@ -79,6 +100,23 @@ impl Agent {
             std::thread::sleep(Duration::from_millis(100));
         }
         Ok(())
+    }
+
+    fn bootout(&self) -> Result<()> {
+        self.bootout_target(&self.target())
+    }
+
+    fn remove_legacy(&self) -> Result<()> {
+        let legacy_exists = fs::symlink_metadata(&self.legacy_plist).is_ok();
+        let legacy_target = self.legacy_target();
+        let should_bootout = legacy_exists
+            || self.loaded_target(&legacy_target)?.as_deref().is_some_and(|job| {
+                loaded_plist_path(job).is_none_or(|path| path == self.legacy_plist)
+            });
+        if should_bootout {
+            self.bootout_target(&legacy_target)?;
+        }
+        remove_plist_if_exists(&self.legacy_plist)
     }
 
     fn install(&self, interval: u32) -> Result<()> {
@@ -94,6 +132,7 @@ impl Agent {
         let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
         temporary.write_all(plist.as_bytes())?;
         checked(Command::new("/usr/bin/plutil").arg("-lint").arg(temporary.path()))?;
+        self.remove_legacy()?;
         self.bootout()?;
         temporary.persist(&self.plist).context("cannot write LaunchAgent plist")?;
         checked(Command::new("/bin/launchctl").args(["bootstrap", &self.domain]).arg(&self.plist))
@@ -114,11 +153,8 @@ impl Agent {
 
     fn uninstall(&self) -> Result<()> {
         self.bootout()?;
-        match fs::remove_file(&self.plist) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        remove_plist_if_exists(&self.plist)?;
+        self.remove_legacy()?;
         println!(
             "Not installed: {}\nLogs retained: {}",
             self.job.label(),
@@ -163,6 +199,18 @@ impl Agent {
         }
         Ok(())
     }
+}
+
+fn remove_plist_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn loaded_plist_path(job: &str) -> Option<&Path> {
+    job.lines().find_map(|line| line.trim().strip_prefix("path = ").map(Path::new))
 }
 
 fn last_exit_code(job: &str) -> Option<&str> {

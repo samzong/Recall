@@ -76,7 +76,7 @@ fn plist_roundtrips_paths_and_global_sync_arguments() {
     )
     .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["Label"], "io.github.samzong.recall.sync");
+    assert_eq!(value["Label"], "io.github.recall-org.recall.sync");
     assert_eq!(
         value["ProgramArguments"],
         serde_json::json!([binary.to_str().unwrap(), "sync", "--project", "all"])
@@ -115,7 +115,31 @@ fn schedules_keep_separate_identity_paths_arguments_and_environment() {
     assert_ne!(local.plist, remote.plist);
     assert_ne!(local.stdout, remote.stdout);
     assert_ne!(local.stderr, remote.stderr);
-    assert_eq!(local.plist, home.join("Library/LaunchAgents/io.github.samzong.recall.sync.plist"));
+    assert_eq!(
+        local.plist,
+        home.join("Library/LaunchAgents/io.github.recall-org.recall.sync.plist")
+    );
+    assert_eq!(
+        local.legacy_plist,
+        home.join("Library/LaunchAgents/io.github.samzong.recall.sync.plist")
+    );
+    assert_eq!(local.legacy_target(), "gui/501/io.github.samzong.recall.sync");
+    assert_eq!(
+        remote.plist,
+        home.join("Library/LaunchAgents/io.github.recall-org.recall.remote-sync.plist")
+    );
+    assert_eq!(
+        remote.legacy_plist,
+        home.join("Library/LaunchAgents/io.github.samzong.recall.remote-sync.plist")
+    );
+    assert_eq!(remote.legacy_target(), "gui/501/io.github.samzong.recall.remote-sync");
+    assert_eq!(
+        loaded_plist_path(
+            "\tpath = /Users/example/Library/LaunchAgents/io.github.samzong.recall.sync.plist\n"
+        ),
+        Some(local.legacy_plist.as_path())
+    );
+    assert_eq!(loaded_plist_path("state = waiting\n"), None);
     assert_eq!(local.stdout, home.join("Library/Logs/recall/sync.stdout.log"));
     assert_eq!(local.stderr, home.join("Library/Logs/recall/sync.stderr.log"));
     let environment = job_environment_with(Job::RemoteSync, home, |name| match name {
