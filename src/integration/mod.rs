@@ -1,4 +1,7 @@
 #[cfg(test)]
+mod export_atif_tests;
+
+#[cfg(test)]
 mod eval_harness;
 
 #[cfg(test)]

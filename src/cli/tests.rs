@@ -720,3 +720,14 @@ fn session_export_flags_enforce_secret_policy_conflicts() {
     };
     assert_eq!(error.exit_code(), 2);
 }
+
+#[test]
+fn export_format_flag_accepts_recall_v7_and_atif_v2() {
+    assert!(Cli::try_parse_from(["recall", "export"]).is_ok());
+    assert!(Cli::try_parse_from(["recall", "export", "--format", "recall-v7"]).is_ok());
+    assert!(Cli::try_parse_from(["recall", "export", "--format", "atif-v2"]).is_ok());
+    let Err(error) = Cli::try_parse_from(["recall", "export", "--format", "invalid"]) else {
+        panic!("expected invalid --format to be rejected");
+    };
+    assert_eq!(error.exit_code(), 2);
+}

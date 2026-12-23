@@ -7,6 +7,7 @@ from atif_v2.checks import (
     check_content_parts,
     check_environments,
     check_final_metrics_inclusive,
+    check_int32_field,
     check_recall_extension,
     check_step_metrics_inclusive,
     check_time_order,
@@ -22,10 +23,12 @@ from atif_v2.schema_validator import (
 TRAJECTORY_ALLOWED_TYPES = frozenset({"session", "trajectory", "step", "extension"})
 
 
-def validate_trajectories_lines(lines, registry=None, single_session=False):
+def validate_trajectories_lines(lines, registry=None, single_session=False, warnings=None):
     if registry is None:
         registry = SchemaRegistry.load()
     errors = []
+    if warnings is None:
+        warnings = []
     if not lines:
         return ["line 1: invalid-document-framing: empty ATIF document"]
 
@@ -72,7 +75,7 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
                     f"line 1: invalid-meta-header: first record must have type='meta', got {record_type!r}"
                 )
                 continue
-            _check_meta_header(record.get("meta"), errors)
+            _check_meta_header(record.get("meta"), errors, warnings)
             continue
 
         if record_type == "meta":
@@ -99,7 +102,7 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
                     declared_sessions.add(session_id)
             session_obj = record.get("session")
             if isinstance(session_obj, dict):
-                check_time_order(session_obj, f"line {line_no}.session", errors)
+                check_time_order(session_obj, f"line {line_no}.session", warnings)
                 check_final_metrics_inclusive(
                     session_obj.get("final_metrics"), f"line {line_no}.session.final_metrics", errors
                 )
@@ -145,7 +148,8 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
                     else:
                         next_expected_step[traj_id] = 1
             if isinstance(traj_obj, dict):
-                check_time_order(traj_obj, f"line {line_no}.trajectory", errors)
+                check_time_order(traj_obj, f"line {line_no}.trajectory", warnings)
+                _check_trajectory_int32_fields(traj_obj, f"line {line_no}.trajectory", errors)
                 check_final_metrics_inclusive(
                     traj_obj.get("final_metrics"), f"line {line_no}.trajectory.final_metrics", errors
                 )
@@ -160,6 +164,7 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
                         f"line {line_no}: step-count-mismatch: first_step_id must be omitted when step_count == 0"
                     )
                 parent_id = traj_obj.get("parent_trajectory_id")
+                _check_root_lineage(traj_obj, traj_id, line_no, errors)
                 if traj_obj.get("parent_action_id") is not None and not parent_id:
                     errors.append(
                         f"line {line_no}: invalid-envelope-id: parent_action_id requires parent_trajectory_id"
@@ -187,6 +192,7 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
             if not isinstance(step_obj, dict):
                 continue
             step_id = step_obj.get("step_id")
+            check_int32_field(step_obj, "step_id", f"line {line_no}.step", errors)
             expected = next_expected_step[traj_id]
             if is_json_int(step_id):
                 if expected is not None and step_id != expected:
@@ -197,14 +203,14 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
                 next_expected_step[traj_id] = step_id + 1
             step_counts[traj_id] += 1
 
-            check_time_order(step_obj, f"line {line_no}.step", errors)
+            check_time_order(step_obj, f"line {line_no}.step", warnings)
             start_raw = step_obj.get("start_time")
             if isinstance(start_raw, str):
                 start_ns = parse_rfc3339_ns(start_raw)
                 if start_ns is not None:
                     prev_ns = last_step_start_ns.get(traj_id)
                     if prev_ns is not None and start_ns < prev_ns:
-                        errors.append(
+                        warnings.append(
                             f"line {line_no}: chronology-inversion: step start_time ({start_raw}) precedes earlier step in trajectory '{traj_id}'"
                         )
                     last_step_start_ns[traj_id] = start_ns
@@ -227,7 +233,7 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
                             )
                         step_action_ids.add(action_id)
                         trajectory_action_ids[traj_id].add(action_id)
-                    check_time_order(action, action_path, errors)
+                    check_time_order(action, action_path, warnings)
                     check_step_metrics_inclusive(action.get("metrics"), f"{action_path}.metrics", errors)
                     check_canonical_recursive(action.get("canonical"), f"{action_path}.canonical", errors)
                     check_recall_extension(action.get("extensions"), "action", action_path, errors)
@@ -258,7 +264,27 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
     return errors
 
 
-def _check_meta_header(meta, errors):
+def _check_trajectory_int32_fields(traj_obj, path, errors):
+    for key in ("first_step_id", "parent_step_id", "trajectory_depth", "step_count"):
+        check_int32_field(traj_obj, key, path, errors)
+
+
+def _check_root_lineage(traj_obj, traj_id, line_no, errors):
+    if traj_obj.get("parent_trajectory_id") is not None:
+        return
+    ancestors = traj_obj.get("ancestor_trajectory_ids")
+    if isinstance(ancestors, list) and ancestors:
+        errors.append(
+            f"line {line_no}: root-contradictory-lineage: root trajectory '{traj_id}' must have empty ancestor_trajectory_ids"
+        )
+    depth = traj_obj.get("trajectory_depth")
+    if is_json_int(depth) and depth != 0:
+        errors.append(
+            f"line {line_no}: root-contradictory-lineage: root trajectory '{traj_id}' must have trajectory_depth 0, got {depth}"
+        )
+
+
+def _check_meta_header(meta, errors, warnings):
     if not isinstance(meta, dict):
         return
     if meta.get("schema_version") != "ATIF-v2.0":
@@ -282,12 +308,19 @@ def _check_meta_header(meta, errors):
                         errors,
                     )
                     check_time_order(
-                        m_sess["session"], f"line 1.meta.manifest.sessions[{m_idx}].session", errors
+                        m_sess["session"],
+                        f"line 1.meta.manifest.sessions[{m_idx}].session",
+                        warnings,
                     )
         manifest_trajectories = manifest.get("trajectories")
         if isinstance(manifest_trajectories, list):
             for m_idx, m_traj in enumerate(manifest_trajectories):
                 if isinstance(m_traj, dict) and isinstance(m_traj.get("trajectory"), dict):
+                    _check_trajectory_int32_fields(
+                        m_traj["trajectory"],
+                        f"line 1.meta.manifest.trajectories[{m_idx}].trajectory",
+                        errors,
+                    )
                     check_final_metrics_inclusive(
                         m_traj["trajectory"].get("final_metrics"),
                         f"line 1.meta.manifest.trajectories[{m_idx}].trajectory.final_metrics",
@@ -296,7 +329,7 @@ def _check_meta_header(meta, errors):
                     check_time_order(
                         m_traj["trajectory"],
                         f"line 1.meta.manifest.trajectories[{m_idx}].trajectory",
-                        errors,
+                        warnings,
                     )
 
 
@@ -310,9 +343,7 @@ def _check_document_totals(
     trajectory_step_ids,
     errors,
 ):
-    if not declared_sessions:
-        errors.append("document must contain at least one session record")
-    elif single_session and len(declared_sessions) != 1:
+    if single_session and len(declared_sessions) != 1:
         errors.append(
             f"document must contain exactly one session record, got {len(declared_sessions)}"
         )
@@ -354,8 +385,11 @@ def _check_document_totals(
                 )
 
 
-def validate_file(path, registry=None, single_session=False):
+def validate_file(path, registry=None, single_session=False, warnings=None):
     content = Path(path).read_text(encoding="utf-8")
     return validate_trajectories_lines(
-        content.splitlines(), registry=registry, single_session=single_session
+        content.splitlines(),
+        registry=registry,
+        single_session=single_session,
+        warnings=warnings,
     )

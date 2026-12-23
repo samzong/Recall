@@ -73,7 +73,48 @@ def run_self_test():
 
     bad_chronology = copy.deepcopy(base_records)
     bad_chronology[5]["step"]["start_time"] = "2026-10-30T18:00:00Z"
-    cases.append(("decreasing step timestamp", bad_chronology, "chronology-inversion"))
+    chronology_warnings = []
+    chronology_errs = validate_trajectories_lines(
+        mutate_records(bad_chronology), registry=registry, warnings=chronology_warnings
+    )
+    assert not chronology_errs, f"chronology-inversion must be non-fatal warning: {chronology_errs}"
+    assert any("chronology-inversion" in warn for warn in chronology_warnings), (
+        f"chronology-inversion warning not emitted: {chronology_warnings}"
+    )
+
+    bad_root_lineage = copy.deepcopy(base_records)
+    bad_root_lineage[2]["trajectory"]["trajectory_depth"] = 1
+    cases.append(("root trajectory with non-zero depth", bad_root_lineage, "root-contradictory-lineage"))
+
+    bad_root_ancestors = copy.deepcopy(base_records)
+    bad_root_ancestors[2]["trajectory"]["ancestor_trajectory_ids"] = ["ghost"]
+    cases.append(("root trajectory with ancestors", bad_root_ancestors, "root-contradictory-lineage"))
+
+    bad_int32_exit = copy.deepcopy(base_records)
+    bad_int32_exit[4]["step"]["actions"][0]["canonical"]["shell_command"]["exit_code"] = 2_147_483_648
+    cases.append(("exit_code exceeding signed int32", bad_int32_exit, "integer-out-of-range"))
+
+    bad_unhashable_part = copy.deepcopy(base_records)
+    bad_unhashable_part[3]["step"]["content"][0]["type"] = ["text"]
+    cases.append(("unhashable content part type", bad_unhashable_part, "expected type"))
+
+    empty_trajectories = [
+        {"type": "meta", "meta": {"schema_version": "ATIF-v2.0", "document_type": "trajectories"}}
+    ]
+    empty_errs = validate_trajectories_lines(mutate_records(empty_trajectories), registry=registry)
+    assert not empty_errs, f"header-only empty trajectories document should pass: {empty_errs}"
+    empty_single_errs = validate_trajectories_lines(
+        mutate_records(empty_trajectories), registry=registry, single_session=True
+    )
+    assert empty_single_errs, "single_session=True must reject empty trajectories document"
+
+    standalone_traj = copy.deepcopy(base_records[2])
+    del standalone_traj["session_id"]
+    standalone_traj["trajectory"]["step_count"] = 0
+    del standalone_traj["trajectory"]["first_step_id"]
+    standalone_doc = [empty_trajectories[0], standalone_traj]
+    standalone_errs = validate_trajectories_lines(mutate_records(standalone_doc), registry=registry)
+    assert not standalone_errs, f"standalone trajectory without session should pass: {standalone_errs}"
 
     bad_recall_ext = copy.deepcopy(base_records)
     bad_recall_ext[1]["session"]["extensions"] = {
@@ -142,11 +183,20 @@ def main():
         if args.self_test:
             run_self_test()
             print(
-                "PASS: ATIF v2.0 provenance, schema coverage, upstream example, and 14 fault-injection checks"
+                "PASS: ATIF v2.0 provenance, schema coverage, upstream example, warning checks, and fault-injection checks"
             )
         failed = False
         for file_path in args.files:
-            errors = validate_file(file_path, registry=registry, single_session=args.single_session)
+            if str(file_path) == "-":
+                errors = validate_trajectories_lines(
+                    sys.stdin.read().splitlines(),
+                    registry=registry,
+                    single_session=args.single_session,
+                )
+            else:
+                errors = validate_file(
+                    file_path, registry=registry, single_session=args.single_session
+                )
             if errors:
                 failed = True
                 print(f"FAIL: {file_path}", file=sys.stderr)
