@@ -63,7 +63,7 @@ SUPPORTED_KEYWORDS = METADATA_KEYWORDS | frozenset({
 })
 
 RFC3339_RE = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$"
+    r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:([Zz])|([+-])(\d{2}):(\d{2}))\Z"
 )
 
 INT64_MIN = -(1 << 63)
@@ -242,7 +242,8 @@ class SchemaRegistry:
     def compile_regex(self, pattern):
         compiled = self.regex_cache.get(pattern)
         if compiled is None:
-            compiled = re.compile(pattern)
+            normalized = pattern[:-1] + r"\Z" if pattern.endswith("$") and not pattern.endswith(r"\$") else pattern
+            compiled = re.compile(normalized)
             self.regex_cache[pattern] = compiled
         return compiled
 

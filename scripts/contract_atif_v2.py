@@ -101,6 +101,20 @@ def run_self_test():
         )
     )
 
+    bad_trailing_newline = copy.deepcopy(base_records)
+    bad_trailing_newline[0]["meta"]["create_time"] = "2026-10-30T18:00:07Z\n"
+    cases.append(("RFC 3339 timestamp with trailing newline", bad_trailing_newline, "invalid RFC 3339 timestamp"))
+
+    bad_malformed_types = copy.deepcopy(base_records)
+    bad_malformed_types[0]["meta"]["manifest"]["sessions"] = None
+    bad_malformed_types[4]["step"]["metrics"]["input_tokens"] = "1200"
+    cases.append(("malformed field types return structured errors", bad_malformed_types, "expected type"))
+
+    delta_no_first_step = copy.deepcopy(base_records)
+    del delta_no_first_step[6]["trajectory"]["first_step_id"]
+    delta_errs = validate_trajectories_lines(mutate_records(delta_no_first_step), registry=registry)
+    assert not delta_errs, f"delta mode without optional first_step_id should pass: {delta_errs}"
+
     for label, records, expected_fragment in cases:
         errs = validate_trajectories_lines(mutate_records(records), registry=registry)
         assert errs, f"negative case '{label}' unexpectedly passed"
@@ -128,7 +142,7 @@ def main():
         if args.self_test:
             run_self_test()
             print(
-                "PASS: ATIF v2.0 provenance, schema coverage, upstream example, and 12 fault-injection checks"
+                "PASS: ATIF v2.0 provenance, schema coverage, upstream example, and 14 fault-injection checks"
             )
         failed = False
         for file_path in args.files:

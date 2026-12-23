@@ -45,26 +45,26 @@ pub(crate) fn canonical_action_from_event(event: &RawSessionEvent) -> Option<Can
     let lower_name = name.to_ascii_lowercase();
     let mcp = parse_mcp_tool_name(name);
 
-    let mut action = if event.kind == "command" || is_shell_tool(&lower_name) {
-        let command = str_arg(args.as_ref(), &["command", "cmd", "CommandLine"])
-            .or_else(|| non_empty(event.target.as_deref()))?;
-        let cwd = str_arg(args.as_ref(), &["cwd", "workdir", "Cwd"]);
-        let exit_code = int_arg(args.as_ref(), &["exit_code", "exitCode"]);
-        CanonicalAction::new(CanonicalActionPayload::ShellCommand {
-            shell_command: CanonicalShellCommand {
-                task_id: str_arg(args.as_ref(), &["task_id"]),
-                cwd,
-                command,
-                exit_code,
-                timeout_sec: None,
-            },
-        })
+    let specialized = if event.kind == "command" || is_shell_tool(&lower_name) {
+        str_arg(args.as_ref(), &["command", "cmd", "CommandLine"])
+            .or_else(|| non_empty(event.target.as_deref()))
+            .map(|command| {
+                CanonicalAction::new(CanonicalActionPayload::ShellCommand {
+                    shell_command: CanonicalShellCommand {
+                        task_id: str_arg(args.as_ref(), &["task_id"]),
+                        cwd: str_arg(args.as_ref(), &["cwd", "workdir", "Cwd"]),
+                        command,
+                        exit_code: int_arg(args.as_ref(), &["exit_code", "exitCode"]),
+                        timeout_sec: None,
+                    },
+                })
+            })
     } else if is_subagent_tool(&event.kind, &lower_name) {
         let agent_name = str_arg(args.as_ref(), &["subagent_type", "agent_name", "role", "Role"])
             .or_else(|| non_empty(event.name.as_deref()));
         let prompt = str_arg(args.as_ref(), &["prompt", "Prompt", "description"]);
         let trajectory_id = str_arg(args.as_ref(), &["trajectory_id", "session_id"]);
-        CanonicalAction::new(CanonicalActionPayload::Subagent {
+        Some(CanonicalAction::new(CanonicalActionPayload::Subagent {
             subagent: CanonicalSubagent {
                 trajectory_id,
                 uri: None,
@@ -73,58 +73,80 @@ pub(crate) fn canonical_action_from_event(event: &RawSessionEvent) -> Option<Can
                 prompt,
                 usage: None,
             },
-        })
+        }))
     } else if is_skill_tool(&lower_name) {
-        let skill_name = str_arg(args.as_ref(), &["skill", "skill_name", "name"])
-            .or_else(|| non_empty(event.target.as_deref()))?;
-        let prompt = str_arg(args.as_ref(), &["args", "prompt"]);
-        CanonicalAction::new(CanonicalActionPayload::SkillActivate {
-            skill_activate: CanonicalSkillActivate { skill_name, skill_identifier: None, prompt },
-        })
+        str_arg(args.as_ref(), &["skill", "skill_name", "name"])
+            .or_else(|| non_empty(event.target.as_deref()))
+            .map(|skill_name| {
+                CanonicalAction::new(CanonicalActionPayload::SkillActivate {
+                    skill_activate: CanonicalSkillActivate {
+                        skill_name,
+                        skill_identifier: None,
+                        prompt: str_arg(args.as_ref(), &["args", "prompt"]),
+                    },
+                })
+            })
     } else if is_web_fetch_tool(&lower_name) {
-        let url = str_arg(args.as_ref(), &["url", "Url", "uri"])
-            .or_else(|| non_empty(event.target.as_deref()))?;
-        let method = str_arg(args.as_ref(), &["method"]);
-        CanonicalAction::new(CanonicalActionPayload::WebFetch {
-            web_fetch: CanonicalWebFetch {
-                method,
-                url,
-                headers: None,
-                request_body: None,
-                response_status: None,
-            },
-        })
+        str_arg(args.as_ref(), &["url", "Url", "uri"])
+            .or_else(|| non_empty(event.target.as_deref()))
+            .map(|url| {
+                CanonicalAction::new(CanonicalActionPayload::WebFetch {
+                    web_fetch: CanonicalWebFetch {
+                        method: str_arg(args.as_ref(), &["method"]),
+                        url,
+                        headers: None,
+                        request_body: None,
+                        response_status: None,
+                    },
+                })
+            })
     } else if is_web_search_tool(&lower_name) {
-        let query = str_arg(args.as_ref(), &["query", "q"])
-            .or_else(|| non_empty(event.target.as_deref()))?;
-        CanonicalAction::new(CanonicalActionPayload::Search {
-            search: CanonicalSearch { query, source: Some("web".to_owned()) },
-        })
+        str_arg(args.as_ref(), &["query", "q"]).or_else(|| non_empty(event.target.as_deref())).map(
+            |query| {
+                CanonicalAction::new(CanonicalActionPayload::Search {
+                    search: CanonicalSearch { query, source: Some("web".to_owned()) },
+                })
+            },
+        )
     } else if event.kind == "file_write" || is_file_write_tool(&lower_name) {
-        canonical_from_file_mutation(event, &lower_name, args.as_ref())?
+        canonical_from_file_mutation(event, &lower_name, args.as_ref())
     } else if event.kind == "file_read" || is_file_read_tool(&lower_name) {
-        let path = str_arg(args.as_ref(), &["path", "file_path", "filePath", "Path"])
+        str_arg(args.as_ref(), &["path", "file_path", "filePath", "Path"])
             .or_else(|| event.files.first().map(|file| file.path.clone()))
-            .or_else(|| non_empty(event.target.as_deref()))?;
-        let line_start = positive_u64_arg(args.as_ref(), &["line_start", "offset", "StartLine"]);
-        let line_end = positive_u64_arg(args.as_ref(), &["line_end", "EndLine"]);
-        CanonicalAction::new(CanonicalActionPayload::FileRead {
-            file_read: CanonicalFileRead { scope: None, path, line_start, line_end, digest: None },
-        })
+            .or_else(|| non_empty(event.target.as_deref()))
+            .map(|path| {
+                CanonicalAction::new(CanonicalActionPayload::FileRead {
+                    file_read: CanonicalFileRead {
+                        scope: None,
+                        path,
+                        line_start: positive_u64_arg(
+                            args.as_ref(),
+                            &["line_start", "offset", "StartLine"],
+                        ),
+                        line_end: positive_u64_arg(args.as_ref(), &["line_end", "EndLine"]),
+                        digest: None,
+                    },
+                })
+            })
     } else if event.kind == "search" || is_file_search_or_list_tool(&lower_name) {
-        canonical_from_search(event, &lower_name, args.as_ref())?
-    } else if let Some(provenance) = mcp {
-        return Some(CanonicalAction::mcp_tool(provenance));
-    } else if !event.files.is_empty() {
-        canonical_from_file_evidence(&event.files)?
+        canonical_from_search(event, &lower_name, args.as_ref())
     } else {
-        return None;
+        None
     };
 
-    if action.mcp.is_none() {
-        action.mcp = mcp;
+    if let Some(mut action) = specialized {
+        if action.mcp.is_none() {
+            action.mcp = mcp;
+        }
+        return Some(action);
     }
-    Some(action)
+    if let Some(provenance) = mcp {
+        return Some(CanonicalAction::mcp_tool(provenance));
+    }
+    if !event.files.is_empty() {
+        return canonical_from_file_evidence(&event.files);
+    }
+    None
 }
 
 fn canonical_from_file_mutation(

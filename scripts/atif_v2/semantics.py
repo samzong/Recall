@@ -78,7 +78,7 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
         if record_type == "meta":
             errors.append(f"line {line_no}: invalid-meta-header: duplicate meta record after line 1")
             continue
-        if record_type not in TRAJECTORY_ALLOWED_TYPES:
+        if not isinstance(record_type, str) or record_type not in TRAJECTORY_ALLOWED_TYPES:
             errors.append(
                 f"line {line_no}: invalid-record-type: record type {record_type!r} not allowed in trajectories document"
             )
@@ -137,7 +137,13 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
                     trajectory_action_ids[traj_id] = set()
                     trajectory_step_ids[traj_id] = set()
                     first_step_id = traj_obj.get("first_step_id") if isinstance(traj_obj, dict) else None
-                    next_expected_step[traj_id] = first_step_id if is_json_int(first_step_id) else 1
+                    is_delta = isinstance(traj_obj, dict) and traj_obj.get("parent_steps_excluded") is True
+                    if is_json_int(first_step_id):
+                        next_expected_step[traj_id] = first_step_id
+                    elif is_delta:
+                        next_expected_step[traj_id] = None
+                    else:
+                        next_expected_step[traj_id] = 1
             if isinstance(traj_obj, dict):
                 check_time_order(traj_obj, f"line {line_no}.trajectory", errors)
                 check_final_metrics_inclusive(
@@ -183,7 +189,7 @@ def validate_trajectories_lines(lines, registry=None, single_session=False):
             step_id = step_obj.get("step_id")
             expected = next_expected_step[traj_id]
             if is_json_int(step_id):
-                if step_id != expected:
+                if expected is not None and step_id != expected:
                     errors.append(
                         f"line {line_no}: non-contiguous-step-id: trajectory '{traj_id}' expected step_id {expected}, got {step_id}"
                     )
@@ -266,28 +272,32 @@ def _check_meta_header(meta, errors):
     check_recall_extension(meta.get("extensions"), "meta", "line 1.meta", errors)
     manifest = meta.get("manifest")
     if isinstance(manifest, dict):
-        for m_idx, m_sess in enumerate(manifest.get("sessions", [])):
-            if isinstance(m_sess, dict) and isinstance(m_sess.get("session"), dict):
-                check_final_metrics_inclusive(
-                    m_sess["session"].get("final_metrics"),
-                    f"line 1.meta.manifest.sessions[{m_idx}].session.final_metrics",
-                    errors,
-                )
-                check_time_order(
-                    m_sess["session"], f"line 1.meta.manifest.sessions[{m_idx}].session", errors
-                )
-        for m_idx, m_traj in enumerate(manifest.get("trajectories", [])):
-            if isinstance(m_traj, dict) and isinstance(m_traj.get("trajectory"), dict):
-                check_final_metrics_inclusive(
-                    m_traj["trajectory"].get("final_metrics"),
-                    f"line 1.meta.manifest.trajectories[{m_idx}].trajectory.final_metrics",
-                    errors,
-                )
-                check_time_order(
-                    m_traj["trajectory"],
-                    f"line 1.meta.manifest.trajectories[{m_idx}].trajectory",
-                    errors,
-                )
+        manifest_sessions = manifest.get("sessions")
+        if isinstance(manifest_sessions, list):
+            for m_idx, m_sess in enumerate(manifest_sessions):
+                if isinstance(m_sess, dict) and isinstance(m_sess.get("session"), dict):
+                    check_final_metrics_inclusive(
+                        m_sess["session"].get("final_metrics"),
+                        f"line 1.meta.manifest.sessions[{m_idx}].session.final_metrics",
+                        errors,
+                    )
+                    check_time_order(
+                        m_sess["session"], f"line 1.meta.manifest.sessions[{m_idx}].session", errors
+                    )
+        manifest_trajectories = manifest.get("trajectories")
+        if isinstance(manifest_trajectories, list):
+            for m_idx, m_traj in enumerate(manifest_trajectories):
+                if isinstance(m_traj, dict) and isinstance(m_traj.get("trajectory"), dict):
+                    check_final_metrics_inclusive(
+                        m_traj["trajectory"].get("final_metrics"),
+                        f"line 1.meta.manifest.trajectories[{m_idx}].trajectory.final_metrics",
+                        errors,
+                    )
+                    check_time_order(
+                        m_traj["trajectory"],
+                        f"line 1.meta.manifest.trajectories[{m_idx}].trajectory",
+                        errors,
+                    )
 
 
 def _check_document_totals(

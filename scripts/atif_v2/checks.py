@@ -48,18 +48,23 @@ def check_step_metrics_inclusive(metrics, path, errors):
     cache_read = metrics.get("cache_read_tokens")
     cache_write = metrics.get("cache_write_tokens")
     reasoning = metrics.get("reasoning_tokens")
-    cache_sum = (cache_read or 0) + (cache_write or 0)
     if cache_read is not None or cache_write is not None:
         if input_tokens is None:
             errors.append(f"{path}: non-inclusive-tokens: cache tokens require input_tokens")
-        elif input_tokens < cache_sum:
-            errors.append(
-                f"{path}: non-inclusive-tokens: input_tokens ({input_tokens}) < cache_read_tokens + cache_write_tokens ({cache_sum})"
-            )
+        elif (
+            is_json_int(input_tokens)
+            and (cache_read is None or is_json_int(cache_read))
+            and (cache_write is None or is_json_int(cache_write))
+        ):
+            cache_sum = (cache_read or 0) + (cache_write or 0)
+            if input_tokens < cache_sum:
+                errors.append(
+                    f"{path}: non-inclusive-tokens: input_tokens ({input_tokens}) < cache_read_tokens + cache_write_tokens ({cache_sum})"
+                )
     if reasoning is not None:
         if output_tokens is None:
             errors.append(f"{path}: non-inclusive-tokens: reasoning_tokens requires output_tokens")
-        elif output_tokens < reasoning:
+        elif is_json_int(output_tokens) and is_json_int(reasoning) and output_tokens < reasoning:
             errors.append(
                 f"{path}: non-inclusive-tokens: output_tokens ({output_tokens}) < reasoning_tokens ({reasoning})"
             )
@@ -77,22 +82,27 @@ def check_final_metrics_inclusive(metrics, path, errors):
     cache_read = metrics.get("total_cache_read_tokens")
     cache_write = metrics.get("total_cache_write_tokens")
     reasoning = metrics.get("total_reasoning_tokens")
-    cache_sum = (cache_read or 0) + (cache_write or 0)
     if cache_read is not None or cache_write is not None:
         if input_tokens is None:
             errors.append(
                 f"{path}: non-inclusive-tokens: total cache tokens require total_input_tokens"
             )
-        elif input_tokens < cache_sum:
-            errors.append(
-                f"{path}: non-inclusive-tokens: total_input_tokens ({input_tokens}) < total_cache_read_tokens + total_cache_write_tokens ({cache_sum})"
-            )
+        elif (
+            is_json_int(input_tokens)
+            and (cache_read is None or is_json_int(cache_read))
+            and (cache_write is None or is_json_int(cache_write))
+        ):
+            cache_sum = (cache_read or 0) + (cache_write or 0)
+            if input_tokens < cache_sum:
+                errors.append(
+                    f"{path}: non-inclusive-tokens: total_input_tokens ({input_tokens}) < total_cache_read_tokens + total_cache_write_tokens ({cache_sum})"
+                )
     if reasoning is not None:
         if output_tokens is None:
             errors.append(
                 f"{path}: non-inclusive-tokens: total_reasoning_tokens requires total_output_tokens"
             )
-        elif output_tokens < reasoning:
+        elif is_json_int(output_tokens) and is_json_int(reasoning) and output_tokens < reasoning:
             errors.append(
                 f"{path}: non-inclusive-tokens: total_output_tokens ({output_tokens}) < total_reasoning_tokens ({reasoning})"
             )
@@ -138,7 +148,7 @@ def check_recall_extension(extensions, scope, path, errors):
             errors.append(f"{ext_path}.{key}: expected non-negative integer")
 
     def expect_enum(key, allowed):
-        if key in ext and ext[key] not in allowed:
+        if key in ext and (not isinstance(ext[key], str) or ext[key] not in allowed):
             errors.append(
                 f"{ext_path}.{key}: expected one of {sorted(allowed)}, got {ext[key]!r}"
             )
@@ -174,7 +184,8 @@ def check_recall_extension(extensions, scope, path, errors):
                     if not isinstance(parent, dict):
                         errors.append(f"{ext_path}.parents[{idx}]: expected object")
                         continue
-                    if parent.get("relation") not in {"spawn", "fork", "resume"}:
+                    relation = parent.get("relation")
+                    if not isinstance(relation, str) or relation not in {"spawn", "fork", "resume"}:
                         errors.append(f"{ext_path}.parents[{idx}].relation: invalid relation")
                     if not isinstance(parent.get("source"), str) or not parent["source"]:
                         errors.append(
@@ -259,7 +270,7 @@ def check_content_parts(parts, action_ids, path, errors):
         part_type = part.get("type")
         if part_type == "action":
             ref_id = part.get("action_id")
-            if ref_id not in action_ids:
+            if not isinstance(ref_id, str) or ref_id not in action_ids:
                 errors.append(
                     f"{part_path}: unresolved-action-ref: action_id '{ref_id}' not in step.actions"
                 )

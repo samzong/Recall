@@ -360,4 +360,19 @@ fn canonical_actions_round_trip_and_map_recall_events() {
     };
     let skill_canonical = canonical_action_from_event(&skill_event).unwrap();
     assert_eq!(recall_event_hint_from_canonical(&skill_canonical).target.as_deref(), Some("ship"));
+
+    let mcp_keyword_event = RawSessionEvent {
+        kind: "tool_call".to_owned(),
+        actor: "assistant".to_owned(),
+        name: Some("mcp__github__search_issues".to_owned()),
+        attrs_json: Some(r#"{"repo":"Recall","q":"bug"}"#.to_owned()),
+        ..Default::default()
+    };
+    let mcp_keyword_canonical = canonical_action_from_event(&mcp_keyword_event).unwrap();
+    mcp_keyword_canonical.validate().unwrap();
+    assert!(matches!(mcp_keyword_canonical.payload, CanonicalActionPayload::McpTool {}));
+    assert_eq!(
+        mcp_keyword_canonical.mcp.as_ref().map(|m| (m.server_name.as_str(), m.tool_name.as_str())),
+        Some(("github", "search_issues"))
+    );
 }
