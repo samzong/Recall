@@ -1,3 +1,4 @@
+mod excerpt;
 mod sql;
 mod types;
 
@@ -5,11 +6,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::OptionalExtension;
 
+use self::excerpt::{clean_excerpt, truncate_chars_plain};
 use self::sql::{
-    PairedCallMeta, SummaryLoad, TextMatcher, build_tool_call_sql, clean_excerpt, encode_event_ref,
+    PairedCallMeta, SummaryLoad, TextMatcher, build_tool_call_sql, encode_event_ref,
     find_next_same_tool, is_anyhow_sqlite_interrupted, is_sqlite_interrupted,
     load_event_summary_bounded, lookup_paired_call, normalize_status_label, resolve_call_kind,
-    truncate_chars_plain,
 };
 pub(crate) use self::types::{
     NextSameTool, ToolCallGroupBy, ToolCallHit, ToolCallKindFilter, ToolCallSearchQuery,

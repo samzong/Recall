@@ -117,7 +117,7 @@ pub(super) fn build_tool_call_sql(query: &ToolCallSearchQuery) -> (String, Vec<S
                 " AND (
                       e.kind = 'tool_result'
                       OR (
-                          e.kind IN ('tool_call', 'command')
+                          e.kind IN ('tool_call', 'command', 'file_change')
                           AND (e.tool_call_id IS NULL OR NOT EXISTS (
                               SELECT 1 FROM session_events r
                               WHERE r.session_id = e.session_id
@@ -338,56 +338,6 @@ pub(super) fn encode_event_ref(index_id: Option<&str>, event_id: i64) -> Option<
     let index_id = index_id?;
     serde_json::to_string(&EventReference { version: 1, index_id: index_id.to_string(), event_id })
         .ok()
-}
-
-pub(super) fn clean_excerpt(raw: &str, max_chars: usize) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let extracted = if trimmed.starts_with('[')
-        && let Ok(serde_json::Value::Array(items)) =
-            serde_json::from_str::<serde_json::Value>(trimmed)
-    {
-        let mut parts: Vec<&str> = items
-            .iter()
-            .filter_map(|item| item.get("text").and_then(serde_json::Value::as_str))
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .collect();
-        if parts.len() > 1
-            && (parts[0].starts_with("Script failed") || parts[0].starts_with("Script completed"))
-        {
-            parts.remove(0);
-        }
-        if parts.is_empty() { trimmed.to_string() } else { parts.join("\n") }
-    } else {
-        trimmed.to_string()
-    };
-    let clean = strip_leading_timestamp_headers(extracted.trim());
-    if clean.is_empty() { None } else { Some(truncate_chars_plain(clean, max_chars)) }
-}
-
-fn strip_leading_timestamp_headers(mut text: &str) -> &str {
-    loop {
-        if let Some(rest) =
-            text.strip_prefix("Created At:").or_else(|| text.strip_prefix("Completed At:"))
-            && let Some((_, after)) = rest.split_once('\n')
-        {
-            text = after.trim_start();
-            continue;
-        }
-        return text;
-    }
-}
-
-pub(super) fn truncate_chars_plain(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let mut kept: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        kept.push('…');
-    }
-    kept
 }
 
 pub(super) fn is_sqlite_interrupted(error: &rusqlite::Error) -> bool {

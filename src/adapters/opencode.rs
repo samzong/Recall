@@ -28,7 +28,7 @@ pub(crate) use sync::{scan_for_sync_conn, scan_for_sync_output_with_options};
 
 const MAX_SQL_VARS_PER_BATCH: usize = 900;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 2;
-event_version!(7, pub(crate));
+event_version!(8, pub(crate));
 pub(crate) const METADATA_PARSER_VERSION: u32 = 2;
 const NATIVE_METADATA_PARSER_VERSION: u32 = 3;
 const PARSED_PART_FILTER_SQL: &str = "
@@ -500,7 +500,7 @@ fn parse_part_events(
         }
         Some("tool-result") => {
             let name = part.get("toolName").and_then(Value::as_str).map(String::from);
-            let summary = part.get("result").map(ToString::to_string);
+            let summary = part.get("result").map(events::value_summary);
             vec![events::tool_result_event(context(event_seq, part_id.to_string()), name, summary)]
         }
         Some("tool") => {
@@ -529,7 +529,7 @@ fn parse_part_events(
                         format!("{part_id}:output"),
                     ),
                     Some(name),
-                    output.map(display_json_value),
+                    output.map(events::value_summary),
                 );
                 event.status = status.map(str::to_string);
                 part_events.push(event);
@@ -863,13 +863,6 @@ fn patch_files(part: &Value) -> Vec<String> {
         .filter(|file| !file.trim().is_empty())
         .map(str::to_string)
         .collect()
-}
-
-fn display_json_value(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
 }
 
 #[cfg(test)]

@@ -73,10 +73,7 @@ pub(super) fn collect_claude_content_events(
                 events_out.push(event);
             }
             Some("tool_result") => {
-                let summary = item.get("content").map(|content| match content {
-                    Value::String(text) => text.clone(),
-                    other => other.to_string(),
-                });
+                let summary = item.get("content").map(session_events::value_summary);
                 let mut event = session_events::tool_result_event(
                     session_events::EventContext {
                         event_seq: crate::adapters::sequence(events_out.len()),
