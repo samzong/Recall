@@ -204,7 +204,8 @@ thread roles and usage totals.
 
 For ordinary exports, `--filter-event-files-to-project` restricts file evidence
 to the session project. Use `--redact-secrets` to redact detected credentials
-and `--strip-host-paths` to reduce host path details. Review the output before sharing it.
+and `--strip-host-paths` to reduce host path details in `recall export` and
+`recall session export`. Review the output before sharing it.
 
 ### Follow changes in Recall 1.2
 

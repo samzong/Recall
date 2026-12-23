@@ -11,6 +11,8 @@ pub(super) fn cmd_session_export(
     include: Option<&str>,
     output: Option<PathBuf>,
     reject_secrets: bool,
+    redact_secrets: bool,
+    strip_host_paths: bool,
 ) -> Result<()> {
     let store = Store::open()?;
     let sources = adapters::source_labels();
@@ -18,6 +20,8 @@ pub(super) fn cmd_session_export(
     if sessions.is_empty() {
         anyhow::bail!("no sessions selected; pass --id, --ids-file, or --source with --source-id");
     }
+    let transform =
+        crate::export::ExportTransform { redact_secrets, strip_host_paths, ..Default::default() };
 
     match format {
         SessionExportFormat::Jsonl => {
@@ -31,16 +35,23 @@ pub(super) fn cmd_session_export(
                 includes: crate::export::parse_export_includes(include)?,
             };
             if let Some(path) = output {
-                write_jsonl_file_with_policy(&store, &options, &path, reject_secrets)?;
+                write_jsonl_file_with_transform(
+                    &store,
+                    &options,
+                    &path,
+                    reject_secrets,
+                    transform,
+                )?;
             } else {
                 let stdout = std::io::stdout();
                 let handle = stdout.lock();
-                crate::export::write_jsonl_with_policy(
+                crate::export::write_jsonl_with_transform(
                     &store,
                     &options,
                     handle,
                     reject_secrets,
                     false,
+                    transform,
                 )?;
             }
         }
@@ -65,7 +76,7 @@ pub(super) fn cmd_session_export(
                     content.push_str("\n\n");
                 }
                 let messages = store.get_messages(&session.id)?;
-                let transcript = transcript::render_plain(session, &messages);
+                let transcript = render_plain_with_transform(session, messages, transform);
                 if reject_secrets {
                     crate::share::secrets::refuse(
                         &crate::share::secrets::scan_output(&session.id, &transcript),
@@ -85,6 +96,25 @@ pub(super) fn cmd_session_export(
     Ok(())
 }
 
+fn render_plain_with_transform(
+    session: &Session,
+    mut messages: Vec<crate::types::Message>,
+    transform: crate::export::ExportTransform,
+) -> String {
+    if !transform.shapes_records() {
+        return transcript::render_plain(session, &messages);
+    }
+    let shaper = crate::export::Shaper::new(transform, session.directory.as_deref());
+    let mut shaped = session.clone();
+    shaped.directory =
+        shaper.metadata_directory(shaped.directory.take(), shaped.repo_name.as_deref());
+    shaper.text(&mut shaped.title);
+    for message in &mut messages {
+        shaper.text(&mut message.content);
+    }
+    transcript::render_plain(&shaped, &messages)
+}
+
 fn ensure_parent_dir(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -96,17 +126,31 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 pub(super) fn write_jsonl_file(store: &Store, options: &ExportOptions, path: &Path) -> Result<()> {
-    write_jsonl_file_with_policy(store, options, path, false)
+    write_jsonl_file_with_transform(
+        store,
+        options,
+        path,
+        false,
+        crate::export::ExportTransform::default(),
+    )
 }
 
-fn write_jsonl_file_with_policy(
+fn write_jsonl_file_with_transform(
     store: &Store,
     options: &ExportOptions,
     path: &Path,
     reject_secrets: bool,
+    transform: crate::export::ExportTransform,
 ) -> Result<()> {
     write_file_atomically(path, |file| {
-        crate::export::write_jsonl_with_policy(store, options, file, reject_secrets, false)
+        crate::export::write_jsonl_with_transform(
+            store,
+            options,
+            file,
+            reject_secrets,
+            false,
+            transform,
+        )
     })
 }
 
@@ -282,5 +326,66 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "original content");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn session_export_transform_redacts_secrets_and_strips_host_paths() {
+        let store = Store::open_in_memory().unwrap();
+        let secret = format!("{}{}", "ghp_", "A".repeat(36));
+        let mut session = crate::types::test_support::session("s1");
+        session.title = format!("Token {secret} in /work/acme/api/src/lib.rs");
+        session.directory = Some("/work/acme/api".into());
+        session.repo_name = Some("api".into());
+        session.source_file_path = Some("/work/acme/api/.codex/rollout.jsonl".into());
+        let messages = vec![crate::types::test_support::message(
+            "s1",
+            crate::types::Role::User,
+            &format!("Use {secret} for /work/acme/api/README.md"),
+            0,
+        )];
+        store
+            .persist_session_with_usage_and_events(&session, &messages, &[], None, &[], None)
+            .unwrap();
+
+        let transform = crate::export::ExportTransform {
+            redact_secrets: true,
+            strip_host_paths: true,
+            ..Default::default()
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let jsonl_path = directory.path().join("export.jsonl");
+        let options = ExportOptions {
+            session_ids: vec!["s1".into()],
+            sources: None,
+            time_range: TimeRange::All,
+            scope: ProjectScope::Global,
+            thread_role: None,
+            limit: None,
+            includes: ExportIncludes::full(),
+        };
+        write_jsonl_file_with_transform(&store, &options, &jsonl_path, false, transform).unwrap();
+        let jsonl = fs::read_to_string(&jsonl_path).unwrap();
+        let record: serde_json::Value = serde_json::from_str(jsonl.trim()).unwrap();
+        assert!(!jsonl.contains(&secret));
+        assert!(!jsonl.contains("/work/acme/api"));
+        assert!(jsonl.contains("[REDACTED:github_token]"));
+        assert_eq!(record["session"]["directory"], "api");
+        assert!(record["session"]["source_file_path"].is_null());
+
+        let plain = render_plain_with_transform(&session, messages.clone(), transform);
+        assert!(!plain.contains(&secret));
+        assert!(!plain.contains("/work/acme/api"));
+        assert!(plain.contains("[REDACTED:github_token]"));
+        assert!(plain.contains("Directory: api\n"));
+        assert!(plain.contains("./README.md"));
+
+        let raw_plain = render_plain_with_transform(
+            &session,
+            messages,
+            crate::export::ExportTransform::default(),
+        );
+        assert!(raw_plain.contains(&secret));
+        assert!(raw_plain.contains("Directory: /work/acme/api\n"));
     }
 }

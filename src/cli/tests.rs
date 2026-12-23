@@ -680,3 +680,43 @@ fn project_usage_report_locks_json_keys_conservation_and_scope() {
     scoped.scope = Some(ProjectScope::Directory("/tmp/local-tool".into()).envelope());
     assert_project_usage_report_contract(&scoped, Some(("directory", "/tmp/local-tool")));
 }
+
+#[test]
+fn session_export_flags_enforce_secret_policy_conflicts() {
+    assert!(
+        Cli::try_parse_from([
+            "recall",
+            "session",
+            "export",
+            "--id",
+            "s1",
+            "--redact-secrets",
+            "--strip-host-paths",
+        ])
+        .is_ok()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "recall",
+            "session",
+            "export",
+            "--id",
+            "s1",
+            "--reject-secrets",
+            "--strip-host-paths",
+        ])
+        .is_ok()
+    );
+    let Err(error) = Cli::try_parse_from([
+        "recall",
+        "session",
+        "export",
+        "--id",
+        "s1",
+        "--reject-secrets",
+        "--redact-secrets",
+    ]) else {
+        panic!("expected --reject-secrets and --redact-secrets to conflict");
+    };
+    assert_eq!(error.exit_code(), 2);
+}
