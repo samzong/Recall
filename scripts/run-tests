@@ -23,7 +23,15 @@ HEAVY_PREFIXES = (
 
 
 def build_lib_test_binary(extra_args: list[str]) -> Path:
-    cmd = ["cargo", "test", "--locked", "--lib", "--no-run", "--message-format=json", *extra_args]
+    cmd = [
+        "cargo",
+        "test",
+        "--locked",
+        "--lib",
+        "--no-run",
+        "--message-format=json-render-diagnostics",
+        *extra_args,
+    ]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     assert proc.stdout is not None
     executable = None
@@ -75,7 +83,7 @@ def run_shard(exe: Path, shard: list[str]) -> tuple[int, int, int, int, str]:
         errors="replace",
     )
     output = result.stdout + (("\n" + result.stderr) if result.stderr else "")
-    matches = SUMMARY_RE.findall(output)
+    matches = SUMMARY_RE.findall(result.stdout)
     passed = failed = ignored = 0
     if matches:
         p, f, i, _, _ = matches[-1]
