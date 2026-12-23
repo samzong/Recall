@@ -62,16 +62,28 @@ def list_tests(exe: Path) -> list[str]:
     return [line[:-6] for line in out.splitlines() if line.endswith(": test")]
 
 
-def plan_shards(tests: list[str], workers: int, shard_size: int) -> list[list[str]]:
+def plan_shards(tests: list[str], workers: int, max_arg_chars: int) -> list[list[str]]:
+    if not tests:
+        return []
     heavy = [t for t in tests if t.startswith(HEAVY_PREFIXES)]
     rest = [t for t in tests if not t.startswith(HEAVY_PREFIXES)]
-    shards: list[list[str]] = []
-    heavy_shard = max(1, min(4, len(heavy) // max(1, workers) or 1))
-    for i in range(0, len(heavy), heavy_shard):
-        shards.append(heavy[i : i + heavy_shard])
-    for i in range(0, len(rest), shard_size):
-        shards.append(rest[i : i + shard_size])
-    return shards
+    ordered = heavy + rest
+    total_chars = sum(len(t) + 1 for t in ordered)
+    shard_count = max(1, workers, (total_chars + max_arg_chars - 1) // max_arg_chars)
+    shard_count = min(shard_count, len(ordered))
+    shards: list[list[str]] = [[] for _ in range(shard_count)]
+    shard_chars = [0] * shard_count
+    for name in ordered:
+        cost = len(name) + 1
+        target = min(range(shard_count), key=lambda idx: (shard_chars[idx], len(shards[idx])))
+        if shards[target] and shard_chars[target] + cost > max_arg_chars:
+            shards.append([name])
+            shard_chars.append(cost)
+            shard_count += 1
+        else:
+            shards[target].append(name)
+            shard_chars[target] += cost
+    return [shard for shard in shards if shard]
 
 
 def run_shard(exe: Path, shard: list[str]) -> tuple[int, int, int, int, str]:
@@ -93,9 +105,11 @@ def run_shard(exe: Path, shard: list[str]) -> tuple[int, int, int, int, str]:
 
 def self_test() -> None:
     sample = [f"adapters::t{i}" for i in range(50)] + [f"remote::r{i}" for i in range(6)]
-    shards = plan_shards(sample, workers=3, shard_size=20)
+    shards = plan_shards(sample, workers=3, max_arg_chars=400)
     flattened = [name for shard in shards for name in shard]
     assert len(flattened) == len(sample) and set(flattened) == set(sample)
+    assert len(shards) >= 3
+    assert all(sum(len(t) + 1 for t in shard) <= 400 for shard in shards)
     assert shards[0][0].startswith("remote::")
     print("PASS: scripts/run-tests self-test")
 
@@ -103,7 +117,7 @@ def self_test() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, default=0)
-    parser.add_argument("--shard-size", type=int, default=40)
+    parser.add_argument("--max-arg-chars", type=int, default=12_000)
     parser.add_argument("--print-hash", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args, extra = parser.parse_known_args()
@@ -112,8 +126,8 @@ def main() -> None:
         self_test()
         return
 
-    if args.workers < 0 or args.shard_size < 1:
-        parser.error("--workers must be >= 0 and --shard-size must be >= 1")
+    if args.workers < 0 or args.max_arg_chars < 512:
+        parser.error("--workers must be >= 0 and --max-arg-chars must be >= 512")
 
     exe = build_lib_test_binary(extra)
     if args.print_hash:
@@ -126,7 +140,7 @@ def main() -> None:
         sys.exit("error: zero library tests discovered")
 
     workers = args.workers or max(1, min(os.cpu_count() or 2, 8))
-    shards = plan_shards(tests, workers, args.shard_size)
+    shards = plan_shards(tests, workers, args.max_arg_chars)
 
     started = time.monotonic()
     total_passed = 0
