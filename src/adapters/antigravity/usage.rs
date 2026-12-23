@@ -31,7 +31,6 @@ struct CandidateRow {
     inline_ts: Option<i64>,
     inherited_orphan: bool,
     model_raw: String,
-    display_label: Option<String>,
     provider: String,
     input_tokens: i64,
     output_tokens: i64,
@@ -138,10 +137,10 @@ pub(super) fn parse_antigravity_db(
         }
 
         let raw_response_model = non_empty_string_field(chat_model, 19);
-        let display_label = non_empty_string_field(chat_model, 21).map(str::to_string);
+        let display_label = non_empty_string_field(chat_model, 21);
         let model_raw = resolve_model_id(
             raw_response_model,
-            display_label.as_deref(),
+            display_label,
             &label_models,
             sole_model.as_deref(),
         );
@@ -180,7 +179,6 @@ pub(super) fn parse_antigravity_db(
             inline_ts,
             inherited_orphan,
             model_raw,
-            display_label,
             provider,
             input_tokens,
             output_tokens,
@@ -250,7 +248,6 @@ pub(super) fn parse_antigravity_db(
         event.reasoning_tokens = candidate.reasoning_tokens;
         event.source_path.clone_from(&source_path);
         event.raw_usage_json = Some(candidate.raw_usage_json);
-        let _ = candidate.display_label;
         usage_events.push(event);
     }
 

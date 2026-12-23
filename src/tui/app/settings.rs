@@ -67,7 +67,7 @@ impl App {
         self.filters.active.sources = enabled.get(next_index).cloned().into_iter().collect();
     }
 
-    pub(super) fn enter_project_drilldown(&mut self) {
+    pub(super) fn enter_project_drilldown(&mut self, store: &Store) {
         let Some(entry) = self.usage.selected_project() else {
             return;
         };
@@ -78,12 +78,12 @@ impl App {
         self.usage.tab = UsageTab::Tokens;
         self.usage.breakdown_scroll = 0;
         self.usage.skill_selected = 0;
-        if !self.usage.try_apply_cached(self.source_filter_ids().as_deref()) {
+        if !self.usage.try_apply_cached(store, self.source_filter_ids().as_deref()) {
             self.usage.request_refresh();
         }
     }
 
-    pub(super) fn exit_project_drilldown(&mut self) {
+    pub(super) fn exit_project_drilldown(&mut self, store: &Store) {
         if self.usage.drilldown.is_none() {
             return;
         }
@@ -92,7 +92,7 @@ impl App {
         self.usage.breakdown_scroll = 0;
         self.usage.skill_selected = 0;
         self.usage.reanchor_project_selection();
-        if !self.usage.try_apply_cached(self.source_filter_ids().as_deref()) {
+        if !self.usage.try_apply_cached(store, self.source_filter_ids().as_deref()) {
             self.usage.request_refresh();
         }
     }

@@ -11,16 +11,6 @@ type SqlParam = Box<dyn rusqlite::types::ToSql>;
 type LiteralSource = (&'static str, &'static str, Vec<SqlParam>);
 
 impl SearchEngine<'_> {
-    fn trigram_index_ready(&self) -> anyhow::Result<bool> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job='trigram' AND phase IN ('ready', 'done'))",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(Into::into)
-    }
-
     pub(super) fn literal_session_search(
         &self,
         needle: &str,

@@ -10,6 +10,20 @@ const VSCODE_HOSTS: &[&str] = &[
     "Code - OSS",
 ];
 
+pub(super) fn expand_path(path: &str, home: &Path, cwd: &Path) -> PathBuf {
+    if path == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = path.strip_prefix("~/") {
+        return home.join(rest);
+    }
+    #[cfg(windows)]
+    if let Some(rest) = path.strip_prefix("~\\") {
+        return home.join(rest);
+    }
+    cwd.join(path)
+}
+
 pub(crate) fn resolve_home_dir(
     relative: &str,
     missing_message: &str,

@@ -158,10 +158,6 @@ impl TokenTotals {
     }
 }
 
-pub(crate) fn slice_total_tokens(slice: &UsageSlice) -> i64 {
-    slice.total_tokens()
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct UsageSummary {
     pub(crate) events: usize,
@@ -286,7 +282,7 @@ impl UsageReportAccumulator {
         if dt.date() == self.today {
             let hour = usize::from(dt.hour().unsigned_abs());
             self.hourly_today_tokens[hour] =
-                self.hourly_today_tokens[hour].saturating_add(slice_total_tokens(slice));
+                self.hourly_today_tokens[hour].saturating_add(slice.total_tokens());
             self.hourly_today_sessions[hour].insert(slice.session_id.clone());
         }
     }

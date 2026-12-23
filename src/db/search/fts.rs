@@ -14,11 +14,7 @@ use std::collections::HashSet;
 impl SearchEngine<'_> {
     fn ensure_trigram_ready(&self, tokens: &[String]) -> anyhow::Result<()> {
         if tokens.iter().any(|token| token_uses_trigram(token)) {
-            let ready: bool = self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job='trigram' AND phase IN ('ready', 'done'))",
-                [],
-                |row| row.get(0),
-            )?;
+            let ready = self.trigram_index_ready()?;
             anyhow::ensure!(
                 ready,
                 "Substring search is unavailable while the search index rebuilds in the background. Retry after indexing finishes."

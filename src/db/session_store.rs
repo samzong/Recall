@@ -257,15 +257,7 @@ impl Store {
     }
 
     pub(crate) fn stats(&self) -> Result<(u64, u64)> {
-        self.stats_for_scope(None, TimeRange::All)
-    }
-
-    pub(crate) fn stats_for_scope(
-        &self,
-        sources: Option<&[String]>,
-        time_range: TimeRange,
-    ) -> Result<(u64, u64)> {
-        self.stats_for_search_scope(sources, time_range, &ProjectScope::Global)
+        self.stats_for_search_scope(None, TimeRange::All, &ProjectScope::Global)
     }
 
     pub(crate) fn stats_for_search_scope(

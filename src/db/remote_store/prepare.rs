@@ -1,4 +1,4 @@
-use super::batches::{PAYLOAD_BATCH, ReadVersion, Work, busy};
+use super::batches::{PAYLOAD_BATCH, Work, busy};
 use super::objects::CachedObject;
 use super::*;
 use rusqlite::{Transaction, TransactionBehavior};

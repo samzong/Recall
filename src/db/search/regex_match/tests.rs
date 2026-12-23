@@ -180,7 +180,7 @@ fn cli_match_regex_sets_match_mode_and_rejects_removed_regex_flag() {
     assert!(parsed.is_ok(), "expected --match regex to parse");
     if let Ok(cli) = parsed {
         assert_eq!(cli.args.effective_match_mode(MatchMode::Keywords), MatchMode::Regex);
-        assert!(cli.args.has_explicit_match_mode());
+        assert!(cli.args.match_mode.is_some());
     }
 
     let removed = TestSearchCli::try_parse_from(["search", "foo.*", "--messages", "--regex"]);

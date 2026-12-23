@@ -182,7 +182,7 @@ impl App {
     pub(super) fn handle_usage_key(&mut self, key: KeyEvent, store: &Store) {
         match key.code {
             KeyCode::Esc | KeyCode::Backspace if self.usage.drilldown.is_some() => {
-                self.exit_project_drilldown();
+                self.exit_project_drilldown(store);
             }
             KeyCode::Char('q') | KeyCode::Esc => {
                 self.should_quit = true;
@@ -208,7 +208,7 @@ impl App {
                 self.usage.reset();
             }
             KeyCode::Enter if self.usage.tab == UsageTab::Projects && !self.usage.is_loading() => {
-                self.enter_project_drilldown();
+                self.enter_project_drilldown(store);
             }
             KeyCode::Enter if self.usage.tab == UsageTab::Skills && !self.usage.is_loading() => {
                 self.open_skill_sessions(store);

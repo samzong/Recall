@@ -132,7 +132,7 @@ impl SearchEngine<'_> {
         let all_trigram = patterns
             .iter()
             .all(|p| p.cjk_branches.iter().all(|b| matches!(b, CjkPrefilter::Trigram(_))));
-        if all_trigram && self.trigram_job_ready()? {
+        if all_trigram && self.trigram_index_ready()? {
             let terms: Vec<String> = patterns
                 .iter()
                 .flat_map(|p| p.cjk_branches.iter())
@@ -158,16 +158,6 @@ impl SearchEngine<'_> {
             }
         }
         Ok(SqlPrefilter::None)
-    }
-
-    fn trigram_job_ready(&self) -> anyhow::Result<bool> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job='trigram' AND phase IN ('ready', 'done'))",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(Into::into)
     }
 
     fn apply_prefilter_sql(

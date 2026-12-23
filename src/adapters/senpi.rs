@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::adapters::paths::expand_path;
 #[cfg(test)]
 use crate::adapters::pi_session::{self, Format};
 
@@ -42,20 +43,6 @@ fn session_root(
         .and_then(|path| settings_session_dir(path, home, cwd))
         .or_else(|| settings_session_dir(&agent, home, cwd))
         .unwrap_or_else(|| agent.join("sessions"))
-}
-
-fn expand_path(path: &str, home: &std::path::Path, cwd: &std::path::Path) -> PathBuf {
-    if path == "~" {
-        return home.to_path_buf();
-    }
-    if let Some(rest) = path.strip_prefix("~/") {
-        return home.join(rest);
-    }
-    #[cfg(windows)]
-    if let Some(rest) = path.strip_prefix("~\\") {
-        return home.join(rest);
-    }
-    cwd.join(path)
 }
 
 mod settings;

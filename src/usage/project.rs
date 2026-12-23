@@ -11,7 +11,6 @@ use crate::db::usage_store::UsageSlice;
 use crate::project_scope::ProjectScope;
 use crate::usage::{
     Accumulator, ModelUsage, TokenTotals, UsageReport, UsageReportAccumulator, local_datetime,
-    slice_total_tokens,
 };
 
 #[derive(Debug, Clone)]
@@ -245,10 +244,10 @@ impl ProjectEntryAcc {
             .add_slice(slice);
         let model_name = if slice.model.is_empty() { "unknown" } else { slice.model.as_str() };
         let model_total = self.model_totals.entry(model_name.to_string()).or_insert(0);
-        *model_total = model_total.saturating_add(slice_total_tokens(slice));
+        *model_total = model_total.saturating_add(slice.total_tokens());
         if let Some(bucket) = trend.bucket(slice.timestamp) {
             self.trend_tokens[bucket] =
-                self.trend_tokens[bucket].saturating_add(slice_total_tokens(slice));
+                self.trend_tokens[bucket].saturating_add(slice.total_tokens());
             self.trend_sessions[bucket].insert(slice.session_id.clone());
         }
     }

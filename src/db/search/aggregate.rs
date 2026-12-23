@@ -383,7 +383,7 @@ impl SearchEngine<'_> {
             }
             let mut parts = Vec::new();
             match cjk_prefilter_for_literal(trimmed) {
-                CjkPrefilter::Trigram(cjk) if self.trigram_ready_check()? => {
+                CjkPrefilter::Trigram(cjk) if self.trigram_index_ready()? => {
                     parts.push(format!(
                         "m.id IN (SELECT rowid FROM messages_fts_trigram WHERE messages_fts_trigram MATCH ?{})",
                         *param_idx
@@ -411,7 +411,7 @@ impl SearchEngine<'_> {
         if tokens.is_empty() {
             return Ok("0".to_string());
         }
-        if tokens.iter().any(|token| token_uses_trigram(token)) && !self.trigram_ready_check()? {
+        if tokens.iter().any(|token| token_uses_trigram(token)) && !self.trigram_index_ready()? {
             anyhow::bail!(
                 "Substring search is unavailable while the search index rebuilds in the background. Retry after indexing finishes."
             );
@@ -456,16 +456,6 @@ impl SearchEngine<'_> {
         }
         let joiner = if require_all { " AND " } else { " OR " };
         Ok(format!("({})", parts.join(joiner)))
-    }
-
-    fn trigram_ready_check(&self) -> anyhow::Result<bool> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job='trigram' AND phase IN ('ready', 'done'))",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(Into::into)
     }
 }
 

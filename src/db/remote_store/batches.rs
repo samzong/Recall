@@ -19,25 +19,6 @@ pub(super) enum Work<'a> {
     Merge,
 }
 
-pub(super) struct ReadVersion {
-    data: i64,
-    changes: u64,
-}
-
-impl ReadVersion {
-    pub(super) fn read(store: &Store) -> Result<Self> {
-        Ok(Self {
-            data: store.conn.query_row("PRAGMA data_version", [], |row| row.get(0))?,
-            changes: store.conn.total_changes(),
-        })
-    }
-
-    pub(super) fn unchanged(&self, store: &Store) -> Result<bool> {
-        let current = Self::read(store)?;
-        Ok(self.data == current.data && self.changes == current.changes)
-    }
-}
-
 pub(super) fn busy() -> anyhow::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None)
         .into()
