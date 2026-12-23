@@ -10,7 +10,7 @@ import tempfile
 from contract_schedule_git import assert_process_gone
 
 
-WORKER = """#!/usr/bin/python3
+WORKER = """#!{python}
 import fcntl
 import os
 from pathlib import Path
@@ -59,8 +59,19 @@ def check_services(binary, environment):
             manifest = dict(name="sample", version=version, min_recall="1.0.0", protocol=1)
             if protocol:
                 manifest["service_version"] = protocol
+            shebang = (
+                sys.executable
+                if sys.executable and len(sys.executable) < 120 and " " not in sys.executable
+                else "/usr/bin/env python3"
+            )
             worker = home / "recall-sample"
-            worker.write_text(WORKER.format(manifest=json.dumps(manifest), version=version))
+            worker.write_text(
+                WORKER.format(
+                    python=shebang,
+                    manifest=json.dumps(manifest),
+                    version=version,
+                )
+            )
             archive = home / "sample.tar.gz"
             with tarfile.open(archive, "w:gz") as package:
                 package.add(worker, arcname=worker.name)
