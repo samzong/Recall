@@ -108,6 +108,8 @@ struct ToolCallResponse<'a> {
     total_sessions: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     buckets_truncated: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    calls_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     calls: Option<Vec<ToolCallHit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -257,6 +259,7 @@ pub(super) fn search_tool_calls_ready(
         total_calls: result.total_calls,
         total_sessions: result.total_sessions,
         buckets_truncated: result.buckets_truncated,
+        calls_truncated: false,
         calls: (group_by == ToolCallGroupBy::Events).then_some(calls),
         tool_buckets: (group_by == ToolCallGroupBy::Tool).then_some(tool_buckets),
         session_buckets: (group_by == ToolCallGroupBy::Session).then_some(session_buckets),
@@ -323,6 +326,7 @@ fn fit_tool_calls_payload(payload: &mut ToolCallResponse<'_>, budget: usize) -> 
         if let Some(items) = payload.calls.as_mut() {
             items.pop();
         }
+        payload.calls_truncated = true;
     }
     while payload.session_buckets.as_ref().is_some_and(|items| items.len() > 1)
         && enforce_inline_budget(payload, budget).is_err()

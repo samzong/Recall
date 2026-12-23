@@ -138,3 +138,74 @@ fn mcp_search_tool_calls_sanitizes_ansi_and_truncates_oversized_session_bucket_t
     assert!(!tool.contains('\u{1b}'));
     assert!(!tool.contains('\r'));
 }
+
+#[test]
+fn mcp_search_tool_calls_marks_calls_truncated_when_budget_drops_hits() {
+    let store = setup();
+    let mut sess =
+        session("s-budget", "codex", &format!("Budget session {}", "T".repeat(120)), 3_000);
+    sess.directory = Some(format!("/repo/{}", "nested-directory-segment/".repeat(24)));
+    store.insert_session(&sess).unwrap();
+    let mut events = Vec::new();
+    for index in 0..10_u32 {
+        let mut call_ev = event(
+            index * 2,
+            "command",
+            Some(&format!("cargo test --package recall-case-{index:02} {}", "x".repeat(150))),
+            Some(3_000 + i64::from(index) * 10),
+            None,
+            Some("exec_command"),
+        );
+        call_ev.tool_call_id = Some(format!("c-{index}"));
+        let mut res_ev = event(
+            index * 2 + 1,
+            "tool_result",
+            None,
+            Some(3_005 + i64::from(index) * 10),
+            Some(&format!("error detail {index:02}: {}", "e".repeat(180))),
+            None,
+        );
+        res_ev.status = Some("error".into());
+        res_ev.tool_call_id = Some(format!("c-{index}"));
+        events.push(call_ev);
+        events.push(res_ev);
+    }
+    let tx = store.conn.unchecked_transaction().unwrap();
+    crate::db::event_store::replace_session_events(
+        &tx,
+        "s-budget",
+        "codex",
+        "s-budget",
+        &events,
+        Some(7),
+        None,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    let index = IndexState::Ready(store);
+    let resp = search_tool_calls_ready(
+        &index,
+        &SearchToolCallsArgs {
+            status: Some("error".into()),
+            limit: Some(10),
+            ..Default::default()
+        },
+        &CurrentSessionContext::default(),
+    )
+    .unwrap();
+    let calls = resp["calls"].as_array().unwrap();
+    assert!(!calls.is_empty());
+    assert!(calls.len() < 10, "expected budget fitting to drop some hits, got {}", calls.len());
+    assert_eq!(resp["calls_truncated"], true);
+    assert_eq!(resp["scan_complete"], true);
+
+    let small = search_tool_calls_ready(
+        &index,
+        &SearchToolCallsArgs { status: Some("error".into()), limit: Some(1), ..Default::default() },
+        &CurrentSessionContext::default(),
+    )
+    .unwrap();
+    assert_eq!(small["calls"].as_array().unwrap().len(), 1);
+    assert!(small.get("calls_truncated").is_none());
+}

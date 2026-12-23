@@ -15,7 +15,9 @@ use crate::{
     adapters::AdapterSyncContext,
     adapters::{
         RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
-        events::{EventContext, shell_file_evidence, tool_call_event, tool_result_event},
+        events::{
+            EventContext, shell_file_evidence, tool_call_event, tool_result_event, value_summary,
+        },
         file_scan::{self, FileScanEntry},
         sequence,
         usage::usage_count,
@@ -26,7 +28,7 @@ use crate::{
 const DSH_SESSION_FORMAT_VERSION: i64 = 0;
 const USAGE_PARSER_VERSION: u32 = 3;
 const METADATA_PARSER_VERSION: u32 = 1;
-event_version!(1);
+event_version!(2);
 
 pub(crate) struct DeepSeekHarnessAdapter;
 
@@ -319,7 +321,7 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                 let is_result = event_type == Some("tool/result");
                 let mut parsed = if is_result {
                     let mut parsed =
-                        tool_result_event(context, None, part.get("content").map(Value::to_string));
+                        tool_result_event(context, None, part.get("content").map(value_summary));
                     parsed.tool_call_id = part
                         .get("toolCallId")
                         .or_else(|| part.get("callId"))

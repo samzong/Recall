@@ -376,3 +376,111 @@ fn search_tool_calls_applies_excluded_session_id_even_with_session_ids_and_charg
     assert!(!budgeted.scan_complete);
     assert!(budgeted.calls.is_empty());
 }
+
+#[test]
+fn status_any_includes_file_change_events_matching_status_filters() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_session(&sample_session("s1", "codex", "/repo", 1_000)).unwrap();
+    let events = vec![
+        raw_event(EventFixture {
+            seq: 0,
+            kind: "file_change",
+            name: Some("FileChange"),
+            target: Some("src/lib.rs"),
+            status: Some("success"),
+            summary: Some("applied"),
+            tool_call_id: None,
+            timestamp: 2_000,
+            message_seq: Some(0),
+        }),
+        raw_event(EventFixture {
+            seq: 1,
+            kind: "file_change",
+            name: Some("FileChange"),
+            target: Some("src/main.rs"),
+            status: Some("error"),
+            summary: Some("patch rejected"),
+            tool_call_id: None,
+            timestamp: 2_100,
+            message_seq: Some(0),
+        }),
+    ];
+    insert_events(&store, "s1", "codex", "native-s1", &events, 7);
+
+    let mut q_err = base_query();
+    q_err.status = ToolCallStatusFilter::Error;
+    let errs = SearchEngine::new(&store.conn).search_tool_calls(&q_err).unwrap();
+    assert_eq!(errs.calls.len(), 1);
+    assert_eq!(errs.calls[0].tool, "FileChange");
+
+    let mut q_any = base_query();
+    q_any.status = ToolCallStatusFilter::Any;
+    let any = SearchEngine::new(&store.conn).search_tool_calls(&q_any).unwrap();
+    assert_eq!(any.calls.len(), 2);
+    assert_eq!(any.calls[0].target.as_deref(), Some("src/main.rs"));
+    assert_eq!(any.calls[1].target.as_deref(), Some("src/lib.rs"));
+}
+
+#[test]
+fn clean_excerpt_unwraps_truncated_json_content_block_arrays() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_session(&sample_session("s1", "codex", "/repo", 1_000)).unwrap();
+    let truncated_codex = format!(
+        r#"[{{"text":"Script completed\nWall time 0.6 seconds\nOutput:\n","type":"input_text"}},{{"text":"first \"quoted\" line\n{}…""#,
+        "a".repeat(250)
+    );
+    let truncated_claude = format!(
+        r#"[{{"type":"image","source":{{"type":"base64","data":"AAAA"}}}},{{"type":"text","text":"permission denied on /tmp/foo\n{}…"#,
+        "b".repeat(250)
+    );
+    let non_text_truncated = r#"[{"id":1,"status":"ok"},{"id":2,"status":"pen…"#;
+    let events = vec![
+        raw_event(EventFixture {
+            seq: 0,
+            kind: "tool_result",
+            name: Some("exec"),
+            target: Some("cmd"),
+            status: Some("success"),
+            summary: Some(&truncated_codex),
+            tool_call_id: Some("c1"),
+            timestamp: 2_000,
+            message_seq: None,
+        }),
+        raw_event(EventFixture {
+            seq: 1,
+            kind: "tool_result",
+            name: Some("Read"),
+            target: Some("/tmp/foo"),
+            status: Some("error"),
+            summary: Some(&truncated_claude),
+            tool_call_id: Some("c2"),
+            timestamp: 2_100,
+            message_seq: None,
+        }),
+        raw_event(EventFixture {
+            seq: 2,
+            kind: "tool_result",
+            name: Some("api"),
+            target: Some("/items"),
+            status: Some("error"),
+            summary: Some(non_text_truncated),
+            tool_call_id: Some("c3"),
+            timestamp: 2_200,
+            message_seq: None,
+        }),
+    ];
+    insert_events(&store, "s1", "codex", "native-s1", &events, 7);
+
+    let mut q = base_query();
+    q.status = ToolCallStatusFilter::Any;
+    let out = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
+    assert_eq!(out.calls.len(), 3);
+    assert_eq!(out.calls[0].error_excerpt.as_deref(), Some(non_text_truncated));
+    let claude_excerpt = out.calls[1].error_excerpt.as_deref().unwrap();
+    assert!(claude_excerpt.starts_with("permission denied on /tmp/foo\n"), "{claude_excerpt}");
+    assert!(!claude_excerpt.contains("\"type\""));
+    let codex_excerpt = out.calls[2].error_excerpt.as_deref().unwrap();
+    assert!(codex_excerpt.starts_with("first \"quoted\" line\n"), "{codex_excerpt}");
+    assert!(!codex_excerpt.contains("Wall time"));
+    assert!(!codex_excerpt.contains("input_text"));
+}

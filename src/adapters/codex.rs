@@ -32,7 +32,7 @@ pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
-event_version!(7);
+event_version!(8);
 const METADATA_PARSER_VERSION: u32 = 3;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
@@ -1782,7 +1782,7 @@ fn codex_output_summary(payload: &Value) -> Option<String> {
     ["output", "result", "content", "tools"]
         .iter()
         .find_map(|key| payload.get(*key))
-        .map(codex_value_summary)
+        .map(events::value_summary)
 }
 
 fn codex_output_status(payload: &Value) -> Option<String> {
@@ -1886,10 +1886,6 @@ fn codex_output_text_status(text: &str) -> Option<&'static str> {
         }
     }
     None
-}
-
-fn codex_value_summary(value: &Value) -> String {
-    value.as_str().map_or_else(|| value.to_string(), String::from)
 }
 
 fn collect_codex_content_events(

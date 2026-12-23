@@ -17,7 +17,7 @@ use crate::adapters::{
 use crate::db::store::SessionPath;
 use crate::types::{CommandEvidenceStatus, FileEvidence, FileOperation, RawSessionEvent, Role};
 
-event_version!(1);
+event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 1;
 
 pub(crate) struct KiroAdapter;
@@ -333,7 +333,7 @@ pub(crate) fn parse_kiro_v2_session(
                         let mut event = events::tool_result_event(
                             context,
                             None,
-                            tool.get("content").map(Value::to_string),
+                            tool.get("content").map(events::value_summary),
                         );
                         event.tool_call_id =
                             tool.get("toolUseId").and_then(Value::as_str).map(str::to_string);
@@ -453,9 +453,7 @@ pub(crate) fn parse_kiro_v3_session(
                 let mut event = events::tool_result_event(
                     context,
                     None,
-                    payload.get("content").map(|value| {
-                        value.as_str().map_or_else(|| value.to_string(), str::to_string)
-                    }),
+                    payload.get("content").map(events::value_summary),
                 );
                 event.status = payload
                     .get("success")
@@ -915,7 +913,7 @@ pub(crate) fn parse_kiro_conversation(
                             Some(format!("{conversation_id}:history:{turn_index}:result:{index}")),
                         )?,
                         None,
-                        result.get("content").map(Value::to_string),
+                        result.get("content").map(events::value_summary),
                     );
                     event.tool_call_id =
                         result.get("tool_use_id").and_then(Value::as_str).map(str::to_string);

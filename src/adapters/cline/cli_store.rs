@@ -387,9 +387,7 @@ pub(super) fn append_tool_events(
                     let mut event = events::tool_result_event(
                         context,
                         None,
-                        part.get("content").map(|value| {
-                            value.as_str().map_or_else(|| value.to_string(), str::to_string)
-                        }),
+                        part.get("content").map(events::value_summary),
                     );
                     event.tool_call_id =
                         part.get("tool_use_id").and_then(Value::as_str).map(str::to_string);

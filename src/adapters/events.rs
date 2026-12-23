@@ -252,6 +252,52 @@ fn non_empty(text: &str) -> Option<String> {
     if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
 }
 
+pub(crate) fn value_summary(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => extract_text_blocks(items).unwrap_or_else(|| value.to_string()),
+        other => other.to_string(),
+    }
+}
+
+fn extract_text_blocks(items: &[Value]) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for item in items {
+        if let Some(text) = item.as_str() {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed);
+            }
+            continue;
+        }
+        let obj = item.as_object()?;
+        if let Some(kind) = obj.get("type").and_then(Value::as_str)
+            && !matches!(kind, "text" | "input_text" | "output_text")
+        {
+            continue;
+        }
+        let Some(text) = obj.get("text").or_else(|| obj.get("Text")).and_then(Value::as_str) else {
+            if obj.contains_key("type") {
+                continue;
+            }
+            return None;
+        };
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            parts.push(trimmed);
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    if parts.len() > 1
+        && (parts[0].starts_with("Script failed") || parts[0].starts_with("Script completed"))
+    {
+        parts.remove(0);
+    }
+    Some(parts.join("\n"))
+}
+
 pub(crate) fn bounded_summary(summary: String) -> String {
     if summary.len() <= EVENT_SUMMARY_MAX_BYTES {
         return summary;
@@ -422,5 +468,29 @@ mod tests {
             super::command_file_evidence("exec", Some(&serde_json::json!(script)), None);
         assert_eq!(files.len(), 256);
         assert_eq!(status, CommandEvidenceStatus::LimitExceeded);
+    }
+
+    #[test]
+    fn value_summary_unwraps_content_block_arrays_without_altering_non_text_json() {
+        let codex_blocks = serde_json::json!([
+            {"type": "input_text", "text": "Script completed\nWall time 0.6 seconds\nOutput:\n"},
+            {"type": "input_text", "text": format!("error: \"quoted\"\n{}", "x".repeat(5_000))}
+        ]);
+        let unwrapped = super::value_summary(&codex_blocks);
+        assert!(unwrapped.starts_with("error: \"quoted\"\n"));
+        assert!(!unwrapped.contains("input_text"));
+        assert!(!unwrapped.contains("Wall time"));
+
+        let claude_blocks = serde_json::json!([
+            {"type": "image", "source": {"type": "base64", "data": "AAAA"}},
+            {"type": "text", "text": "permission denied"}
+        ]);
+        assert_eq!(super::value_summary(&claude_blocks), "permission denied");
+
+        let kiro_blocks = serde_json::json!([{"Text": "ok from kiro"}]);
+        assert_eq!(super::value_summary(&kiro_blocks), "ok from kiro");
+
+        let structured = serde_json::json!([{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]);
+        assert_eq!(super::value_summary(&structured), structured.to_string());
     }
 }

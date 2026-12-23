@@ -28,7 +28,7 @@ use crate::adapters::{
 };
 use crate::types::{FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, Role};
 
-event_version!(1, pub(super));
+event_version!(2, pub(super));
 pub(super) const METADATA_PARSER_VERSION: u32 = 1;
 
 const CLINE_EXTENSION_ID: &str = "saoudrizwan.claude-dev";
