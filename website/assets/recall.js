@@ -41,7 +41,7 @@ const glyphs={
 }
 const icon=(id,s=18)=>`<svg width="${s}" height="${s}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphs[id]}"/></svg>`
 const button=(action,inner,label='',className='')=>`<button class="${className}" data-act="${action}" ${label?'aria-label="'+label+'" title="'+label+'"':''}>${inner}</button>`
-const repo='https://github.com/samzong/Recall'
+const repo='https://github.com/recall-org/Recall'
 const external=(url,title)=>`<a href="${url}" target="_blank" rel="noreferrer">${title}${icon('external',14)}</a>`
 const commands=new Map([
  ['recall','install'],

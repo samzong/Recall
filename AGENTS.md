@@ -164,7 +164,7 @@ Ledger: Issues labeled `gate-miss` and `gate-false-block`.
   Both Linux targets must build and run in separate AlmaLinux 8 containers with glibc 2.28.
 - After tagging, make sure that `release.yml` tests, builds and publishes the same commit.
   Download all five archives and `SHA256SUMS` into one directory.
-  For each file, run `gh attestation verify <file> --repo samzong/Recall` with the file name.
+  For each file, run `gh attestation verify <file> --repo recall-org/Recall` with the file name.
   Run `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
 - For prereleases, make sure that GitHub marks the release `Pre-release` without moving `Latest` or `samzong/homebrew-tap`.
 - For stable releases, make sure that GitHub updates `Latest` and `samzong/homebrew-tap`, then run `python3 scripts/check-contracts` on a downloaded release binary.

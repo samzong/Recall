@@ -7,7 +7,7 @@
 header = ""
 body = """
 {% if version %}
-## [{{ version | trim_start_matches(pat="v") }}](https://github.com/samzong/Recall/compare/{{ previous.version }}...{{ version }}) ({{ timestamp | date(format="%Y-%m-%d") }})
+## [{{ version | trim_start_matches(pat="v") }}](https://github.com/recall-org/Recall/compare/{{ previous.version }}...{{ version }}) ({{ timestamp | date(format="%Y-%m-%d") }})
 {% for group, commits in commits | group_by(attribute="group") %}
 
 ### {{ group | striptags | trim }}
@@ -25,7 +25,7 @@ require_conventional = true
 protect_breaking_commits = true
 commit_preprocessors = [
   { pattern = '^Preserve structured tool event relationships', replace = "feat(events): preserve structured tool event relationships" },
-  { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/samzong/Recall/issues/${1}))" },
+  { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/recall-org/Recall/issues/${1}))" },
 ]
 commit_parsers = [
   { message = "^chore\\(release\\)", skip = true },

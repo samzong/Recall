@@ -22,13 +22,13 @@
 
 ## 最早就有三个适配器
 
-如果我得先想起用的是哪个工具，才能开始搜，那这个问题只解决了一半。所以我从第一天就把「怎么读一种工具的记录」单独拿了出来。翻到[最早那版代码](https://github.com/samzong/Recall/blob/e4af6774ecf21f75a9fd72393daed6cdd1c53df5/src/adapters/mod.rs)，这个接口叫 `SourceAdapter`，一共三个方法。报上自己的名字和显示用的简称，剩下一个就是 `scan`，去把会话读回来。
+如果我得先想起用的是哪个工具，才能开始搜，那这个问题只解决了一半。所以我从第一天就把「怎么读一种工具的记录」单独拿了出来。翻到[最早那版代码](https://github.com/recall-org/Recall/blob/e4af6774ecf21f75a9fd72393daed6cdd1c53df5/src/adapters/mod.rs)，这个接口叫 `SourceAdapter`，一共三个方法。报上自己的名字和显示用的简称，剩下一个就是 `scan`，去把会话读回来。
 
 Claude Code、OpenCode 和 Codex 各写了一份。它们得自己弄清楚，记录放在哪儿，哪几条消息属于同一段对话。交回来时，都是一段段会话，里面有谁在什么时候说了什么，还带着原工具里的会话编号。后面往本机的 SQLite 数据库里建索引、用 `recall search` 搜原文，大家走同一条路。断网也能搜。
 
 我当时只想少记一件事。后来才发现，碰到一种我自己都没用过的工具，熟悉它的人也可以从这一个接口开始，给 Recall 加一个来源。
 
-到了 1.0，[表里已经有 44 个来源](https://github.com/samzong/Recall/blob/v1.0.0/README.md)。我挺喜欢这张表里那些空着的格子。比如 Zed 和 Warp，Recall 能读它们的记录，可「恢复会话」那一格是空的。能读懂昨天的文件，跟能让原来的工具接着昨天的状态往下跑，差得挺远。
+到了 1.0，[表里已经有 44 个来源](https://github.com/recall-org/Recall/blob/v1.0.0/README.md)。我挺喜欢这张表里那些空着的格子。比如 Zed 和 Warp，Recall 能读它们的记录，可「恢复会话」那一格是空的。能读懂昨天的文件，跟能让原来的工具接着昨天的状态往下跑，差得挺远。
 
 我自己哪用得上 44 个工具。可如果我去年用的是 A，今年换成了 B，我就希望它们俩都在这张表里。尤其是 A，我可能再也不会打开它，却还会想找去年跟它聊过的东西。
 
@@ -60,9 +60,9 @@ Claude Code、OpenCode 和 Codex 各写了一份。它们得自己弄清楚，�
 
 ## 有些工具，是别人先带进来的
 
-[第 2 个 PR](https://github.com/samzong/Recall/pull/2) 里，[@hsiaoa](https://github.com/hsiaoa) 一次加了 Gemini CLI 和 Kiro CLI。后来 [@Alex-ai-future](https://github.com/Alex-ai-future) 加了 Cline。[@frankekn](https://github.com/frankekn) 做了 OpenCode 的增量同步，[@delete-cloud](https://github.com/delete-cloud) 又跟进了它换过的存储格式。多支持一个工具，后面还有很长一段路要走。
+[第 2 个 PR](https://github.com/recall-org/Recall/pull/2) 里，[@hsiaoa](https://github.com/hsiaoa) 一次加了 Gemini CLI 和 Kiro CLI。后来 [@Alex-ai-future](https://github.com/Alex-ai-future) 加了 Cline。[@frankekn](https://github.com/frankekn) 做了 OpenCode 的增量同步，[@delete-cloud](https://github.com/delete-cloud) 又跟进了它换过的存储格式。多支持一个工具，后面还有很长一段路要走。
 
-谢谢 [@jugrajsingh](https://github.com/jugrajsingh) 让人能排除不想索引的路径，[@KurosawaGeeker](https://github.com/KurosawaGeeker) 把会话操作带进命令行，[@paulamas00](https://github.com/paulamas00) 改清楚了快捷键提示，[@Yevanchen](https://github.com/Yevanchen) 给分享页加了开头那段摘要。也谢谢早早就在拿会话做分析的 [@zhexulong](https://github.com/zhexulong) 和 [wsl2-2004](https://github.com/samzong/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37)。他们做的 Reflect，讲到插件时我还想再说说。
+谢谢 [@jugrajsingh](https://github.com/jugrajsingh) 让人能排除不想索引的路径，[@KurosawaGeeker](https://github.com/KurosawaGeeker) 把会话操作带进命令行，[@paulamas00](https://github.com/paulamas00) 改清楚了快捷键提示，[@Yevanchen](https://github.com/Yevanchen) 给分享页加了开头那段摘要。也谢谢早早就在拿会话做分析的 [@zhexulong](https://github.com/zhexulong) 和 [wsl2-2004](https://github.com/recall-org/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37)。他们做的 Reflect，讲到插件时我还想再说说。
 
 ## 第 36 个问题
 
@@ -86,7 +86,7 @@ Claude Code、OpenCode 和 Codex 各写了一份。它们得自己弄清楚，�
 
 对我来说，发 1.0 有一层意思。别人照着今天的命令写了个脚本，明天升个小版本，这个脚本还得能跑。语义搜索已经有了自己的一套命令。要是连我自己都拿不准还想不想一直维护它，为什么要在这个时候做承诺呢？
 
-最后还是[删了](https://github.com/samzong/Recall/pull/452)。
+最后还是[删了](https://github.com/recall-org/Recall/pull/452)。
 
 ## 那个「是」，我想留着
 

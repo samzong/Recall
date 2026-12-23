@@ -28,10 +28,10 @@ Install Recall with Homebrew.
 brew install samzong/tap/recall
 ```
 
-Or [download the latest stable release](https://github.com/samzong/Recall/releases/latest) for macOS, Linux, or Windows.
+Or [download the latest stable release](https://github.com/recall-org/Recall/releases/latest) for macOS, Linux, or Windows.
 For releases with `SHA256SUMS`, Linux binaries require glibc 2.28 or later on x86_64 and aarch64.
 To confirm the source of one archive, use the GitHub CLI with its file name.
-For example, run `gh attestation verify recall-linux-x86_64.tar.gz --repo samzong/Recall`.
+For example, run `gh attestation verify recall-linux-x86_64.tar.gz --repo recall-org/Recall`.
 If you download all five archives and `SHA256SUMS` from one release, run `shasum -a 256 -c SHA256SUMS` in that directory.
 
 Extract the archive and put the executable on your `PATH`.
@@ -176,13 +176,13 @@ For local use only, leave Team, agent connections, remote sync, and publishing o
 
 ## Build with Recall
 
-In [Recall 1.2](https://github.com/samzong/Recall/releases) or later, apps can track updates, retractions, and deletions.
+In [Recall 1.2](https://github.com/recall-org/Recall/releases) or later, apps can track updates, retractions, and deletions.
 Start with `recall export --changes 0 --project all`. Use the returned cursor for the next batch.
 Do not pass these change records to `recall import`.
 
 - [Import conversations into your app](docs/export.md). The Python example retries a batch without duplicating messages.
 - [Install an extension](docs/extensions/distribution.md) or [write one](docs/extensions.md). Extensions use the CLI JSON and JSONL formats. Recall manages the database.
-- [Add support for a coding tool](DEVELOPMENT.md) or [report a problem](https://github.com/samzong/Recall/issues).
+- [Add support for a coding tool](DEVELOPMENT.md) or [report a problem](https://github.com/recall-org/Recall/issues).
 
 ## Back up and restore the index
 

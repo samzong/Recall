@@ -10,7 +10,7 @@ I could already see what was coming. Someone would want to search in a browser. 
 
 Then again, here I was considering a whole extension system to save myself the trouble of maintaining a few features. Was I getting carried away?
 
-In September, I went through what belonged in Recall and made a point of keeping Share in the core for the time being. In December, I [moved a batch of official extensions into their own repositories](https://github.com/samzong/Recall/pull/462) so they could ship independently. Share stayed put.
+In September, I went through what belonged in Recall and made a point of keeping Share in the core for the time being. In December, I [moved a batch of official extensions into their own repositories](https://github.com/recall-org/Recall/pull/462) so they could ship independently. Share stayed put.
 
 Looking back, if you ask me whether I can pull an existing feature out of a program, the answer is usually yes. I get further with a different question. When the next person wants to build something, how much of the work will they have to do all over again?
 
@@ -42,7 +42,7 @@ I can stop sending it to you. You still have yesterday’s copy.
 
 Now suppose your app received identical copies of a conversation from two computers. One computer retracts its copy. How many conversations can you still see?
 
-There’s a [Python example you can run](https://github.com/samzong/Recall/blob/v1.2.0/examples/consume.py) in the Recall 1.2 repository. It puts the same conversation in two temporary indexes. As it happens, the question in that conversation is “Why batch reads?”
+There’s a [Python example you can run](https://github.com/recall-org/Recall/blob/v1.2.0/examples/consume.py) in the Recall 1.2 repository. It puts the same conversation in two temporary indexes. As it happens, the question in that conversation is “Why batch reads?”
 
 | What the app receives | Conversations visible |
 | --- | --- |
@@ -86,7 +86,7 @@ When you’re done looking at your year, you close the report. Team, from the la
 
 Imagine every author learning about LaunchAgents on macOS, user services under systemd on Linux and Task Scheduler on Windows, then writing commands to start, stop and check each one. I’d probably give up on the second platform.
 
-I put that work into `recall services`. Authors [declare a service](https://github.com/samzong/Recall/blob/v1.2.0/docs/extensions.md#implement-service-version-1) and write a foreground process that reports when it’s ready. Recall handles registration with the operating system. Installation leaves automatic startup off. When you start a service it runs now and at future sign-ins. Stopping it cancels that registration and keeps the package and settings.
+I put that work into `recall services`. Authors [declare a service](https://github.com/recall-org/Recall/blob/v1.2.0/docs/extensions.md#implement-service-version-1) and write a foreground process that reports when it’s ready. Recall handles registration with the operating system. Installation leaves automatic startup off. When you start a service it runs now and at future sign-ins. Stopping it cancels that registration and keeps the package and settings.
 
 I also wanted to distinguish a running process from a finished job. Recall can check that the process reporting in has the ID the operating system gave it. Only Team knows if it can reach the server and how far the project sync got.
 
@@ -100,6 +100,6 @@ For the two-computer setup in my first post, [R2](https://github.com/recall-org/
 
 Some people want to collect their conversations. Others want to throw a few away and have a trash folder in case they change their mind. That’s [Delete](https://github.com/recall-org/recall-delete). If you want to write your own extension, install the example and try `recall probe` to see how Recall launches a separate program.
 
-Thanks to [@zhexulong](https://github.com/zhexulong) for building Reflect and [wsl2-2004](https://github.com/samzong/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37) for its personal scope support. Thank you to [@delete-cloud](https://github.com/delete-cloud) for OpenDAL and [@nonlog](https://github.com/nonlog) for the work that lets Delete move sessions to the trash and bring them back.
+Thanks to [@zhexulong](https://github.com/zhexulong) for building Reflect and [wsl2-2004](https://github.com/recall-org/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37) for its personal scope support. Thank you to [@delete-cloud](https://github.com/delete-cloud) for OpenDAL and [@nonlog](https://github.com/nonlog) for the work that lets Delete move sessions to the trash and bring them back.
 
 In July I was still trying to work out how to pull Share out of Recall. What I like now is that you can draw a picture of your year and someone else can put a few sessions in the trash. Both of you can get started today. Neither of you has to wait for my next release.

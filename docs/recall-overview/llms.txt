@@ -16,7 +16,7 @@ RUNTIME Single Rust binary · Local full-text index
 
 INTERFACES TUI · CLI · MCP · Extensions
 
-[github.com/samzong/Recall](https://github.com/samzong/Recall) ↓ ↑ Navigate · 1–5 Jump Act · G Chapter Grid · F Fullscreen
+[github.com/recall-org/Recall](https://github.com/recall-org/Recall) ↓ ↑ Navigate · 1–5 Jump Act · G Chapter Grid · F Fullscreen
 
 ## Code lands in Git. Reasoning scatters across disks.
 
@@ -685,15 +685,15 @@ MACOS · LINUX · WINDOWS HOMEBREW
 
 [Recall logo]
 
-### samzong/Recall
+### recall-org/Recall
 
 Single Rust binary for cross-tool session search, file-change forensics, real token usage, and standalone extensions.
 
-[README](https://github.com/samzong/Recall/blob/main/README.md) · [Extensions Design](https://github.com/samzong/Recall/blob/main/docs/extensions.md) · [Registry](https://github.com/recall-org/extensions) · [Issues](https://github.com/samzong/Recall/issues)
+[README](https://github.com/recall-org/Recall/blob/main/README.md) · [Extensions Design](https://github.com/recall-org/Recall/blob/main/docs/extensions.md) · [Registry](https://github.com/recall-org/extensions) · [Issues](https://github.com/recall-org/Recall/issues)
 
-[★ Star on GitHub](https://github.com/samzong/Recall) [Releases ↗](https://github.com/samzong/Recall/releases/latest)
+[★ Star on GitHub](https://github.com/recall-org/Recall) [Releases ↗](https://github.com/recall-org/Recall/releases/latest)
 
-[[QR code linking to https://github.com/samzong/Recall]](https://github.com/samzong/Recall) SCAN FOR GITHUB github.com/samzong/Recall
+[[QR code linking to https://github.com/recall-org/Recall]](https://github.com/recall-org/Recall) SCAN FOR GITHUB github.com/recall-org/Recall
 
 BEYOND SINGLE-PLAYER
 

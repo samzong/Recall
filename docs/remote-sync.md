@@ -95,8 +95,8 @@ The interval defaults to `30m`. Use integer `s`, `m`, or `h` units, from 60 to
 (`2678400s`) on Windows. Schedule commands reject `--format`.
 
 On macOS, Recall installs user LaunchAgents under `~/Library/LaunchAgents/`:
-`io.github.samzong.recall.sync.plist` for local sync and
-`io.github.samzong.recall.remote-sync.plist` for remote sync. Logs go to
+`io.github.recall-org.recall.sync.plist` for local sync and
+`io.github.recall-org.recall.remote-sync.plist` for remote sync. Logs go to
 `~/Library/Logs/recall/sync.{stdout,stderr}.log` and
 `~/Library/Logs/recall/remote-sync.{stdout,stderr}.log`.
 

@@ -22,13 +22,13 @@ I like the word “particular.” I know the conversation happened. Show me a fe
 
 ## Three adapters on day one
 
-If I have to remember which assistant I was using before I can search, I’ve only solved half the problem. So I gave each tool its own little piece of code to read its records. In the [first implementation](https://github.com/samzong/Recall/blob/e4af6774ecf21f75a9fd72393daed6cdd1c53df5/src/adapters/mod.rs), the interface was called `SourceAdapter`. It had three methods. Two gave me a name and a short label. The third, `scan`, went out and brought the conversations back.
+If I have to remember which assistant I was using before I can search, I’ve only solved half the problem. So I gave each tool its own little piece of code to read its records. In the [first implementation](https://github.com/recall-org/Recall/blob/e4af6774ecf21f75a9fd72393daed6cdd1c53df5/src/adapters/mod.rs), the interface was called `SourceAdapter`. It had three methods. Two gave me a name and a short label. The third, `scan`, went out and brought the conversations back.
 
 Claude Code, OpenCode and Codex each had one. Each adapter knew where to look and which messages belonged together. What came back was a list of sessions, each with the original tool’s session ID and a record of who said what and, where available, when. From there, the same code could put them in a local SQLite index. One `recall search` could turn up words I’d used in any of the three, even offline.
 
 I’d wanted one less thing to remember. A nice consequence was that someone who knew a tool I’d never used could start with that one interface and add it to Recall.
 
-By 1.0, [the table had 44 sources](https://github.com/samzong/Recall/blob/v1.0.0/README.md). I’m rather fond of the gaps in it. Take Zed and Warp. Recall can read their conversations. Look over in the Resume column and you’ll see a dash. Being able to read yesterday’s file tells me very little about whether I can get an assistant back into yesterday’s state.
+By 1.0, [the table had 44 sources](https://github.com/recall-org/Recall/blob/v1.0.0/README.md). I’m rather fond of the gaps in it. Take Zed and Warp. Recall can read their conversations. Look over in the Resume column and you’ll see a dash. Being able to read yesterday’s file tells me very little about whether I can get an assistant back into yesterday’s state.
 
 I can’t imagine using 44 tools. But if I used one last year and switched to another this year, I want both in the table. Especially the old one. I might never open it again and still want to find something we discussed.
 
@@ -60,9 +60,9 @@ I keep coming back to little features like these. I thought a filename search wo
 
 ## Tools other people brought to Recall
 
-In [pull request #2](https://github.com/samzong/Recall/pull/2), [@hsiaoa](https://github.com/hsiaoa) added both Gemini CLI and Kiro CLI. [@Alex-ai-future](https://github.com/Alex-ai-future) added Cline. [@frankekn](https://github.com/frankekn) made OpenCode sync incremental, and [@delete-cloud](https://github.com/delete-cloud) followed a change in its storage format. The work goes on long after a new row appears in that table.
+In [pull request #2](https://github.com/recall-org/Recall/pull/2), [@hsiaoa](https://github.com/hsiaoa) added both Gemini CLI and Kiro CLI. [@Alex-ai-future](https://github.com/Alex-ai-future) added Cline. [@frankekn](https://github.com/frankekn) made OpenCode sync incremental, and [@delete-cloud](https://github.com/delete-cloud) followed a change in its storage format. The work goes on long after a new row appears in that table.
 
-Thank you to [@jugrajsingh](https://github.com/jugrajsingh) for letting people exclude paths, [@KurosawaGeeker](https://github.com/KurosawaGeeker) for bringing session workflows to the command line, [@paulamas00](https://github.com/paulamas00) for clearer shortcut hints and [@Yevanchen](https://github.com/Yevanchen) for the summary at the top of a shared page. And thanks to [@zhexulong](https://github.com/zhexulong) and [wsl2-2004](https://github.com/samzong/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37) for their early work analyzing sessions. I’ll come back to Reflect in the post about extensions.
+Thank you to [@jugrajsingh](https://github.com/jugrajsingh) for letting people exclude paths, [@KurosawaGeeker](https://github.com/KurosawaGeeker) for bringing session workflows to the command line, [@paulamas00](https://github.com/paulamas00) for clearer shortcut hints and [@Yevanchen](https://github.com/Yevanchen) for the summary at the top of a shared page. And thanks to [@zhexulong](https://github.com/zhexulong) and [wsl2-2004](https://github.com/recall-org/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37) for their early work analyzing sessions. I’ll come back to Reflect in the post about extensions.
 
 ## Question 36
 
@@ -86,7 +86,7 @@ That told me very little about how useful it was to anyone else. If you remember
 
 To me, shipping 1.0 meant that if you wrote a script using today’s commands, it still had to work after the next minor update. Semantic search already had commands of its own. If I wasn’t sure I wanted to maintain them, why make that promise?
 
-In the end, [I took it out](https://github.com/samzong/Recall/pull/452).
+In the end, [I took it out](https://github.com/recall-org/Recall/pull/452).
 
 ## I want to keep that “yes”
 

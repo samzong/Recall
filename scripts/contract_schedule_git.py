@@ -113,7 +113,7 @@ def check_macos_schedule(binary, environment, run):
 def check_macos_schedule_locked(binary, environment, run):
     import pwd
 
-    label = "io.github.samzong.recall.sync"
+    label = "io.github.recall-org.recall.sync"
     real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
     real_plist = real_home / "Library/LaunchAgents" / f"{label}.plist"
     target = f"gui/{os.getuid()}/{label}"

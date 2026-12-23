@@ -10,9 +10,9 @@
 brew install samzong/tap/recall
 ```
 
-也可以从 GitHub [下载稳定版](https://github.com/samzong/Recall/releases/latest)。选择对应的 macOS、Linux 或 Windows 压缩包，解压后把可执行文件放到 `PATH` 中的目录。
+也可以从 GitHub [下载稳定版](https://github.com/recall-org/Recall/releases/latest)。选择对应的 macOS、Linux 或 Windows 压缩包，解压后把可执行文件放到 `PATH` 中的目录。
 
-如果从 1.1.0 升到 1.2，先[备份索引](https://github.com/samzong/Recall/blob/main/README.zh-CN.md#备份与恢复索引)，再运行新版 Recall。即使只运行 `recall info`，也可能升级索引。1.1.0 无法打开升级后的索引。
+如果从 1.1.0 升到 1.2，先[备份索引](https://github.com/recall-org/Recall/blob/main/README.zh-CN.md#备份与恢复索引)，再运行新版 Recall。即使只运行 `recall info`，也可能升级索引。1.1.0 无法打开升级后的索引。
 
 ## 搜索并打开原文
 
@@ -214,7 +214,7 @@ recall sync --project all
 
 重新打开 Codex。把例子里的仓库和路径换成自己的。`target_project` 指文件所在的仓库，`path` 从仓库根目录算起。
 
-> 请用 Recall 的 file_history 查 target_project 为 samzong/Recall、path 为 src/main.rs 的操作记录。区分读取和写入，列出对应的会话和当时的请求。
+> 请用 Recall 的 file_history 查 target_project 为 recall-org/Recall、path 为 src/main.rs 的操作记录。区分读取和写入，列出对应的会话和当时的请求。
 
 核对返回的路径和操作类型。只在聊天里提过文件、运行过一条可能修改文件的命令，都不足以证明写入成功。没有记录时，先确认原工具是否保存了文件操作。
 

@@ -82,7 +82,7 @@
 
 还有些账更难算。看工单，我知道当初打算做什么。看 Git，我知道改了什么。可中间试过哪些办法，又为什么放弃，有时候就只剩下会话里那几句。
 
-拿 Recall 仓库里公开的两个 PR 来举例，一个是 [接入指南](https://github.com/samzong/Recall/pull/542)，紧跟着另一个是 [增量更新和移除](https://github.com/samzong/Recall/pull/543)。只看这两个 PR，很难判断后面这次改动究竟是前面没做好导致的返工，还是需求往前走了一步。得回到写指南的那一天，看看当时答应交付什么。
+拿 Recall 仓库里公开的两个 PR 来举例，一个是 [接入指南](https://github.com/recall-org/Recall/pull/542)，紧跟着另一个是 [增量更新和移除](https://github.com/recall-org/Recall/pull/543)。只看这两个 PR，很难判断后面这次改动究竟是前面没做好导致的返工，还是需求往前走了一步。得回到写指南的那一天，看看当时答应交付什么。
 
 我跟 Agent 配合得好不好，数数我插手了几次就知道了？
 

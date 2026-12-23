@@ -34,7 +34,7 @@ recall ext install probe --from-archive ARCHIVE --sha256 SHA256
 recall ext upgrade probe
 ```
 
-Recall 1.2 skips local archives and older packages with no recorded source. To update an archive installation, install the new file with its digest. To build your own extension, see the [executable and manifest requirements](https://github.com/samzong/Recall/blob/v1.2.0/docs/extensions.md#manifest).
+Recall 1.2 skips local archives and older packages with no recorded source. To update an archive installation, install the new file with its digest. To build your own extension, see the [executable and manifest requirements](https://github.com/recall-org/Recall/blob/v1.2.0/docs/extensions.md#manifest).
 
 # See your year in Recap
 
@@ -212,4 +212,4 @@ Wait for the command to succeed. Confirm that the final record is `cursor` and i
 recall export --changes CURSOR --project all --limit 10
 ```
 
-Repeat until `count` is `0`. You are caught up for now. If the last line is missing, keep the previous position and retry. See the [complete Python example](https://github.com/samzong/Recall/blob/v1.2.0/examples/consume.py) for an app integration.
+Repeat until `count` is `0`. You are caught up for now. If the last line is missing, keep the previous position and retry. See the [complete Python example](https://github.com/recall-org/Recall/blob/v1.2.0/examples/consume.py) for an app integration.
