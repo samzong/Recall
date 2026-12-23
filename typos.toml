@@ -1,5 +1,5 @@
 [files]
-extend-exclude = ["tests/fixtures/**", "scripts/contract_v1_surface.json", ".git", ".local", ".serena", "target"]
+extend-exclude = ["tests/fixtures/**", "scripts/contract_v1_surface.json", "scripts/atif_v2/rules.json", ".git", ".local", ".serena", "target"]
 ignore-hidden = false
 
 [default.extend-identifiers]
