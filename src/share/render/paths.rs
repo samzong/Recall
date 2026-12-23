@@ -16,7 +16,7 @@ impl PathSanitizer {
         let home_dir = if cfg!(test) {
             std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned())
         } else {
-            dirs::home_dir().map(|h| h.to_string_lossy().into_owned())
+            crate::dirs::home_dir().map(|h| h.to_string_lossy().into_owned())
         };
         Self::new(session.directory.as_deref(), home_dir.as_deref())
     }

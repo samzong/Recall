@@ -60,7 +60,7 @@ fn open_zcode_db() -> anyhow::Result<Option<rusqlite::Connection>> {
 fn resolve_zcode_db_path() -> Option<PathBuf> {
     resolve_zcode_db_path_from(
         std::env::var("ZCODE_STORAGE_DIR").ok().as_deref(),
-        &dirs::home_dir()?,
+        &crate::dirs::home_dir()?,
     )
 }
 

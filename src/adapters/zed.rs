@@ -71,7 +71,7 @@ impl SourceAdapter for ZedAdapter {
 }
 
 fn database_path() -> Result<PathBuf> {
-    let data = dirs::data_local_dir().context("cannot determine Zed data directory")?;
+    let data = crate::dirs::data_local_dir().context("cannot determine Zed data directory")?;
     let application = if cfg!(target_os = "linux") { "zed" } else { "Zed" };
     Ok(data.join(application).join("threads/threads.db"))
 }

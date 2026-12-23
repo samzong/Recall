@@ -105,7 +105,7 @@ pub(crate) fn hermes_db_paths() -> Vec<PathBuf> {
         .map(PathBuf::from);
     discover_db_paths(
         env_home.as_deref(),
-        dirs::home_dir().as_deref(),
+        crate::dirs::home_dir().as_deref(),
         local_appdata.as_deref(),
         &suffix,
     )

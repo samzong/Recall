@@ -68,19 +68,19 @@ pub(crate) fn default_project_name() -> String {
 }
 
 pub(crate) fn default_publish_dir() -> Result<PathBuf> {
-    if let Some(dir) = dirs::data_local_dir().or_else(dirs::data_dir) {
+    if let Some(dir) = crate::dirs::data_local_dir().or_else(crate::dirs::data_dir) {
         return Ok(dir.join("recall").join("share-pages"));
     }
-    let home = dirs::home_dir().ok_or_else(|| anyhow!("cannot determine home directory"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow!("cannot determine home directory"))?;
     Ok(home.join(".local").join("share").join("recall").join("share-pages"))
 }
 
 pub(crate) fn expand_path(path: &str) -> PathBuf {
     if path == "~" {
-        return dirs::home_dir().unwrap_or_else(|| PathBuf::from(path));
+        return crate::dirs::home_dir().unwrap_or_else(|| PathBuf::from(path));
     }
     if let Some(rest) = path.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
+        && let Some(home) = crate::dirs::home_dir()
     {
         return home.join(rest);
     }

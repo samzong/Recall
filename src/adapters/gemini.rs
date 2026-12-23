@@ -160,7 +160,7 @@ fn resolve_gemini_root() -> anyhow::Result<Option<PathBuf>> {
     resolve_gemini_root_from(
         paths::env_path_dir("GEMINI_HOME"),
         paths::env_path_dir("GEMINI_CLI_HOME"),
-        dirs::home_dir,
+        crate::dirs::home_dir,
     )
 }
 

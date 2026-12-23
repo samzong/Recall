@@ -91,7 +91,7 @@ fn sessions_root() -> Option<PathBuf> {
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| dirs::home_dir().map(|home| home.join(".local").join("share")))?;
+        .or_else(|| crate::dirs::home_dir().map(|home| home.join(".local").join("share")))?;
     let root = data_home.join("muse").join("sessions");
     if !root.is_dir() {
         debug!("{} not found, skipping Muse Code", root.display());

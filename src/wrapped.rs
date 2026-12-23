@@ -262,7 +262,7 @@ fn shorten_wrapped_directory(dir: &str) -> String {
         trimmed.trim_end_matches(['/', '\\'])
     };
 
-    if let Some(home) = dirs::home_dir()
+    if let Some(home) = crate::dirs::home_dir()
         && let Ok(rel) = Path::new(normalized).strip_prefix(&home)
     {
         let rel_str = rel.to_string_lossy();

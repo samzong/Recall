@@ -163,7 +163,7 @@ impl App {
             self.status_message = Some("Export already in progress".to_string());
             return;
         }
-        let base_dir = std::env::current_dir().ok().or_else(dirs::home_dir);
+        let base_dir = std::env::current_dir().ok().or_else(crate::dirs::home_dir);
         let default_name = if sessions.len() == 1 {
             let session = &sessions[0];
             let safe_title: String = session

@@ -62,7 +62,7 @@ impl SourceAdapter for WarpAdapter {
 }
 
 pub(crate) fn default_db_paths() -> Vec<PathBuf> {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::dirs::home_dir() else {
         return Vec::new();
     };
     let dirs = if cfg!(target_os = "macos") {

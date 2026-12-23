@@ -17,7 +17,7 @@ struct Agent<'a> {
 
 impl<'a> Agent<'a> {
     fn new(job: &'a Job) -> Result<Self> {
-        let home = dirs::home_dir().context("Cannot determine the home directory")?;
+        let home = crate::dirs::home_dir().context("Cannot determine the home directory")?;
         let uid = checked(Command::new("/usr/bin/id").arg("-u"))?;
         let uid = std::str::from_utf8(&uid.stdout)?.trim().parse::<u32>()?;
         let plist = home.join("Library/LaunchAgents").join(format!("{}.plist", job.id));

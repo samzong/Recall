@@ -5,6 +5,7 @@ pub mod bench_api;
 pub(crate) mod cli;
 pub(crate) mod config;
 pub(crate) mod db;
+pub(crate) mod dirs;
 pub(crate) mod ephemeral;
 pub(crate) mod event_evidence;
 pub(crate) mod export;

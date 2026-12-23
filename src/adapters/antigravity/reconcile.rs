@@ -217,7 +217,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
 fn resolve_roots_for_sync(
     adapter: AntigravityAdapter,
 ) -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let candidates: &[&str] = match adapter {
         AntigravityAdapter::Cli => &[CLI_DIR, ACP_DIR],
         AntigravityAdapter::Desktop => &[DESKTOP_DIR],

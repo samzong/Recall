@@ -29,7 +29,7 @@ pub(crate) struct Shaper {
 
 impl Shaper {
     pub(crate) fn new(transform: ExportTransform, directory: Option<&str>) -> Self {
-        let home = dirs::home_dir()
+        let home = crate::dirs::home_dir()
             .map(|path| path.to_string_lossy().trim_end_matches('/').to_string())
             .filter(|home| home.len() > 1);
         Self { transform, directory: directory.map(str::to_string), home }

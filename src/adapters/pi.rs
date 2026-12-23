@@ -13,7 +13,7 @@ use crate::adapters::{
 use serde_json::Value;
 
 pub(crate) fn resolve_pi_session_dirs_for_sync() -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let mut session_dirs = Vec::new();
     let mut missing_dirs = Vec::new();
     let mut seen = HashSet::new();

@@ -74,8 +74,8 @@ fn thread_roots() -> Vec<PathBuf> {
     thread_roots_from(
         std::env::var("AMP_THREADS_DIR").ok().as_deref(),
         std::env::var("XDG_DATA_HOME").ok().as_deref(),
-        dirs::home_dir(),
-        dirs::config_dir(),
+        crate::dirs::home_dir(),
+        crate::dirs::config_dir(),
     )
 }
 

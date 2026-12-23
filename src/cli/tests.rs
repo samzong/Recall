@@ -178,7 +178,7 @@ fn cli_project_selector_normalizes_dot_tilde_and_preserves_symlinks() {
     ));
 
     let tilde = store.resolve_cli_project_selector_with_groups("~/sub/../final/", &[]).unwrap();
-    let home = dirs::home_dir().unwrap();
+    let home = crate::dirs::home_dir().unwrap();
     assert_eq!(
         tilde,
         crate::project_scope::ProjectScope::Directory(

@@ -69,7 +69,7 @@ fn entries() -> anyhow::Result<Vec<FileScanEntry>> {
     let home = std::env::var_os("RX_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".rx")))
+        .or_else(|| crate::dirs::home_dir().map(|home| home.join(".rx")))
         .ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let (entries, issues) =
         pi_session::collect_entries_with_issues(&[home.join("sessions")], Format::Pi);

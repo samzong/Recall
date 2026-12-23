@@ -70,7 +70,7 @@ fn resolve_roots() -> Result<Vec<PathBuf>> {
         }
         return Ok(vec![root.join("sessions")]);
     }
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     Ok(vec![home.join(".codewhale/sessions"), home.join(".deepseek/sessions")])
 }
 

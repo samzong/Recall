@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use crate::adapters::pi_session::{self, Format};
 
 pub(super) fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let sessions = home.join(".config/kimchi/harness/sessions");
     Ok(if sessions.is_dir() { vec![sessions] } else { Vec::new() })
 }

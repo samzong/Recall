@@ -192,7 +192,7 @@ fn default_confer_rooms_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let home = dirs::home_dir()?;
+    let home = crate::dirs::home_dir()?;
     Some(home.join(".local").join("state").join("confer").join("rooms.json"))
 }
 

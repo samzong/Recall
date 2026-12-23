@@ -102,7 +102,7 @@ struct ParsedDshSession {
 fn resolve_dsh_sessions_dir() -> Result<Option<PathBuf>> {
     let root = match env::var_os("DSH_HOME").filter(|value| !value.is_empty()) {
         Some(value) => expand_home(PathBuf::from(value))?,
-        None => dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?.join(".dsh"),
+        None => crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?.join(".dsh"),
     };
     let sessions_dir = root.join("sessions");
     if !sessions_dir.exists() {
@@ -116,7 +116,7 @@ fn expand_home(path: PathBuf) -> Result<PathBuf> {
     let Ok(relative) = path.strip_prefix("~") else {
         return Ok(path);
     };
-    Ok(dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?.join(relative))
+    Ok(crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?.join(relative))
 }
 
 fn collect_dsh_entries(sessions_dir: &Path) -> Vec<FileScanEntry> {

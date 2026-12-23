@@ -52,8 +52,9 @@ impl TaskManager {
             .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
         let system32 = system_root.join("System32");
         let sid = current_user_sid(&system32.join("whoami.exe"))?;
-        let base =
-            dirs::data_local_dir().context("cannot determine local data directory")?.join("recall");
+        let base = crate::dirs::data_local_dir()
+            .context("cannot determine local data directory")?
+            .join("recall");
         let logs = base.join("logs");
         let schedules = base.join("schedules");
         Ok(Self {
@@ -102,7 +103,7 @@ impl TaskManager {
             "Windows Task Scheduler supports intervals from 60s to 31 days ({MAX_WINDOWS_INTERVAL_SECONDS}s)"
         );
         let binary = std::env::current_exe().context("cannot resolve Recall executable")?;
-        let home = dirs::home_dir().context("cannot determine home directory")?;
+        let home = crate::dirs::home_dir().context("cannot determine home directory")?;
         let aws = if self.job == Job::RemoteSync {
             aws_environment_with(&home, |name| std::env::var_os(name))?
         } else {
@@ -267,8 +268,9 @@ fn write_run_state(schedules_dir: &Path, state_path: &Path, code: i32) -> Result
 #[cfg(target_os = "windows")]
 pub(super) fn run_scheduled(args: ScheduledRunArgs) -> Result<()> {
     let job = Job::from_runner_name(&args.job)?;
-    let base =
-        dirs::data_local_dir().context("cannot determine local data directory")?.join("recall");
+    let base = crate::dirs::data_local_dir()
+        .context("cannot determine local data directory")?
+        .join("recall");
     let logs = base.join("logs");
     let schedules = base.join("schedules");
     fs::create_dir_all(&logs)?;

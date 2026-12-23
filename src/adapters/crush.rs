@@ -94,7 +94,7 @@ fn resolve_projects_json() -> Option<PathBuf> {
     resolve_projects_json_from(
         std::env::var("CRUSH_GLOBAL_DATA").ok().as_deref(),
         std::env::var("XDG_DATA_HOME").ok().as_deref(),
-        dirs::home_dir(),
+        crate::dirs::home_dir(),
     )
 }
 

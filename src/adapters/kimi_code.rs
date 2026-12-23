@@ -130,7 +130,7 @@ fn resolve_kimi_dirs() -> anyhow::Result<Vec<PathBuf>> {
         };
         return Ok(vec![dir]);
     }
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let mut dirs = Vec::new();
     for relative in [".kimi-code/sessions", ".kimi/sessions"] {
         if let Some(dir) = paths::existing_dir(home.join(relative)) {

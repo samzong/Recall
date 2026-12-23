@@ -97,7 +97,10 @@ pub(crate) fn scan_droid_for_sync_output(
 }
 
 fn resolve_sessions_dir() -> Option<PathBuf> {
-    resolve_sessions_dir_from(std::env::var("DROID_SESSIONS_DIR").ok().as_deref(), dirs::home_dir())
+    resolve_sessions_dir_from(
+        std::env::var("DROID_SESSIONS_DIR").ok().as_deref(),
+        crate::dirs::home_dir(),
+    )
 }
 
 fn resolve_sessions_dir_from(env_dir: Option<&str>, home: Option<PathBuf>) -> Option<PathBuf> {

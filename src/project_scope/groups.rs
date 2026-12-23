@@ -112,8 +112,8 @@ pub(crate) fn parse_group_member(raw: &str) -> Result<GroupMember> {
         "relative path '{raw}' is not allowed in project_groups; use an absolute path or '~/'"
     );
     if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
-        let home =
-            dirs::home_dir().ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?;
+        let home = crate::dirs::home_dir()
+            .ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?;
         let rest = trimmed.strip_prefix('~').unwrap_or("");
         let path = crate::db::project_store::join_lexical_segments(&home, rest);
         return Ok(GroupMember::Directory(path));

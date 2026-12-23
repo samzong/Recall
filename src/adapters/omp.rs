@@ -14,7 +14,7 @@ use crate::adapters::{
 
 pub(super) fn resolve_omp_session_dirs_for_sync()
 -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>, Vec<crate::adapters::InventoryIssue>)> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let (session_dirs, missing_dirs, issues) = resolve_omp_session_dirs_for_sync_from(
         &home,
         paths::env_path_dir("XDG_DATA_HOME"),

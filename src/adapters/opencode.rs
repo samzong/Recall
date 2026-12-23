@@ -155,14 +155,14 @@ pub(crate) fn opencode_db_candidates() -> Vec<std::path::PathBuf> {
     if let Some(explicit) = paths::env_path_dir("OPENCODE_SQLITE_DB") {
         out.push(explicit);
     }
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::dirs::home_dir() {
         out.push(home.join(".local/share/opencode/opencode.db"));
         out.push(home.join(".config/opencode/opencode.db"));
     }
-    if let Some(data) = dirs::data_local_dir() {
+    if let Some(data) = crate::dirs::data_local_dir() {
         out.push(data.join("opencode/opencode.db"));
     }
-    if let Some(config) = dirs::config_dir() {
+    if let Some(config) = crate::dirs::config_dir() {
         out.push(config.join("opencode/opencode.db"));
     }
     let mut seen = std::collections::HashSet::new();

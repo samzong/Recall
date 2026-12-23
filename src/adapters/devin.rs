@@ -80,7 +80,7 @@ pub(crate) fn sessions_db_path() -> Option<PathBuf> {
             .filter(|xdg| !xdg.is_empty())
             .map(|xdg| PathBuf::from(xdg).join("devin"))
             .filter(|dir| dir.is_dir())
-            .or_else(|| dirs::home_dir().map(|home| home.join(".local/share/devin")))?,
+            .or_else(|| crate::dirs::home_dir().map(|home| home.join(".local/share/devin")))?,
     };
     Some(root.join("cli").join("sessions.db"))
 }

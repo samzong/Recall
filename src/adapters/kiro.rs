@@ -90,7 +90,7 @@ fn resolve_kiro_home() -> Option<PathBuf> {
             return Some(PathBuf::from(trimmed));
         }
     }
-    dirs::home_dir().map(|home| home.join(".kiro"))
+    crate::dirs::home_dir().map(|home| home.join(".kiro"))
 }
 
 fn resolve_sessions_dir() -> Option<PathBuf> {
@@ -105,7 +105,7 @@ fn kiro_db_path() -> Option<PathBuf> {
             return Some(PathBuf::from(trimmed).join("data.sqlite3"));
         }
     }
-    dirs::data_dir().map(|data_dir| data_dir.join("kiro-cli/data.sqlite3"))
+    crate::dirs::data_dir().map(|data_dir| data_dir.join("kiro-cli/data.sqlite3"))
 }
 
 fn scan_file_sessions() -> Vec<RawSession> {

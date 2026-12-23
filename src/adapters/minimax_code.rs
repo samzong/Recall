@@ -103,7 +103,7 @@ fn resolve_minimax_data_dir() -> Option<PathBuf> {
             return existing;
         }
     }
-    let home = dirs::home_dir()?;
+    let home = crate::dirs::home_dir()?;
     [".minimax", ".mavis"].into_iter().find_map(|relative| paths::existing_dir(home.join(relative)))
 }
 

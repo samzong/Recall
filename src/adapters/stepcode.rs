@@ -7,7 +7,7 @@ use crate::adapters::pi_session::push_existing_unique_dir;
 use crate::adapters::pi_session::{self, Format};
 
 pub(super) fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let cwd = std::env::current_dir()?;
     let config_override = std::env::var("STEPCODE_CONFIG_DIR").ok();
     let agent_override = std::env::var("STEP_CODING_AGENT_DIR").ok();

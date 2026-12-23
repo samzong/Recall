@@ -89,7 +89,7 @@ fn resolve_claude_roots_for_sync() -> anyhow::Result<(Vec<SessionRoot>, Vec<Path
             missing.push(candidate);
         }
     }
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::dirs::home_dir() {
         let candidate = home.join(".claude");
         if let Some(dir) = paths::existing_dir(candidate.clone()) {
             if !dirs.iter().any(|existing| existing == &dir) {

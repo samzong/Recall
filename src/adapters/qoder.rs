@@ -88,7 +88,7 @@ fn config_dirs() -> Vec<(PathBuf, &'static str)> {
     resolve_config_dirs(
         paths::env_path_dir("QODER_CONFIG_DIR"),
         paths::env_path_dir("QODERCN_CONFIG_DIR"),
-        dirs::home_dir().as_deref(),
+        crate::dirs::home_dir().as_deref(),
     )
 }
 

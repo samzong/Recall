@@ -120,7 +120,8 @@ fn write_lock_owner(file: &mut File) -> anyhow::Result<()> {
 }
 
 fn recall_lock_path(name: &str) -> anyhow::Result<std::path::PathBuf> {
-    let dir = dirs::data_dir().ok_or_else(|| anyhow::anyhow!("cannot determine data directory"))?;
+    let dir = crate::dirs::data_dir()
+        .ok_or_else(|| anyhow::anyhow!("cannot determine data directory"))?;
     Ok(dir.join("recall").join(name))
 }
 
