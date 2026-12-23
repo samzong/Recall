@@ -60,7 +60,7 @@ No one can bypass this ruleset.
 For version changes, follow the [release procedure](../DEVELOPMENT.md#cut-a-release) to open a release PR.
 
 Run `make audit` to review the locked dependencies. Cargo and cargo-shear both look for unused dependencies.
-Keep the advisory exception list empty. Only `option-ext` 0.2.0 can use MPL-2.0 through `dirs-sys`. For each duplicate version, try a targeted Cargo update first.
+Keep the advisory and license exception lists empty. For each duplicate version, try a targeted Cargo update first.
 If parent crates require incompatible versions, record the exact version and the reason in `deny.toml`.
 
 ## Review dependency updates

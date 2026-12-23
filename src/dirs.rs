@@ -64,7 +64,7 @@ pub(crate) fn data_local_dir() -> Option<PathBuf> {
     data_dir()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
 pub(crate) fn state_dir() -> Option<PathBuf> {
     env_or_home("XDG_STATE_HOME", &[".local", "state"])
 }
