@@ -1,0 +1,37 @@
+{
+  "repository": "harbor-framework/atif",
+  "commit": "8fae085020bd737a3fc712cfbcae032cb8433c49",
+  "license": "Apache-2.0",
+  "files": [
+    {
+      "path": "atif-record.schema.json",
+      "upstream_path": "spec/v2.0/schema/atif-record.schema.json",
+      "sha256": "6910641236e13b37c1b2cac9ad17d468c39d395cef778eaf7fb99533238c5262"
+    },
+    {
+      "path": "common-defs.schema.json",
+      "upstream_path": "spec/v2.0/schema/common-defs.schema.json",
+      "sha256": "d766d67d1b1c6647d29e2a7e8d83c54b6327520573a1b3e5696bdc24e996e8a2"
+    },
+    {
+      "path": "canonical-actions.schema.json",
+      "upstream_path": "spec/v2.0/schema/canonical-actions.schema.json",
+      "sha256": "8a4fea5606868d569a97425ea63552ed29d901b37b1ca36759098bb69dedfd68"
+    },
+    {
+      "path": "examples/session.atif.jsonl",
+      "upstream_path": "spec/v2.0/examples/session.atif.jsonl",
+      "sha256": "b17a311e16ffde5079c90d76a2c121573f5bb6b059af0ec4d1c93ab42de87467"
+    },
+    {
+      "path": "rules.json",
+      "upstream_path": "conformance/rules.json",
+      "sha256": "a7d308bca2086a87527754174aee807a636e570e95969ab3c3376d979d2ad609"
+    },
+    {
+      "path": "LICENSE",
+      "upstream_path": "LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  ]
+}

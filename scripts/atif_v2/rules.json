@@ -1,0 +1,375 @@
+{
+  "schema_version": "1.0",
+  "rules": {
+    "chronology-inversion": {
+      "category": "semantics",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Chronology violation (start_time > end_time on session/trajectory/step/action, or step start_time moving backward within a trajectory)."
+    },
+    "consolidation-branch-ignored": {
+      "category": "consolidation",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "event.branch paired with action, session, or trajectory payload; branch directive ignored while keeping the payload."
+    },
+    "consolidation-duplicate-event-id": {
+      "category": "consolidation",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Duplicate [trajectory_id, event_id] (or [session_id, event_id] for session events) deduplicated during Phase 1 consolidation (first-seen wins)."
+    },
+    "consolidation-invalid-event-payload": {
+      "category": "consolidation",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Malformed or missing envelope/payload on an event record encountered during consolidation (e.g., missing trajectory_id on non-session event, missing session_id or unexpected trajectory_id on session event, multiple payloads, or zero known payload keys on ATIF-v2.0)."
+    },
+    "consolidation-missing-action-name": {
+      "category": "consolidation",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Consolidated action never received a required action.name; emitted faithfully without fabricating a name."
+    },
+    "consolidation-missing-agent-name": {
+      "category": "consolidation",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Consolidated trajectory never received a required agent.name; emitted faithfully without fabricating a name."
+    },
+    "consolidation-unknown-branch-target": {
+      "category": "consolidation",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "event.branch.after_event_id did not match an earlier event in the same trajectory_id; fell back to appending linearly at the active tip."
+    },
+    "duplicate-action-id": {
+      "category": "identity",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Duplicate action_id declaration within the same trajectory_id across distinct steps or repeated within the same actions[] array."
+    },
+    "duplicate-event-id": {
+      "category": "identity",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Duplicate [trajectory_id, event_id] (or [session_id, event_id] for session events) in an events stream (deduplicated during Phase 1 consolidation)."
+    },
+    "duplicate-record-id": {
+      "category": "identity",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Duplicate trajectory_id across trajectory records (or duplicate session_id across session records) in a trajectories document."
+    },
+    "integer-out-of-range": {
+      "category": "semantics",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Integer value outside its atif.proto wire range (signed int32 [-2^31, 2^31 - 1] or signed int64 [-2^63, 2^63 - 1])."
+    },
+    "invalid-branch": {
+      "category": "identity",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "event.branch paired with action, session, or trajectory, or branch.after_event_id not referencing an earlier step/action event or standalone branch alias in the same trajectory_id."
+    },
+    "invalid-canonical-action": {
+      "category": "semantics",
+      "severities": [
+        "ERROR",
+        "INFO"
+      ],
+      "summary": "CanonicalAction single-variant exclusivity violation, type mismatch, missing type in CanonicalActionStrict, or missing required variant fields (INFO on newer ATIF-v2.<n> when zero known variants are set with unknown keys present)."
+    },
+    "invalid-content-part": {
+      "category": "semantics",
+      "severities": [
+        "ERROR",
+        "INFO"
+      ],
+      "summary": "ContentPart single-payload exclusivity violation, missing type in trajectories documents, type mismatch with payload key, or source.media_type prefix mismatch with type (INFO on newer ATIF-v2.<n> when zero known payloads are set with unknown keys present)."
+    },
+    "invalid-document-framing": {
+      "category": "framing",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Empty document, non-object top-level JSON record, or pretty-printed ATIF v2 JSON (must be single-line NDJSON)."
+    },
+    "invalid-envelope-id": {
+      "category": "framing",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Envelope identifier violation: missing trajectory_id on trajectory/step/non-session event, session event missing session_id or carrying trajectory_id, or StepRecord.session_id mismatching its parent trajectory's session_id."
+    },
+    "invalid-environment-name": {
+      "category": "identity",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "environments[].name missing or empty when more than one environment is declared, or duplicate environments[].name within the same environments array."
+    },
+    "invalid-json": {
+      "category": "framing",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Invalid UTF-8, malformed RFC 8259 JSON syntax, non-finite or overflowed IEEE-754 float (NaN, Infinity, 1e400), or excessive nesting depth."
+    },
+    "invalid-meta-header": {
+      "category": "framing",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Missing mandatory line-1 type='meta' record or duplicate type='meta' record after line 1."
+    },
+    "invalid-record-type": {
+      "category": "framing",
+      "severities": [
+        "ERROR",
+        "INFO"
+      ],
+      "summary": "Unrecognized record type (ERROR on ATIF-v2.0, INFO on newer ATIF-v2.<n>), record type disallowed for meta.document_type, or meta.document_type mismatching an explicit format override."
+    },
+    "invalid-schema-version": {
+      "category": "framing",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Missing, non-string, or invalid meta.schema_version (must match ^ATIF-v2\\.(0|[1-9][0-9]*)$)."
+    },
+    "invalid-sha256-urn": {
+      "category": "semantics",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Malformed Sha256Urn digest not matching ^urn:sha256:[0-9a-f]{64}$."
+    },
+    "lineage-cycle": {
+      "category": "ordering",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Cycle detected in parent_trajectory_id lineage edges (non-DAG trajectory graph)."
+    },
+    "migration-continuation-cycle": {
+      "category": "migration",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Cycle detected while following continued_trajectory_ref or external subagent_trajectory_ref.trajectory_path references; stopped expanding the cyclic edge."
+    },
+    "migration-lossy-downgrade": {
+      "category": "migration",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "ATIF v2.0 construct cannot be represented natively in ATIF v1.x during downgrade_to_v1() (e.g., agent-only fields on non-agent steps, unsupported media types, canonical actions, citations, multiple environments, or non-root Delta/branch trajectories) and was stripped or stashed."
+    },
+    "migration-naive-timestamp": {
+      "category": "migration",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Naive or date-only ATIF v1.x Step.timestamp lacked an explicit timezone offset; assumed UTC ('Z') when normalizing to RFC 3339."
+    },
+    "migration-unpromoted-metric-alias": {
+      "category": "migration",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Skipped promoting a v1.x cached_tokens/total_cached_tokens field or metrics.extra/final_metrics.extra token alias because promotion would violate ATIF v2.0 inclusive token accounting (enclosing input/output total unset or exceeded; value preserved in com.harborframework.v1 for lossless round-trip)."
+    },
+    "migration-unresolved-external-ref": {
+      "category": "migration",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "External continued_trajectory_ref or subagent_trajectory_ref.trajectory_path could not be resolved because no resolver was supplied or the resolver returned None."
+    },
+    "missing-delta-parent": {
+      "category": "ordering",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Delta Mode parent_steps_excluded=true without an earlier in-file trajectory record for parent_trajectory_id."
+    },
+    "non-contiguous-step-id": {
+      "category": "ordering",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Non-contiguous or invalid starting step_id (must start at first_step_id, or 1 for non-delta trajectories when omitted, and increment by +1)."
+    },
+    "non-inclusive-tokens": {
+      "category": "semantics",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Inclusive token accounting violation: cache_read_tokens/cache_write_tokens require input_tokens >= cache_read_tokens + cache_write_tokens, and reasoning_tokens requires output_tokens >= reasoning_tokens (including total_* on FinalMetrics and GranularTokenUsage)."
+    },
+    "reader-headerless-stream": {
+      "category": "reader",
+      "severities": [
+        "INFO"
+      ],
+      "summary": "Accepted a headerless events stream whose first record has type='event'."
+    },
+    "reader-repeated-meta": {
+      "category": "reader",
+      "severities": [
+        "INFO"
+      ],
+      "summary": "Ignored a repeated compatible type='meta' record in an events stream (concatenated shards)."
+    },
+    "reader-replaced-surrogate": {
+      "category": "reader",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Replaced lone UTF-16 surrogate escape(s) (U+D800-U+DFFF) with U+FFFD."
+    },
+    "reader-skipped-unknown-record": {
+      "category": "reader",
+      "severities": [
+        "INFO"
+      ],
+      "summary": "Skipped a record with an unrecognized type under unknown='skip'."
+    },
+    "reader-stripped-bom": {
+      "category": "reader",
+      "severities": [
+        "INFO"
+      ],
+      "summary": "Stripped a leading UTF-8 BOM (0xEF 0xBB 0xBF) on line 1."
+    },
+    "reader-truncated-tail": {
+      "category": "reader",
+      "severities": [
+        "WARNING"
+      ],
+      "summary": "Ignored an unterminated or JSON-unparseable final line (or truncated gzip EOF tail) in an events stream."
+    },
+    "schema-violation": {
+      "category": "framing",
+      "severities": [
+        "ERROR",
+        "INFO"
+      ],
+      "summary": "Strict JSON Schema violation: missing required field, wrong JSON type, explicit null on a typed field, minLength/minimum/maximum violation, invalid RFC 3339 Timestamp, or TrajectoryEvent payload oneOf violation (INFO on newer ATIF-v2.<n> when zero known payloads are set with unknown keys present)."
+    },
+    "session-after-trajectory": {
+      "category": "ordering",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "session record appeared after a trajectory record carrying the same session_id."
+    },
+    "step-before-trajectory": {
+      "category": "ordering",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "step record appeared before its parent trajectory record."
+    },
+    "step-count-mismatch": {
+      "category": "ordering",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "first_step_id present when step_count == 0, or declared trajectory.step_count differs from the serialized step record count."
+    },
+    "unknown-enum-value": {
+      "category": "semantics",
+      "severities": [
+        "ERROR",
+        "INFO"
+      ],
+      "summary": "Closed vocabulary violation outside the schema enum (document_type is always ERROR; extensible vocabularies are ERROR on ATIF-v2.0 and INFO on newer ATIF-v2.<n>)."
+    },
+    "unknown-field": {
+      "category": "framing",
+      "severities": [
+        "ERROR",
+        "INFO"
+      ],
+      "summary": "Unknown or unexpected field on a structured ATIF v2 object (ERROR on ATIF-v2.0, INFO on newer ATIF-v2.<n> with n > 0)."
+    },
+    "unresolved-action-ref": {
+      "category": "identity",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "ContentPart with action_id (type='action') does not resolve to an Action in the same Step.actions[] (trajectories) or trajectory (events)."
+    },
+    "v1-invalid-content-part": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Invalid ContentPart, ImageSource, or AudioSource (including audio version gate >= ATIF-v1.8, MIME allowlists and v1.8 aliases, non-negative duration_sec, and media path/URL format)."
+    },
+    "v1-invalid-llm-call-count": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Invalid Step.llm_call_count (non-integer, negative, or 0 paired with metrics or reasoning_content on an agent step)."
+    },
+    "v1-invalid-schema-version": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Missing or invalid ATIF v1.x schema_version (must be ATIF-v1.0 through ATIF-v1.8)."
+    },
+    "v1-invalid-session-id": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Missing required non-empty session_id in <= ATIF-v1.6, or non-string session_id/trajectory_id."
+    },
+    "v1-invalid-step": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Missing or empty steps, non-sequential step_id (1..N), invalid source, agent-only fields on non-agent steps, invalid archival ISO 8601 timestamp (including impossible calendar dates), or invalid step/metrics field types."
+    },
+    "v1-invalid-subagent-ref": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Invalid subagent_trajectory_ref (>= ATIF-v1.7 missing both trajectory_id and trajectory_path, or unresolved embedded trajectory_id) or invalid subagent_trajectories (missing/empty or duplicate trajectory_id)."
+    },
+    "v1-invalid-tool-or-observation": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Invalid tool_calls or observation (including ObservationResult.source_call_id not matching any tool_call_id in step.tool_calls)."
+    },
+    "v1-invalid-trajectory": {
+      "category": "v1",
+      "severities": [
+        "ERROR"
+      ],
+      "summary": "Missing or invalid agent (name, version), invalid top-level/metrics structural field, or unexpected extra field (extra='forbid')."
+    }
+  }
+}

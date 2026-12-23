@@ -13,6 +13,7 @@ import tomllib
 
 
 sys.dont_write_bytecode = True
+from contract_atif_v2 import check_atif_v2
 from contract_boundaries import check_boundaries
 from contract_export_wait import check_export_wait, check_initial_sync
 from contract_incremental_sync import check_codex_edits, check_rx_append
@@ -305,7 +306,8 @@ def main():
         profile.close()
         check_v1_surface(binary, home / "v1-surface", env)
         check_boundaries(binary, home / "boundaries", env)
-        print(f"PASS: Recall {version}; rx-agent sync/search; CLI JSON/JSONL/usage/resume/handoff; import/index write isolation; Git hook identity; native usage boundaries; MCP initialize/tools/list/tools/call; future schema rejection")
+        check_atif_v2()
+        print(f"PASS: Recall {version}; rx-agent sync/search; CLI JSON/JSONL/usage/resume/handoff; import/index write isolation; Git hook identity; native usage boundaries; MCP initialize/tools/list/tools/call; future schema rejection; ATIF v2.0 contract")
 
 
 if __name__ == "__main__":

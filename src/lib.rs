@@ -1,4 +1,5 @@
 pub(crate) mod adapters;
+pub(crate) mod atif;
 pub(crate) mod bench;
 #[cfg(feature = "bench")]
 pub mod bench_api;
