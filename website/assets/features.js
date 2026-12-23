@@ -3,7 +3,7 @@ import {mark} from './brands.js'
 import {menu,panelContent,hosts,register} from './showcase.js'
 import {frames} from './usage.js'
 
-const repo='https://github.com/samzong/Recall'
+const repo='https://github.com/recall-org/Recall'
 const aliases={resume:'handoff',sync:'remote-sync','file-history':'history',file_history:'history'}
 const map={command:'quick-commands',install:'get-recall',commands:'quick-commands'}
 export function destination(hash){

@@ -82,7 +82,7 @@ When I built Recall, I worried about missing a conversation. Now that I want to 
 
 Other questions are harder. The ticket tells me what we planned to do. Git tells me what changed. Sometimes a few lines of conversation are the only record of what we tried along the way and why we gave up.
 
-Take two pull requests in Recall. First came the [integration guide](https://github.com/samzong/Recall/pull/542), then [incremental updates and removals](https://github.com/samzong/Recall/pull/543). Did the second change fix an omission in the first, or did the requirements change? The two diffs alone can’t tell you. You need to go back to the day we wrote the guide and see what we agreed to deliver.
+Take two pull requests in Recall. First came the [integration guide](https://github.com/recall-org/Recall/pull/542), then [incremental updates and removals](https://github.com/recall-org/Recall/pull/543). Did the second change fix an omission in the first, or did the requirements change? The two diffs alone can’t tell you. You need to go back to the day we wrote the guide and see what we agreed to deliver.
 
 I especially distrust one way of judging how well an agent and I work together. How many times did I step in?
 

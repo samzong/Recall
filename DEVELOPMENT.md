@@ -490,7 +490,7 @@ Wait for all five core CI jobs and `merge-gate` on that SHA.
 The tag command and release workflow both verify the merged PR and its rehearsal.
 A manual rehearsal cannot replace the PR run.
 Use the same GitHub URL for fetch and push.
-For a local rehearsal, set `RELEASE_REPO=samzong/Recall` and use an absolute path to a temporary bare remote.
+For a local rehearsal, set `RELEASE_REPO=recall-org/Recall` and use an absolute path to a temporary bare remote.
 Preview the tag before you push it.
 
 ```bash

@@ -34,7 +34,7 @@ recall ext install probe --from-archive ARCHIVE --sha256 SHA256
 recall ext upgrade probe
 ```
 
-Recall 1.2 会跳过本地安装包和没有来源记录的旧版。要换本地包，用新文件和对应的校验值再安装一次。想自己写插件，可从[可执行文件和清单规范](https://github.com/samzong/Recall/blob/v1.2.0/docs/extensions.md#manifest)开始。
+Recall 1.2 会跳过本地安装包和没有来源记录的旧版。要换本地包，用新文件和对应的校验值再安装一次。想自己写插件，可从[可执行文件和清单规范](https://github.com/recall-org/Recall/blob/v1.2.0/docs/extensions.md#manifest)开始。
 
 # 用 Recap 看年度回顾
 
@@ -212,4 +212,4 @@ recall export --changes 0 --project all --limit 10
 recall export --changes CURSOR --project all --limit 10
 ```
 
-重复读取，直到 `count` 为 `0`。这表示暂时追上了。要是最后一行缺失，保留原进度重试。开发应用时可参考[完整导入示例](https://github.com/samzong/Recall/blob/v1.2.0/examples/consume.py)。
+重复读取，直到 `count` 为 `0`。这表示暂时追上了。要是最后一行缺失，保留原进度重试。开发应用时可参考[完整导入示例](https://github.com/recall-org/Recall/blob/v1.2.0/examples/consume.py)。

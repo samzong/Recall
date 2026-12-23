@@ -10,9 +10,9 @@ To install Recall with Homebrew, run this command in your terminal.
 brew install samzong/tap/recall
 ```
 
-You can also [download the stable release](https://github.com/samzong/Recall/releases/latest) from GitHub for macOS, Linux, or Windows. Extract the archive. Put the executable in a directory on your `PATH`.
+You can also [download the stable release](https://github.com/recall-org/Recall/releases/latest) from GitHub for macOS, Linux, or Windows. Extract the archive. Put the executable in a directory on your `PATH`.
 
-Before you switch from 1.1.0 to 1.2, [back up your index](https://github.com/samzong/Recall#back-up-and-restore-the-index). Even `recall info` can upgrade it. Version 1.1.0 cannot open the upgraded index.
+Before you switch from 1.1.0 to 1.2, [back up your index](https://github.com/recall-org/Recall#back-up-and-restore-the-index). Even `recall info` can upgrade it. Version 1.1.0 cannot open the upgraded index.
 
 ## Search and open a conversation
 
@@ -214,7 +214,7 @@ recall sync --project all
 
 Reopen Codex. Replace the repository and path in this request. Set `target_project` to the repository containing the file and `path` to the path from its root.
 
-> Use Recall’s file_history with target_project set to samzong/Recall and path set to src/main.rs. Separate reads from writes. Show me the sessions and what I asked for in each.
+> Use Recall’s file_history with target_project set to recall-org/Recall and path set to src/main.rs. Separate reads from writes. Show me the sessions and what I asked for in each.
 
 Check the returned file path and operation. A mention in chat or a shell command that might change the file can’t prove a successful write. If the results are empty, check whether the original tool recorded file operations.
 

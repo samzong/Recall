@@ -155,9 +155,12 @@ Each version declares `protocol`, `min_recall` and, for new storage providers,
    transport version, the manifest must match it too.
 
 Historical entries can still point to releases in `samzong/Recall`.
-Clients from 0.2.10 through 1.0.0-rc.5 use the
-[legacy mirror](https://samzong.github.io/Recall/extensions/catalog.json).
-The [Pages workflow](../../.github/workflows/pages.yml) publishes the website and the mirror together.
+Clients from 0.2.10 through 1.0.0-rc.5 queried `https://samzong.github.io/Recall/extensions/catalog.json`,
+which returns 404 after the repository moved to `recall-org/Recall`.
+The [Pages workflow](../../.github/workflows/pages.yml) now publishes that mirror at
+[https://recall-org.github.io/Recall/extensions/catalog.json](https://recall-org.github.io/Recall/extensions/catalog.json)
+alongside the website; Recall 1.0+ clients use the official catalog at
+[https://recall-org.github.io/extensions/catalog.json](https://recall-org.github.io/extensions/catalog.json).
 It refreshes the mirror every six hours, on manual dispatch, and when website files or the workflow change on `main`.
 It requires schema 1 and a nonempty extension map before it deploys either one.
 

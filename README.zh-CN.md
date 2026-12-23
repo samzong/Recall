@@ -28,7 +28,7 @@ Recall 能在终端里全文搜索保存在这台电脑上的 AI 编程会话。
 brew install samzong/tap/recall
 ```
 
-也可以[下载最新稳定版](https://github.com/samzong/Recall/releases/latest)，支持 macOS、Linux 和 Windows。
+也可以[下载最新稳定版](https://github.com/recall-org/Recall/releases/latest)，支持 macOS、Linux 和 Windows。
 解压后，把可执行文件放进 `PATH` 包含的目录。
 
 ## 找到第一段对话
@@ -171,13 +171,13 @@ Recall 把索引中的会话保存在本地 SQLite 数据库里。请妥善保�
 
 ## 集成 Recall
 
-从 [Recall 1.2](https://github.com/samzong/Recall/releases) 开始，应用可以增量获取更新、撤回和删除记录。
+从 [Recall 1.2](https://github.com/recall-org/Recall/releases) 开始，应用可以增量获取更新、撤回和删除记录。
 首次运行 `recall export --changes 0 --project all`，下一批使用返回的游标。
 不要把这些变更记录传给 `recall import`。
 
 - [把会话导入你的应用](docs/export.md)。Python 示例演示了重试同一批次时如何避免重复写入消息。
 - [安装扩展](docs/extensions/distribution.md)或[编写扩展](docs/extensions.md)。扩展使用命令行的 JSON 和 JSONL 格式。数据库由 Recall 管理。
-- [添加对新编程工具的支持](DEVELOPMENT.md)或[报告问题](https://github.com/samzong/Recall/issues)。
+- [添加对新编程工具的支持](DEVELOPMENT.md)或[报告问题](https://github.com/recall-org/Recall/issues)。
 
 ## 备份与恢复索引
 

@@ -10,7 +10,7 @@
 
 可我也有点拿不准。为了少维护几个功能，先给自己找一套插件系统来维护，是不是想多了？
 
-到了 9 月，重新梳理 Recall 的时候，我特意把 Share 拎出来，决定先留着。12 月，把一批[官方插件拆到各自的仓库](https://github.com/samzong/Recall/pull/462)里独立发版，Share 还是留在了原地。
+到了 9 月，重新梳理 Recall 的时候，我特意把 Share 拎出来，决定先留着。12 月，把一批[官方插件拆到各自的仓库](https://github.com/recall-org/Recall/pull/462)里独立发版，Share 还是留在了原地。
 
 现在回头看，拿一个已经写好的功能，反复问自己能不能把它拆出去，答案多半都是能。对我更有用的问题是，下一个人想做点东西，还有哪些活得从头干一遍？
 
@@ -42,7 +42,7 @@ Recall 用 Rust 写，Recap 用 TypeScript 写。你想用 Python、Go，或者�
 
 更有意思的是，假设你从两台电脑上各收到了一份相同的对话。现在其中一台撤回了，你的应用里到底还剩几段？
 
-Recall 1.2 的仓库里有个[可以直接跑的 Python 例子](https://github.com/samzong/Recall/blob/v1.2.0/examples/consume.py)。它建了两个临时索引，往里面放了同一段对话，问的恰好就是「为什么要分批读取？」
+Recall 1.2 的仓库里有个[可以直接跑的 Python 例子](https://github.com/recall-org/Recall/blob/v1.2.0/examples/consume.py)。它建了两个临时索引，往里面放了同一段对话，问的恰好就是「为什么要分批读取？」
 
 | 应用收到了什么 | 应用里的对话 |
 | --- | --- |
@@ -86,7 +86,7 @@ Recall 1.2 的仓库里有个[可以直接跑的 Python 例子](https://github.c
 
 要是每个插件作者都得自己研究 macOS 的 LaunchAgent、Linux 的 systemd 用户服务、Windows 的任务计划程序，再各写一套启动、停止和查看状态的命令，多半写到第二个平台，我就先放弃了。
 
-这部分我收回到 `recall services`。作者在[插件清单](https://github.com/samzong/Recall/blob/v1.2.0/docs/extensions.md#implement-service-version-1)里声明支持服务，写好一个能在前台持续运行的进程，按约定报告自己已经就绪。Recall 负责把它注册给操作系统。装好默认不开，用户决定启动时才立即运行，并在以后登录时启动。停掉，登录时也就不再启动，插件和配置都留着。
+这部分我收回到 `recall services`。作者在[插件清单](https://github.com/recall-org/Recall/blob/v1.2.0/docs/extensions.md#implement-service-version-1)里声明支持服务，写好一个能在前台持续运行的进程，按约定报告自己已经就绪。Recall 负责把它注册给操作系统。装好默认不开，用户决定启动时才立即运行，并在以后登录时启动。停掉，登录时也就不再启动，插件和配置都留着。
 
 我把「进程起来了」和「活干完了」也分开了。Recall 能跟操作系统核对，报到的进程是不是刚才启动的那一个。至于 Team 连不连得上服务器、项目同步到哪儿，得问 Team 自己。
 
@@ -100,6 +100,6 @@ Recall 1.2 的仓库里有个[可以直接跑的 Python 例子](https://github.c
 
 有人想把用过的对话整理出来，也有人就想删掉几段，删错了还能从回收站找回来。这个插件叫 [Delete](https://github.com/recall-org/recall-delete)。最后一个是留给想动手写插件的朋友的，装好示例，跑一下 `recall probe`，就能看到 Recall 怎么调起另一个程序。
 
-谢谢 [@zhexulong](https://github.com/zhexulong) 把 Reflect 做出来，[wsl2-2004](https://github.com/samzong/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37) 给它补上了个人范围的分析。谢谢 [@delete-cloud](https://github.com/delete-cloud) 接入 OpenDAL，也谢谢 [@nonlog](https://github.com/nonlog) 给 Delete 做了删除、回收和恢复这一整套操作。
+谢谢 [@zhexulong](https://github.com/zhexulong) 把 Reflect 做出来，[wsl2-2004](https://github.com/recall-org/Recall/commit/4a7a561fa55e3f903afade3f80deff809d6e7b37) 给它补上了个人范围的分析。谢谢 [@delete-cloud](https://github.com/delete-cloud) 接入 OpenDAL，也谢谢 [@nonlog](https://github.com/nonlog) 给 Delete 做了删除、回收和恢复这一整套操作。
 
 7 月我还在琢磨怎么拆 Share。现在回头看，我更喜欢的是，你想把一年画成一张图，另一个人只想把其中几段扔进回收站。你们俩今天就可以各自开工，谁也不用等我发下一版 Recall。

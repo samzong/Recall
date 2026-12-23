@@ -371,7 +371,7 @@ window.__RECALL_ZH_LOCALE__ = {
     ossStar: "★ 去 GitHub 点 Star",
     ossReleases: "Releases ↗",
     ossQrLabel: "扫码直达仓库",
-    ossQrSub: "github.com/samzong/Recall",
+    ossQrSub: "github.com/recall-org/Recall",
     teamBridgeLabel: "从个人走向团队",
     teamBridgeBody: "当团队需要跨成员共享检索、PR 提交关联、权限控制（RBAC）与离职交接时，Recall Team 沿同一扩展接口平滑接入。",
 

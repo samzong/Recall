@@ -32,9 +32,9 @@ The home page shows recordings of Recall 1.2.0 with isolated sample sessions. In
 
 ## Resources
 
-- [Connect an agent](https://github.com/samzong/Recall/blob/main/README.md#connect-an-agent) · [接入 Agent](https://github.com/samzong/Recall/blob/main/README.zh-CN.md#接入-agent)
-- [Source code](https://github.com/samzong/Recall)
-- [Stable release](https://github.com/samzong/Recall/releases/latest)
+- [Connect an agent](https://github.com/recall-org/Recall/blob/main/README.md#connect-an-agent) · [接入 Agent](https://github.com/recall-org/Recall/blob/main/README.zh-CN.md#接入-agent)
+- [Source code](https://github.com/recall-org/Recall)
+- [Stable release](https://github.com/recall-org/Recall/releases/latest)
 - [Source icon credits](assets/marks/THIRD_PARTY_NOTICES.md)
 - [GitHub, Homebrew, Model Context Protocol and SQLite logos from Simple Icons](https://github.com/simple-icons/simple-icons)
 

@@ -5,7 +5,7 @@ Wait for changes and store progress in your app. You need no Recall extension or
 
 ## Get the CLI
 
-Use [Recall 1.2](https://github.com/samzong/Recall/releases) or later on your PATH.
+Use [Recall 1.2](https://github.com/recall-org/Recall/releases) or later on your PATH.
 Before the first run, [back up your index](../README.md#back-up-and-restore-the-index).
 Run `recall export --help` to find `--changes <CURSOR>`.
 
