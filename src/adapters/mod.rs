@@ -1,8 +1,11 @@
 #![deny(clippy::print_stdout)]
 
+pub(crate) const SHARED_EVENT_PARSER_EPOCH: u32 = 1;
+
 macro_rules! event_version {
     ($version:literal $(, $visibility:vis)?) => {
-        $($visibility)? const EVENT_PARSER_VERSION: u32 = $version + cfg!(windows) as u32;
+        $($visibility)? const EVENT_PARSER_VERSION: u32 =
+            $version + crate::adapters::SHARED_EVENT_PARSER_EPOCH + cfg!(windows) as u32;
     };
 }
 

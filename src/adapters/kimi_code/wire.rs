@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::{EVENT_PARSER_VERSION, StateMeta, USAGE_PARSER_VERSION};
-use crate::adapters::events::{EventContext, tool_call_event, tool_result_event};
+use crate::adapters::events::{EventContext, tool_call_event, tool_result_event, value_summary};
 use crate::adapters::json_util::{json_i64, jsonl_indexed};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{RawMessage, RawSession, first_timestamp};
@@ -202,10 +202,7 @@ fn extract_tool_event(
             let mut result_event = tool_result_event(
                 context,
                 None,
-                result.and_then(|result| result.get("output")).map(|output| match output {
-                    Value::String(text) => text.clone(),
-                    value => value.to_string(),
-                }),
+                result.and_then(|result| result.get("output")).map(value_summary),
             );
             result_event.status = result
                 .and_then(|result| result.get("isError"))

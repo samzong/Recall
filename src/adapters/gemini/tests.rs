@@ -75,6 +75,7 @@ fn parse_gemini_session_extracts_usage_events() {
     let result = &session.events[1];
     assert_eq!(result.tool_call_id, call.tool_call_id);
     assert_eq!(result.status.as_deref(), Some("success"));
+    assert_eq!(result.summary.as_deref(), Some("saved"));
     assert!(result.files.is_empty());
     let attrs: Value = serde_json::from_str(result.attrs_json.as_deref().unwrap()).unwrap();
     assert_eq!(attrs.pointer("/toolCalls/0/args/content"), Some(&Value::from("new content")));

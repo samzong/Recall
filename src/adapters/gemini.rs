@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use tracing::debug;
 use walkdir::WalkDir;
 
-use crate::adapters::events::{EventContext, tool_call_event, tool_result_event};
+use crate::adapters::events::{EventContext, tool_call_event, tool_result_event, value_summary};
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
 use crate::adapters::json_util::rfc3339_ms;
 use crate::adapters::paths;
@@ -580,10 +580,7 @@ fn extract_gemini_events(
             let mut result = tool_result_event(
                 context_for(crate::adapters::sequence(events.len()), "result"),
                 Some(name.to_string()),
-                call.get("result").map(|result| match result {
-                    Value::String(text) => text.clone(),
-                    value => value.to_string(),
-                }),
+                call.get("result").map(value_summary),
             );
             result.tool_call_id = call_id.map(str::to_string);
             result.status = status;

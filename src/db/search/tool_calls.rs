@@ -248,9 +248,10 @@ impl SearchEngine<'_> {
                             }
                         },
                     };
+                    let prefer_tail = normalized_status.as_deref() == Some("error");
                     let error_excerpt = raw_summary
                         .as_deref()
-                        .and_then(|text| clean_excerpt(text, ERROR_EXCERPT_CHARS));
+                        .and_then(|text| clean_excerpt(text, ERROR_EXCERPT_CHARS, prefer_tail));
                     let next_same_tool = match find_next_same_tool(
                         self.conn,
                         &mut pair_cache,
