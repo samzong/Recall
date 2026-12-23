@@ -124,7 +124,7 @@ fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
     let a = Store::open_in_memory().unwrap();
     let b = Store::open_in_memory().unwrap();
     let id = seed(&a, "large event snapshot", true);
-    let attrs = serde_json::json!({"payload": "x".repeat(64 * 1024 * 1024 + 1)}).to_string();
+    let attrs = serde_json::json!({"payload": "x".repeat(4 * 1024 * 1024 + 1)}).to_string();
     let payload =
         crate::db::event_store::payload::encode(Some(&attrs), Some("event summary")).unwrap();
     a.conn
@@ -136,7 +136,7 @@ fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
         .unwrap();
     let mut cloud = BTreeMap::new();
     transfer(&a, &mut cloud).unwrap();
-    assert!(raw_objects(&cloud).values().any(|body| body.len() > 64 * 1024 * 1024));
+    assert!(raw_objects(&cloud).values().any(|body| body.len() > 4 * 1024 * 1024));
     assert!(cloud.values().all(|body| body.len() < 1024 * 1024));
     transfer(&b, &mut cloud).unwrap();
     let received = b.list_recent_sessions(1).unwrap().pop().unwrap();
@@ -149,6 +149,17 @@ fn remote_large_revision_preserves_complete_events_and_recovers_objects() {
     b.expire_remote_full_scan().unwrap();
     assert_eq!(transfer(&b, &mut cloud).unwrap().uploaded, 1);
     assert_eq!(cloud[&key], lost);
+}
+
+#[test]
+fn remote_codec_roundtrips_payload_above_legacy_64_mib_limit() {
+    let raw = vec![b'x'; 64 * 1024 * 1024 + 1];
+    let encoded = zstd::encode_all(raw.as_slice(), crate::db::remote_store::ZSTD_LEVEL).unwrap();
+    assert!(encoded.len() < 1024 * 1024);
+    let decoded = crate::db::remote_store::decode_zstd(&encoded, None).unwrap();
+    assert_eq!(decoded.len(), raw.len());
+    assert_eq!(decoded[0], b'x');
+    assert_eq!(decoded[decoded.len() - 1], b'x');
 }
 
 #[test]

@@ -26,13 +26,15 @@ Make uses `--locked` where supported, `CARGO_BUILD_WARNINGS=deny`, and `RUSTDOCF
 CI runs on pushes to `main`, pull requests, and calls from other workflows.
 The `plan` job runs `scripts/ci-plan` to choose `fast` or `full` mode and to decide whether a pull request needs a release rehearsal.
 Pull requests cancel older runs on the same pull request. Pushes to `main` and workflow calls do not cancel in-progress runs.
-If a push or pull request changes only documentation, `website/`, or static asset files, `plan` selects `fast` mode.
+If a pull request changes only documentation, `website/`, or static asset files, `plan` selects `fast` mode.
+For pushes to `main`, `plan` runs `full` mode when the diff cannot be resolved or changes dependency, toolchain, workflow, or release inputs (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `Makefile`, `scripts/ci-plan`, `scripts/run-tests`, `scripts/release-*`, `scripts/regenerate-changelog`, `.github/workflows/**`, `.github/actions/**`, or `.github/zizmor.yml`).
+Ordinary `main` merges that already passed pull-request `merge-gate` run in `fast` mode so they do not re-queue macOS and Windows runners.
 In `fast` mode, `governance` runs `typos` and makes sure that the `website/` entry files exist when `website/` changed. CI skips `linux`, `macos`, `windows`, `msrv`, and `rehearsal`.
-Changes to `skills/`, `examples/`, `tests/`, `scripts/`, workflows, or Rust files always run in `full` mode.
+Pull-request changes to `skills/`, `examples/`, `tests/`, `scripts/`, workflows, or Rust files always run in `full` mode.
 In `full` mode, `governance` runs formatting, dependency, spelling, workflow, plan self-test, and documentation checks.
 The `msrv` job reads the minimum Rust version from `Cargo.toml`.
-The `linux` job runs both Clippy commands, all workspace tests, a workspace build, and the shared contracts.
-The `macos` and `windows` jobs compile and run all workspace tests, a workspace build, and platform contracts with `RUSTFLAGS=-Dwarnings`.
+The `linux` job runs both Clippy commands, the sharded library test runner (`scripts/run-tests --print-hash`), doctests, a workspace build, and the shared contracts.
+The `macos` and `windows` jobs compile and run the sharded library test runner (`scripts/run-tests --print-hash`), a workspace build, and platform contracts with `RUSTFLAGS=-Dwarnings` and `CARGO_PROFILE_DEV_DEBUG=0`.
 Each platform job logs the SHA256 hash of its library test binary.
 
 Linux needs a systemd user manager. macOS tests FSEvents and launchd.

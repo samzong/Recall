@@ -45,6 +45,7 @@ workflows:
 	actionlint .github/workflows/*.yml
 	zizmor --offline .github
 	python3 scripts/ci-plan --self-test
+	python3 scripts/run-tests --self-test
 
 test: ## Run tests
 	$(CARGO) test --locked --workspace

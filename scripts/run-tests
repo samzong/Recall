@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+SUMMARY_RE = re.compile(
+    r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out;"
+)
+
+HEAVY_PREFIXES = (
+    "remote::",
+    "db::remote_store::",
+    "team_federation::",
+    "db::event_store::",
+)
+
+
+def build_lib_test_binary(extra_args: list[str]) -> Path:
+    cmd = [
+        "cargo",
+        "test",
+        "--locked",
+        "--lib",
+        "--no-run",
+        "--message-format=json-render-diagnostics",
+        *extra_args,
+    ]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    assert proc.stdout is not None
+    executable = None
+    for line in proc.stdout:
+        line = line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        msg = json.loads(line)
+        if msg.get("reason") == "compiler-artifact" and msg.get("executable"):
+            target = msg.get("target") or {}
+            if "lib" in (target.get("kind") or []):
+                executable = Path(msg["executable"])
+    rc = proc.wait()
+    if rc != 0:
+        sys.exit(rc)
+    if executable is None:
+        sys.exit("error: cargo did not report a library test executable")
+    return executable
+
+
+def list_tests(exe: Path) -> list[str]:
+    out = subprocess.check_output(
+        [str(exe), "--list", "--format=terse"],
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return [line[:-6] for line in out.splitlines() if line.endswith(": test")]
+
+
+def plan_shards(tests: list[str], workers: int, max_arg_chars: int) -> list[list[str]]:
+    if not tests:
+        return []
+    heavy = [t for t in tests if t.startswith(HEAVY_PREFIXES)]
+    rest = [t for t in tests if not t.startswith(HEAVY_PREFIXES)]
+    ordered = heavy + rest
+    total_chars = sum(len(t) + 1 for t in ordered)
+    shard_count = max(1, workers, (total_chars + max_arg_chars - 1) // max_arg_chars)
+    shard_count = min(shard_count, len(ordered))
+    shards: list[list[str]] = [[] for _ in range(shard_count)]
+    shard_chars = [0] * shard_count
+    for name in ordered:
+        cost = len(name) + 1
+        target = min(range(shard_count), key=lambda idx: (shard_chars[idx], len(shards[idx])))
+        if shards[target] and shard_chars[target] + cost > max_arg_chars:
+            shards.append([name])
+            shard_chars.append(cost)
+            shard_count += 1
+        else:
+            shards[target].append(name)
+            shard_chars[target] += cost
+    return [shard for shard in shards if shard]
+
+
+def run_shard(exe: Path, shard: list[str]) -> tuple[int, int, int, int, str]:
+    result = subprocess.run(
+        [str(exe), "--test-threads=1", "--exact", *shard],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    output = result.stdout + (("\n" + result.stderr) if result.stderr else "")
+    matches = SUMMARY_RE.findall(result.stdout)
+    passed = failed = ignored = 0
+    if matches:
+        p, f, i, _, _ = matches[-1]
+        passed, failed, ignored = int(p), int(f), int(i)
+    return result.returncode, passed, failed, ignored, output
+
+
+def self_test() -> None:
+    sample = [f"adapters::t{i}" for i in range(50)] + [f"remote::r{i}" for i in range(6)]
+    shards = plan_shards(sample, workers=3, max_arg_chars=400)
+    flattened = [name for shard in shards for name in shard]
+    assert len(flattened) == len(sample) and set(flattened) == set(sample)
+    assert len(shards) >= 3
+    assert all(sum(len(t) + 1 for t in shard) <= 400 for shard in shards)
+    assert shards[0][0].startswith("remote::")
+    print("PASS: scripts/run-tests self-test")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workers", type=int, default=0)
+    parser.add_argument("--max-arg-chars", type=int, default=12_000)
+    parser.add_argument("--print-hash", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
+    args, extra = parser.parse_known_args()
+
+    if args.self_test:
+        self_test()
+        return
+
+    if args.workers < 0 or args.max_arg_chars < 512:
+        parser.error("--workers must be >= 0 and --max-arg-chars must be >= 512")
+
+    exe = build_lib_test_binary(extra)
+    if args.print_hash:
+        with exe.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        print(f"{digest} {exe}", flush=True)
+
+    tests = list_tests(exe)
+    if not tests:
+        sys.exit("error: zero library tests discovered")
+
+    workers = args.workers or max(1, min(os.cpu_count() or 2, 8))
+    shards = plan_shards(tests, workers, args.max_arg_chars)
+
+    started = time.monotonic()
+    total_passed = 0
+    total_failed = 0
+    total_ignored = 0
+    failures: list[str] = []
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_map = {pool.submit(run_shard, exe, shard): shard for shard in shards}
+        for future in as_completed(future_map):
+            rc, passed, failed, ignored, output = future.result()
+            total_passed += passed
+            total_failed += failed
+            total_ignored += ignored
+            if rc != 0:
+                failures.append(output)
+
+    elapsed = time.monotonic() - started
+    for block in failures:
+        sys.stderr.write(block)
+        if not block.endswith("\n"):
+            sys.stderr.write("\n")
+
+    accounted = total_passed + total_failed + total_ignored
+    print(
+        f"test result: {'ok' if not failures and total_failed == 0 else 'FAILED'}. "
+        f"{total_passed} passed; {total_failed} failed; {total_ignored} ignored; "
+        f"{len(tests)} listed across {len(shards)} shards ({workers} workers); finished in {elapsed:.2f}s",
+        flush=True,
+    )
+    if failures or total_failed > 0:
+        sys.exit(1)
+    if accounted != len(tests):
+        sys.exit(f"error: accounted {accounted} tests but listed {len(tests)}")
+
+
+if __name__ == "__main__":
+    main()

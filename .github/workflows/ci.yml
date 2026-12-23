@@ -107,6 +107,7 @@ jobs:
     env: &strict
       RUSTFLAGS: -Dwarnings
       PYTHONUTF8: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - *checkout
       - *assert-ref
@@ -114,7 +115,7 @@ jobs:
       - &cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: native
+          shared-key: native-d0
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Enable systemd user manager
         run: |
@@ -126,14 +127,8 @@ jobs:
           XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - &test
-        run: cargo test --locked --workspace
-      - &test-hash
-        name: Record the library test binary hash
-        shell: bash
-        run: |
-          exe=$(cargo test --locked --lib --no-run --message-format=json | jq -er 'select(.executable).executable' | tr -d '\r')
-          python -c 'import hashlib, sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest(), sys.argv[1])' "$exe"
+      - run: python3 scripts/run-tests --print-hash
+      - run: cargo test --locked --workspace --doc
       - &build
         run: cargo build --locked --workspace
       - run: python3 scripts/check-contracts target/debug/recall
@@ -149,8 +144,7 @@ jobs:
       - *assert-ref
       - run: rustup toolchain install --no-self-update
       - *cache
-      - *test
-      - *test-hash
+      - run: python3 scripts/run-tests --print-hash
       - *build
       - run: TMPDIR=/tmp python3 scripts/check-contracts target/debug/recall
 
@@ -165,8 +159,7 @@ jobs:
       - *assert-ref
       - run: rustup toolchain install --no-self-update
       - *cache
-      - *test
-      - *test-hash
+      - run: python scripts/run-tests --print-hash
       - *build
       - run: python scripts/contract_schedule_git.py target/debug/recall.exe
       - run: python scripts/check-contracts target/debug/recall.exe

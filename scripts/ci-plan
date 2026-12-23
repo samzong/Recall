@@ -36,6 +36,23 @@ REHEARSAL_EXACT_PATHS = frozenset({
     ".github/workflows/build-binaries.yml",
 })
 
+MAIN_PUSH_FULL_EXACT_PATHS = frozenset({
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "Makefile",
+    "scripts/regenerate-changelog",
+    "scripts/ci-plan",
+    "scripts/run-tests",
+    ".github/zizmor.yml",
+})
+
+MAIN_PUSH_FULL_PREFIXES = (
+    "scripts/release-",
+    ".github/workflows/",
+    ".github/actions/",
+)
+
 
 def is_fast_lane_path(path: str) -> bool:
     if path in FAST_LANE_FILES:
@@ -51,6 +68,12 @@ def is_rehearsal_path(path: str) -> bool:
     if path.startswith(".github/workflows/release") and path.endswith(".yml"):
         return True
     return False
+
+
+def is_main_push_full_path(path: str) -> bool:
+    if path in MAIN_PUSH_FULL_EXACT_PATHS:
+        return True
+    return any(path.startswith(prefix) for prefix in MAIN_PUSH_FULL_PREFIXES)
 
 
 def release_relevant_cargo_toml(document: dict) -> dict:
@@ -159,6 +182,11 @@ def plan_for_changes(
         return {"mode": "full", "rehearsal": "false", "website_changed": "false"}
 
     if all(is_fast_lane_path(path) for path in changed_files):
+        return {"mode": "fast", "rehearsal": "false", "website_changed": website_changed}
+
+    if event == "push" and ref == "refs/heads/main" and not any(
+        is_main_push_full_path(path) for path in changed_files
+    ):
         return {"mode": "fast", "rehearsal": "false", "website_changed": website_changed}
 
     rehearsal = False
@@ -311,7 +339,32 @@ def self_test() -> None:
     }
     assert plan_for_changes(
         "push", ["Cargo.toml", "Cargo.lock"], "main", True, ref="refs/heads/main"
-    )["rehearsal"] == "false"
+    ) == {
+        "mode": "full",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
+    assert plan_for_changes(
+        "push", ["src/cli.rs", "tests/fixtures/sample.jsonl"], "main", False, ref="refs/heads/main"
+    ) == {
+        "mode": "fast",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
+    assert plan_for_changes(
+        "push", [".github/workflows/ci.yml"], "main", False, ref="refs/heads/main"
+    ) == {
+        "mode": "full",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
+    assert plan_for_changes(
+        "push", ["rust-toolchain.toml"], "main", False, ref="refs/heads/main"
+    ) == {
+        "mode": "full",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
 
     with tempfile.TemporaryDirectory(prefix="ci-plan-rename-") as tmp:
         repo = Path(tmp)
