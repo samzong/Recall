@@ -1,4 +1,4 @@
-pub(super) fn clean_excerpt(raw: &str, max_chars: usize) -> Option<String> {
+pub(super) fn clean_excerpt(raw: &str, max_chars: usize, prefer_tail: bool) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -15,7 +15,13 @@ pub(super) fn clean_excerpt(raw: &str, max_chars: usize) -> Option<String> {
         trimmed.to_string()
     };
     let clean = strip_leading_timestamp_headers(extracted.trim());
-    if clean.is_empty() { None } else { Some(truncate_chars_plain(clean, max_chars)) }
+    if clean.is_empty() {
+        None
+    } else if prefer_tail {
+        Some(truncate_chars_head_tail(clean, max_chars))
+    } else {
+        Some(truncate_chars_plain(clean, max_chars))
+    }
 }
 
 pub(super) fn truncate_chars_plain(text: &str, max_chars: usize) -> String {
@@ -25,6 +31,33 @@ pub(super) fn truncate_chars_plain(text: &str, max_chars: usize) -> String {
         kept.push('…');
     }
     kept
+}
+
+fn truncate_chars_head_tail(text: &str, max_chars: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    if max_chars < 16 {
+        return truncate_chars_plain(text, max_chars);
+    }
+    let head_cap = (max_chars / 3).max(1);
+    let (head, sep) = if let Some((first_line, _)) = text.split_once('\n') {
+        let trimmed_line = first_line.trim_end();
+        let kept_head: String = trimmed_line.chars().take(head_cap).collect();
+        (kept_head.trim_end_matches('…').to_string(), "\n…\n")
+    } else {
+        let kept_head: String = text.chars().take(head_cap).collect();
+        (kept_head.trim_end_matches('…').to_string(), "…")
+    };
+    let tail_budget = max_chars.saturating_sub(head.chars().count() + sep.chars().count());
+    if tail_budget == 0 {
+        return truncate_chars_plain(text, max_chars);
+    }
+    let tail_start =
+        text.char_indices().rev().nth(tail_budget.saturating_sub(1)).map_or(0, |(idx, _)| idx);
+    let tail = text[tail_start..].trim_start_matches(['\r', '\n', '…']);
+    format!("{head}{sep}{tail}")
 }
 
 fn is_text_block_type(kind: &str) -> bool {
@@ -143,9 +176,11 @@ impl<'a> TruncatedJsonCursor<'a> {
                             };
                             if (0xD800..=0xDBFF).contains(&code) {
                                 if !self.src[self.pos..].starts_with("\\u") {
-                                    return allow_unterminated
-                                        .then_some((out, false))
-                                        .filter(|_| self.pos + 2 >= self.src.len());
+                                    return allow_unterminated.then_some((out, false)).filter(
+                                        |_| {
+                                            matches!(&self.src[self.pos..], "" | "\\" | "…" | "\\…")
+                                        },
+                                    );
                                 }
                                 self.pos += 2;
                                 let Some(low) = self.read_hex_u16() else {

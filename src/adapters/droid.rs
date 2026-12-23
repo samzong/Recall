@@ -9,7 +9,7 @@ use walkdir::WalkDir;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{
-    EventContext, shell_file_evidence, tool_call_event, tool_result_event,
+    EventContext, shell_file_evidence, tool_call_event, tool_result_event, value_summary,
 };
 use crate::adapters::file_scan::{self, FileMetadataSnapshot, FileScanEntry, FileScanOptions};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
@@ -428,11 +428,7 @@ fn parse_droid_jsonl(
                                 let mut event = tool_result_event(
                                     context,
                                     None,
-                                    part.get("content").map(|content| {
-                                        content
-                                            .as_str()
-                                            .map_or_else(|| content.to_string(), str::to_string)
-                                    }),
+                                    part.get("content").map(value_summary),
                                 );
                                 event.tool_call_id = part
                                     .get("tool_use_id")

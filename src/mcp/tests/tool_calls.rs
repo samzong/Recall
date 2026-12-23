@@ -162,7 +162,10 @@ fn mcp_search_tool_calls_marks_calls_truncated_when_budget_drops_hits() {
             "tool_result",
             None,
             Some(3_005 + i64::from(index) * 10),
-            Some(&format!("error detail {index:02}: {}", "e".repeat(180))),
+            Some(&format!(
+                "Command exited with code 1.\n{}\nfatal: root cause {index:02}",
+                "noise line\n".repeat(25)
+            )),
             None,
         );
         res_ev.status = Some("error".into());
@@ -199,6 +202,9 @@ fn mcp_search_tool_calls_marks_calls_truncated_when_budget_drops_hits() {
     assert!(calls.len() < 10, "expected budget fitting to drop some hits, got {}", calls.len());
     assert_eq!(resp["calls_truncated"], true);
     assert_eq!(resp["scan_complete"], true);
+    let first_excerpt = calls[0]["error_excerpt"].as_str().unwrap();
+    assert!(first_excerpt.starts_with("Command exited with code 1."), "{first_excerpt}");
+    assert!(first_excerpt.contains("fatal: root cause 09"), "{first_excerpt}");
 
     let small = search_tool_calls_ready(
         &index,

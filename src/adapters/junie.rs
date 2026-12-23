@@ -580,7 +580,7 @@ fn parse_block(block: &Block, seq: u32, path: &Path) -> RawSessionEvent {
     event.summary = text(value, "output")
         .or_else(|| text(value, "details"))
         .or_else(|| text(value, "text"))
-        .map(events::bounded_summary);
+        .map(events::bounded_tool_result_summary);
     if kind == "TerminalBlockUpdatedEvent" {
         event.target = text(value, "command");
         if let Some(command) = &event.target {

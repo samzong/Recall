@@ -306,7 +306,11 @@ fn fit_tool_calls_payload(payload: &mut ToolCallResponse<'_>, budget: usize) -> 
                 *target = truncate_json_bytes(target, 120);
             }
             if let Some(excerpt) = hit.error_excerpt.as_mut() {
-                *excerpt = truncate_json_bytes(excerpt, 160);
+                *excerpt = if hit.status.as_deref() == Some("error") {
+                    truncate_json_bytes_head_tail(excerpt, 160)
+                } else {
+                    truncate_json_bytes(excerpt, 160)
+                };
             }
         }
     }
