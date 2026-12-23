@@ -143,6 +143,14 @@ pub(crate) enum SessionCommands {
         output: Option<PathBuf>,
         #[arg(long, help = "Refuse output when the credential scan finds secrets")]
         reject_secrets: bool,
+        #[arg(
+            long,
+            conflicts_with = "reject_secrets",
+            help = "Redact detected credentials in exported records"
+        )]
+        redact_secrets: bool,
+        #[arg(long, help = "Strip host-specific absolute paths from exported records")]
+        strip_host_paths: bool,
     },
     #[command(about = "Share one or more selected sessions")]
     Share {

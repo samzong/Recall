@@ -86,6 +86,8 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             include,
             output,
             reject_secrets,
+            redact_secrets,
+            strip_host_paths,
         } => cmd_session_export(
             ids,
             source.as_deref(),
@@ -95,6 +97,8 @@ pub(crate) fn cmd_session(command: SessionCommands) -> Result<()> {
             include.as_deref(),
             output,
             reject_secrets,
+            redact_secrets,
+            strip_host_paths,
         ),
         SessionCommands::Share {
             ids,
