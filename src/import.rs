@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::io::BufRead;
+use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read};
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
@@ -9,7 +9,14 @@ use crate::types::{
     Message, ParentLink, RawSessionEvent, RawUsageEvent, Role, Session, TokenSource,
 };
 
+mod atif;
+
 const RECORD_TYPE: &str = "session";
+const ARCHIVE_MAGIC_PEEK_BYTES: usize = 512;
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+const GZIP_MAGIC: [u8; 2] = [0x1F, 0x8B];
+const ARCHIVE_EXTENSIONS: &[&str] =
+    &[".atif.tar.zst", ".tar.zst", ".zst", ".tar.gz", ".tgz", ".tar"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct ImportSummary {
@@ -19,6 +26,9 @@ pub(crate) struct ImportSummary {
 }
 
 pub(crate) fn run_cli(file: &str, dry_run: bool) -> Result<()> {
+    if file != "-" {
+        reject_archive_path(file)?;
+    }
     let _lock = crate::utils::acquire_sync_lock()?;
     let store = if dry_run {
         let path = Store::default_db_path()?;
@@ -31,7 +41,7 @@ pub(crate) fn run_cli(file: &str, dry_run: bool) -> Result<()> {
         import_jsonl(&store, dry_run, stdin.lock())?
     } else {
         let f = std::fs::File::open(file).map_err(|e| anyhow!("cannot open {file}: {e}"))?;
-        import_jsonl(&store, dry_run, std::io::BufReader::new(f))?
+        import_jsonl(&store, dry_run, BufReader::new(f))?
     };
     if !dry_run {
         store.run_pending_maintenance_locked()?;
@@ -42,6 +52,54 @@ pub(crate) fn run_cli(file: &str, dry_run: bool) -> Result<()> {
         "total {} | imported {} | skipped {}{suffix}",
         summary.total, summary.imported, summary.skipped
     );
+    Ok(())
+}
+
+pub(crate) fn reject_archive_path(path: &str) -> Result<()> {
+    let lower = path.trim().to_ascii_lowercase();
+    if ARCHIVE_EXTENSIONS.iter().any(|ext| lower.ends_with(ext)) {
+        bail!(
+            "archive bundle '{path}' is not supported by recall import. Extract the archive and pass a consolidated trajectories .atif.jsonl file."
+        );
+    }
+    Ok(())
+}
+
+fn read_magic_prefix<R: Read>(reader: &mut R) -> Result<Vec<u8>> {
+    let mut buf = Vec::with_capacity(ARCHIVE_MAGIC_PEEK_BYTES);
+    let mut chunk = [0_u8; ARCHIVE_MAGIC_PEEK_BYTES];
+    while buf.len() < ARCHIVE_MAGIC_PEEK_BYTES {
+        let want = ARCHIVE_MAGIC_PEEK_BYTES - buf.len();
+        match reader.read(&mut chunk[..want]) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) => return Err(anyhow!("line 1: read failed: {err}")),
+        }
+    }
+    Ok(buf)
+}
+
+fn reject_archive_magic(prefix: &[u8]) -> Result<()> {
+    if prefix.len() >= ZSTD_MAGIC.len() && prefix[..ZSTD_MAGIC.len()] == ZSTD_MAGIC {
+        bail!(
+            "Zstandard archive bundles (.atif.tar.zst or .zst) are not supported by recall import. Extract the archive and pass a consolidated trajectories .atif.jsonl file."
+        );
+    }
+    if prefix.len() >= GZIP_MAGIC.len() && prefix[..GZIP_MAGIC.len()] == GZIP_MAGIC {
+        bail!(
+            "Gzip archive bundles (.tar.gz or .tgz) are not supported by recall import. Extract the archive and pass a consolidated trajectories .atif.jsonl file."
+        );
+    }
+    if prefix.len() >= 265
+        && &prefix[257..262] == b"ustar"
+        && (prefix[262] == 0 || &prefix[262..265] == b"  \0")
+        && prefix[..257].contains(&0)
+    {
+        bail!(
+            "Tar archive bundles (.tar) are not supported by recall import. Extract the archive and pass a consolidated trajectories .atif.jsonl file."
+        );
+    }
     Ok(())
 }
 
@@ -156,59 +214,95 @@ struct ImportUsageEvent {
 pub(crate) fn import_jsonl<R: BufRead>(
     store: &Store,
     dry_run: bool,
-    reader: R,
+    mut reader: R,
 ) -> Result<ImportSummary> {
+    let prefix = read_magic_prefix(&mut reader)?;
+    reject_archive_magic(&prefix)?;
+    let mut buffered = BufReader::new(Cursor::new(prefix).chain(reader));
+
+    let mut first_line = String::new();
+    let mut line_no = 0_usize;
+    loop {
+        first_line.clear();
+        let read = buffered
+            .read_line(&mut first_line)
+            .map_err(|e| anyhow!("line {}: read failed: {e}", line_no + 1))?;
+        if read == 0 {
+            return Ok(ImportSummary::default());
+        }
+        line_no += 1;
+        if !first_line.trim().is_empty() {
+            break;
+        }
+    }
+
+    let trimmed_first = first_line.trim_end_matches(['\r', '\n']);
+    if atif::is_atif_meta_line(trimmed_first) {
+        return atif::import_atif_jsonl(store, dry_run, line_no, trimmed_first, buffered);
+    }
+
     let mut summary = ImportSummary::default();
     let mut seen: HashSet<(String, String)> = HashSet::new();
+    import_recall_line(store, dry_run, line_no, trimmed_first, &mut seen, &mut summary)?;
 
-    for (idx, line) in reader.lines().enumerate() {
-        let line_no = idx + 1;
+    for line in buffered.lines() {
+        line_no += 1;
         let line = line.map_err(|e| anyhow!("line {line_no}: read failed: {e}"))?;
         if line.trim().is_empty() {
             continue;
         }
-
-        let envelope: ImportEnvelope = serde_json::from_str(&line)
-            .map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
-        if envelope.record_type != RECORD_TYPE {
-            bail!("line {line_no}: unsupported record_type '{}'", envelope.record_type);
-        }
-        if !matches!(envelope.schema_version, 2..=7) {
-            bail!("line {line_no}: unsupported schema_version {}", envelope.schema_version);
-        }
-
-        let record: ImportRecord = serde_json::from_str(&line)
-            .map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
-        if record.messages.is_empty() && record.session.message_count > 0 {
-            bail!(
-                "line {line_no}: cannot import metadata-only session record (--messages none); export with messages included"
-            );
-        }
-        summary.total += 1;
-
-        let key = (record.session.source.clone(), record.session.source_id.clone());
-        if seen.contains(&key)
-            || store.is_session_ignored_for_import(
-                &record.session.source,
-                &record.session.source_id,
-                record.session.id.as_deref(),
-            )?
-            || store.session_meta(&record.session.source, &record.session.source_id)?.is_some()
-        {
-            summary.skipped += 1;
-            continue;
-        }
-        seen.insert(key);
-        summary.imported += 1;
-        let data = decode_record(record, uuid::Uuid::new_v4().to_string(), line_no)?;
-        if dry_run {
-            continue;
-        }
-
-        persist_record(store, &data)?;
+        import_recall_line(store, dry_run, line_no, &line, &mut seen, &mut summary)?;
     }
 
     Ok(summary)
+}
+
+fn import_recall_line(
+    store: &Store,
+    dry_run: bool,
+    line_no: usize,
+    line: &str,
+    seen: &mut HashSet<(String, String)>,
+    summary: &mut ImportSummary,
+) -> Result<()> {
+    let envelope: ImportEnvelope =
+        serde_json::from_str(line).map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
+    if envelope.record_type != RECORD_TYPE {
+        bail!("line {line_no}: unsupported record_type '{}'", envelope.record_type);
+    }
+    if !matches!(envelope.schema_version, 2..=7) {
+        bail!("line {line_no}: unsupported schema_version {}", envelope.schema_version);
+    }
+
+    let record: ImportRecord =
+        serde_json::from_str(line).map_err(|e| anyhow!("line {line_no}: invalid record: {e}"))?;
+    if record.messages.is_empty() && record.session.message_count > 0 {
+        bail!(
+            "line {line_no}: cannot import metadata-only session record (--messages none); export with messages included"
+        );
+    }
+    summary.total += 1;
+
+    let key = (record.session.source.clone(), record.session.source_id.clone());
+    if seen.contains(&key)
+        || store.is_session_ignored_for_import(
+            &record.session.source,
+            &record.session.source_id,
+            record.session.id.as_deref(),
+        )?
+        || store.session_meta(&record.session.source, &record.session.source_id)?.is_some()
+    {
+        summary.skipped += 1;
+        return Ok(());
+    }
+    seen.insert(key);
+    summary.imported += 1;
+    let data = decode_record(record, uuid::Uuid::new_v4().to_string(), line_no)?;
+    if dry_run {
+        return Ok(());
+    }
+
+    persist_record(store, &data)
 }
 
 pub(crate) struct DecodedSession {
