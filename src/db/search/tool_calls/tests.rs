@@ -434,6 +434,7 @@ fn clean_excerpt_unwraps_truncated_json_content_block_arrays() {
         "b".repeat(250)
     );
     let non_text_truncated = r#"[{"id":1,"status":"ok"},{"id":2,"status":"pen…"#;
+    let surrogate_truncated = r#"[{"type":"text","text":"before surrogate \uD83D…"#;
     let events = vec![
         raw_event(EventFixture {
             seq: 0,
@@ -468,19 +469,87 @@ fn clean_excerpt_unwraps_truncated_json_content_block_arrays() {
             timestamp: 2_200,
             message_seq: None,
         }),
+        raw_event(EventFixture {
+            seq: 3,
+            kind: "tool_result",
+            name: Some("exec"),
+            target: Some("emoji"),
+            status: Some("success"),
+            summary: Some(surrogate_truncated),
+            tool_call_id: Some("c4"),
+            timestamp: 2_300,
+            message_seq: None,
+        }),
     ];
     insert_events(&store, "s1", "codex", "native-s1", &events, 7);
 
     let mut q = base_query();
     q.status = ToolCallStatusFilter::Any;
     let out = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
-    assert_eq!(out.calls.len(), 3);
-    assert_eq!(out.calls[0].error_excerpt.as_deref(), Some(non_text_truncated));
-    let claude_excerpt = out.calls[1].error_excerpt.as_deref().unwrap();
+    assert_eq!(out.calls.len(), 4);
+    assert_eq!(out.calls[0].error_excerpt.as_deref(), Some("before surrogate"));
+    assert_eq!(out.calls[1].error_excerpt.as_deref(), Some(non_text_truncated));
+    let claude_excerpt = out.calls[2].error_excerpt.as_deref().unwrap();
     assert!(claude_excerpt.starts_with("permission denied on /tmp/foo\n"), "{claude_excerpt}");
     assert!(!claude_excerpt.contains("\"type\""));
-    let codex_excerpt = out.calls[2].error_excerpt.as_deref().unwrap();
+    let codex_excerpt = out.calls[3].error_excerpt.as_deref().unwrap();
     assert!(codex_excerpt.starts_with("first \"quoted\" line\n"), "{codex_excerpt}");
     assert!(!codex_excerpt.contains("Wall time"));
     assert!(!codex_excerpt.contains("input_text"));
+}
+
+#[test]
+fn error_excerpt_preserves_first_line_and_tail_while_success_stays_head_truncated() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert_session(&sample_session("s1", "antigravity", "/repo", 1_000)).unwrap();
+    let long_err = format!(
+        "Created At: 2026-12-22T09:24:05-08:00\nCompleted At: 2026-12-22T09:24:07-08:00\nCommand exited with code 1.\n\nCommand output:\n{}\nfatal: worktree has untracked files: exit status 128",
+        "git fetch progress line\n".repeat(30)
+    );
+    let long_ok = format!(
+        "Command exited with code 0.\nHEAD_MARKER {}\nTAIL_MARKER",
+        "output line\n".repeat(30)
+    );
+    let events = vec![
+        raw_event(EventFixture {
+            seq: 0,
+            kind: "tool_result",
+            name: Some("run_command"),
+            target: Some("gmc wt rm"),
+            status: Some("error"),
+            summary: Some(&long_err),
+            tool_call_id: Some("c1"),
+            timestamp: 2_000,
+            message_seq: None,
+        }),
+        raw_event(EventFixture {
+            seq: 1,
+            kind: "tool_result",
+            name: Some("run_command"),
+            target: Some("cargo test"),
+            status: Some("success"),
+            summary: Some(&long_ok),
+            tool_call_id: Some("c2"),
+            timestamp: 2_100,
+            message_seq: None,
+        }),
+    ];
+    insert_events(&store, "s1", "antigravity", "native-s1", &events, 4);
+
+    let mut q = base_query();
+    q.status = ToolCallStatusFilter::Any;
+    let out = SearchEngine::new(&store.conn).search_tool_calls(&q).unwrap();
+    assert_eq!(out.calls.len(), 2);
+
+    let ok_excerpt = out.calls[0].error_excerpt.as_deref().unwrap();
+    assert!(ok_excerpt.contains("HEAD_MARKER"), "{ok_excerpt}");
+    assert!(!ok_excerpt.contains("TAIL_MARKER"), "{ok_excerpt}");
+
+    let err_excerpt = out.calls[1].error_excerpt.as_deref().unwrap();
+    assert!(err_excerpt.chars().count() <= 200, "chars={}", err_excerpt.chars().count());
+    assert!(err_excerpt.starts_with("Command exited with code 1.\n…\n"), "{err_excerpt}");
+    assert!(
+        err_excerpt.ends_with("fatal: worktree has untracked files: exit status 128"),
+        "{err_excerpt}"
+    );
 }

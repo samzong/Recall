@@ -497,8 +497,8 @@ fn result_event(
             shell.command_finished.as_ref().map(|finished| finished.exit_code).or(shell.exit_code);
         let output =
             shell.command_finished.as_ref().map_or(&shell.output, |finished| &finished.output);
-        event.summary =
-            Some(events::bounded_summary(output.clone())).filter(|text| !text.is_empty());
+        event.summary = Some(events::bounded_tool_result_summary(output.clone()))
+            .filter(|text| !text.is_empty());
         event.status = if shell.permission_denied.is_some() {
             Some("denied".into())
         } else if shell.terminal_busy.is_some() {

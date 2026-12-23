@@ -254,6 +254,7 @@ fn kiro_v2_parser_prompt_and_assistant_text() {
     );
     assert_eq!(session.events[1].tool_call_id, session.events[0].tool_call_id);
     assert_eq!(session.events[1].status.as_deref(), Some("error"));
+    assert_eq!(session.events[1].summary.as_deref(), Some("secret dump"));
     assert!(session.events[1].attrs_json.as_ref().unwrap().contains("secret dump"));
 }
 

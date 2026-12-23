@@ -151,6 +151,48 @@ pub(super) fn truncate_json_bytes(text: &str, max_bytes: usize) -> String {
     out
 }
 
+pub(super) fn truncate_json_bytes_head_tail(text: &str, max_bytes: usize) -> String {
+    if json_escaped_str_bytes(text) <= max_bytes {
+        return text.to_string();
+    }
+    if max_bytes < 24 {
+        return truncate_json_bytes(text, max_bytes);
+    }
+    let head_budget = max_bytes / 3;
+    let (head_source, sep) = match text.split_once('\n') {
+        Some((first_line, _)) => (first_line.trim_end(), "\n…\n"),
+        None => (text, "…"),
+    };
+    let mut head_used = 0usize;
+    let mut head_utf8 = 0usize;
+    for ch in head_source.chars() {
+        let cost = json_escaped_char_bytes(ch);
+        if head_used + cost > head_budget {
+            break;
+        }
+        head_used += cost;
+        head_utf8 += ch.len_utf8();
+    }
+    let head = head_source[..head_utf8].trim_end_matches(['\r', '\n', '…']);
+    let sep_bytes = json_escaped_str_bytes(sep);
+    let tail_budget = max_bytes.saturating_sub(json_escaped_str_bytes(head) + sep_bytes);
+    if tail_budget == 0 {
+        return truncate_json_bytes(text, max_bytes);
+    }
+    let mut tail_used = 0usize;
+    let mut tail_start = text.len();
+    for (idx, ch) in text.char_indices().rev() {
+        let cost = json_escaped_char_bytes(ch);
+        if tail_used + cost > tail_budget {
+            break;
+        }
+        tail_used += cost;
+        tail_start = idx;
+    }
+    let tail = text[tail_start..].trim_start_matches(['\r', '\n', '…']);
+    format!("{head}{sep}{tail}")
+}
+
 pub(super) fn water_fill_strings(items: &mut [String], available_bytes: usize) {
     if items.is_empty() {
         return;

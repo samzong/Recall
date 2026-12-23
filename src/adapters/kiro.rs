@@ -330,11 +330,10 @@ pub(crate) fn parse_kiro_v2_session(
                         event
                     }
                     ("ToolResults", Some("toolResult")) => {
-                        let mut event = events::tool_result_event(
-                            context,
-                            None,
-                            tool.get("content").map(events::value_summary),
-                        );
+                        let summary = Some(extract_v2_text(tool.get("content")))
+                            .filter(|text| !text.is_empty())
+                            .or_else(|| tool.get("content").map(events::value_summary));
+                        let mut event = events::tool_result_event(context, None, summary);
                         event.tool_call_id =
                             tool.get("toolUseId").and_then(Value::as_str).map(str::to_string);
                         event.status = tool
