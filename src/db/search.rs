@@ -205,6 +205,16 @@ pub(crate) struct MessageHit {
 }
 
 impl<'a> SearchEngine<'a> {
+    fn trigram_index_ready(&self) -> anyhow::Result<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM background_job_state WHERE job='trigram' AND phase IN ('ready', 'done'))",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+    }
+
     pub(crate) fn new(conn: &'a Connection) -> Self {
         Self { conn }
     }

@@ -259,6 +259,8 @@ fn projection_epoch_reconciliation_never_reuses_old_destination_ack() {
     assert_eq!(state(), "FULL_UNCONFIRMED");
     store.reconcile_remote_presence(&second, &[]).unwrap();
     store.queue_remote_uploads(&second, std::slice::from_ref(&key)).unwrap();
+    assert_eq!(store.journal_retries(&second).unwrap(), std::slice::from_ref(&key));
+    store.conn.execute("INSERT INTO remote_outbox VALUES (?1,?2)", [&second, &key]).unwrap();
     store.confirm_remote_upload(&key, &key, r.1.len() as u64, None).unwrap();
     assert_eq!(state(), "FULL_ACKED");
     assert_eq!(

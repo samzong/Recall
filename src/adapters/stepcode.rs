@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
+use crate::adapters::paths::expand_path;
 use crate::adapters::pi_session::push_existing_unique_dir;
 #[cfg(test)]
 use crate::adapters::pi_session::{self, Format};
@@ -70,20 +71,6 @@ fn normalize_relative_config_dir(value: &str) -> Option<String> {
     }
     let text = out.to_string_lossy().into_owned();
     (!text.is_empty()).then_some(text)
-}
-
-fn expand_path(path: &str, home: &Path, cwd: &Path) -> PathBuf {
-    if path == "~" {
-        return home.to_path_buf();
-    }
-    if let Some(rest) = path.strip_prefix("~/") {
-        return home.join(rest);
-    }
-    #[cfg(windows)]
-    if let Some(rest) = path.strip_prefix("~\\") {
-        return home.join(rest);
-    }
-    cwd.join(path)
 }
 
 mod config;

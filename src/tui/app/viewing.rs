@@ -197,58 +197,42 @@ impl App {
     }
 
     pub(crate) fn poll_preview(&mut self) {
-        let Some(rx) = self.preview_rx.take() else {
+        let Some(rx) = &self.preview_rx else {
             return;
         };
-        loop {
-            match rx.try_recv() {
-                Ok(response) => {
-                    if let Some(file) = response.file {
-                        if self
-                            .last_opened_preview
+        while let Ok(response) = rx.try_recv() {
+            if let Some(file) = response.file {
+                if self
+                    .last_opened_preview
+                    .as_ref()
+                    .is_none_or(|(id, _)| response.request_id.wrapping_sub(*id) < (1 << 63))
+                {
+                    self.last_opened_preview = Some((response.request_id, Arc::clone(&file)));
+                }
+                if response.request_id == self.preview_request_id
+                    && let PreviewTarget::Session { session_id, generation } = &response.target
+                    && *generation == self.viewing.preview_generation
+                    && match self.mode {
+                        AppMode::Search => self
+                            .results
+                            .get(self.selected_index)
+                            .is_some_and(|result| result.session.id == *session_id),
+                        _ => self
+                            .viewing
+                            .session
                             .as_ref()
-                            .is_none_or(|(id, _)| response.request_id.wrapping_sub(*id) < (1 << 63))
-                        {
-                            self.last_opened_preview =
-                                Some((response.request_id, Arc::clone(&file)));
-                        }
-                        if response.request_id == self.preview_request_id
-                            && let PreviewTarget::Session { session_id, generation } =
-                                &response.target
-                            && *generation == self.viewing.preview_generation
-                            && match self.mode {
-                                AppMode::Search => self
-                                    .results
-                                    .get(self.selected_index)
-                                    .is_some_and(|result| result.session.id == *session_id),
-                                _ => self
-                                    .viewing
-                                    .session
-                                    .as_ref()
-                                    .is_some_and(|session| session.id == *session_id),
-                            }
-                        {
-                            self.viewing.local_preview = Some(file);
-                            self.viewing.preview_session_id = Some(session_id.clone());
-                        }
+                            .is_some_and(|session| session.id == *session_id),
                     }
-                    if response.request_id == self.preview_request_id {
-                        self.status_message = Some(match response.result {
-                            Ok(()) => format!("Opened preview in {} ms", response.elapsed_ms),
-                            Err(error) => format!("Preview failed: {error}"),
-                        });
-                    }
+                {
+                    self.viewing.local_preview = Some(file);
+                    self.viewing.preview_session_id = Some(session_id.clone());
                 }
-                Err(mpsc::TryRecvError::Empty) => {
-                    self.preview_rx = Some(rx);
-                    break;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.preview_tx = None;
-                    self.status_message =
-                        Some("Preview worker stopped before finishing".to_string());
-                    break;
-                }
+            }
+            if response.request_id == self.preview_request_id {
+                self.status_message = Some(match response.result {
+                    Ok(()) => format!("Opened preview in {} ms", response.elapsed_ms),
+                    Err(error) => format!("Preview failed: {error}"),
+                });
             }
         }
     }

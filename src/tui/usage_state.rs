@@ -1,6 +1,9 @@
 use std::time::Instant;
 
+use jiff::{ZonedDateTime, civil::Date};
+
 use crate::db::search::TimeRange;
+use crate::db::store::{ReadVersion, Store};
 use crate::project_scope::ProjectScope;
 use crate::skill_audit::{SkillAuditReport, SkillUsageEntry};
 use crate::tui::usage_worker::{UsagePayload, UsageResponse};
@@ -68,6 +71,7 @@ pub(crate) struct UsageState {
     pub(crate) skill_report: Option<SkillAuditReport>,
     pub(crate) skill_error: Option<String>,
     pub(crate) skill_selected: usize,
+    cache_version: Option<(ReadVersion, Date)>,
     cache: Vec<(UsageCacheKey, CachedUsageBundle)>,
 }
 
@@ -96,6 +100,7 @@ impl Default for UsageState {
             skill_report: None,
             skill_error: None,
             skill_selected: 0,
+            cache_version: None,
             cache: Vec::new(),
         }
     }
@@ -142,7 +147,15 @@ impl UsageState {
         self.is_dashboard_loading() || (self.tab == UsageTab::Skills && self.is_skill_loading())
     }
 
-    pub(crate) fn take_refresh(&mut self) -> Option<(u64, TimeRange, UsageTarget)> {
+    fn validate_cache(&mut self, store: &Store) {
+        let version = ReadVersion::read(store).ok().map(|v| (v, ZonedDateTime::now().date()));
+        if version.is_none() || version != self.cache_version {
+            self.cache.clear();
+            self.cache_version = version;
+        }
+    }
+
+    pub(crate) fn take_refresh(&mut self, store: &Store) -> Option<(u64, TimeRange, UsageTarget)> {
         let requested_at = self.refresh_requested_at?;
         let has_content =
             self.report.is_some() || self.projects_report.is_some() || self.skill_report.is_some();
@@ -153,6 +166,7 @@ impl UsageState {
             return None;
         }
         self.refresh_requested_at = None;
+        self.validate_cache(store);
         self.in_flight = true;
         self.skill_in_flight = true;
         Some((self.request_id, self.time_filter, self.effective_target()))
@@ -225,6 +239,11 @@ impl UsageState {
 
         if !self.in_flight && !self.skill_in_flight {
             self.silent_refresh = false;
+            if self.cache_version.is_none()
+                || matches!(self.time_filter, TimeRange::Week | TimeRange::Month)
+            {
+                return;
+            }
             if let (Some(report), Some(year_report), Some(projects_report), Some(skill_report)) = (
                 self.report.as_ref(),
                 self.year_report.as_ref(),
@@ -248,7 +267,8 @@ impl UsageState {
         }
     }
 
-    pub(crate) fn try_apply_cached(&mut self, sources: Option<&[String]>) -> bool {
+    pub(crate) fn try_apply_cached(&mut self, store: &Store, sources: Option<&[String]>) -> bool {
+        self.validate_cache(store);
         let target = self.effective_target();
         let Some(pos) = self.cache.iter().position(|(key, _)| {
             key.sources.as_deref() == sources

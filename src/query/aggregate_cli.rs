@@ -11,19 +11,12 @@ use super::{
 };
 
 pub(super) fn run_aggregate(args: &SearchArgs) -> Result<()> {
-    anyhow::ensure!(
-        args.per_session_limit.is_none() && args.around.is_none(),
-        "--per-session-limit and --around cannot be combined with --count or --group-by"
-    );
     let match_mode = args.effective_match_mode(MatchMode::All);
     let query = args
         .query
         .as_deref()
         .filter(|q| !q.trim().is_empty())
         .map(|q| if match_mode == MatchMode::Regex { q } else { q.trim() });
-    if query.is_none() && args.has_explicit_match_mode() {
-        anyhow::bail!("--match requires a query");
-    }
     let group_by = args.group_by.map(SearchGroupBy::to_aggregate).transpose()?;
     let store = Store::open_for_read()?;
     let session_ids = expand_session_ids(&args.session_id)?;
@@ -59,7 +52,7 @@ pub(super) fn run_aggregate(args: &SearchArgs) -> Result<()> {
         thread_role: args.thread_role,
         role: args.role,
         exclude: args.exclude.clone(),
-        match_mode: args.effective_match_mode(MatchMode::All),
+        match_mode,
         session_ids: multi_sessions,
         or_queries: args.or_query.clone(),
         per_session_limit: None,

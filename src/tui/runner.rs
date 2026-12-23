@@ -112,7 +112,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
             app.fail_sync("Sync worker unavailable");
         }
     }
-    if let Some(request) = app.take_usage_request()
+    if let Some(request) = app.take_usage_request(&store)
         && !usage_worker.refresh(request)
     {
         app.usage.fail_refresh("Usage worker unavailable");
@@ -202,7 +202,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         {
             app.fail_sync("Sync worker unavailable");
         }
-        if let Some(request) = app.take_usage_request()
+        if let Some(request) = app.take_usage_request(&store)
             && !usage_worker.refresh(request)
         {
             app.usage.fail_refresh("Usage worker unavailable");

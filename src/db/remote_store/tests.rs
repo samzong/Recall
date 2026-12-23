@@ -151,7 +151,6 @@ fn remote_prepare_only_hydrates_pending_candidates_and_keeps_scope() {
 
 #[test]
 fn remote_batch_read_version_rejects_concurrent_redirty() {
-    use super::batches::ReadVersion;
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("recall.db");
     let store = Store::open_at(&path).unwrap();

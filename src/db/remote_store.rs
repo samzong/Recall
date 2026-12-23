@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
-use super::store::Store;
+use super::store::{ReadVersion, Store};
 use crate::project_scope::ProjectScope;
 use crate::types::Session;
 

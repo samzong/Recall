@@ -69,9 +69,6 @@ pub(crate) fn installed_extension_binary(name: &str) -> Option<PathBuf> {
 
 pub(crate) fn installed_extension_binary_with_root(name: &str, root: &Path) -> Option<PathBuf> {
     validate_extension_name(name).ok()?;
-    if !installed_path(root).exists() {
-        return None;
-    }
     let state = load_installed_state(root).ok()?;
     let recorded = state.extensions.get(name)?;
     let path = installed_binary_path(root, name, &recorded.version);

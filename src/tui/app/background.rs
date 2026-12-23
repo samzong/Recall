@@ -1,8 +1,8 @@
 use super::*;
 
 impl App {
-    pub(crate) fn take_usage_request(&mut self) -> Option<UsageRequest> {
-        let (id, time_range, target) = self.usage.take_refresh()?;
+    pub(crate) fn take_usage_request(&mut self, store: &Store) -> Option<UsageRequest> {
+        let (id, time_range, target) = self.usage.take_refresh(store)?;
         Some(UsageRequest { id, sources: self.source_filter_ids(), time_range, target })
     }
 

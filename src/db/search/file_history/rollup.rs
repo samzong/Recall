@@ -49,7 +49,6 @@ struct RollupAccumulator {
     reads: u64,
     commands: u64,
     latest_event_id: i64,
-    latest_event_ts: Option<i64>,
     discussion_seq: Option<u32>,
 }
 
@@ -139,7 +138,6 @@ impl SearchEngine<'_> {
                 reads: 0,
                 commands: 0,
                 latest_event_id: event_id,
-                latest_event_ts: ts,
                 discussion_seq: message_seq,
             });
             match kind.as_str() {
@@ -174,7 +172,6 @@ impl SearchEngine<'_> {
                 &tx,
                 item.latest_event_id,
             )?)?;
-            let _ = item.latest_event_ts;
             sessions.push(FileHistorySessionRollup {
                 session_id: item.session_id,
                 source: item.source,
@@ -282,7 +279,6 @@ impl SearchEngine<'_> {
                 reads: 0,
                 commands: 0,
                 latest_event_id: event_id,
-                latest_event_ts: ts,
                 discussion_seq: message_seq,
             });
             match kind.as_str() {

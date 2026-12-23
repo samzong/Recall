@@ -262,10 +262,6 @@ impl SearchArgs {
         self.match_mode.unwrap_or(default_mode)
     }
 
-    pub(crate) fn has_explicit_match_mode(&self) -> bool {
-        self.match_mode.is_some()
-    }
-
     pub(crate) fn effective_tool_call_status(&self) -> ToolCallStatusFilter {
         self.status.unwrap_or(ToolCallStatusFilter::Any)
     }

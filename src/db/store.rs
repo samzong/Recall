@@ -64,6 +64,25 @@ pub(crate) fn hydrate_sessions(
     Ok(())
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct ReadVersion {
+    data: i64,
+    changes: u64,
+}
+
+impl ReadVersion {
+    pub(crate) fn read(store: &Store) -> Result<Self> {
+        Ok(Self {
+            data: store.conn.query_row("PRAGMA data_version", [], |row| row.get(0))?,
+            changes: store.conn.total_changes(),
+        })
+    }
+
+    pub(in crate::db) fn unchanged(&self, store: &Store) -> Result<bool> {
+        Ok(*self == Self::read(store)?)
+    }
+}
+
 pub(crate) struct Store {
     pub(crate) conn: Connection,
     maintenance_cursor: std::cell::Cell<usize>,

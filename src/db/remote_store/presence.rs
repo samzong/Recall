@@ -74,10 +74,6 @@ impl Store {
         }
         for key in keys {
             tx.execute("INSERT INTO remote_journal_outbox(remote_epoch,canonical_key) VALUES (?1,?2) ON CONFLICT DO NOTHING",params![epoch,key])?;
-            tx.execute(
-                "INSERT INTO remote_outbox VALUES (?1,?2) ON CONFLICT DO NOTHING",
-                params![epoch, key],
-            )?;
         }
         tx.commit()?;
         Ok(())

@@ -13,7 +13,7 @@ from contract_windows import prepare_profile
 
 BASELINE_PATH = Path(__file__).resolve().with_name("contract_v1_surface.json")
 ISOLATED_ADAPTER_ENV_VARS = (
-    "AMP_THREADS_DIR", "CHERRY_STUDIO_DATA_DIR", "CLAUDE_CONFIG_DIR", "CLINE_DIR",
+    "AMP_THREADS_DIR", "CHERRY_STUDIO_DATA_DIR", "CLAUDE_CONFIG_DIR", "CLINE_DATA_DIR", "CLINE_DIR",
     "CODEBUDDY_CONFIG_DIR", "CODEX_HOME", "CODEWHALE_HOME", "CODEWHALE_CONFIG_PATH",
     "DEEPSEEK_CONFIG_PATH", "CRUSH_GLOBAL_DATA", "DEVIN_HOME", "DROID_SESSIONS_DIR",
     "DSH_HOME", "FILE_STORE_PATH", "GEMINI_CLI_HOME", "GEMINI_HOME", "GOOSE_PATH_ROOT",
@@ -31,19 +31,6 @@ ISOLATED_ADAPTER_ENV_VARS = (
     "QWEN_HOME", "QWEN_RUNTIME_DIR", "TRAECLI_HOME", "VIBE_HOME", "TRAE_HOME",
     "ZCODE_STORAGE_DIR",
 )
-CONFIG_KEYS = [
-    "disabled_sources",
-    "excluded_paths",
-    "excluded_remotes",
-    "share",
-    "sync_window",
-]
-SHARE_CONFIG_KEYS = [
-    "project_domain",
-    "project_name",
-    "provider",
-    "publish_dir",
-]
 COMMAND_RE = re.compile(r"^  ([a-zA-Z0-9][a-zA-Z0-9_-]*)\b(.*)$")
 OPTION_LINE_RE = re.compile(r"^ {2,6}(-[a-zA-Z0-9](?:,\s*--[a-zA-Z0-9-]+)?|--[a-zA-Z0-9-]+)(?:\s|<|$)")
 ALIAS_RE = re.compile(r"\[aliases:\s*([^\]]+)\]")
@@ -155,21 +142,25 @@ def extract_cli_surface(binary: Path, env: dict[str, str], cwd: Path) -> dict:
     return dict(sorted(commands.items()))
 
 
-def build_surface_document(binary: Path, env: dict[str, str], cwd: Path) -> dict:
-    return {
-        "commands": extract_cli_surface(binary, env, cwd),
-        "config_keys": sorted(CONFIG_KEYS),
-        "schema": 1,
-        "share_config_keys": sorted(SHARE_CONFIG_KEYS),
-    }
+def build_surface_document(binary: Path, inherited: dict[str, str], root: Path) -> dict:
+    cli_home = root / "cli-help"
+    cli_home.mkdir(parents=True)
+    commands = extract_cli_surface(binary, isolated_env(cli_home, inherited), cli_home)
+    with ExitStack() as profile:
+        prepare_profile(profile, "config")
+        config = check_config_contract(binary, root / "config-probe", inherited)
+    return {"commands": commands, "schema": 1, **config}
 
 
 def assert_subset_surface(baseline: dict, live: dict) -> None:
     assert baseline.get("schema") == 1, baseline
-    assert set(baseline.get("config_keys", [])) <= set(CONFIG_KEYS), baseline.get("config_keys")
-    assert set(baseline.get("share_config_keys", [])) <= set(SHARE_CONFIG_KEYS), baseline.get(
-        "share_config_keys"
-    )
+    for section in ("config_keys", "share_config_keys"):
+        missing = sorted(set(baseline[section]) - set(live[section]))
+        assert not missing, f"missing v1.0 {section}: {missing}"
+    assert_cli_surface(baseline, live)
+
+
+def assert_cli_surface(baseline: dict, live: dict) -> None:
     base_commands = baseline["commands"]
     live_commands = live["commands"]
     for cmd_path, expected in base_commands.items():
@@ -187,7 +178,7 @@ def assert_subset_surface(baseline: dict, live: dict) -> None:
             )
 
 
-def check_config_contract(binary: Path, home: Path, inherited: dict[str, str]) -> None:
+def check_config_contract(binary: Path, home: Path, inherited: dict[str, str]) -> dict:
     home.mkdir(parents=True, exist_ok=True)
     env = isolated_env(home, inherited)
     sessions = Path(env["RX_HOME"]) / "sessions"
@@ -225,7 +216,7 @@ def check_config_contract(binary: Path, home: Path, inherited: dict[str, str]) -
     config_payload = {
         "disabled_sources": ["rx-agent"],
         "excluded_paths": ["**/excluded-dir"],
-        "semantic_enabled": False,
+        "excluded_remotes": ["example.org/team/*"],
         "share": {
             "project_domain": "recall-contract.pages.dev",
             "project_name": "recall-contract",
@@ -234,10 +225,13 @@ def check_config_contract(binary: Path, home: Path, inherited: dict[str, str]) -
         },
         "sync_window": "all",
     }
-    config_path.write_text(json.dumps(config_payload, indent=2) + "\n", encoding="utf-8")
 
-    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
-        result = subprocess.run(
+    def write_config(**overrides) -> None:
+        payload = {**config_payload, "semantic_enabled": False, **overrides}
+        config_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def invoke(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [str(binary), *arguments],
             env=env,
             cwd=home,
@@ -245,16 +239,19 @@ def check_config_contract(binary: Path, home: Path, inherited: dict[str, str]) -
             text=True,
             timeout=30,
         )
+
+    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+        result = invoke(*arguments)
         assert result.returncode == 0, (arguments, result.returncode, result.stdout, result.stderr)
         return result
 
+    write_config()
     run("sync", "--project", "all")
     info_disabled = json.loads(run("info", "--format", "json").stdout)
     rx_disabled = next(src for src in info_disabled["sources"] if src["id"] == "rx-agent")
     assert rx_disabled["sessions"] == 0, rx_disabled
 
-    config_payload["disabled_sources"] = []
-    config_path.write_text(json.dumps(config_payload, indent=2) + "\n", encoding="utf-8")
+    write_config(disabled_sources=[])
     run("sync", "--project", "all")
     info_enabled = json.loads(run("info", "--format", "json").stdout)
     rx_enabled = next(src for src in info_enabled["sources"] if src["id"] == "rx-agent")
@@ -264,26 +261,34 @@ def check_config_contract(binary: Path, home: Path, inherited: dict[str, str]) -
     )
     assert len(listed["sessions"]) == 1, listed
     assert listed["sessions"][0]["source_id"] == "019a0000-0000-7000-8000-000000000011", listed
+    assert info_enabled["settings"]["time_scope"] == "all", info_enabled
     assert "semantic_enabled" not in info_enabled["settings"], info_enabled
     assert "semantic_queue" not in info_enabled, info_enabled
     share_out = json.loads(run("share", "list", "--format", "json").stdout)
-    assert share_out["provider"] == "cloudflare-pages", share_out
-    assert share_out["project_name"] == "recall-contract", share_out
-    assert share_out["project_domain"] == "recall-contract.pages.dev", share_out
+    for key, value in config_payload["share"].items():
+        assert share_out[key] == value, (key, share_out)
+
+    write_config(sync_window="week")
+    weekly = json.loads(run("info", "--format", "json").stdout)
+    assert weekly["settings"]["time_scope"] == "7d", weekly
+    write_config(excluded_remotes=False)
+    invalid = invoke("info", "--format", "json")
+    assert invalid.returncode != 0 and "config.json" in invalid.stderr, invalid
+
+    return {
+        "config_keys": sorted(config_payload),
+        "share_config_keys": sorted(config_payload["share"]),
+    }
 
 
 def check_v1_surface(binary: Path, root: Path, inherited: dict[str, str]) -> None:
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-    root.mkdir(parents=True, exist_ok=True)
-    cli_home = root / "cli-help"
-    cli_home.mkdir()
-    live = build_surface_document(binary, isolated_env(cli_home, inherited), cli_home)
-    assert_subset_surface(baseline, live)
     if sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") != "true":
+        root.mkdir(parents=True, exist_ok=True)
+        commands = extract_cli_surface(binary, isolated_env(root, inherited), root)
+        assert_cli_surface(baseline, {"commands": commands})
         return
-    with ExitStack() as profile:
-        prepare_profile(profile, "config")
-        check_config_contract(binary, root / "config-probe", inherited)
+    assert_subset_surface(baseline, build_surface_document(binary, inherited, root))
 
 
 def main() -> int:
@@ -295,9 +300,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="recall-v1-surface-") as temp:
         root = Path(temp)
         if args.write_baseline:
-            home = root / "help"
-            home.mkdir()
-            surface = build_surface_document(binary, isolated_env(home, dict(os.environ)), home)
+            surface = build_surface_document(binary, dict(os.environ), root)
             args.write_baseline.write_text(
                 json.dumps(surface, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
