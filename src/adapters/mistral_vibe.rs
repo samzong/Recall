@@ -76,7 +76,7 @@ impl SourceAdapter for MistralVibeAdapter {
 
 fn sessions_root() -> Option<PathBuf> {
     let home = paths::env_path_dir("VIBE_HOME")
-        .or_else(|| dirs::home_dir().map(|home| home.join(".vibe")))?;
+        .or_else(|| crate::dirs::home_dir().map(|home| home.join(".vibe")))?;
     paths::existing_dir(home.join("logs/session"))
 }
 

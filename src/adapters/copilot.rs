@@ -99,7 +99,7 @@ fn resolve_copilot_dir() -> anyhow::Result<Option<PathBuf>> {
 }
 
 fn resolve_session_store_db() -> Option<PathBuf> {
-    let path = dirs::home_dir()?.join(".copilot").join("session-store.db");
+    let path = crate::dirs::home_dir()?.join(".copilot").join("session-store.db");
     path.is_file().then_some(path)
 }
 

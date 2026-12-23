@@ -96,7 +96,7 @@ pub(in crate::adapters) fn extract_session_id_from_filename(stem: &str) -> Optio
 
 pub(in crate::adapters) fn decode_session_dir_name(name: &str, format: Format) -> Option<String> {
     if format == Format::Omp && name == "-" {
-        return dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
+        return crate::dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
     }
     let inner = name.strip_prefix("--")?.strip_suffix("--")?;
     if inner.is_empty() {

@@ -72,9 +72,9 @@ pub(super) fn wrangler_command() -> Result<Command> {
 }
 
 pub(super) fn wrangler_work_dir() -> Result<PathBuf> {
-    let root = dirs::cache_dir()
-        .or_else(dirs::data_local_dir)
-        .or_else(dirs::data_dir)
+    let root = crate::dirs::cache_dir()
+        .or_else(crate::dirs::data_local_dir)
+        .or_else(crate::dirs::data_dir)
         .ok_or_else(|| anyhow!("cannot determine cache directory"))?;
     let dir = root.join("recall").join("wrangler");
     fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;

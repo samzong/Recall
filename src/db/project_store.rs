@@ -307,8 +307,8 @@ fn resolve_cli_path_selector(trimmed: &str) -> Result<ProjectScope> {
     }
 
     if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
-        let home =
-            dirs::home_dir().ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?;
+        let home = crate::dirs::home_dir()
+            .ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?;
         let rest = trimmed.strip_prefix('~').unwrap_or("");
         return Ok(ProjectScope::Directory(join_lexical_segments(&home, rest)));
     }

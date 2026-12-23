@@ -54,8 +54,8 @@ impl UnitManager {
         ensure_systemd_version(job)?;
         let unit_dir = user_unit_dir(uid)
             .with_context(|| format!("cannot schedule recall {}", job.arguments().join(" ")))?;
-        let home = dirs::home_dir().context("cannot determine home directory")?;
-        let state_dir = dirs::state_dir().unwrap_or_else(|| home.join(".local/state"));
+        let home = crate::dirs::home_dir().context("cannot determine home directory")?;
+        let state_dir = crate::dirs::state_dir().unwrap_or_else(|| home.join(".local/state"));
         let logs = state_dir.join("recall/logs");
         Ok(Self {
             job,
@@ -83,10 +83,10 @@ impl UnitManager {
 
     fn install(&self, interval: u32) -> Result<()> {
         let binary = resolve_executable()?;
-        let home = dirs::home_dir().context("cannot determine home directory")?;
-        let config_dir = dirs::config_dir().context("cannot determine config directory")?;
-        let data_dir = dirs::data_dir().context("cannot determine data directory")?;
-        let state_dir = dirs::state_dir().unwrap_or_else(|| home.join(".local/state"));
+        let home = crate::dirs::home_dir().context("cannot determine home directory")?;
+        let config_dir = crate::dirs::config_dir().context("cannot determine config directory")?;
+        let data_dir = crate::dirs::data_dir().context("cannot determine data directory")?;
+        let state_dir = crate::dirs::state_dir().unwrap_or_else(|| home.join(".local/state"));
         let git_dir = find_git_dir();
         let environment = job_environment_with(
             self.job,
@@ -351,8 +351,9 @@ pub(crate) fn user_unit_dir(uid: u32) -> Result<PathBuf> {
         .context("systemd user manager is unavailable")?;
     let manager_env = parse_show_environment(&String::from_utf8_lossy(&output.stdout));
     let unit_path = query_manager_unit_path(uid);
-    let passwd_home =
-        passwd_home_dir(uid).or_else(dirs::home_dir).context("cannot determine home directory")?;
+    let passwd_home = passwd_home_dir(uid)
+        .or_else(crate::dirs::home_dir)
+        .context("cannot determine home directory")?;
     Ok(resolve_unit_dir(unit_path.as_deref(), &manager_env, &passwd_home))
 }
 

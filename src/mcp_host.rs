@@ -192,7 +192,7 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
 }
 
 fn cursor_config_path() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("cannot determine home directory")?;
+    let home = crate::dirs::home_dir().context("cannot determine home directory")?;
     Ok(home.join(".cursor").join("mcp.json"))
 }
 

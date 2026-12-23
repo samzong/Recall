@@ -91,7 +91,7 @@ fn conversations_dir() -> Option<PathBuf> {
         std::env::var("OPENHANDS_PERSISTENCE_DIR").ok(),
         std::env::var("OH_PERSISTENCE_DIR").ok(),
         std::env::var("FILE_STORE_PATH").ok(),
-        dirs::home_dir(),
+        crate::dirs::home_dir(),
     )
 }
 

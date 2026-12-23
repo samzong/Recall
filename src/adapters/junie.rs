@@ -108,7 +108,7 @@ fn scan_for_sync_at(
 
 fn sessions_root() -> Option<PathBuf> {
     let home = paths::env_path_dir("JUNIE_HOME")
-        .or_else(|| dirs::home_dir().map(|home| home.join(".junie")))?;
+        .or_else(|| crate::dirs::home_dir().map(|home| home.join(".junie")))?;
     paths::existing_dir(home.join("sessions"))
 }
 

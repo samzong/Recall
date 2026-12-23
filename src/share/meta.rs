@@ -165,7 +165,7 @@ fn enrich_display_meta_from_json_value(meta: &mut SessionDisplayMeta, doc: &Valu
 }
 
 fn resolve_grok_session_dir(source_id: &str) -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = crate::dirs::home_dir()?;
     let sessions_dir = home.join(".grok").join("sessions");
     let workspaces = fs::read_dir(sessions_dir).ok()?;
     for workspace in workspaces.flatten() {

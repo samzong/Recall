@@ -37,7 +37,7 @@ impl SourceAdapter for CherryStudioAdapter {
 
 fn resolve_roots() -> Vec<SessionRoot> {
     let data_dir = paths::env_path_dir("CHERRY_STUDIO_DATA_DIR")
-        .or_else(|| dirs::config_dir().map(|dir| dir.join("CherryStudio")));
+        .or_else(|| crate::dirs::config_dir().map(|dir| dir.join("CherryStudio")));
     roots_for_data_dir(data_dir)
 }
 

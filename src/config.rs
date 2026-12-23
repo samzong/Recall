@@ -198,8 +198,8 @@ impl AppConfig {
 }
 
 pub(crate) fn config_path() -> Result<PathBuf> {
-    let dir =
-        dirs::config_dir().ok_or_else(|| anyhow::anyhow!("cannot determine config directory"))?;
+    let dir = crate::dirs::config_dir()
+        .ok_or_else(|| anyhow::anyhow!("cannot determine config directory"))?;
     Ok(dir.join("recall").join("config.json"))
 }
 

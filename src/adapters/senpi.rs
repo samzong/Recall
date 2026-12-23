@@ -5,7 +5,7 @@ use crate::adapters::paths::expand_path;
 use crate::adapters::pi_session::{self, Format};
 
 pub(super) fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let cwd = std::env::current_dir()?;
     let agent_override = std::env::var("SENPI_CODING_AGENT_DIR").ok();
     let session_override = std::env::var("SENPI_CODING_AGENT_SESSION_DIR").ok();

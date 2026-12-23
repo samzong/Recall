@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::adapters::pi_session::{self, Format};
 
 pub(super) fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+    let home = crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
     let config_dir = ["GJC_CONFIG_DIR", "PI_CONFIG_DIR"]
         .into_iter()
         .filter_map(|key| std::env::var(key).ok())

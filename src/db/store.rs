@@ -213,7 +213,7 @@ impl Store {
     }
 
     pub(crate) fn default_db_path() -> Result<PathBuf> {
-        let data_dir = dirs::data_dir()
+        let data_dir = crate::dirs::data_dir()
             .ok_or_else(|| anyhow::anyhow!("cannot determine data directory"))?
             .join("recall");
         Ok(data_dir.join("recall.db"))

@@ -197,7 +197,7 @@ where
 }
 
 fn vscode_user_roots() -> Vec<PathBuf> {
-    let Some(config) = dirs::config_dir() else {
+    let Some(config) = crate::dirs::config_dir() else {
         return Vec::new();
     };
     HOSTS.iter().map(|host| config.join(host).join("User")).filter(|path| path.is_dir()).collect()

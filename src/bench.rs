@@ -292,7 +292,7 @@ fn resolve_dataset_path(override_path: Option<&str>) -> Result<PathBuf> {
     if let Some(p) = override_path {
         return Ok(PathBuf::from(p));
     }
-    let data_dir = dirs::data_dir()
+    let data_dir = crate::dirs::data_dir()
         .ok_or_else(|| anyhow::anyhow!("cannot determine data directory"))?
         .join("recall");
     Ok(data_dir.join("search-eval.json"))

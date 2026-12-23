@@ -24,7 +24,7 @@ pub(super) fn inventory_stamp(path: &Path) -> std::io::Result<Option<Stamp>> {
 }
 pub(super) fn inputs(source: &str) -> Option<Vec<Input>> {
     use Input::*;
-    let home = dirs::home_dir()?;
+    let home = crate::dirs::home_dir()?;
     let mut inputs = Vec::new();
     let mut sqlite = |path: PathBuf| {
         let path = fs::canonicalize(&path).unwrap_or(path);
@@ -57,7 +57,7 @@ pub(super) fn inputs(source: &str) -> Option<Vec<Input>> {
             ]);
         }
         "cursor" => {
-            let base = dirs::config_dir()?.join("Cursor/User");
+            let base = crate::dirs::config_dir()?.join("Cursor/User");
             sqlite(base.join("globalStorage/state.vscdb"));
             inputs.extend([
                 Tree(base.join("workspaceStorage"), 2),

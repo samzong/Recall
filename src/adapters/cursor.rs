@@ -1257,7 +1257,7 @@ fn resolve_projects_dir() -> anyhow::Result<Option<PathBuf>> {
 }
 
 fn global_state_db_candidate() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("Cursor/User/globalStorage/state.vscdb"))
+    Some(crate::dirs::config_dir()?.join("Cursor/User/globalStorage/state.vscdb"))
 }
 
 fn resolve_global_state_db_path() -> Option<PathBuf> {
@@ -1265,7 +1265,7 @@ fn resolve_global_state_db_path() -> Option<PathBuf> {
 }
 
 fn resolve_workspace_storage_dir() -> Option<PathBuf> {
-    let dir = dirs::config_dir()?.join("Cursor/User/workspaceStorage");
+    let dir = crate::dirs::config_dir()?.join("Cursor/User/workspaceStorage");
     if dir.exists() { Some(dir) } else { None }
 }
 

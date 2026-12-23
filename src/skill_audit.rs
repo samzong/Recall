@@ -289,7 +289,7 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(dirs::home_dir)
+        .or_else(crate::dirs::home_dir)
 }
 
 fn shorten_home_path(path: &Path, home: &Path) -> String {

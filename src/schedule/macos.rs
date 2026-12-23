@@ -35,7 +35,7 @@ struct Agent {
 
 impl Agent {
     fn new(job: Job) -> Result<Self> {
-        let home = dirs::home_dir().context("cannot determine home directory")?;
+        let home = crate::dirs::home_dir().context("cannot determine home directory")?;
         let uid = checked(Command::new("/usr/bin/id").arg("-u"))?;
         let uid = std::str::from_utf8(&uid.stdout)?.trim().parse::<u32>()?;
         Ok(Self::for_home(job, &home, format!("gui/{uid}")))
@@ -242,7 +242,7 @@ fn xml_text(text: &str) -> Result<String> {
 }
 
 fn job_environment(job: Job) -> Result<BTreeMap<&'static str, String>> {
-    let home = dirs::home_dir().context("cannot determine home directory")?;
+    let home = crate::dirs::home_dir().context("cannot determine home directory")?;
     job_environment_with(job, &home, |name| std::env::var_os(name))
 }
 

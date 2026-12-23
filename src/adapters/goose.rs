@@ -109,7 +109,7 @@ fn resolve_db_path() -> Option<PathBuf> {
     resolve_db_path_from(
         std::env::var("GOOSE_PATH_ROOT").ok().as_deref(),
         std::env::var("XDG_DATA_HOME").ok().as_deref(),
-        dirs::home_dir(),
+        crate::dirs::home_dir(),
         std::env::var("APPDATA").ok().as_deref(),
     )
 }

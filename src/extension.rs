@@ -463,7 +463,7 @@ pub(crate) fn validate_extension_name(name: &str) -> Result<()> {
 
 #[cfg(not(test))]
 fn extension_root() -> Result<PathBuf> {
-    Ok(dirs::data_dir()
+    Ok(crate::dirs::data_dir()
         .ok_or_else(|| anyhow!("cannot determine data directory"))?
         .join("recall")
         .join("extensions"))

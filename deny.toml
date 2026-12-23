@@ -13,10 +13,6 @@ allow-git = []
 confidence-threshold = 0.9
 allow = ["Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "MIT", "Unicode-3.0", "Zlib"]
 
-[[licenses.exceptions]]
-crate = "option-ext@0.2.0"
-allow = ["MPL-2.0"]
-
 [bans]
 wildcards = "deny"
 multiple-versions = "deny"

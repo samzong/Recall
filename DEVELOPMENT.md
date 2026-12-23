@@ -26,7 +26,7 @@ impl SourceAdapter for MyToolAdapter {
     fn resume_command(&self, _: &str) -> Option<ResumeCommand> { None }
 
     fn scan(&self, _: &AdapterSyncContext, _: ScanSettings) -> anyhow::Result<SyncScanOutput> {
-        let data_dir = dirs::home_dir()
+        let data_dir = crate::dirs::home_dir()
             .ok_or_else(|| anyhow::anyhow!("no home dir"))?
             .join(".my-tool");
         if !data_dir.exists() {

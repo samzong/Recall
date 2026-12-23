@@ -44,10 +44,10 @@ impl Unit {
     fn install(&self, job: &Job) -> Result<()> {
         let mut env = String::new();
         for (key, path) in [
-            ("HOME", dirs::home_dir()),
-            ("XDG_CONFIG_HOME", dirs::config_dir()),
-            ("XDG_DATA_HOME", dirs::data_dir()),
-            ("XDG_STATE_HOME", dirs::state_dir()),
+            ("HOME", crate::dirs::home_dir()),
+            ("XDG_CONFIG_HOME", crate::dirs::config_dir()),
+            ("XDG_DATA_HOME", crate::dirs::data_dir()),
+            ("XDG_STATE_HOME", crate::dirs::state_dir()),
         ] {
             let path = path.with_context(|| format!("Cannot resolve {key}"))?;
             let value = path.to_str().with_context(|| format!("Invalid UTF-8 in {key}"))?;
