@@ -33,7 +33,7 @@ pub(crate) struct CodexAdapter;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
 event_version!(8);
-const METADATA_PARSER_VERSION: u32 = 3;
+const METADATA_PARSER_VERSION: u32 = 4;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
     match dialect {
@@ -365,6 +365,7 @@ pub(crate) fn scan_rollouts(root: &Path, dialect: RolloutDialect) -> Vec<RawSess
     let mut sessions = Vec::new();
     let (entries, groups) =
         collect_rollout_groups(&[&root.join("sessions"), &root.join("archived_sessions")], dialect);
+    let spawn_cache = std::cell::RefCell::new(HashMap::new());
     for entry in entries {
         let Some(components) = groups.get(&entry.session_id) else {
             continue;
@@ -373,7 +374,14 @@ pub(crate) fn scan_rollouts(root: &Path, dialect: RolloutDialect) -> Vec<RawSess
             continue;
         };
         if let Some(raw) = parse_codex_session_for_components(
-            &entry, components, mtime_ms, true, dialect, None, &titles,
+            &entry,
+            components,
+            mtime_ms,
+            true,
+            dialect,
+            None,
+            &titles,
+            (root, &groups, &spawn_cache),
         ) {
             sessions.push(raw);
         }
@@ -465,6 +473,7 @@ pub(crate) fn scan_rollouts_for_sync(
                 .requiring_parse(changed || renamed(&entry.session_id)),
         )
     };
+    let spawn_cache = std::cell::RefCell::new(HashMap::new());
     file_scan::run_file_scan_with_cached_snapshot(
         context,
         since_ts,
@@ -489,6 +498,7 @@ pub(crate) fn scan_rollouts_for_sync(
                 dialect,
                 Some(context),
                 titles,
+                (root, &groups, &spawn_cache),
             ) else {
                 return Ok(None);
             };
@@ -637,6 +647,13 @@ fn collect_rollout_candidates(base_dirs: &[&Path]) -> Vec<FileScanEntry> {
     collect_rollout_groups(base_dirs, RolloutDialect::Codex).0
 }
 
+type SpawnLookup<'a> = (
+    &'a Path,
+    &'a HashMap<String, Vec<RolloutComponent>>,
+    &'a std::cell::RefCell<HashMap<String, HashMap<String, String>>>,
+);
+
+#[expect(clippy::too_many_arguments, reason = "Internal helper shares scan-scoped caches")]
 fn parse_codex_session_for_components(
     entry: &FileScanEntry,
     components: &[RolloutComponent],
@@ -645,11 +662,12 @@ fn parse_codex_session_for_components(
     dialect: RolloutDialect,
     context: Option<&AdapterSyncContext>,
     titles: &HashMap<String, String>,
+    (root, groups, spawn_cache): SpawnLookup<'_>,
 ) -> Option<RawSession> {
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
     let cache = context.and_then(|ctx| ctx.rollout_cache.as_deref());
-    let mut raw = match parse_components(components, include_events, dialect, cache) {
-        Ok(Some(raw)) => raw,
+    let (mut raw, agent_path) = match parse_components(components, include_events, dialect, cache) {
+        Ok(Some(parsed)) => parsed,
         Ok(None) => return None,
         Err(e) => {
             tracing::warn!(
@@ -670,7 +688,71 @@ fn parse_codex_session_for_components(
     }
     raw.updated_at = Some(mtime_ms);
     raw.source_file_path = source_file_path;
+    if dialect == RolloutDialect::Codex {
+        let mut guard = spawn_cache.borrow_mut();
+        for link in raw.parent_links.iter_mut().filter(|l| l.relation == ParentRelation::Spawn) {
+            let actions = guard.entry(link.source_id.clone()).or_insert_with(|| {
+                let comps = groups.get(&link.source_id).cloned().unwrap_or_else(|| {
+                    collect_matching_rollouts(
+                        &[&root.join("sessions"), &root.join("archived_sessions")],
+                        dialect,
+                        Some(&link.source_id),
+                    )
+                    .1
+                    .remove(&link.source_id)
+                    .unwrap_or_default()
+                });
+                parent_spawn_actions(&comps)
+            });
+            link.parent_action_id = agent_path
+                .as_deref()
+                .and_then(|p| actions.get(p))
+                .or_else(|| actions.get(&raw.source_id))
+                .cloned();
+        }
+    }
     Some(raw)
+}
+
+fn parent_spawn_actions(components: &[RolloutComponent]) -> HashMap<String, String> {
+    let (mut pending, mut actions) = (HashSet::new(), HashMap::new());
+    for comp in components {
+        let Ok(file) = fs::File::open(&comp.path) else { continue };
+        let reader: Box<dyn BufRead> = if comp.path.extension().is_some_and(|e| e == "zst") {
+            let Ok(dec) = zstd::stream::read::Decoder::new(file) else { continue };
+            Box::new(BufReader::new(dec))
+        } else {
+            Box::new(BufReader::new(file))
+        };
+        for (_, v) in jsonl_indexed(reader.lines()).flatten() {
+            let Some(p) = v
+                .get("payload")
+                .filter(|_| v.get("type").and_then(Value::as_str) == Some("response_item"))
+            else {
+                continue;
+            };
+            let Some(cid) = codex_tool_call_id(p) else { continue };
+            let pt = p.get("type").and_then(Value::as_str);
+            if pt == Some("function_call")
+                && p.get("name").and_then(Value::as_str) == Some("spawn_agent")
+            {
+                pending.insert(cid);
+            } else if pt == Some("function_call_output")
+                && pending.remove(&cid)
+                && let Some(Value::Object(map)) = p
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            {
+                for k in ["task_name", "agent_id", "thread_id"] {
+                    if let Some(t) = trimmed_json_str(map.get(k)) {
+                        actions.entry(t.to_string()).or_insert_with(|| cid.clone());
+                    }
+                }
+            }
+        }
+    }
+    actions
 }
 
 pub(crate) fn scan_parser_signature() -> String {
@@ -734,9 +816,13 @@ fn trimmed_json_str(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty())
 }
 
-fn codex_subagent_title(payload: &Value) -> Option<String> {
-    let path_tail = trimmed_json_str(payload.get("agent_path"))
+fn codex_subagent_agent_path(payload: &Value) -> Option<&str> {
+    trimmed_json_str(payload.get("agent_path"))
         .or_else(|| trimmed_json_str(payload.pointer("/source/subagent/thread_spawn/agent_path")))
+}
+
+fn codex_subagent_title(payload: &Value) -> Option<String> {
+    let path_tail = codex_subagent_agent_path(payload)
         .map(|raw| raw.strip_prefix("/root/").or_else(|| raw.strip_prefix('/')).unwrap_or(raw))
         .map(str::trim)
         .filter(|path| !path.is_empty());
@@ -898,7 +984,7 @@ fn parse_rollout_components(
     include_events: bool,
     dialect: RolloutDialect,
 ) -> anyhow::Result<Option<RawSession>> {
-    parse_components(components, include_events, dialect, None)
+    Ok(parse_components(components, include_events, dialect, None)?.map(|(session, _)| session))
 }
 
 fn parse_components(
@@ -906,7 +992,7 @@ fn parse_components(
     include_events: bool,
     dialect: RolloutDialect,
     cache: Option<&RolloutCache>,
-) -> anyhow::Result<Option<RawSession>> {
+) -> anyhow::Result<Option<(RawSession, Option<String>)>> {
     let Some(primary_component) = components.first() else {
         return Ok(None);
     };
@@ -954,6 +1040,8 @@ fn parse_components(
         mut previous_totals,
         mut pending_compaction,
         mut compacted_since_record,
+        mut agent_path,
+        mut pending_assistant_seq,
     } = initial;
     let mut seen_tool_items = HashSet::new();
     let mut trae_ledger = (dialect == RolloutDialect::Trae).then(TraeMessageLedger::default);
@@ -1060,6 +1148,7 @@ fn parse_components(
                                 codex_parent_links(payload, dialect.source()),
                                 codex_subagent_title(payload),
                             );
+                            agent_path = codex_subagent_agent_path(payload).map(str::to_string);
                         }
                         if !seen_matching_meta && (meta_id.is_none() || matches_filename) {
                             meta_id.clone_from(&payload_id);
@@ -1124,6 +1213,19 @@ fn parse_components(
                 }
                 "token_usage_record" if dialect == RolloutDialect::Codex => {
                     compacted_since_record = false;
+                    if let Some(p) = payload {
+                        usage.update(p);
+                        if let Some(seq) = pending_assistant_seq.take()
+                            && let Some(msg) = messages.get_mut(seq)
+                        {
+                            if let Some(id) = trimmed_json_str(p.get("response_id")) {
+                                msg.response_id = Some(id.to_string());
+                            }
+                            if msg.model.is_none() {
+                                msg.model.clone_from(&usage.model);
+                            }
+                        }
+                    }
                     pending_compaction = payload.and_then(|p| {
                         let usage_json = p.get("usage")?.clone();
                         let totals = CodexUsageTotals::from_usage(&usage_json)?;
@@ -1174,10 +1276,18 @@ fn parse_components(
                                         text,
                                         timestamp,
                                     ),
-                                    Role::Assistant => {
-                                        push_codex_message(&mut messages, role, text, timestamp)
-                                    }
+                                    Role::Assistant => push_codex_message(
+                                        &mut messages,
+                                        Role::Assistant,
+                                        text,
+                                        timestamp,
+                                        codex_msg_meta(payload, usage.model.as_deref()),
+                                    ),
                                 };
+                                pending_assistant_seq = (role == Role::Assistant)
+                                    .then_some(last_visible_message_seq)
+                                    .flatten()
+                                    .map(|s| s as usize);
                             }
                             if include_events && payload_type == "item_completed" {
                                 collect_codex_file_change(
@@ -1285,6 +1395,7 @@ fn parse_components(
                     {
                         let text = extract_content_array(payload.get("content"));
                         if !text.is_empty() && !is_codex_injected_context(&text) {
+                            pending_assistant_seq = None;
                             last_visible_message_seq = push_codex_user(
                                 &mut messages,
                                 &mut user_dedup,
@@ -1300,7 +1411,15 @@ fn parse_components(
                         {
                             None
                         } else {
-                            push_codex_message(&mut messages, Role::Assistant, text, timestamp)
+                            let seq = push_codex_message(
+                                &mut messages,
+                                Role::Assistant,
+                                text,
+                                timestamp,
+                                codex_msg_meta(payload, usage.model.as_deref()),
+                            );
+                            pending_assistant_seq = seq.map(|s| s as usize);
+                            seq
                         };
                         if include_events {
                             collect_codex_content_events(
@@ -1389,6 +1508,7 @@ fn parse_components(
                                         Role::Assistant,
                                         text,
                                         timestamp,
+                                        codex_msg_meta(item, usage.model.as_deref()),
                                     );
                                 }
                             }
@@ -1444,6 +1564,8 @@ fn parse_components(
         previous_totals,
         pending_compaction,
         compacted_since_record,
+        agent_path,
+        pending_assistant_seq,
     };
     let state = if let Some(cache) = cache.filter(|_| reusable) {
         let count = prefix.events + events.len();
@@ -1459,6 +1581,7 @@ fn parse_components(
         meta_cwd,
         meta_timestamp,
         topology,
+        agent_path,
         ..
     } = state;
     let usage_events = usage.events;
@@ -1473,9 +1596,10 @@ fn parse_components(
 
     let (thread_role, parent_links, subagent_title) = topology;
     let custom_title = subagent_title.filter(|_| thread_role == Some(ThreadRole::Subagent));
-    let refresh_session_on_metadata_backfill = custom_title.is_some();
+    let has_msg_meta = messages.iter().any(|m| m.response_id.is_some() || m.model.is_some());
+    let refresh_session_on_metadata_backfill = custom_title.is_some() || has_msg_meta;
 
-    Ok(Some(RawSession {
+    let raw = RawSession {
         source_id,
         directory: meta_cwd,
         started_at,
@@ -1497,7 +1621,8 @@ fn parse_components(
         metadata_parser_version: Some(METADATA_PARSER_VERSION),
         refresh_session_metadata: false,
         refresh_session_on_metadata_backfill,
-    }))
+    };
+    Ok(Some((raw, agent_path)))
 }
 
 fn rollout_message(
@@ -2430,6 +2555,16 @@ struct CodexUserDedup {
     streams_seen: u8,
 }
 
+fn codex_msg_meta(payload: &Value, active_model: Option<&str>) -> (Option<String>, Option<String>) {
+    let id = trimmed_json_str(payload.get("response_id"))
+        .or_else(|| {
+            trimmed_json_str(payload.get("id"))
+                .filter(|id| id.starts_with("resp_") || id.starts_with("msg_"))
+        })
+        .map(str::to_string);
+    (id, extract_codex_model(payload).or_else(|| active_model.map(str::to_string)))
+}
+
 fn push_codex_user(
     messages: &mut Vec<RawMessage>,
     dedup: &mut CodexUserDedup,
@@ -2453,7 +2588,7 @@ fn push_codex_user(
         dedup.streams_seen |= stream_bit;
         return Some(seq);
     }
-    let seq = push_codex_message(messages, Role::User, content, timestamp);
+    let seq = push_codex_message(messages, Role::User, content, timestamp, (None, None));
     dedup.last_seq = seq;
     dedup.streams_seen = stream_bit;
     seq
@@ -2464,14 +2599,29 @@ fn push_codex_message(
     role: Role,
     content: String,
     timestamp: Option<i64>,
+    (response_id, model): (Option<String>, Option<String>),
 ) -> Option<u32> {
     if role == Role::Assistant
-        && messages.last().is_some_and(|m| m.role == Role::Assistant && m.content == content)
+        && let Some(last) =
+            messages.last_mut().filter(|m| m.role == Role::Assistant && m.content == content)
     {
+        if let Some(id) = response_id
+            && (last.response_id.is_none()
+                || (id.starts_with("resp_")
+                    && !last.response_id.as_deref().is_some_and(|c| c.starts_with("resp_"))))
+        {
+            last.response_id = Some(id);
+        }
+        if last.model.is_none() {
+            last.model = model;
+        }
         return messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
     }
     let seq = u32::try_from(messages.len()).ok()?;
-    messages.push(RawMessage { role, content, timestamp, ..Default::default() });
+    let mut msg = RawMessage::new(role, content, timestamp);
+    msg.response_id = response_id;
+    msg.model = model;
+    messages.push(msg);
     Some(seq)
 }
 
@@ -4459,5 +4609,69 @@ mod tests {
             "output": "{\"output\":\"denied\",\"metadata\":{\"exit_code\":126}}"
         });
         assert_eq!(codex_output_status(&json_metadata_exit).as_deref(), Some("error"));
+    }
+
+    fn export_codex_atif_v2_checked(sessions: Vec<RawSession>) -> Vec<Value> {
+        use crate::export::{ExportFormat::AtifV2, MessageMode::All, run_cli_with_format};
+        let mut store = setup_store();
+        for raw in sessions {
+            store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw).unwrap();
+        }
+        let (mut buf, src, all, tr) = (Vec::new(), Some("codex"), Some("all"), Default::default());
+        run_cli_with_format(
+            &store, &mut buf, AtifV2, src, None, all, None, 0, None, All, false, false, tr,
+        )
+        .unwrap();
+        let ndjson = String::from_utf8(buf).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("codex.atif.jsonl");
+        fs::write(&file, &ndjson).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/contract_atif_v2.py");
+        let py = if cfg!(windows) { "python" } else { "python3" };
+        let out = std::process::Command::new(py).arg(&script).arg(&file).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        ndjson.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn codex_atif_v2_exports_real_spawn_lineage_and_turn_meta() {
+        let root = temp_codex_root("atif-l1");
+        let dir = root.join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let (p_id, c_id) =
+            ("019a4c01-e8f4-7270-bdab-7f19273b2601", "019a4c01-e8f4-7270-bdab-7f19273b2602");
+        fs::write(dir.join(format!("rollout-2026-04-13T10-00-00-{p_id}.jsonl")), concat!(
+            r#"{"type":"session_meta","timestamp":"2026-04-13T10:00:00Z","payload":{"id":"019a4c01-e8f4-7270-bdab-7f19273b2601","timestamp":"2026-04-13T10:00:00Z","cwd":"/repo"}}"#, "\n",
+            r#"{"type":"response_item","timestamp":"2026-04-13T10:00:01Z","payload":{"type":"function_call","name":"spawn_agent","call_id":"call_spawn_real","arguments":"{}"}}"#, "\n",
+            r#"{"type":"response_item","timestamp":"2026-04-13T10:00:02Z","payload":{"type":"function_call_output","call_id":"call_spawn_real","output":"{\"task_name\":\"/root/worker\"}"}}"#, "\n",
+            r#"{"type":"event_msg","timestamp":"2026-04-13T10:00:03Z","payload":{"type":"agent_message","message":"spawned"}}"#, "\n",
+        )).unwrap();
+        fs::write(dir.join(format!("rollout-2026-04-13T10-00-10-{c_id}.jsonl")), concat!(
+            r#"{"type":"session_meta","timestamp":"2026-04-13T10:00:10Z","payload":{"id":"019a4c01-e8f4-7270-bdab-7f19273b2602","timestamp":"2026-04-13T10:00:10Z","cwd":"/repo","agent_path":"/root/worker","source":{"subagent":{"thread_spawn":{"parent_thread_id":"019a4c01-e8f4-7270-bdab-7f19273b2601","depth":1,"agent_path":"/root/worker"}}}}}"#, "\n",
+            r#"{"type":"turn_context","timestamp":"2026-04-13T10:00:11Z","payload":{"model":"gpt-5.4","cwd":"/repo"}}"#, "\n",
+            r#"{"type":"event_msg","timestamp":"2026-04-13T10:00:12Z","payload":{"type":"user_message","message":"run check"}}"#, "\n",
+            r#"{"type":"response_item","timestamp":"2026-04-13T10:00:13Z","payload":{"type":"message","id":"msg_real_1","role":"assistant","content":[{"type":"output_text","text":"done"}]}}"#, "\n",
+            r#"{"type":"token_usage_record","timestamp":"2026-04-13T10:00:13Z","payload":{"response_id":"resp_real_1","model":"gpt-5.4","usage":{"input_tokens":500,"output_tokens":20}}}"#, "\n",
+            r#"{"type":"response_item","timestamp":"2026-04-13T10:00:14Z","payload":{"type":"message","id":"msg_real_2","role":"assistant","content":[{"type":"output_text","text":"followup"}]}}"#, "\n",
+        )).unwrap();
+        let sessions = scan_rollouts(&root, RolloutDialect::Codex);
+        let child = sessions.iter().find(|s| s.source_id == c_id).unwrap();
+        assert!(child.refresh_session_on_metadata_backfill);
+        assert_eq!(child.parent_links[0].parent_action_id.as_deref(), Some("call_spawn_real"));
+        let records = export_codex_atif_v2_checked(sessions);
+        let key = "io.github.recall-org.recall";
+        let traj = records
+            .iter()
+            .find(|r| r["trajectory"]["extensions"][key]["source_id"] == c_id)
+            .unwrap();
+        let tid = traj["trajectory_id"].as_str().unwrap();
+        assert_eq!(traj["trajectory"]["parent_action_id"], "call_spawn_real");
+        assert_eq!(traj["trajectory"]["agent"]["model"]["name"], "gpt-5.4");
+        let steps: Vec<&Value> =
+            records.iter().filter(|r| r["type"] == "step" && r["trajectory_id"] == tid).collect();
+        assert_eq!(steps[1]["step"]["metrics"]["response_id"], "resp_real_1");
+        assert_eq!(steps[1]["step"]["model"]["name"], "gpt-5.4");
+        assert_eq!(steps[2]["step"]["metrics"]["response_id"], "msg_real_2");
+        drop(fs::remove_dir_all(&root));
     }
 }

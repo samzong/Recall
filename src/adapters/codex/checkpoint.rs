@@ -51,6 +51,10 @@ pub(super) struct State {
     pub(super) previous_totals: Option<CodexUsageTotals>,
     pub(super) pending_compaction: Option<PendingCompactionUsage>,
     pub(super) compacted_since_record: bool,
+    #[serde(default)]
+    pub(super) agent_path: Option<String>,
+    #[serde(default)]
+    pub(super) pending_assistant_seq: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize)]
