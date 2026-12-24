@@ -404,7 +404,7 @@ pub(super) fn seed_gemini_fixture(store: Store) -> Store {
     let payload = json!({
         "sessionId": "gemini-atif-1",
         "startTime": "2026-04-13T11:00:00Z",
-        "lastUpdated": "2026-04-13T11:00:05Z",
+        "lastUpdated": "2026-04-13T11:00:09Z",
         "messages": [
             {
                 "id": "u1",
@@ -417,7 +417,7 @@ pub(super) fn seed_gemini_fixture(store: Store) -> Store {
                 "type": "gemini",
                 "timestamp": "2026-04-13T11:00:01Z",
                 "model": "gemini-2.5-pro",
-                "content": "Reading.",
+                "content": "Reading Cargo.toml.",
                 "tokens": {"input": 100, "output": 10, "cached": 20, "thoughts": 5},
                 "toolCalls": [
                     {
@@ -435,8 +435,8 @@ pub(super) fn seed_gemini_fixture(store: Store) -> Store {
                 "type": "gemini",
                 "timestamp": "2026-04-13T11:00:03Z",
                 "model": "gemini-2.5-pro",
-                "content": "",
-                "tokens": {"input": 200, "output": 20, "cached": 0, "thoughts": 0},
+                "content": "Now reading lib.rs.",
+                "tokens": {"input": 150, "output": 12, "cached": 0, "thoughts": 0},
                 "toolCalls": [
                     {
                         "id": "gem-call-2",
@@ -452,6 +452,42 @@ pub(super) fn seed_gemini_fixture(store: Store) -> Store {
                 "id": "g3",
                 "type": "gemini",
                 "timestamp": "2026-04-13T11:00:05Z",
+                "model": "gemini-2.5-pro",
+                "content": "",
+                "tokens": {"input": 200, "output": 20, "cached": 0, "thoughts": 0},
+                "toolCalls": [
+                    {
+                        "id": "gem-call-3",
+                        "name": "read_file",
+                        "timestamp": "2026-04-13T11:00:06Z",
+                        "status": "success",
+                        "args": {"file_path": "src/export.rs"},
+                        "result": "mod atif;"
+                    }
+                ]
+            },
+            {
+                "id": "g4",
+                "type": "gemini",
+                "timestamp": "2026-04-13T11:00:07Z",
+                "model": "gemini-2.5-pro",
+                "content": "Checking main.rs.",
+                "tokens": {"input": 250, "output": 18, "cached": 0, "thoughts": 0},
+                "toolCalls": [
+                    {
+                        "id": "gem-call-4",
+                        "name": "read_file",
+                        "timestamp": "2026-04-13T11:00:08Z",
+                        "status": "success",
+                        "args": {"file_path": "src/main.rs"},
+                        "result": "fn main() {}"
+                    }
+                ]
+            },
+            {
+                "id": "g5",
+                "type": "gemini",
+                "timestamp": "2026-04-13T11:00:09Z",
                 "model": "gemini-2.5-pro",
                 "content": "Done.",
                 "tokens": {"input": 300, "output": 15, "cached": 0, "thoughts": 0}

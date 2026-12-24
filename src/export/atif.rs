@@ -17,6 +17,7 @@ use crate::types::{ParentLink, ParentRelation, Session};
 mod actions;
 mod shaping;
 mod steps;
+mod usage;
 
 use shaping::ShapedTracker;
 use steps::build_steps;

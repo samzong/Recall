@@ -153,18 +153,28 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     .unwrap();
     let gemini_records = parse_ndjson(&gemini_out);
     let gemini_steps: Vec<&Value> = gemini_records.iter().filter(|r| r["type"] == "step").collect();
-    assert_eq!(gemini_steps.len(), 4);
+    assert_eq!(gemini_steps.len(), 6);
     assert_eq!(gemini_steps[0]["step"]["source"], "user");
     assert!(gemini_steps[0]["step"].get("actions").is_none());
     assert_eq!(gemini_steps[1]["step"]["source"], "agent");
     assert_eq!(gemini_steps[1]["step"]["metrics"]["input_tokens"], 100);
+    assert_eq!(gemini_steps[1]["step"]["actions"].as_array().unwrap().len(), 1);
     assert_eq!(gemini_steps[1]["step"]["actions"][0]["action_id"], "gem-call-1");
     assert_eq!(gemini_steps[2]["step"]["source"], "agent");
-    assert_eq!(gemini_steps[2]["step"]["metrics"]["input_tokens"], 200);
+    assert_eq!(gemini_steps[2]["step"]["metrics"]["input_tokens"], 150);
+    assert_eq!(gemini_steps[2]["step"]["actions"].as_array().unwrap().len(), 1);
     assert_eq!(gemini_steps[2]["step"]["actions"][0]["action_id"], "gem-call-2");
     assert_eq!(gemini_steps[3]["step"]["source"], "agent");
-    assert_eq!(gemini_steps[3]["step"]["metrics"]["input_tokens"], 300);
-    assert!(gemini_steps[3]["step"].get("actions").is_none());
+    assert_eq!(gemini_steps[3]["step"]["metrics"]["input_tokens"], 200);
+    assert_eq!(gemini_steps[3]["step"]["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(gemini_steps[3]["step"]["actions"][0]["action_id"], "gem-call-3");
+    assert_eq!(gemini_steps[4]["step"]["source"], "agent");
+    assert_eq!(gemini_steps[4]["step"]["metrics"]["input_tokens"], 250);
+    assert_eq!(gemini_steps[4]["step"]["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(gemini_steps[4]["step"]["actions"][0]["action_id"], "gem-call-4");
+    assert_eq!(gemini_steps[5]["step"]["source"], "agent");
+    assert_eq!(gemini_steps[5]["step"]["metrics"]["input_tokens"], 300);
+    assert!(gemini_steps[5]["step"].get("actions").is_none());
 }
 
 #[test]

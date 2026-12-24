@@ -4,9 +4,10 @@ use anyhow::Result;
 
 use super::actions::{build_actions, normalized_call_id};
 use super::shaping::ShapedTracker;
+use super::usage::{add_disjoint, aggregate_step_usage, model_from_usage};
 use crate::atif::{
-    ContentPart, DisjointTokens, ModelMetadata, ModifiedFieldsMap, RecallStepExt, Step,
-    StepMetrics, StepRecord, StepSource, format_rfc3339_utc, insert_recall_extension,
+    ContentPart, DisjointTokens, ModelMetadata, ModifiedFieldsMap, RecallStepExt, Step, StepRecord,
+    StepSource, format_rfc3339_utc, insert_recall_extension,
 };
 use crate::types::{Message, Role, Session, SessionEventRecord, SessionUsageEventRecord};
 
@@ -30,15 +31,6 @@ enum StepCandidate {
     UnattachedEvent {
         event: SessionEventRecord,
     },
-}
-
-#[derive(Default)]
-struct StepUsageAggregate {
-    metrics: Option<StepMetrics>,
-    model: Option<ModelMetadata>,
-    keys: Vec<String>,
-    token_source: Option<crate::types::TokenSource>,
-    parser_version: Option<u32>,
 }
 
 pub(super) fn build_steps(
@@ -107,40 +99,73 @@ pub(super) fn build_steps(
         if let Some(seq) = event.message_seq
             && let Some(&idx) = msg_index.get(&seq)
         {
-            let next_msg_ts = messages[idx + 1..].iter().find_map(|msg| msg.timestamp);
-            if messages[idx].role == Role::User && !event.actor.eq_ignore_ascii_case("user") {
-                let next_assistant = messages.get(idx + 1).filter(|msg| {
-                    msg.role == Role::Assistant
-                        && match (msg.timestamp, event.timestamp) {
-                            (Some(a_ts), Some(e_ts)) => a_ts <= e_ts,
-                            _ => true,
+            if event.actor.eq_ignore_ascii_case("user") {
+                attached_events[idx].push(event);
+            } else {
+                let mut target_idx = idx;
+                if let Some(ev_ts) = event.timestamp {
+                    while let Some(next_msg) = messages.get(target_idx + 1) {
+                        if next_msg.role != Role::Assistant {
+                            break;
                         }
-                });
-                if next_assistant.is_some() {
-                    attached_events[idx + 1].push(event);
-                } else if let Some(u_idx) = matching_intervening_usage(
+                        if next_msg.timestamp.is_some_and(|next_ts| next_ts <= ev_ts) {
+                            target_idx += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                } else if messages[idx].role == Role::User
+                    && messages.get(idx + 1).is_some_and(|msg| msg.role == Role::Assistant)
+                {
+                    target_idx = idx + 1;
+                }
+
+                if target_idx > idx {
+                    if let Some(ev_ts) = event.timestamp
+                        && let Some(anchor_ts) = messages[target_idx].timestamp
+                        && let Some(u_idx) = unattached_usage
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, usage)| {
+                                usage.timestamp > anchor_ts && usage.timestamp <= ev_ts
+                            })
+                            .max_by_key(|(_, usage)| (usage.timestamp, usage.event_seq))
+                            .map(|(u_idx, _)| u_idx)
+                    {
+                        usage_attached_events[u_idx].push(event);
+                    } else {
+                        attached_events[target_idx].push(event);
+                    }
+                    continue;
+                }
+
+                let next_msg_ts = messages[idx + 1..].iter().find_map(|msg| msg.timestamp);
+                if messages[idx].role == Role::User {
+                    if let Some(u_idx) = matching_intervening_usage(
+                        &event,
+                        messages[idx].timestamp,
+                        &[],
+                        next_msg_ts,
+                        &unattached_usage,
+                    ) {
+                        usage_attached_events[u_idx].push(event);
+                    } else {
+                        unattached_events.push(event);
+                    }
+                    continue;
+                }
+
+                if let Some(u_idx) = matching_intervening_usage(
                     &event,
                     messages[idx].timestamp,
-                    &[],
+                    &attached_usage[idx],
                     next_msg_ts,
                     &unattached_usage,
                 ) {
                     usage_attached_events[u_idx].push(event);
                 } else {
-                    unattached_events.push(event);
+                    attached_events[idx].push(event);
                 }
-                continue;
-            }
-            if let Some(u_idx) = matching_intervening_usage(
-                &event,
-                messages[idx].timestamp,
-                &attached_usage[idx],
-                next_msg_ts,
-                &unattached_usage,
-            ) {
-                usage_attached_events[u_idx].push(event);
-            } else {
-                attached_events[idx].push(event);
             }
         } else if let Some(u_idx) = matching_exact_usage(&event, &unattached_usage) {
             usage_attached_events[u_idx].push(event);
@@ -465,77 +490,4 @@ fn materialize_step(
             })
         }
     }
-}
-
-fn aggregate_step_usage(usage_events: &[SessionUsageEventRecord]) -> Result<StepUsageAggregate> {
-    if usage_events.is_empty() {
-        return Ok(StepUsageAggregate::default());
-    }
-    let mut sum = DisjointTokens::default();
-    let mut model = None;
-    let mut keys = Vec::with_capacity(usage_events.len());
-    let mut token_source = None;
-    let mut parser_version = None;
-    for usage in usage_events {
-        let disjoint = DisjointTokens::from_signed(
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cache_read_tokens,
-            usage.cache_write_tokens,
-            usage.reasoning_tokens,
-        )?;
-        sum = add_disjoint(sum, disjoint)?;
-        if model.is_none() {
-            model = model_from_usage(usage);
-        }
-        if token_source.is_none() {
-            token_source = usage.token_source.parse().ok();
-        }
-        if parser_version.is_none() && usage.parser_version > 0 {
-            parser_version = Some(usage.parser_version);
-        }
-        keys.push(usage.event_key.clone());
-    }
-    Ok(StepUsageAggregate {
-        metrics: Some(sum.to_step_metrics()?),
-        model,
-        keys,
-        token_source,
-        parser_version,
-    })
-}
-
-fn add_disjoint(left: DisjointTokens, right: DisjointTokens) -> Result<DisjointTokens> {
-    Ok(DisjointTokens {
-        input_tokens: left
-            .input_tokens
-            .checked_add(right.input_tokens)
-            .ok_or_else(|| anyhow::anyhow!("token count overflow while summing input_tokens"))?,
-        output_tokens: left
-            .output_tokens
-            .checked_add(right.output_tokens)
-            .ok_or_else(|| anyhow::anyhow!("token count overflow while summing output_tokens"))?,
-        cache_read_tokens: left.cache_read_tokens.checked_add(right.cache_read_tokens).ok_or_else(
-            || anyhow::anyhow!("token count overflow while summing cache_read_tokens"),
-        )?,
-        cache_write_tokens: left
-            .cache_write_tokens
-            .checked_add(right.cache_write_tokens)
-            .ok_or_else(|| {
-                anyhow::anyhow!("token count overflow while summing cache_write_tokens")
-            })?,
-        reasoning_tokens: left.reasoning_tokens.checked_add(right.reasoning_tokens).ok_or_else(
-            || anyhow::anyhow!("token count overflow while summing reasoning_tokens"),
-        )?,
-    })
-}
-
-fn model_from_usage(usage: &SessionUsageEventRecord) -> Option<ModelMetadata> {
-    let name = (!usage.model.is_empty()).then(|| usage.model.clone());
-    let provider = (!usage.provider.is_empty()).then(|| usage.provider.clone());
-    let reasoning_effort = usage.effort.clone().filter(|effort| !effort.is_empty());
-    if name.is_none() && provider.is_none() && reasoning_effort.is_none() {
-        return None;
-    }
-    Some(ModelMetadata { name, provider, reasoning_effort, ..ModelMetadata::default() })
 }
