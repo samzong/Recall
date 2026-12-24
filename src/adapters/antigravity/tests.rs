@@ -1288,6 +1288,20 @@ fn last_conversations_recovers_missing_workspace_and_respects_precedence_and_amb
         Some(snap_mtime),
     );
 
+    let usage_without_db = scan_for_sync_impl(
+        &root,
+        AntigravityAdapter::Cli,
+        &AdapterSyncContext::from_store_for_test(&store, "antigravity-cli")
+            .unwrap()
+            .with_usage_only(true)
+            .restricted_to(cid_fallback),
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(usage_without_db.sessions.is_empty());
+    assert_eq!(usage_without_db.stats.skipped_sessions, 1);
+
     let backfilled = scan_for_sync_impl(
         &root,
         AntigravityAdapter::Cli,
@@ -1300,6 +1314,24 @@ fn last_conversations_recovers_missing_workspace_and_respects_precedence_and_amb
     .unwrap();
     assert_eq!(backfilled.sessions.len(), 1);
     assert_eq!(backfilled.sessions[0].directory.as_deref(), Some("/work/from-cache"));
+
+    #[cfg(not(windows))]
+    {
+        let unix_backslash = root.join("cache").join("unix_backslash.json");
+        let cid_bs = "66666666-6666-4666-8666-666666666666";
+        fs::write(
+            &unix_backslash,
+            serde_json::json!({
+                "/nonexistent/proj": cid_bs,
+                "/nonexistent/proj\\": cid_bs,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            !load_last_conversations_workspace_map(&unix_backslash).unwrap().contains_key(cid_bs)
+        );
+    }
 
     let store_with_dir = setup_store();
     existing.directory = Some("/work/from-db".to_string());

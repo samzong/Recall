@@ -147,10 +147,14 @@ pub(super) fn scan_for_sync_data(
                         .session_meta()
                         .get(&entry.session_id)
                         .is_some_and(|old| old.directory.as_ref() != Some(directory)),
-                    None if last_workspaces.contains_key(&entry.session_id) => context
-                        .session_meta()
-                        .get(&entry.session_id)
-                        .is_some_and(|old| old.directory.is_none()),
+                    None if last_workspaces.contains_key(&entry.session_id)
+                        && (!context.is_usage_only() || include_events || db_path.is_some()) =>
+                    {
+                        context
+                            .session_meta()
+                            .get(&entry.session_id)
+                            .is_some_and(|old| old.directory.is_none())
+                    }
                     None => false,
                 };
                 snapshot.requiring_parse(directory_changed || source_path_changed(entry))
@@ -358,7 +362,10 @@ fn normalize_workspace_key(dir: &str) -> PathBuf {
     if let Ok(canonical) = fs::canonicalize(dir) {
         return canonical;
     }
+    #[cfg(windows)]
     let trimmed = dir.trim_end_matches(['/', '\\']);
+    #[cfg(not(windows))]
+    let trimmed = dir.trim_end_matches('/');
     if trimmed.is_empty() {
         PathBuf::from(dir)
     } else if cfg!(windows) && trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
