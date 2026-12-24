@@ -1,6 +1,95 @@
 # Changelog
 
 
+## [1.3.0](https://github.com/recall-org/Recall/compare/v1.2.0...v1.3.0) (2026-12-24)
+
+
+[Back up your index](https://github.com/recall-org/Recall/blob/v1.3.0/README.md#back-up-and-restore-the-index) before you run Recall 1.3.0. Recall 1.2.0 and 1.3.0-rc.1 cannot open the upgraded index.
+To return to an earlier version, restore the backup. Changes after the backup stay in the newer index.
+
+### Features
+
+* **website:** publish the Recall blog and linked command guides ([#565](https://github.com/recall-org/Recall/pull/565))
+* **tui:** show agent icons in the usage dashboard ([#569](https://github.com/recall-org/Recall/pull/569))
+* **website:** showcase Recall in a terminal interface ([#570](https://github.com/recall-org/Recall/pull/570))
+* **tui:** show agent icons in handoff and selection popups ([#573](https://github.com/recall-org/Recall/pull/573))
+* **scope:** support multi-repo project groups in search, TUI, MCP and usage ([#619](https://github.com/recall-org/Recall/pull/619))
+* **mcp:** trim default responses before budget fit and reject unknown fields ([#622](https://github.com/recall-org/Recall/pull/622))
+* **search:** add message filters, covering indexes, and inline context ([#623](https://github.com/recall-org/Recall/pull/623))
+* **search:** add message aggregation and cli file-history parity ([#624](https://github.com/recall-org/Recall/pull/624))
+* **search:** add bounded regex matching across cli and mcp ([#625](https://github.com/recall-org/Recall/pull/625))
+* **cli:** speed up local make install and report build commit in info ([#632](https://github.com/recall-org/Recall/pull/632))
+* **search:** add tool-call failure search and harden CLI search modes ([#633](https://github.com/recall-org/Recall/pull/633))
+* **adapters:** add stepcode session adapter ([#636](https://github.com/recall-org/Recall/pull/636))
+* **adapters:** add Hermes Agent sessions ([#638](https://github.com/recall-org/Recall/pull/638))
+* **export:** add redact-secrets and strip-host-paths to session export ([#646](https://github.com/recall-org/Recall/pull/646))
+* **atif:** add ATIF v2.0 schema gate and shared types ([#651](https://github.com/recall-org/Recall/pull/651))
+* **import:** support ATIF v2.0 consolidated trajectories ([#653](https://github.com/recall-org/Recall/pull/653))
+* **export:** add opt-in ATIF v2.0 trajectory export ([#652](https://github.com/recall-org/Recall/pull/652))
+* **db:** add lossless v44 ATIF semantic metadata columns ([#654](https://github.com/recall-org/Recall/pull/654))
+* **adapters:** populate Claude Code lineage and compaction metadata ([#655](https://github.com/recall-org/Recall/pull/655))
+* **codex:** capture ATIF v2.0 lineage and turn metadata ([#656](https://github.com/recall-org/Recall/pull/656))
+* **adapters:** populate Claude Code event status and truncation ([#658](https://github.com/recall-org/Recall/pull/658))
+* **adapters:** add shared ATIF metadata helpers and Gemini v44 semantics ([#657](https://github.com/recall-org/Recall/pull/657))
+* **codex:** capture ATIF v2.0 compaction and truncation metadata ([#659](https://github.com/recall-org/Recall/pull/659))
+* **share:** show share IDs and add interactive unpublish picker ([#660](https://github.com/recall-org/Recall/pull/660))
+* **adapters:** populate Cursor composer ATIF v2.0 v44 metadata ([#661](https://github.com/recall-org/Recall/pull/661))
+* **adapters:** populate OpenCode legacy ATIF v2.0 v44 semantics ([#662](https://github.com/recall-org/Recall/pull/662))
+* **adapters:** populate Goose ATIF v2.0 v44 semantic metadata ([#663](https://github.com/recall-org/Recall/pull/663))
+* **codex:** capture ATIF v2.0 tool exit codes, timing, and errors ([#664](https://github.com/recall-org/Recall/pull/664))
+* **adapters:** populate OpenCode v2 SQLite ATIF v2.0 v44 semantics ([#666](https://github.com/recall-org/Recall/pull/666))
+* **adapters:** populate Cursor transcript ATIF v2.0 v44 metadata ([#665](https://github.com/recall-org/Recall/pull/665))
+
+
+### Fixes
+
+* **pages:** reuse the build artifact when retrying a deployment ([#561](https://github.com/recall-org/Recall/pull/561))
+* **session:** isolate restored aliases and refresh usage ownership ([#581](https://github.com/recall-org/Recall/pull/581))
+* **sync:** check database values and restore failed unit updates ([#592](https://github.com/recall-org/Recall/pull/592))
+* **release:** require archive execution and inspect glibc versions ([#600](https://github.com/recall-org/Recall/pull/600))
+* **sync:** release unscheduled FSEvents streams without invalidation ([#609](https://github.com/recall-org/Recall/pull/609))
+* **ci:** use Node 24 actions for artifacts and Pages ([#615](https://github.com/recall-org/Recall/pull/615))
+* **scope:** harden project group defaults, local_root fallback, validation and docs ([#620](https://github.com/recall-org/Recall/pull/620))
+* **sync:** stabilize WAL snapshots and clear progress before notices ([#635](https://github.com/recall-org/Recall/pull/635))
+* **search:** fix tool-call filtering, truncation, and JSON excerpts ([#640](https://github.com/recall-org/Recall/pull/640))
+* **search:** preserve head and tail in error excerpts and results ([#641](https://github.com/recall-org/Recall/pull/641))
+* **usage:** invalidate stale reports and simplify audited paths ([#642](https://github.com/recall-org/Recall/pull/642))
+* **ci:** use build-mode none for Rust CodeQL extractor ([#669](https://github.com/recall-org/Recall/pull/669))
+* **ci:** unblock merge_group pull-request check and run linux in merge queue ([#671](https://github.com/recall-org/Recall/pull/671))
+
+
+### Performance
+
+* **tui:** speed up startup, search and conversation loading ([#575](https://github.com/recall-org/Recall/pull/575))
+* **sync:** speed up incremental and single-session indexing ([#614](https://github.com/recall-org/Recall/pull/614))
+* **ci:** cache builds, parallelize clippy, and add merge queue support ([#667](https://github.com/recall-org/Recall/pull/667))
+* **ci:** move macOS and Windows CI to nightly and release gates ([#670](https://github.com/recall-org/Recall/pull/670))
+
+
+### Refactors
+
+* remove unreachable Rust branches and unused website code ([#574](https://github.com/recall-org/Recall/pull/574))
+* **core:** remove duplicate adapter, search and TUI code ([#576](https://github.com/recall-org/Recall/pull/576))
+* **adapters:** unify scan dispatch and remove unused full scans ([#577](https://github.com/recall-org/Recall/pull/577))
+* **sync:** simplify session writes, restore and remote transfers ([#579](https://github.com/recall-org/Recall/pull/579))
+* **events:** simplify file history and evidence paging ([#582](https://github.com/recall-org/Recall/pull/582))
+* **adapters:** share usage and tool event parsing across session formats ([#583](https://github.com/recall-org/Recall/pull/583))
+* **db:** share usage ownership and rollup calculations ([#584](https://github.com/recall-org/Recall/pull/584))
+* **adapters:** check numeric bounds and simplify session parsing ([#593](https://github.com/recall-org/Recall/pull/593))
+* **adapters:** check session data and isolate Gemini home tests ([#594](https://github.com/recall-org/Recall/pull/594))
+* **core:** check numeric bounds and replace share files atomically ([#599](https://github.com/recall-org/Recall/pull/599))
+* **core:** replace chrono with jiff and upgrade rmcp ([#603](https://github.com/recall-org/Recall/pull/603))
+* **cli:** drop --failed shorthand in favor of --calls --status error ([#634](https://github.com/recall-org/Recall/pull/634))
+
+
+### Documentation
+
+* **website:** add the Recall Intelligence blog post ([#568](https://github.com/recall-org/Recall/pull/568))
+* **ci:** document required checks on the default branch ([#612](https://github.com/recall-org/Recall/pull/612))
+* **mcp:** list the tools that accept invocation_nonce ([#630](https://github.com/recall-org/Recall/pull/630))
+* **governance:** add repository governance and community files ([#649](https://github.com/recall-org/Recall/pull/649))
+
+
 ## [1.3.0-rc.2](https://github.com/recall-org/Recall/compare/v1.2.0...v1.3.0-rc.2) (2026-12-24)
 
 
