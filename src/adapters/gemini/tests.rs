@@ -67,7 +67,7 @@ fn parse_gemini_session_extracts_usage_events() {
     assert_eq!(session.events.len(), 4);
     let call = &session.events[0];
     assert_eq!(call.tool_call_id.as_deref(), Some("write-1"));
-    assert_eq!(call.message_seq, Some(0));
+    assert_eq!(call.message_seq, Some(1));
     assert_eq!(call.files[0].path, "/repo/a.rs");
     assert_eq!(call.files[0].operation, FileOperation::Write);
     assert_eq!(call.files[0].cwd, None);
@@ -230,4 +230,58 @@ fn collect_gemini_session_files_prefers_jsonl() {
     let files = collect_gemini_session_files(dir.path());
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].extension().and_then(|ext| ext.to_str()), Some("jsonl"));
+}
+
+#[test]
+fn gemini_v44_atif_v2_conformance() {
+    use crate::export::{ExportFormat, ExportTransform, MessageMode, run_cli_with_format};
+    use crate::sync::persist_raw_session_for_conformance as persist;
+
+    let dir = tempfile::tempdir().unwrap();
+    let chats = dir.path().join("proj/chats");
+    fs::create_dir_all(chats.join("gem-p")).unwrap();
+    let p = r#"{"sessionId":"gem-p","startTime":"2026-04-14T10:00:00Z","messages":[{"id":"u0","type":"user","content":"delegate","timestamp":"2026-04-14T10:00:00Z"},{"id":"g0","type":"gemini","content":"spawning","timestamp":"2026-04-14T10:00:01Z","model":"gemini-2.5-pro","toolCalls":[{"id":"gem-spawn-1","name":"subagent","args":{"prompt":"test"},"status":"success","timestamp":"2026-04-14T10:00:02Z"}]}]}"#;
+    let c = format!(
+        r#"{{"sessionId":"gem-c","kind":"subagent","subagentMetadata":{{"agentName":"worker","parentSessionId":"gem-p","parentCallId":"gem-spawn-1","model":"gemini-2.5-pro"}},"startTime":"2026-04-14T10:00:03Z"}}
+{{"id":"cu0","type":"user","content":"check","timestamp":"2026-04-14T10:00:03Z"}}
+{{"id":"cg1","type":"gemini","content":"running","timestamp":"2026-04-14T10:00:04Z","toolCalls":[{{"id":"gem-sh-1","name":"run_shell_command","args":{{"command":"cargo test"}},"status":"error","timestamp":"2026-04-14T10:00:05Z","endTime":"2026-04-14T10:00:07Z","result":[{{"functionResponse":{{"response":{{"output":"{}\nExit Code: 101","error":"build failed"}}}}}}]}},{{"id":"gem-rd-1","name":"read_file","args":{{"file_path":"/repo/a.rs"}},"status":"error","timestamp":"2026-04-14T10:00:08Z","result":[{{"functionResponse":{{"response":{{"output":"short","error":"{}"}}}}}}]}}]}}
+{{"id":"cmp1","type":"info","subtype":"compression","timestamp":"2026-04-14T10:00:10Z","content":"Compressed","compression":{{"trigger":"limit","originalTokenCount":80000,"newTokenCount":6000}}}}"#,
+        "X".repeat(5000),
+        "E".repeat(600),
+    );
+    fs::write(chats.join("p.json"), p).unwrap();
+    fs::write(chats.join("gem-p/c.jsonl"), c).unwrap();
+    let files = collect_gemini_session_files(dir.path());
+    assert_eq!(files.len(), 2);
+    let mut s = crate::db::store::Store::open_in_memory().unwrap();
+    for f in files {
+        let raw = parse_gemini_session_file(&f, true).unwrap().unwrap();
+        assert!(raw.source_id != "gem-c" || raw.events[0].message_seq == Some(1));
+        s = persist(s, "gemini-cli", raw).unwrap();
+    }
+    let (mut buf, f, m) = (Vec::new(), ExportFormat::AtifV2, MessageMode::All);
+    let (src, a, b, d, g) = (Some("gemini-cli"), None, None, None, ExportTransform::default());
+    run_cli_with_format(&s, &mut buf, f, src, a, Some("all"), b, 0, d, m, false, false, g).unwrap();
+    let (ndjson, out_f) = (String::from_utf8(buf).unwrap(), dir.path().join("out.jsonl"));
+    fs::write(&out_f, &ndjson).unwrap();
+    let py = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/contract_atif_v2.py");
+    let bins = if cfg!(windows) { ["python", "python3"] } else { ["python3", "python"] };
+    let run = |b| std::process::Command::new(b).args([py.as_os_str(), out_f.as_os_str()]).output();
+    assert!(bins.into_iter().find_map(|b| run(b).ok()).unwrap().status.success());
+    let recs: Vec<Value> = ndjson.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let ext = "/trajectory/extensions/io.github.recall-org.recall/source_id";
+    let t = recs.iter().find(|r| r.pointer(ext) == Some(&Value::from("gem-c"))).unwrap();
+    let steps: Vec<_> = recs.iter().filter(|r| r["trajectory_id"] == t["trajectory_id"]).collect();
+    let ag = steps.iter().find(|s| s["step"]["metrics"]["response_id"] == "cg1").unwrap();
+    let (sh, rd) = (&ag["step"]["actions"][0], &ag["step"]["actions"][1]);
+    assert_eq!(t["trajectory"]["parent_action_id"], "gem-spawn-1");
+    assert_eq!(ag["step"]["model"]["name"], "gemini-2.5-pro");
+    assert_eq!(sh["canonical"]["shell_command"]["exit_code"], 101);
+    assert_eq!(sh["error"]["message"], "build failed");
+    assert!(sh["start_time"].is_string() && sh["end_time"].is_string());
+    let ob = sh.pointer("/modified_fields/output/truncation/original_bytes");
+    assert!(ob.and_then(Value::as_u64).unwrap() > 4096);
+    assert!(rd["error"]["message"].as_str().unwrap().ends_with('…'));
+    assert!(rd.pointer("/modified_fields/output/truncation").is_none());
+    assert!(steps.iter().any(|s| s["step"]["compaction"]["trigger"] == "limit"));
 }

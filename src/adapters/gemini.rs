@@ -9,7 +9,8 @@ use walkdir::WalkDir;
 
 use crate::adapters::events::{EventContext, tool_call_event, tool_result_event, value_summary};
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::rfc3339_ms;
+use crate::adapters::json_util::{json_i64, rfc3339_ms};
+use crate::adapters::opencode::atif_meta as am;
 use crate::adapters::paths;
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
@@ -17,14 +18,15 @@ use crate::adapters::{
     SourceAdapter, SyncScanOutput, SyncScanResult,
 };
 use crate::types::{
-    EvidenceVisibility, FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role,
+    EvidenceVisibility, FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent,
+    RawUsageEvent, Role, ThreadRole,
 };
 
 pub(crate) struct GeminiAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 5;
-const METADATA_PARSER_VERSION: u32 = 1;
-event_version!(1);
+const METADATA_PARSER_VERSION: u32 = 2;
+event_version!(2);
 
 impl SourceAdapter for GeminiAdapter {
     fn id(&self) -> &str {
@@ -222,8 +224,8 @@ fn collect_gemini_session_files_with_issues(
         if !path.is_file() {
             continue;
         }
-        if path.parent().is_none_or(|parent| parent.file_name().is_none_or(|name| name != "chats"))
-        {
+        let is_c = |p: &Path| p.file_name().is_some_and(|n| n == "chats");
+        if !path.parent().is_some_and(|p| is_c(p) || p.parent().is_some_and(is_c)) {
             continue;
         }
         let ext = path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
@@ -402,6 +404,26 @@ fn parse_gemini_session_value(
 
     for (index, msg) in messages_arr.iter().enumerate() {
         let msg_type = msg.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        if is_gemini_compaction(msg, msg_type) {
+            if include_events {
+                let t = gemini_text(msg.get("content"));
+                let eid = document.message_lines.get(index).map_or_else(
+                    || format!("messages:{index}:compaction"),
+                    |l| format!("line:{l}:compaction"),
+                );
+                let ctx = EventContext {
+                    event_seq: crate::adapters::sequence(events.len()),
+                    timestamp: rfc3339_ms(msg.get("timestamp")),
+                    source_path: source_path.clone(),
+                    source_event_id: Some(eid),
+                    message_seq: None,
+                    parser_version: EVENT_PARSER_VERSION,
+                };
+                let fb = (!t.is_empty()).then_some(t);
+                events.push(am::build_compaction(msg, ctx, fb, gemini_ts));
+            }
+            continue;
+        }
         let role = match msg_type {
             "user" => Role::User,
             "gemini" | "model" => Role::Assistant,
@@ -409,6 +431,18 @@ fn parse_gemini_session_value(
         };
 
         let timestamp = rfc3339_ms(msg.get("timestamp"));
+        let content = gemini_text(msg.get("content"));
+        let cmp =
+            msg.get("isCompaction").or_else(|| msg.get("isSummary")) == Some(&Value::Bool(true));
+        let message_seq = (!content.is_empty()).then(|| {
+            let seq = crate::adapters::sequence(messages.len());
+            let mut raw = RawMessage::new(role.clone(), content, timestamp);
+            let m = am::first_str(&[Some(msg), Some(doc)], &["/model", "/subagentMetadata/model"]);
+            am::apply_msg_meta(&mut raw, &[Some(msg)], am::json_id(msg.get("id")), m, cmp);
+            messages.push(raw);
+            seq
+        });
+
         if include_events && matches!(role, Role::Assistant) {
             extract_gemini_events(
                 msg,
@@ -420,7 +454,8 @@ fn parse_gemini_session_value(
                         || format!("messages:{index}"),
                         |line| format!("line:{line}"),
                     )),
-                    message_seq: messages.len().checked_sub(1).map(crate::adapters::sequence),
+                    message_seq: message_seq
+                        .or_else(|| messages.len().checked_sub(1).map(crate::adapters::sequence)),
                     parser_version: EVENT_PARSER_VERSION,
                 },
                 None,
@@ -428,21 +463,12 @@ fn parse_gemini_session_value(
             );
         }
 
-        let content = gemini_text(msg.get("content"));
-        let message_seq = if content.is_empty() {
-            None
-        } else {
-            let seq = crate::adapters::sequence(messages.len());
-            messages.push(RawMessage { role, content, timestamp, ..Default::default() });
-            Some(seq)
-        };
-
         if matches!(msg_type, "gemini" | "model")
             && let Some(event) = extract_gemini_usage_event(
                 msg,
                 crate::adapters::sequence(index),
                 message_seq,
-                timestamp.unwrap_or(started_at),
+                gemini_usage_ts(msg, timestamp, message_seq.is_some()).unwrap_or(started_at),
                 source_path.as_deref(),
             )
         {
@@ -472,9 +498,20 @@ fn parse_gemini_session_value(
     }
 
     let mut session =
-        RawSession::search_only(session_id, None, started_at, updated_at, None, messages);
+        RawSession::search_only(session_id.clone(), None, started_at, updated_at, None, messages);
     session.source_file_path = source_path;
     session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
+    let sub = doc.get("subagentMetadata");
+    let pid = am::non_empty(sub.and_then(|s| s.get("parentSessionId")));
+    let parent = pid.filter(|id| id != &session_id);
+    if parent.is_some() || sub.is_some_and(Value::is_object) || doc["kind"] == "subagent" {
+        session.thread_role = Some(ThreadRole::Subagent);
+    }
+    if let Some(p) = parent {
+        let a = am::non_empty(sub.and_then(|s| s.get("parentCallId")));
+        let l = ParentLink::new(ParentRelation::Spawn, "gemini-cli", p).with_parent_action_id(a);
+        session.parent_links.push(l);
+    }
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
     if include_events {
@@ -572,23 +609,55 @@ fn extract_gemini_events(
             .map(str::to_string);
         event.visibility = visibility;
         event.attrs_json = Some(message.to_string());
+        let (sp, ep) =
+            (["/startTime", "/startedAt", "/timestamp"], ["/endTime", "/endedAt", "/completedAt"]);
+        let s = am::first_ts(&[Some(call)], &sp, gemini_ts).or(context.timestamp);
+        let d = json_i64(call.get("durationMs")).map(|n| n.max(0));
+        let e = am::first_ts(&[Some(call)], &ep, gemini_ts)
+            .or_else(|| s.zip(d).map(|(a, n)| a.saturating_add(n)));
+        event.started_at = s;
         let status = event.status.clone();
         events.push(event);
         if call.get("result").is_some_and(|result| !result.is_null())
             || matches!(status.as_deref(), Some("success" | "error" | "cancelled"))
         {
+            let resp = call.pointer("/result/0/functionResponse/response");
+            let raw = am::first_str(&[resp], &["/output", "/error"])
+                .or_else(|| call.get("result").map(value_summary));
+            let vals = [resp, Some(call), call.get("result")];
             let mut result = tool_result_event(
                 context_for(crate::adapters::sequence(events.len()), "result"),
                 Some(name.to_string()),
-                call.get("result").map(value_summary),
+                raw.clone(),
             );
             result.tool_call_id = call_id.map(str::to_string);
+            let failed = matches!(status.as_deref(), Some("error" | "cancelled"));
             result.status = status;
             result.visibility = visibility;
             result.attrs_json = Some(message.to_string());
+            (result.started_at, result.ended_at) = (s, e);
+            result.exit_code = am::extract_exit_code(&vals, raw.as_deref());
+            am::apply_error(&mut result, &vals, failed, raw.as_deref());
+            am::apply_truncation(&mut result, &vals, raw.as_ref().map(String::len));
             events.push(result);
         }
     }
+}
+
+fn is_gemini_compaction(m: &Value, k: &str) -> bool {
+    let sub =
+        matches!(m.get("subtype").and_then(Value::as_str), Some("compression" | "compaction"));
+    let obj = m.get("compression").or_else(|| m.get("compaction")).is_some_and(Value::is_object);
+    matches!(k, "compaction" | "compression" | "summary") || (k == "info" && (sub || obj))
+}
+
+fn gemini_ts(value: &Value) -> Option<i64> {
+    rfc3339_ms(Some(value)).or_else(|| json_i64(Some(value)))
+}
+
+fn gemini_usage_ts(msg: &Value, msg_ts: Option<i64>, attached: bool) -> Option<i64> {
+    let calls = attached.then(|| msg.get("toolCalls").and_then(Value::as_array)).flatten();
+    calls.into_iter().flatten().filter_map(|c| rfc3339_ms(c.get("timestamp"))).chain(msg_ts).max()
 }
 
 fn gemini_text(content: Option<&Value>) -> String {
