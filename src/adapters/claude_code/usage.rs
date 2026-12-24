@@ -55,6 +55,9 @@ pub(super) fn merge_claude_usage_event(existing: &mut RawUsageEvent, next: RawUs
     existing.cache_write_tokens = existing.cache_write_tokens.max(next.cache_write_tokens);
     existing.reasoning_tokens = existing.reasoning_tokens.max(next.reasoning_tokens);
     existing.timestamp = existing.timestamp.max(next.timestamp);
+    if existing.message_seq.is_none() {
+        existing.message_seq = next.message_seq;
+    }
     if next.effort.is_some() {
         existing.effort = next.effort;
     }
