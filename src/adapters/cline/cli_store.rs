@@ -10,6 +10,7 @@ use crate::adapters::events::{self, EventContext};
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util;
 use crate::adapters::paths;
+use crate::adapters::spec;
 use crate::adapters::{RawMessage, RawSession, ResumeCommand, SyncScanResult, first_timestamp};
 use crate::types::{FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, Role};
 
@@ -90,26 +91,11 @@ fn resolve_sessions_dir() -> anyhow::Result<Option<PathBuf>> {
 }
 
 fn resolve_data_dir() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(path) = env_dir("CLINE_DATA_DIR") {
-        return Ok(path.is_dir().then_some(path));
-    }
-    if let Some(path) = env_dir("CLINE_DIR") {
-        let data_dir = path.join("data");
-        return Ok(data_dir.is_dir().then_some(data_dir));
-    }
-    paths::resolve_home_dir(
+    paths::resolve_env_or_home_dir(
+        &[("CLINE_DATA_DIR", ""), ("CLINE_DIR", "data")],
         ".cline/data",
-        "Cline CLI data directory not found, skipping Cline CLI store",
+        "skipping Cline CLI store",
     )
-}
-
-fn env_dir(name: &str) -> Option<PathBuf> {
-    let value = std::env::var(name).ok()?;
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(trimmed))
 }
 
 pub(super) fn collect_session_entries(
@@ -154,15 +140,10 @@ fn find_messages_path(sessions_dir: &Path, session_id: &str) -> Option<PathBuf> 
 
 pub(super) fn session_snapshot(
     entry: &FileScanEntry,
-) -> Option<file_scan::FileScanSnapshot<Vec<Option<file_scan::FileMetadataSnapshot>>>> {
-    let primary = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-    let sidecar = entry.stat_target.parent().and_then(|dir| {
-        file_scan::file_metadata_snapshot(&dir.join(format!("{}.json", entry.session_id)))
-    });
-    let effective_mtime = primary
-        .mtime_ms()?
-        .max(sidecar.as_ref().and_then(file_scan::FileMetadataSnapshot::mtime_ms).unwrap_or(0));
-    Some(file_scan::FileScanSnapshot::new(effective_mtime, vec![Some(primary), sidecar]))
+) -> Option<file_scan::FileScanSnapshot<spec::MultiFileFingerprint>> {
+    let sidecar =
+        entry.stat_target.parent().map(|dir| dir.join(format!("{}.json", entry.session_id)));
+    spec::primary_and_sidecars_snapshot(&entry.stat_target, sidecar)
 }
 
 pub(super) fn parse_session_entry(

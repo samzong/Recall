@@ -10,13 +10,12 @@ use tracing::{debug, warn};
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
-use crate::adapters::file_scan::{
-    self, FileMetadataSnapshot, FileScanEntry, FileScanOptions, FileScanSnapshot,
-};
-use crate::adapters::json_util::{json_i64, rfc3339_ms};
+use crate::adapters::file_scan::{FileScanEntry, FileScanSnapshot};
+use crate::adapters::json_util::{ValueExt, json_i64, rfc3339_ms};
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
-    first_timestamp, last_timestamp,
+    TurnCollector, first_timestamp, last_timestamp,
 };
 use crate::types::{
     EvidenceVisibility, FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, Role,
@@ -38,52 +37,29 @@ struct EventIndexEntry {
     event_type: String,
 }
 
-pub(crate) struct OpenHandsAdapter;
+const VERSIONS: ScanVersions =
+    ScanVersions { event: Some(EVENT_PARSER_VERSION), ..ScanVersions::EMPTY };
 
-impl SourceAdapter for OpenHandsAdapter {
-    fn id(&self) -> &str {
-        SOURCE
-    }
-
-    fn label(&self) -> &str {
-        "OH"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("openhands", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("openhands", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(OpenHandsAdapter {
+    id: SOURCE,
+    label: "OH",
+    resume: |id| Some(ResumeCommand::new("openhands", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("openhands", prompt)),
+    scan(context, settings) {
         let Some(root) = conversations_dir() else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            return Ok(SyncScanOutput::from_sessions(scan_conversations(&root)));
-        }
-        Ok(file_scan::run_file_scan_with_options_and_snapshot(
+        Ok(spec::scan_entries(
             context,
-            since_ts,
-            FileScanOptions {
-                stream_sessions: true,
-                usage_parser_version: None,
-                event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-                metadata_parser_version: None,
-            },
+            settings,
+            VERSIONS,
             collect_conversation_entries(&root),
             conversation_snapshot,
-            |entry, mtime_ms| Ok(parse_conversation_entry(&entry, Some(mtime_ms), include_events)),
+            |e, m, ev| Ok(parse_conversation_entry(&e, Some(m), ev)),
         )?
         .into())
     }
-}
+});
 
 fn conversations_dir() -> Option<PathBuf> {
     conversations_dir_from(
@@ -122,15 +98,18 @@ fn conversations_dir_from(
         })
 }
 
+#[cfg(test)]
 fn scan_conversations(root: &Path) -> Vec<RawSession> {
-    let mut sessions = Vec::new();
-    for entry in collect_conversation_entries(root) {
-        let mtime_ms = conversation_snapshot(&entry).map(|snapshot| snapshot.effective_mtime_ms());
-        if let Some(raw) = parse_conversation_entry(&entry, mtime_ms, true) {
-            sessions.push(raw);
-        }
-    }
-    sessions
+    spec::scan_entries(
+        &AdapterSyncContext::empty_for_test(SOURCE),
+        ScanSettings::FULL,
+        VERSIONS,
+        collect_conversation_entries(root),
+        conversation_snapshot,
+        |e, m, ev| Ok(parse_conversation_entry(&e, Some(m), ev)),
+    )
+    .unwrap()
+    .sessions
 }
 
 fn collect_conversation_entries(root: &Path) -> Vec<FileScanEntry> {
@@ -167,21 +146,13 @@ fn collect_conversation_entries(root: &Path) -> Vec<FileScanEntry> {
 
 fn conversation_snapshot(
     entry: &FileScanEntry,
-) -> Option<FileScanSnapshot<(FileMetadataSnapshot, Option<FileMetadataSnapshot>)>> {
-    let primary = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-    let base = if entry.stat_target.is_dir() {
-        entry
-            .stat_target
-            .parent()
-            .and_then(|dir| file_scan::file_metadata_snapshot(&dir.join("base_state.json")))
-    } else {
-        None
-    };
-    let mut effective_mtime_ms = primary.mtime_ms()?;
-    if let Some(base_mtime_ms) = base.as_ref().and_then(FileMetadataSnapshot::mtime_ms) {
-        effective_mtime_ms = effective_mtime_ms.max(base_mtime_ms);
-    }
-    Some(FileScanSnapshot::new(effective_mtime_ms, (primary, base)))
+) -> Option<FileScanSnapshot<spec::MultiFileFingerprint>> {
+    let sidecar = entry
+        .stat_target
+        .is_dir()
+        .then(|| entry.stat_target.parent().map(|dir| dir.join("base_state.json")))
+        .flatten();
+    spec::primary_and_sidecars_snapshot(&entry.stat_target, sidecar)
 }
 
 fn parse_conversation_entry(
@@ -228,8 +199,11 @@ fn parse_sdk_layout(
     let base = read_json(&dir.join("base_state.json")).unwrap_or(Value::Null);
     let directory = workspace_dir(&base);
     let title = json_string(&base, &["title", "name"]);
-    let mut messages = Vec::new();
-    let mut events = Vec::new();
+    let mut turns = TurnCollector::new(
+        events_dir.to_str().map(str::to_string),
+        include_events,
+        ScanVersions { event: Some(EVENT_PARSER_VERSION), ..ScanVersions::EMPTY },
+    );
     let stored_events = list_event_files(events_dir)
         .into_iter()
         .filter_map(|path| read_event_index(&path).map(|event| (path, event)))
@@ -243,21 +217,19 @@ fn parse_sdk_layout(
             && let Some(role) = message_role(&value)
             && let Some(content) = message_text(&value)
         {
-            messages.push(RawMessage {
-                role,
-                content,
-                timestamp: event_timestamp(&value),
-                ..Default::default()
-            });
+            turns.push_message(role, content, event_timestamp(&value));
         }
-        active_anchors
-            .insert(index, messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok()));
+        active_anchors.insert(index, turns.last_message_seq());
     }
     if include_events {
         for (index, (path, _)) in stored_events.iter().enumerate() {
             let Some(value) = read_json(path) else { continue };
-            let context =
-                event_context(&value, event_timestamp(&value), u32::try_from(events.len())?, path);
+            let context = event_context(
+                &value,
+                event_timestamp(&value),
+                u32::try_from(turns.events.len())?,
+                path,
+            );
             let event = match event_kind(&value) {
                 "ActionEvent" => action_event(&value, context, directory.as_deref()),
                 "ObservationEvent" | "UserRejectObservation" | "AgentErrorEvent" => {
@@ -272,29 +244,22 @@ fn parse_sdk_layout(
                     EvidenceVisibility::Inactive
                 });
                 event.message_seq = active_anchors.get(&index).copied().flatten();
-                events.push(event);
+                turns.push_event(event);
             }
         }
     }
-    if messages.is_empty() && events.is_empty() {
-        return Ok(None);
-    }
-    let started_at = first_timestamp(event_timestamp(&base), &messages, &[], &events)
-        .unwrap_or(mtime_ms.unwrap_or(0));
-    let updated_at = last_timestamp(mtime_ms, &messages, &[], &events);
-    let mut raw = RawSession::search_only(
-        source_id.to_string(),
+    let updated_at = last_timestamp(mtime_ms, &turns.messages, &[], &turns.events);
+    let Some(mut raw) = turns.into_session(
+        source_id,
         directory,
-        started_at,
+        event_timestamp(&base),
+        mtime_ms.unwrap_or(0),
         updated_at,
         None,
-        messages,
-    );
-    raw.source_file_path = events_dir.to_str().map(str::to_string);
+    ) else {
+        return Ok(None);
+    };
     raw.custom_title = title;
-    if include_events {
-        raw = raw.with_events(events, EVENT_PARSER_VERSION);
-    }
     Ok(Some(raw))
 }
 
@@ -322,25 +287,15 @@ fn parse_docs_layout(path: &Path, source_id: &str, mtime_ms: Option<i64>) -> Opt
 }
 
 fn parse_docs_messages(value: &Value) -> Vec<RawMessage> {
-    let Some(items) = value.get("messages").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut messages = Vec::new();
-    for item in items {
-        let Some(role) = parse_role(item.get("role").and_then(Value::as_str).unwrap_or("")) else {
-            continue;
-        };
-        let Some(content) = extract_text(item.get("content")) else {
-            continue;
-        };
-        messages.push(RawMessage {
-            role,
-            content,
-            timestamp: event_timestamp(item),
-            ..Default::default()
-        });
-    }
-    messages
+    value
+        .slice_at("messages")
+        .iter()
+        .filter_map(|item| {
+            let role = parse_role(item.str_at("role").unwrap_or(""))?;
+            let content = extract_text(item.get("content"))?;
+            Some(RawMessage::new(role, content, event_timestamp(item)))
+        })
+        .collect()
 }
 
 fn list_event_files(events_dir: &Path) -> Vec<PathBuf> {
@@ -377,7 +332,7 @@ fn active_event_indices(
     }
     let leaf = if let Some(leaf) = json_string(base, &["leaf_event_id"]) {
         Some(leaf)
-    } else if base.get("head_is_empty").and_then(Value::as_bool) == Some(true) {
+    } else if base.bool_at("head_is_empty") == Some(true) {
         None
     } else {
         events
@@ -430,10 +385,9 @@ fn event_ordinal(name: &str) -> Option<u64> {
 
 fn event_kind(value: &Value) -> &str {
     value
-        .get("kind")
-        .or_else(|| value.get("type"))
-        .or_else(|| value.get("event_type"))
-        .and_then(Value::as_str)
+        .str_at("kind")
+        .or_else(|| value.str_at("type"))
+        .or_else(|| value.str_at("event_type"))
         .unwrap_or("")
 }
 
@@ -472,28 +426,23 @@ fn workspace_dir(value: &Value) -> Option<String> {
 }
 
 fn message_role(value: &Value) -> Option<Role> {
-    let source = value.get("source").and_then(Value::as_str).unwrap_or("");
-    match source {
+    match value.str_at("source").unwrap_or("") {
         "user" => Some(Role::User),
         "agent" => Some(Role::Assistant),
-        _ => {
-            let role = value
-                .pointer("/llm_message/role")
-                .or_else(|| value.pointer("/message/role"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            parse_role(role)
-        }
+        _ => parse_role(
+            value
+                .str_at("/llm_message/role")
+                .or_else(|| value.str_at("/message/role"))
+                .unwrap_or(""),
+        ),
     }
 }
 
 fn message_text(value: &Value) -> Option<String> {
-    let content = extract_text(value.pointer("/llm_message/content"))
-        .or_else(|| extract_text(value.pointer("/message/content")))
-        .or_else(|| extract_text(value.get("content")))
-        .or_else(|| extract_text(value.get("text")));
-    let content = content?;
-    if content.is_empty() { None } else { Some(content) }
+    ["/llm_message/content", "/message/content", "content", "text"]
+        .into_iter()
+        .find_map(|path| extract_text(value.val(path)))
+        .filter(|content| !content.is_empty())
 }
 
 fn parse_role(role: &str) -> Option<Role> {
@@ -544,11 +493,9 @@ fn action_event(
                         .to_string();
                 event.target = Some(file.path.clone());
             }
-        } else if name == "terminal"
-            && action.get("is_input").and_then(Value::as_bool) != Some(true)
-        {
+        } else if name == "terminal" && action.bool_at("is_input") != Some(true) {
             event.kind = "command".to_string();
-            event.target = action.get("command").and_then(Value::as_str).map(str::to_string);
+            event.target = action.str_at("command").map(str::to_string);
             if let Some(command) = event.target.as_deref() {
                 let (files, status) = events::shell_file_evidence(command, None);
                 event.files = files;
@@ -568,15 +515,14 @@ fn observation_event(
 ) -> RawSessionEvent {
     let name = json_string(value, &["tool_name", "name"]);
     let summary = extract_text(value.get("content"))
-        .or_else(|| extract_text(value.pointer("/observation/content")))
+        .or_else(|| extract_text(value.val("/observation/content")))
         .or_else(|| json_string(value, &["error", "rejection_reason"]));
     let mut event = events::tool_result_event(context, name.clone(), summary);
     event.status = match event_kind(value) {
         "UserRejectObservation" => Some("rejected".to_string()),
         "AgentErrorEvent" => Some("error".to_string()),
         _ => value
-            .pointer("/observation/is_error")
-            .and_then(Value::as_bool)
+            .bool_at("/observation/is_error")
             .map(|error| if error { "error" } else { "success" }.to_string()),
     };
     if matches!(name.as_deref(), Some("file_editor" | "planning_file_editor"))
@@ -595,14 +541,12 @@ fn file_editor_evidence(
     kind: FileEvidenceKind,
     directory: Option<&str>,
 ) -> Vec<FileEvidence> {
-    let operation = match value.get("command").and_then(Value::as_str) {
+    let operation = match value.str_at("command") {
         Some("view") => FileOperation::Read,
         Some("create" | "str_replace" | "insert" | "undo_edit") => FileOperation::Write,
         _ => return Vec::new(),
     };
-    let Some(path) =
-        value.get("path").and_then(Value::as_str).filter(|path| !path.trim().is_empty())
-    else {
+    let Some(path) = value.nonblank_at("path") else {
         return Vec::new();
     };
     vec![FileEvidence {
@@ -631,11 +575,7 @@ fn event_context(
 }
 
 fn json_string(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter()
-        .find_map(|key| value.get(*key).and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+    keys.iter().find_map(|key| value.trimmed_string_at(key))
 }
 
 fn read_json(path: &Path) -> Option<Value> {

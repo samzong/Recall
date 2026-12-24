@@ -27,30 +27,11 @@ const METADATA_PARSER_VERSION: u32 = 1;
 event_version!(3);
 const USAGE_PARSER_VERSION: u32 = 1;
 
-pub(crate) struct WarpAdapter;
-
-impl SourceAdapter for WarpAdapter {
-    fn id(&self) -> &str {
-        "warp"
-    }
-
-    fn label(&self) -> &str {
-        "WP"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
-        None
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(WarpAdapter {
+    id: "warp",
+    label: "WP",
+    usage_version: USAGE_PARSER_VERSION,
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         Ok(scan_paths(
             &default_db_paths(),
             Some(context),
@@ -59,7 +40,7 @@ impl SourceAdapter for WarpAdapter {
         )?
         .into())
     }
-}
+});
 
 pub(crate) fn default_db_paths() -> Vec<PathBuf> {
     let Some(home) = crate::dirs::home_dir() else {

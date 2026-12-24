@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use tracing::warn;
 
-use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions, FileScanSnapshot};
+use crate::adapters::file_scan::{self, FileScanEntry, FileScanSnapshot};
 use crate::adapters::json_util::rfc3339_ms;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
     AdapterSyncContext, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
     SyncScanResult, paths,
@@ -20,59 +21,30 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
-pub(crate) struct MistralVibeAdapter;
-
 const USAGE_PARSER_VERSION: u32 = 2;
 event_version!(1);
 
 type Fingerprint = Vec<(PathBuf, file_scan::FileMetadataSnapshot)>;
 
-impl SourceAdapter for MistralVibeAdapter {
-    fn id(&self) -> &str {
-        "mistral-vibe"
-    }
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
 
-    fn label(&self) -> &str {
-        "VIBE"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("vibe", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("vibe", &["--", &prompt]))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(MistralVibeAdapter {
+    id: "mistral-vibe",
+    label: "VIBE",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("vibe", &["--resume", id])),
+    start: |prompt| Some(ResumeCommand::new("vibe", &["--", &prompt])),
+    scan(context, settings) {
         let Some(root) = sessions_root() else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            let mut sessions = Vec::new();
-            let entries = collect_entries(&root)?;
-            let parents = legacy::parents(&entries);
-            for entry in entries {
-                let parent = parents.get(&entry.session_id).map(|(_, path)| path.as_path());
-                let Some(before) = snapshot(&entry, parent, 0) else { continue };
-                let raw = parse_entry(&entry, before.effective_mtime_ms(), true, parent);
-                if snapshot(&entry, parent, 0).as_ref() == Some(&before) {
-                    sessions.extend(raw);
-                }
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
-        Ok(scan_at(&root, context, since_ts, include_events)?.into())
+        Ok(scan_with_settings(&root, context, settings)?.into())
     }
-}
+});
 
 fn sessions_root() -> Option<PathBuf> {
     let home = paths::env_path_dir("VIBE_HOME")
@@ -119,23 +91,27 @@ fn collect_entries(root: &Path) -> anyhow::Result<Vec<FileScanEntry>> {
     Ok(entries.into_values().collect())
 }
 
+#[cfg(test)]
 fn scan_at(
     root: &Path,
     context: &AdapterSyncContext,
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
+    scan_with_settings(root, context, ScanSettings { since_ts, include_events, force: false })
+}
+
+fn scan_with_settings(
+    root: &Path,
+    context: &AdapterSyncContext,
+    settings: ScanSettings,
+) -> anyhow::Result<SyncScanResult> {
     let entries = collect_entries(root)?;
     let parents = legacy::parents(&entries);
-    file_scan::run_file_scan_with_options_and_snapshot(
+    spec::scan_entries(
         context,
-        since_ts,
-        FileScanOptions {
-            usage_parser_version: Some(USAGE_PARSER_VERSION),
-            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-            stream_sessions: true,
-            ..Default::default()
-        },
+        settings,
+        VERSIONS,
         entries,
         |entry| {
             let linked = parents.get(&entry.session_id);
@@ -146,7 +122,7 @@ fn scan_at(
             snapshot(entry, linked.map(|(_, path)| path.as_path()), extra_ms)
                 .map(|snap| snap.requiring_parse(late_parent))
         },
-        |entry, mtime| {
+        |entry, mtime, include_events| {
             let linked = parents.get(&entry.session_id);
             let late_parent = context.session_meta().contains_key(&entry.session_id)
                 && linked

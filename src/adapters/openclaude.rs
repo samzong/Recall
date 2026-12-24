@@ -4,39 +4,18 @@ use crate::adapters::{
     AdapterSyncContext, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
 };
 
-pub(crate) struct OpenClaudeAdapter;
-
 const SOURCE: &str = "openclaude";
 
-impl SourceAdapter for OpenClaudeAdapter {
-    fn id(&self) -> &str {
-        SOURCE
-    }
-
-    fn label(&self) -> &str {
-        "OCL"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("openclaude", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("openclaude", prompt))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(claude_code::USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        settings: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(OpenClaudeAdapter {
+    id: SOURCE,
+    label: "OCL",
+    usage_version: claude_code::USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("openclaude", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("openclaude", prompt)),
+    scan(context, settings) {
         scan_roots_for_sync_output(&resolve_roots()?, &[], context, settings, SOURCE)
     }
-}
+});
 
 fn resolve_roots() -> anyhow::Result<Vec<SessionRoot>> {
     if let Some(dir) = paths::env_path_dir("OPENCLAUDE_PROJECTS_DIR") {

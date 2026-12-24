@@ -89,8 +89,6 @@ impl ScanOptions {
     }
 }
 
-pub(crate) struct OpenCodeAdapter;
-
 struct SessionRow {
     id: String,
     directory: String,
@@ -105,35 +103,16 @@ struct SessionRow {
     legacy_tail: Option<i64>,
 }
 
-impl SourceAdapter for OpenCodeAdapter {
-    fn id(&self) -> &str {
-        "opencode"
-    }
-
-    fn label(&self) -> &str {
-        "OC"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("opencode", &["--session", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(ResumeCommand {
-            program: "opencode".to_string(),
-            args: vec!["run".to_string(), "-i".to_string(), prompt],
-        })
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(OpenCodeAdapter {
+    id: "opencode",
+    label: "OC",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("opencode", &["--session", id])),
+    start: |prompt| Some(ResumeCommand {
+        program: "opencode".to_string(),
+        args: vec!["run".to_string(), "-i".to_string(), prompt],
+    }),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         scan_for_sync_output_with_options(
             open_opencode_db()?,
             context,
@@ -143,7 +122,7 @@ impl SourceAdapter for OpenCodeAdapter {
             ScanOptions::OPENCODE_NATIVE,
         )
     }
-}
+});
 
 fn open_opencode_db() -> anyhow::Result<Option<Connection>> {
     for db_path in opencode_db_candidates() {

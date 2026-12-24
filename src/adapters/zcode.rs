@@ -6,38 +6,14 @@ use crate::adapters::AdapterSyncContext;
 use crate::adapters::opencode;
 use crate::adapters::{ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput};
 
-pub(crate) struct ZcodeAdapter;
-
-impl SourceAdapter for ZcodeAdapter {
-    fn id(&self) -> &str {
-        "zcode"
-    }
-
-    fn label(&self) -> &str {
-        "ZC"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(opencode::USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("zcode", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("zcode", prompt))
-    }
-
-    fn app_command(&self, _source_id: &str) -> Option<ResumeCommand> {
-        cfg!(target_os = "macos").then(|| ResumeCommand::new("open", &["-a", "ZCode"]))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(ZcodeAdapter {
+    id: "zcode",
+    label: "ZC",
+    usage_version: opencode::USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("zcode", &["--resume", id])),
+    app: |_id| cfg!(target_os = "macos").then(|| ResumeCommand::new("open", &["-a", "ZCode"])),
+    start: |prompt| Some(crate::adapters::prompt_start("zcode", prompt)),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         opencode::scan_for_sync_output_with_options(
             open_zcode_db()?,
             context,
@@ -47,7 +23,7 @@ impl SourceAdapter for ZcodeAdapter {
             opencode::ScanOptions::ZCODE,
         )
     }
-}
+});
 
 fn open_zcode_db() -> anyhow::Result<Option<rusqlite::Connection>> {
     let Some(db_path) = resolve_zcode_db_path() else {

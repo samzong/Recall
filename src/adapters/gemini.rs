@@ -9,56 +9,44 @@ use walkdir::WalkDir;
 
 use crate::adapters::events::{EventContext, tool_call_event, tool_result_event, value_summary};
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::{json_i64, rfc3339_ms};
+use crate::adapters::json_util::{ValueExt, json_i64, rfc3339_ms};
 use crate::adapters::opencode::atif_meta as am;
 use crate::adapters::paths;
+use crate::adapters::spec::ScanVersions;
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
     AdapterSyncContext, InventoryIssue, RawMessage, RawSession, ResumeCommand, ScanSettings,
-    SourceAdapter, SyncScanOutput, SyncScanResult,
+    SourceAdapter, SyncScanOutput, SyncScanResult, TurnCollector, sequence,
 };
 use crate::types::{
     EvidenceVisibility, FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent,
     RawUsageEvent, Role, ThreadRole,
 };
 
-pub(crate) struct GeminiAdapter;
-
 const USAGE_PARSER_VERSION: u32 = 5;
 const METADATA_PARSER_VERSION: u32 = 2;
 event_version!(2);
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(METADATA_PARSER_VERSION),
+    metadata_requires_events: true,
+    ..ScanVersions::EMPTY
+};
 
-impl SourceAdapter for GeminiAdapter {
-    fn id(&self) -> &str {
-        "gemini-cli"
-    }
-    fn label(&self) -> &str {
-        "GEM"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("gemini", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("gemini", prompt))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(GeminiAdapter {
+    id: "gemini-cli",
+    label: "GEM",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("gemini", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("gemini", prompt)),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let Some(root) = resolve_gemini_root()? else {
             return Ok(file_scan::reconcile::unavailable_scan_output(context));
         };
         scan_gemini_for_sync_output(&root, context, since_ts, include_events, force)
     }
-}
+});
 
 struct GeminiDocument {
     value: Value,
@@ -114,8 +102,7 @@ pub(crate) fn scan_gemini_for_sync_output(
                     continue;
                 }
             };
-            let session_id =
-                doc.value.get("sessionId").and_then(Value::as_str).unwrap_or(fallback).to_string();
+            let session_id = doc.value.str_at("sessionId").unwrap_or(fallback).to_string();
             live.insert(session_id.clone());
             combined.absorb(file_scan::run_file_scan_with_options_and_snapshot(
                 context,
@@ -390,20 +377,14 @@ fn parse_gemini_session_value(
     include_events: bool,
 ) -> Option<RawSession> {
     let doc = &document.value;
-    let session_id =
-        doc.get("sessionId").and_then(|s| s.as_str()).unwrap_or(fallback_id).to_string();
-
-    let started_at = rfc3339_ms(doc.get("startTime")).unwrap_or(0);
-    let updated_at = rfc3339_ms(doc.get("lastUpdated"));
-
-    let messages_arr = doc.get("messages").and_then(Value::as_array)?;
-
-    let mut messages = Vec::new();
-    let mut usage_events = Vec::new();
-    let mut events = Vec::new();
+    let session_id = doc.str_at("sessionId").unwrap_or(fallback_id).to_string();
+    let started_at = doc.rfc3339_at("startTime").unwrap_or(0);
+    let updated_at = doc.rfc3339_at("lastUpdated");
+    let messages_arr = doc.val("messages").and_then(Value::as_array)?;
+    let mut turns = TurnCollector::new(source_path, include_events, VERSIONS);
 
     for (index, msg) in messages_arr.iter().enumerate() {
-        let msg_type = msg.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        let msg_type = msg.str_at("type").unwrap_or("");
         if is_gemini_compaction(msg, msg_type) {
             if include_events {
                 let t = gemini_text(msg.get("content"));
@@ -411,16 +392,14 @@ fn parse_gemini_session_value(
                     || format!("messages:{index}:compaction"),
                     |l| format!("line:{l}:compaction"),
                 );
-                let ctx = EventContext {
-                    event_seq: crate::adapters::sequence(events.len()),
-                    timestamp: rfc3339_ms(msg.get("timestamp")),
-                    source_path: source_path.clone(),
-                    source_event_id: Some(eid),
-                    message_seq: None,
-                    parser_version: EVENT_PARSER_VERSION,
-                };
-                let fb = (!t.is_empty()).then_some(t);
-                events.push(am::build_compaction(msg, ctx, fb, gemini_ts));
+                let mut ctx = turns.event_context(msg.rfc3339_at("timestamp"), Some(eid));
+                ctx.message_seq = None;
+                turns.push_event(am::build_compaction(
+                    msg,
+                    ctx,
+                    (!t.is_empty()).then_some(t),
+                    gemini_ts,
+                ));
             }
             continue;
         }
@@ -430,77 +409,55 @@ fn parse_gemini_session_value(
             _ => continue,
         };
 
-        let timestamp = rfc3339_ms(msg.get("timestamp"));
+        let timestamp = msg.rfc3339_at("timestamp");
         let content = gemini_text(msg.get("content"));
         let cmp =
             msg.get("isCompaction").or_else(|| msg.get("isSummary")) == Some(&Value::Bool(true));
         let message_seq = (!content.is_empty()).then(|| {
-            let seq = crate::adapters::sequence(messages.len());
+            let seq = sequence(turns.messages.len());
             let mut raw = RawMessage::new(role.clone(), content, timestamp);
             let m = am::first_str(&[Some(msg), Some(doc)], &["/model", "/subagentMetadata/model"]);
             am::apply_msg_meta(&mut raw, &[Some(msg)], am::json_id(msg.get("id")), m, cmp);
-            messages.push(raw);
+            turns.messages.push(raw);
             seq
         });
 
         if include_events && matches!(role, Role::Assistant) {
-            extract_gemini_events(
-                msg,
-                &EventContext {
-                    event_seq: crate::adapters::sequence(events.len()),
-                    timestamp,
-                    source_path: source_path.clone(),
-                    source_event_id: Some(document.message_lines.get(index).map_or_else(
-                        || format!("messages:{index}"),
-                        |line| format!("line:{line}"),
-                    )),
-                    message_seq: message_seq
-                        .or_else(|| messages.len().checked_sub(1).map(crate::adapters::sequence)),
-                    parser_version: EVENT_PARSER_VERSION,
-                },
-                None,
-                &mut events,
-            );
+            let eid = document
+                .message_lines
+                .get(index)
+                .map_or_else(|| format!("messages:{index}"), |line| format!("line:{line}"));
+            let mut ctx = turns.event_context(timestamp, Some(eid));
+            if message_seq.is_some() {
+                ctx.message_seq = message_seq;
+            }
+            extract_gemini_events(msg, &ctx, None, &mut turns.events);
         }
 
         if matches!(msg_type, "gemini" | "model")
             && let Some(event) = extract_gemini_usage_event(
                 msg,
-                crate::adapters::sequence(index),
+                sequence(index),
                 message_seq,
                 gemini_usage_ts(msg, timestamp, message_seq.is_some()).unwrap_or(started_at),
-                source_path.as_deref(),
+                turns.source_path.as_deref(),
             )
         {
-            usage_events.push(event);
+            turns.push_usage(event);
         }
     }
 
     if include_events {
         for (msg, line) in &document.inactive {
-            extract_gemini_events(
-                msg,
-                &EventContext {
-                    event_seq: crate::adapters::sequence(events.len()),
-                    timestamp: rfc3339_ms(msg.get("timestamp")),
-                    source_path: source_path.clone(),
-                    source_event_id: Some(format!("line:{line}")),
-                    message_seq: None,
-                    parser_version: EVENT_PARSER_VERSION,
-                },
-                Some(EvidenceVisibility::Inactive),
-                &mut events,
-            );
+            let mut ctx =
+                turns.event_context(msg.rfc3339_at("timestamp"), Some(format!("line:{line}")));
+            ctx.message_seq = None;
+            extract_gemini_events(msg, &ctx, Some(EvidenceVisibility::Inactive), &mut turns.events);
         }
-    }
-    if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
-        return None;
     }
 
     let mut session =
-        RawSession::search_only(session_id.clone(), None, started_at, updated_at, None, messages);
-    session.source_file_path = source_path;
-    session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
+        turns.into_session(session_id.clone(), None, Some(started_at), 0, updated_at, None)?;
     let sub = doc.get("subagentMetadata");
     let pid = am::non_empty(sub.and_then(|s| s.get("parentSessionId")));
     let parent = pid.filter(|id| id != &session_id);
@@ -514,9 +471,6 @@ fn parse_gemini_session_value(
     }
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
-    if include_events {
-        session = session.with_events(events, EVENT_PARSER_VERSION);
-    }
     Some(session)
 }
 
@@ -526,20 +480,17 @@ fn extract_gemini_events(
     visibility: Option<EvidenceVisibility>,
     events: &mut Vec<RawSessionEvent>,
 ) {
-    if !matches!(message.get("type").and_then(Value::as_str), Some("gemini" | "model")) {
+    if !matches!(message.str_at("type"), Some("gemini" | "model")) {
         return;
     }
-    let Some(calls) = message.get("toolCalls").and_then(Value::as_array) else {
-        return;
-    };
-    for (index, call) in calls.iter().enumerate() {
-        let Some(name) = call.get("name").and_then(Value::as_str) else {
+    for (index, call) in message.slice_at("toolCalls").iter().enumerate() {
+        let Some(name) = call.str_at("name") else {
             continue;
         };
-        let call_id = call.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+        let call_id = call.nonempty_at("id");
         let context_for = |event_seq, kind| EventContext {
             event_seq,
-            timestamp: rfc3339_ms(call.get("timestamp")).or(context.timestamp),
+            timestamp: call.rfc3339_at("timestamp").or(context.timestamp),
             source_path: context.source_path.clone(),
             source_event_id: context.source_event_id.as_ref().map(|origin| {
                 format!("{origin}:toolCalls:{index}:{}:{kind}", call_id.unwrap_or("tool"))
@@ -548,11 +499,8 @@ fn extract_gemini_events(
             parser_version: EVENT_PARSER_VERSION,
         };
         let args = call.get("args");
-        let mut event = tool_call_event(
-            context_for(crate::adapters::sequence(events.len()), "call"),
-            name.to_string(),
-            args,
-        );
+        let mut event =
+            tool_call_event(context_for(sequence(events.len()), "call"), name.to_string(), args);
         event.kind = "tool_call".to_string();
         event.target = None;
         let operation = match name {
@@ -561,14 +509,11 @@ fn extract_gemini_events(
             _ => None,
         };
         if let Some(operation) = operation
-            && let Some(path) = args
-                .and_then(|args| {
-                    args.get("file_path").or_else(|| {
-                        (name == "read_file").then(|| args.get("absolute_path")).flatten()
-                    })
+            && let Some(path) = args.and_then(|args| {
+                args.nonblank_at("file_path").or_else(|| {
+                    (name == "read_file").then(|| args.nonblank_at("absolute_path")).flatten()
                 })
-                .and_then(Value::as_str)
-                .filter(|path| !path.trim().is_empty())
+            })
         {
             event.kind = if operation == FileOperation::Read { "file_read" } else { "file_write" }
                 .to_string();
@@ -576,14 +521,10 @@ fn extract_gemini_events(
             event.files.push(FileEvidence::call(path.to_string(), operation, None));
         } else if name == "run_shell_command" {
             event.kind = "command".to_string();
-            event.target = args
-                .and_then(|args| args.get("command"))
-                .and_then(Value::as_str)
-                .map(str::to_string);
+            event.target = args.and_then(|args| args.str_at("command")).map(str::to_string);
             if let Some(command) = event.target.as_deref() {
                 let cwd = args
-                    .and_then(|args| args.get("dir_path"))
-                    .and_then(Value::as_str)
+                    .and_then(|args| args.str_at("dir_path"))
                     .filter(|path| crate::utils::recorded_absolute(path));
                 let (files, status) = crate::adapters::events::shell_file_evidence(command, cwd);
                 event.files = files;
@@ -592,8 +533,7 @@ fn extract_gemini_events(
         }
         event.tool_call_id = call_id.map(str::to_string);
         event.status = call
-            .get("status")
-            .and_then(Value::as_str)
+            .str_at("status")
             .filter(|status| {
                 matches!(
                     *status,
@@ -612,7 +552,7 @@ fn extract_gemini_events(
         let (sp, ep) =
             (["/startTime", "/startedAt", "/timestamp"], ["/endTime", "/endedAt", "/completedAt"]);
         let s = am::first_ts(&[Some(call)], &sp, gemini_ts).or(context.timestamp);
-        let d = json_i64(call.get("durationMs")).map(|n| n.max(0));
+        let d = call.ts_at("durationMs").map(|n| n.max(0));
         let e = am::first_ts(&[Some(call)], &ep, gemini_ts)
             .or_else(|| s.zip(d).map(|(a, n)| a.saturating_add(n)));
         event.started_at = s;
@@ -621,12 +561,12 @@ fn extract_gemini_events(
         if call.get("result").is_some_and(|result| !result.is_null())
             || matches!(status.as_deref(), Some("success" | "error" | "cancelled"))
         {
-            let resp = call.pointer("/result/0/functionResponse/response");
+            let resp = call.val("/result/0/functionResponse/response");
             let raw = am::first_str(&[resp], &["/output", "/error"])
                 .or_else(|| call.get("result").map(value_summary));
             let vals = [resp, Some(call), call.get("result")];
             let mut result = tool_result_event(
-                context_for(crate::adapters::sequence(events.len()), "result"),
+                context_for(sequence(events.len()), "result"),
                 Some(name.to_string()),
                 raw.clone(),
             );
@@ -645,8 +585,7 @@ fn extract_gemini_events(
 }
 
 fn is_gemini_compaction(m: &Value, k: &str) -> bool {
-    let sub =
-        matches!(m.get("subtype").and_then(Value::as_str), Some("compression" | "compaction"));
+    let sub = matches!(m.str_at("subtype"), Some("compression" | "compaction"));
     let obj = m.get("compression").or_else(|| m.get("compaction")).is_some_and(Value::is_object);
     matches!(k, "compaction" | "compression" | "summary") || (k == "info" && (sub || obj))
 }
@@ -656,8 +595,8 @@ fn gemini_ts(value: &Value) -> Option<i64> {
 }
 
 fn gemini_usage_ts(msg: &Value, msg_ts: Option<i64>, attached: bool) -> Option<i64> {
-    let calls = attached.then(|| msg.get("toolCalls").and_then(Value::as_array)).flatten();
-    calls.into_iter().flatten().filter_map(|c| rfc3339_ms(c.get("timestamp"))).chain(msg_ts).max()
+    let calls = if attached { msg.slice_at("toolCalls") } else { &[] };
+    calls.iter().filter_map(|c| c.rfc3339_at("timestamp")).chain(msg_ts).max()
 }
 
 fn gemini_text(content: Option<&Value>) -> String {
@@ -665,11 +604,7 @@ fn gemini_text(content: Option<&Value>) -> String {
         Some(Value::String(text)) => text.trim().to_string(),
         Some(Value::Array(items)) => items
             .iter()
-            .filter_map(|item| match item {
-                Value::String(text) => Some(text.as_str()),
-                Value::Object(object) => object.get("text").and_then(Value::as_str),
-                _ => None,
-            })
+            .filter_map(|item| item.as_str().or_else(|| item.str_at("text")))
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
@@ -694,12 +629,7 @@ fn extract_gemini_usage_event(
         return None;
     }
 
-    let model = msg
-        .get("model")
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or("unknown")
-        .to_string();
+    let model = msg.nonblank_at("model").unwrap_or("unknown").to_string();
     let event_key = msg
         .get("id")
         .map_or_else(|| format!("line:{event_seq}"), |value| format!("message:{value}"));

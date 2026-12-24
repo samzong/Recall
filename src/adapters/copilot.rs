@@ -10,10 +10,11 @@ use rusqlite::params;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
-use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
+use crate::adapters::file_scan::{self, FileScanEntry, FileScanSnapshot};
 use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
 use crate::adapters::opencode;
 use crate::adapters::paths::resolve_home_dir;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
     SyncScanResult, first_timestamp, last_timestamp,
@@ -22,70 +23,27 @@ use crate::types::{
     CommandEvidenceStatus, FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role,
 };
 
-pub(crate) struct CopilotAdapter;
-
 const METADATA_PARSER_VERSION: u32 = 1;
 event_version!(3);
 const USAGE_PARSER_VERSION: u32 = 3;
 
-impl SourceAdapter for CopilotAdapter {
-    fn id(&self) -> &str {
-        "copilot-cli"
-    }
-    fn label(&self) -> &str {
-        "CPL"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand {
-            program: "copilot".to_string(),
-            args: vec![format!("--resume={source_id}")],
-        })
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("copilot", prompt))
-    }
-
-    fn app_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(crate::adapters::open_url_command(copilot_session_url(source_id)))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(CopilotAdapter {
+    id: "copilot-cli",
+    label: "CPL",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| {
+        Some(ResumeCommand { program: "copilot".into(), args: vec![format!("--resume={id}")] })
+    },
+    app: |id| Some(crate::adapters::open_url_command(copilot_session_url(id))),
+    start: |prompt| Some(crate::adapters::prompt_start("copilot", prompt)),
+    scan(context, settings) {
         let Some(sessions_dir) = resolve_copilot_dir()? else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            let usage = load_copilot_usage_index(resolve_session_store_db().as_deref());
-            let mut sessions = Vec::new();
-            for entry in collect_copilot_entries(&sessions_dir) {
-                let Some(mtime_ms) = entry_mtime(&entry, &usage) else {
-                    continue;
-                };
-                if let Some(raw) = parse_copilot_session_for_entry(entry, mtime_ms, true, &usage)? {
-                    sessions.push(raw);
-                }
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
-        let result = scan_for_sync_impl(
-            &sessions_dir,
-            context,
-            since_ts,
-            include_events,
-            resolve_session_store_db().as_deref(),
-        )?;
-        Ok(result.into())
+        let db = resolve_session_store_db();
+        Ok(scan_at(&sessions_dir, context, settings, db.as_deref())?.into())
     }
-}
+});
 
 fn copilot_session_url(source_id: &str) -> String {
     format!("ghapp://sessions/{source_id}")
@@ -253,6 +211,7 @@ fn attach_usage(raw: RawSession, usage: &CopilotUsageIndex) -> RawSession {
     }
 }
 
+#[cfg(test)]
 fn scan_for_sync_impl(
     sessions_dir: &Path,
     context: &AdapterSyncContext,
@@ -260,20 +219,38 @@ fn scan_for_sync_impl(
     include_events: bool,
     usage_db: Option<&Path>,
 ) -> anyhow::Result<SyncScanResult> {
+    scan_at(
+        sessions_dir,
+        context,
+        ScanSettings { since_ts, include_events, force: false },
+        usage_db,
+    )
+}
+
+fn scan_at(
+    sessions_dir: &Path,
+    context: &AdapterSyncContext,
+    settings: ScanSettings,
+    usage_db: Option<&Path>,
+) -> anyhow::Result<SyncScanResult> {
     let entries = collect_copilot_entries(sessions_dir);
     let usage = load_copilot_usage_index(usage_db);
-    file_scan::run_file_scan_with_options_and_mtime(
+    let versions = ScanVersions {
+        usage: usage.is_available().then_some(USAGE_PARSER_VERSION),
+        event: Some(EVENT_PARSER_VERSION),
+        metadata: Some(METADATA_PARSER_VERSION),
+        metadata_requires_events: true,
+        ..ScanVersions::EMPTY
+    };
+    spec::scan_entries(
         context,
-        since_ts,
-        FileScanOptions {
-            stream_sessions: true,
-            usage_parser_version: usage.is_available().then_some(USAGE_PARSER_VERSION),
-            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-            metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
-        },
+        settings,
+        versions,
         entries,
-        |entry| entry_mtime(entry, &usage),
-        |entry, mtime_ms| parse_copilot_session_for_entry(entry, mtime_ms, include_events, &usage),
+        |entry| entry_mtime(entry, &usage).map(|mtime| FileScanSnapshot::new(mtime, ())),
+        |entry, mtime_ms, include_events| {
+            parse_copilot_session_for_entry(entry, mtime_ms, include_events, &usage)
+        },
     )
 }
 

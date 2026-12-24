@@ -15,7 +15,7 @@ use crate::adapters::invocation_probe::{
     probe_recent_files,
 };
 use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
-use crate::adapters::paths::{self, resolve_home_dir};
+use crate::adapters::paths;
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
     SyncScanResult, first_timestamp, last_timestamp,
@@ -27,8 +27,6 @@ use crate::types::{
 
 mod checkpoint;
 pub(crate) use checkpoint::{CachedRollout, RolloutCache, RolloutUpdate};
-
-pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
@@ -57,35 +55,14 @@ impl RolloutDialect {
     }
 }
 
-impl SourceAdapter for CodexAdapter {
-    fn id(&self) -> &str {
-        "codex"
-    }
-    fn label(&self) -> &str {
-        "CDX"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("codex", &["resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("codex", prompt))
-    }
-
-    fn app_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(crate::adapters::open_url_command(codex_thread_url(source_id)))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(CodexAdapter {
+    id: "codex",
+    label: "CDX",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("codex", &["resume", id])),
+    app: |id| Some(crate::adapters::open_url_command(codex_thread_url(id))),
+    start: |prompt| Some(crate::adapters::prompt_start("codex", prompt)),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let Some(root) = resolve_codex_dir()? else {
             return Ok(SyncScanOutput::default());
         };
@@ -108,21 +85,14 @@ impl SourceAdapter for CodexAdapter {
         }
         Ok(scan_for_sync_impl(&root, context, since_ts, include_events)?.into())
     }
-}
+});
 
 fn codex_thread_url(source_id: &str) -> String {
     format!("codex://threads/{source_id}")
 }
 
 pub(crate) fn resolve_codex_dir() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(dir) = paths::env_path_dir("CODEX_HOME") {
-        if dir.is_dir() {
-            return Ok(Some(dir));
-        }
-        debug!("CODEX_HOME not found, skipping Codex");
-        return Ok(None);
-    }
-    resolve_home_dir(".codex", "~/.codex not found, skipping Codex")
+    paths::resolve_env_or_home_dir(&[("CODEX_HOME", "")], ".codex", "skipping Codex")
 }
 
 pub(crate) fn probe_invocation_nonce(

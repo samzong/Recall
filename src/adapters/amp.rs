@@ -31,44 +31,25 @@ event_version!(1);
 const METADATA_PARSER_VERSION: u32 = 1;
 const SKIP_NAMES: &[&str] = &["config.json", "settings.json", "secrets.json"];
 
-pub(crate) struct AmpAdapter;
-
-impl SourceAdapter for AmpAdapter {
-    fn id(&self) -> &str {
-        SOURCE
+adapter_spec!(AmpAdapter {
+    id: SOURCE,
+    label: "AM",
+    usage_version: usage::USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("amp", &["threads", "continue", id])),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
+        let effective_since =
+            if force || include_events || context.is_usage_only() { None } else { since_ts };
+        let scan = context.scoped_force(force, || {
+            scan_threads_with_events(
+                &thread_roots(),
+                effective_since,
+                Some(context),
+                include_events || force,
+            )
+        })?;
+        Ok(scan.into())
     }
-
-    fn label(&self) -> &str {
-        "AM"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(usage::USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("amp", &["threads", "continue", source_id]))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
-        if force {
-            return Ok(SyncScanOutput::from_sessions(
-                scan_threads(&thread_roots(), None, None)?.sessions,
-            ));
-        }
-        Ok(scan_threads_with_events(
-            &thread_roots(),
-            if include_events || context.is_usage_only() { None } else { since_ts },
-            Some(context),
-            include_events,
-        )?
-        .into())
-    }
-}
+});
 
 fn thread_roots() -> Vec<PathBuf> {
     thread_roots_from(
@@ -116,6 +97,7 @@ fn thread_roots_from(
     roots
 }
 
+#[cfg(test)]
 fn scan_threads(
     roots: &[PathBuf],
     since_ts: Option<i64>,

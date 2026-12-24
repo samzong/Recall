@@ -10,8 +10,8 @@ use crate::adapters::events::{
     EventContext, shell_file_evidence, tool_call_event, tool_result_event,
 };
 use crate::adapters::file_scan::FileScanEntry;
-use crate::adapters::json_util::{block_text, rfc3339_ms, usage_json_i64};
-use crate::adapters::{RawMessage, RawSession};
+use crate::adapters::json_util::{ValueExt, block_text, usage_json_i64};
+use crate::adapters::{RawMessage, RawSession, sequence};
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role};
 
 pub(super) fn session(
@@ -33,17 +33,17 @@ pub(super) fn session(
     let Some(metadata) = value.get("metadata").filter(|meta| meta.is_object()) else {
         return Ok(None);
     };
-    if metadata.get("id").and_then(Value::as_str) != Some(entry.session_id.as_str()) {
+    if metadata.str_at("id") != Some(entry.session_id.as_str()) {
         warn!("skipping CodeWhale session {}: metadata ID does not match filename", path.display());
         return Ok(None);
     }
-    let cwd = metadata.get("workspace").and_then(Value::as_str);
+    let cwd = metadata.str_at("workspace");
     let source_path = path.to_string_lossy().into_owned();
     let mut messages = Vec::new();
     let mut events = Vec::new();
     let mut tool_names = HashMap::new();
     for (message, timestamp, native_id) in active_messages(&value) {
-        let role = match message.get("role").and_then(Value::as_str) {
+        let role = match message.str_at("role") {
             Some("user") => Role::User,
             Some("assistant") => Role::Assistant,
             _ => continue,
@@ -72,36 +72,28 @@ pub(super) fn session(
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let message_seq = if text.is_empty() {
-            None
-        } else {
-            let seq = crate::adapters::sequence(messages.len());
-            messages.push(RawMessage {
-                role: role.clone(),
-                content: text,
-                timestamp,
-                ..Default::default()
-            });
-            Some(seq)
-        };
+        let message_seq = (!text.is_empty()).then(|| {
+            let seq = sequence(messages.len());
+            messages.push(RawMessage::new(role.clone(), text, timestamp));
+            seq
+        });
         if !include_events {
             continue;
         }
         for (index, block) in blocks.iter().enumerate() {
             let context = EventContext {
-                event_seq: crate::adapters::sequence(events.len()),
+                event_seq: sequence(events.len()),
                 timestamp,
                 source_path: Some(source_path.clone()),
                 source_event_id: native_id.as_ref().map(|id| format!("{id}:{index}")),
                 message_seq,
                 parser_version: super::EVENT_PARSER_VERSION,
             };
-            match block.get("type").and_then(Value::as_str) {
+            match block.str_at("type") {
                 Some("tool_use") if role == Role::Assistant => {
-                    let Some(name) = block.get("name").and_then(Value::as_str) else { continue };
+                    let Some(name) = block.str_at("name") else { continue };
                     let mut event = tool_call_event(context, name.to_string(), block.get("input"));
-                    event.tool_call_id =
-                        block.get("id").and_then(Value::as_str).map(str::to_string);
+                    event.tool_call_id = block.str_at("id").map(str::to_string);
                     if let Some(id) = &event.tool_call_id {
                         tool_names.insert(id.clone(), name.to_string());
                     }
@@ -109,7 +101,7 @@ pub(super) fn session(
                     events.push(event);
                 }
                 Some("tool_result") if role == Role::User => {
-                    let id = block.get("tool_use_id").and_then(Value::as_str);
+                    let id = block.str_at("tool_use_id");
                     let result = &block["content"];
                     let summary = result.as_str().map(str::to_string).or_else(|| {
                         result.as_array().map(|blocks| {
@@ -123,7 +115,7 @@ pub(super) fn session(
                     );
                     event.tool_call_id = id.map(str::to_string);
                     event.status = Some(
-                        if block["is_error"].as_bool().unwrap_or(false) {
+                        if block.bool_at("is_error").unwrap_or(false) {
                             "error"
                         } else {
                             "success"
@@ -136,12 +128,12 @@ pub(super) fn session(
             }
         }
     }
-    let started_at = rfc3339_ms(metadata.get("created_at")).unwrap_or(mtime);
+    let started_at = metadata.rfc3339_at("created_at").unwrap_or(mtime);
     let mut raw = RawSession::search_only(
         entry.session_id.clone(),
         cwd.map(str::to_string),
         started_at,
-        rfc3339_ms(metadata.get("updated_at")).or(Some(mtime)),
+        metadata.rfc3339_at("updated_at").or(Some(mtime)),
         Some("codewhale".to_string()),
         messages,
     )
@@ -149,11 +141,7 @@ pub(super) fn session(
     raw.source_file_path = Some(source_path);
     raw.source_updated_at = Some(mtime);
     raw.refresh_session_metadata = true;
-    raw.custom_title = metadata
-        .get("title")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string);
+    raw.custom_title = metadata.nonblank_string_at("title");
     if include_events {
         raw = raw.with_events(events, super::EVENT_PARSER_VERSION);
         raw.metadata_parser_version = Some(PARSER_VERSION);
@@ -162,14 +150,11 @@ pub(super) fn session(
 }
 
 fn active_messages(value: &Value) -> Vec<(Value, Option<i64>, Option<String>)> {
-    if let Some(entries) = value.pointer("/journal/entries").and_then(Value::as_array)
-        && let Some(leaf) = value
-            .get("leaf_id")
-            .and_then(Value::as_str)
-            .or_else(|| value.pointer("/journal/leaf_id").and_then(Value::as_str))
+    if let Some(entries) = value.val("/journal/entries").and_then(Value::as_array)
+        && let Some(leaf) = value.str_at("leaf_id").or_else(|| value.str_at("/journal/leaf_id"))
     {
         let by_id: HashMap<_, _> =
-            entries.iter().filter_map(|entry| Some((entry["id"].as_str()?, entry))).collect();
+            entries.iter().filter_map(|entry| Some((entry.str_at("id")?, entry))).collect();
         let mut path = Vec::new();
         let mut cursor = Some(leaf);
         let mut seen = HashSet::new();
@@ -178,13 +163,13 @@ fn active_messages(value: &Value) -> Vec<(Value, Option<i64>, Option<String>)> {
                 return projected_messages(value);
             };
             path.push(*entry);
-            cursor = entry.get("parent_id").and_then(Value::as_str);
+            cursor = entry.str_at("parent_id");
         }
         path.reverse();
         return path
             .into_iter()
             .filter_map(|entry| {
-                let message = match entry["kind"].as_str()? {
+                let message = match entry.str_at("kind")? {
                     "message" => entry.get("message")?.clone(),
                     role @ ("user" | "assistant") => {
                         serde_json::json!({"role":role,"content":entry["text"]})
@@ -193,8 +178,8 @@ fn active_messages(value: &Value) -> Vec<(Value, Option<i64>, Option<String>)> {
                 };
                 Some((
                     message,
-                    rfc3339_ms(entry.get("created_at")),
-                    entry["id"].as_str().map(str::to_string),
+                    entry.rfc3339_at("created_at"),
+                    entry.str_at("id").map(str::to_string),
                 ))
             })
             .collect();
@@ -203,12 +188,7 @@ fn active_messages(value: &Value) -> Vec<(Value, Option<i64>, Option<String>)> {
 }
 
 fn projected_messages(value: &Value) -> Vec<(Value, Option<i64>, Option<String>)> {
-    value["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|message| (message.clone(), None, None))
-        .collect()
+    value.slice_at("messages").iter().map(|message| (message.clone(), None, None)).collect()
 }
 
 fn turn_metadata_index(blocks: &[Value]) -> Option<usize> {
@@ -234,9 +214,7 @@ fn turn_metadata_index(blocks: &[Value]) -> Option<usize> {
 fn attach_files(event: &mut RawSessionEvent, input: &Value, cwd: Option<&str>) {
     match event.name.as_deref() {
         Some("read" | "write" | "edit") => {
-            if let Some(path) =
-                input.get("path").and_then(Value::as_str).filter(|path| !path.trim().is_empty())
-            {
+            if let Some(path) = input.nonblank_at("path") {
                 let operation = if event.name.as_deref() == Some("read") {
                     FileOperation::Read
                 } else {
@@ -250,7 +228,7 @@ fn attach_files(event: &mut RawSessionEvent, input: &Value, cwd: Option<&str>) {
             }
         }
         Some("bash") => {
-            if let Some(command) = input.get("command").and_then(Value::as_str) {
+            if let Some(command) = input.str_at("command") {
                 let (files, status) = shell_file_evidence(command, cwd);
                 event.files = files;
                 event.command_evidence_status = Some(status);
@@ -284,7 +262,7 @@ fn usage_events(metadata: &Value, path: &str, fallback_time: i64) -> Vec<RawUsag
                 return None;
             }
             let route = &observed["route"];
-            let timestamp = rfc3339_ms(route.get("dispatched_at")).unwrap_or(fallback_time);
+            let timestamp = route.rfc3339_at("dispatched_at").unwrap_or(fallback_time);
             let mut event = RawUsageEvent::observed(key.clone(), 0, timestamp, PARSER_VERSION);
             event.input_tokens = input - read - write;
             event.output_tokens = output - reasoning;
@@ -292,20 +270,18 @@ fn usage_events(metadata: &Value, path: &str, fallback_time: i64) -> Vec<RawUsag
             event.cache_write_tokens = write;
             event.reasoning_tokens = reasoning;
             event.provider = route
-                .get("provider_identity")
-                .or_else(|| route.get("provider"))
-                .and_then(Value::as_str)
+                .str_at("provider_identity")
+                .or_else(|| route.str_at("provider"))
                 .unwrap_or("unknown")
                 .to_string();
-            event.model =
-                route.get("model").and_then(Value::as_str).unwrap_or("unknown").to_string();
+            event.model = route.str_at("model").unwrap_or("unknown").to_string();
             event.source_path = Some(path.to_string());
             event.raw_usage_json = Some(usage.to_string());
             Some(event)
         })
         .enumerate()
         .map(|(index, mut event)| {
-            event.event_seq = crate::adapters::sequence(index);
+            event.event_seq = sequence(index);
             event
         })
         .collect()

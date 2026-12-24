@@ -2,6 +2,61 @@ use std::io;
 
 use serde_json::Value;
 
+pub(crate) trait ValueExt {
+    fn val(&self, path: &str) -> Option<&Value>;
+    fn str_at(&self, path: &str) -> Option<&str> {
+        self.val(path).and_then(Value::as_str)
+    }
+    fn nonempty_at(&self, path: &str) -> Option<&str> {
+        self.str_at(path).filter(|s| !s.is_empty())
+    }
+    fn nonempty_string_at(&self, path: &str) -> Option<String> {
+        self.nonempty_at(path).map(str::to_string)
+    }
+    fn nonblank_at(&self, path: &str) -> Option<&str> {
+        self.str_at(path).filter(|s| !s.trim().is_empty())
+    }
+    fn nonblank_string_at(&self, path: &str) -> Option<String> {
+        self.nonblank_at(path).map(str::to_string)
+    }
+    fn trimmed_at(&self, path: &str) -> Option<&str> {
+        self.str_at(path).map(str::trim).filter(|s| !s.is_empty())
+    }
+    fn trimmed_string_at(&self, path: &str) -> Option<String> {
+        self.trimmed_at(path).map(str::to_string)
+    }
+    fn bool_at(&self, path: &str) -> Option<bool> {
+        self.val(path).and_then(Value::as_bool)
+    }
+    fn i64_at(&self, path: &str) -> Option<i64> {
+        self.val(path).and_then(Value::as_i64)
+    }
+    fn u64_at(&self, path: &str) -> Option<u64> {
+        self.val(path).and_then(Value::as_u64)
+    }
+    fn ts_at(&self, path: &str) -> Option<i64> {
+        json_i64(self.val(path))
+    }
+    fn rfc3339_at(&self, path: &str) -> Option<i64> {
+        rfc3339_ms(self.val(path))
+    }
+    fn slice_at(&self, path: &str) -> &[Value] {
+        self.val(path).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    }
+    fn parsed_json_at(&self, path: &str) -> Option<Value> {
+        match self.val(path)? {
+            Value::String(text) => serde_json::from_str::<Value>(text).ok(),
+            other => Some(other.clone()),
+        }
+    }
+}
+
+impl ValueExt for Value {
+    fn val(&self, path: &str) -> Option<&Value> {
+        if path.starts_with('/') { self.pointer(path) } else { self.get(path) }
+    }
+}
+
 pub(crate) fn rfc3339_ms(value: Option<&Value>) -> Option<i64> {
     parse_rfc3339_ms(value?.as_str()?)
 }
@@ -104,6 +159,37 @@ mod tests {
         let items: Vec<_> = jsonl_indexed(lines).collect::<Result<Vec<_>, _>>().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].1.get("type").and_then(Value::as_str), Some("user"));
+    }
+
+    #[test]
+    fn value_ext_handles_keys_pointers_whitespace_slices_and_json_args() {
+        let doc = serde_json::json!({
+            "padded": "  hello  ",
+            "blank": "   ",
+            "empty": "",
+            "nested": {"id": "n-1", "flag": true, "n": 42, "items": [1, 2]},
+            "args_str": "{\"path\":\"a.rs\"}",
+            "args_obj": {"path": "b.rs"}
+        });
+        assert_eq!(doc.trimmed_at("padded"), Some("hello"));
+        assert_eq!(doc.nonblank_at("padded"), Some("  hello  "));
+        assert_eq!(doc.nonempty_at("blank"), Some("   "));
+        assert_eq!(doc.nonblank_at("blank"), None);
+        assert_eq!(doc.nonempty_at("empty"), None);
+        assert_eq!(doc.str_at("/nested/id"), Some("n-1"));
+        assert_eq!(doc.bool_at("/nested/flag"), Some(true));
+        assert_eq!(doc.i64_at("/nested/n"), Some(42));
+        assert_eq!(doc.u64_at("/nested/n"), Some(42));
+        assert_eq!(doc.slice_at("/nested/items").len(), 2);
+        assert!(doc.slice_at("/nested/missing").is_empty());
+        assert_eq!(
+            doc.parsed_json_at("args_str").and_then(|v| v.trimmed_string_at("path")),
+            Some("a.rs".to_string()),
+        );
+        assert_eq!(
+            doc.parsed_json_at("args_obj").and_then(|v| v.trimmed_string_at("path")),
+            Some("b.rs".to_string()),
+        );
     }
 }
 

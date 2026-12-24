@@ -26,6 +26,10 @@ pub(super) fn resolve_session_dirs() -> anyhow::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
+fn trimmed_opt(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
+}
+
 fn session_roots(
     home: &Path,
     cwd: &Path,
@@ -33,31 +37,21 @@ fn session_roots(
     agent: Option<&str>,
     sessions: Option<&str>,
 ) -> Vec<PathBuf> {
-    if let Some(path) = sessions.map(str::trim).filter(|path| !path.is_empty()) {
+    if let Some(path) = trimmed_opt(sessions) {
         return vec![expand_path(path, home, cwd)];
     }
-    let config_dir = config_dir
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
+    let config_dir = trimmed_opt(config_dir)
         .and_then(normalize_relative_config_dir)
         .unwrap_or_else(|| ".stepcode".to_string());
-    let agent_dir = agent
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
+    let agent_dir = trimmed_opt(agent)
         .map_or_else(|| home.join(&config_dir).join("agent"), |path| expand_path(path, home, cwd));
     let global_root =
         agent_dir.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(&agent_dir);
-    let mut roots = Vec::new();
-    if let Some(dir) =
-        config::toml_session_dir(&cwd.join(&config_dir).join("config.toml"), home, cwd)
-    {
-        roots.push(dir);
-    }
-    if let Some(dir) = config::toml_session_dir(&global_root.join("config.toml"), home, cwd) {
-        roots.push(dir);
-    }
-    roots.push(agent_dir.join("sessions"));
-    roots
+    [cwd.join(&config_dir), global_root.to_path_buf()]
+        .into_iter()
+        .filter_map(|dir| config::toml_session_dir(&dir.join("config.toml"), home, cwd))
+        .chain(std::iter::once(agent_dir.join("sessions")))
+        .collect()
 }
 
 fn normalize_relative_config_dir(value: &str) -> Option<String> {

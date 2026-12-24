@@ -7,37 +7,15 @@ use crate::adapters::AdapterSyncContext;
 use crate::adapters::opencode;
 use crate::adapters::{RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput};
 
-pub(crate) struct MimoCodeAdapter;
-
-impl SourceAdapter for MimoCodeAdapter {
-    fn id(&self) -> &str {
-        "mimo-code"
-    }
-
-    fn label(&self) -> &str {
-        "MM"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(opencode::USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("mimo", &["--session", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(ResumeCommand {
-            program: "mimo".to_string(),
-            args: vec!["--prompt".to_string(), prompt],
-        })
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(MimoCodeAdapter {
+    id: "mimo-code",
+    label: "MM",
+    usage_version: opencode::USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("mimo", &["--session", id])),
+    start: |prompt| {
+        Some(ResumeCommand { program: "mimo".into(), args: vec!["--prompt".into(), prompt] })
+    },
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let Some(conn) = open_mimo_db()? else {
             return Ok(SyncScanOutput::default());
         };
@@ -48,7 +26,7 @@ impl SourceAdapter for MimoCodeAdapter {
         result.sessions = drop_imported(&conn, result.sessions);
         Ok(result.into())
     }
-}
+});
 
 fn open_mimo_db() -> anyhow::Result<Option<Connection>> {
     let Some(db_path) = super::paths::xdg_database("mimocode", "MIMOCODE_DB") else {

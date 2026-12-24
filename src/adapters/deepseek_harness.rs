@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    env,
     fs::File,
     io::{BufRead, BufReader, ErrorKind},
     path::{Path, PathBuf},
@@ -8,18 +7,22 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::warn;
 use walkdir::WalkDir;
 
+#[cfg(test)]
+use crate::adapters::file_scan;
+#[cfg(test)]
+use crate::adapters::spec::single_file_snapshot as dsh_snapshot;
 use crate::{
     adapters::AdapterSyncContext,
     adapters::{
-        RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
-        events::{
-            EventContext, shell_file_evidence, tool_call_event, tool_result_event, value_summary,
-        },
-        file_scan::{self, FileScanEntry},
-        sequence,
+        RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, TurnCollector,
+        events::{shell_file_evidence, tool_call_event, tool_result_event, value_summary},
+        file_scan::FileScanEntry,
+        json_util::ValueExt,
+        paths, sequence,
+        spec::{self, ScanVersions},
         usage::usage_count,
     },
     types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role},
@@ -30,93 +33,57 @@ const USAGE_PARSER_VERSION: u32 = 3;
 const METADATA_PARSER_VERSION: u32 = 1;
 event_version!(2);
 
-pub(crate) struct DeepSeekHarnessAdapter;
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(METADATA_PARSER_VERSION),
+    metadata_requires_events: true,
+    ..ScanVersions::EMPTY
+};
 
-impl SourceAdapter for DeepSeekHarnessAdapter {
-    fn id(&self) -> &str {
-        "deepseek-harness"
-    }
-
-    fn label(&self) -> &str {
-        "DSH"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(DeepSeekHarnessAdapter {
+    id: "deepseek-harness",
+    label: "DSH",
+    usage_version: USAGE_PARSER_VERSION,
+    scan(context, settings) {
         let Some(sessions_dir) = resolve_dsh_sessions_dir()? else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            let mut sessions = Vec::new();
-            for entry in collect_dsh_entries(&sessions_dir) {
-                let Some(snapshot) = dsh_snapshot(&entry) else {
-                    continue;
-                };
-                if let Some(session) =
-                    parse_dsh_session_for_entry(&entry, snapshot.effective_mtime_ms(), true)?
-                    && dsh_snapshot(&entry).as_ref() == Some(&snapshot)
-                {
-                    sessions.push(session);
-                }
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
-        Ok(file_scan::run_file_scan_with_options_and_snapshot(
+        Ok(spec::scan_entries(
             context,
-            since_ts,
-            file_scan::FileScanOptions {
-                stream_sessions: true,
-                usage_parser_version: Some(USAGE_PARSER_VERSION),
-                event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-                metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
-            },
+            settings,
+            VERSIONS,
             collect_dsh_entries(&sessions_dir),
-            dsh_snapshot,
-            |entry, mtime| parse_dsh_session_for_entry(&entry, mtime, include_events),
+            spec::single_file_snapshot,
+            |e, m, ev| parse_dsh_session_for_entry(&e, m, ev),
         )?
         .into())
     }
-
-    fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
-        None
-    }
-}
+});
 
 struct ParsedDshSession {
     id: String,
     cwd: Option<String>,
     created_at: i64,
     title: Option<String>,
-    messages: Vec<RawMessage>,
-    usage_events: Vec<RawUsageEvent>,
-    events: Vec<RawSessionEvent>,
+    turns: TurnCollector,
+}
+
+#[cfg(test)]
+impl std::ops::Deref for ParsedDshSession {
+    type Target = TurnCollector;
+
+    fn deref(&self) -> &Self::Target {
+        &self.turns
+    }
 }
 
 fn resolve_dsh_sessions_dir() -> Result<Option<PathBuf>> {
-    let root = match env::var_os("DSH_HOME").filter(|value| !value.is_empty()) {
-        Some(value) => expand_home(PathBuf::from(value))?,
-        None => crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?.join(".dsh"),
-    };
-    let sessions_dir = root.join("sessions");
-    if !sessions_dir.exists() {
-        debug!("DeepSeek Harness sessions directory not found");
-        return Ok(None);
-    }
-    Ok(Some(sessions_dir))
-}
-
-fn expand_home(path: PathBuf) -> Result<PathBuf> {
-    let Ok(relative) = path.strip_prefix("~") else {
-        return Ok(path);
-    };
-    Ok(crate::dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?.join(relative))
+    paths::resolve_env_or_home_dir(
+        &[("DSH_HOME", "sessions")],
+        ".dsh/sessions",
+        "skipping DeepSeek Harness",
+    )
 }
 
 fn collect_dsh_entries(sessions_dir: &Path) -> Vec<FileScanEntry> {
@@ -161,13 +128,6 @@ fn decode_dsh_session_id(encoded: &str) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
-fn dsh_snapshot(
-    entry: &FileScanEntry,
-) -> Option<file_scan::FileScanSnapshot<file_scan::FileMetadataSnapshot>> {
-    let fingerprint = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-    Some(file_scan::FileScanSnapshot::new(fingerprint.mtime_ms()?, fingerprint))
-}
-
 fn parse_dsh_session_for_entry(
     entry: &FileScanEntry,
     mtime_ms: i64,
@@ -181,23 +141,16 @@ fn parse_dsh_session_for_entry(
         warn!("DeepSeek Harness session id mismatch in {}", entry.stat_target.display());
         return Ok(None);
     }
-    if parsed.messages.is_empty() && parsed.usage_events.is_empty() && parsed.events.is_empty() {
-        return Ok(None);
-    }
-
-    let mut session = RawSession::search_only(
+    let Some(mut session) = parsed.turns.into_session(
         parsed.id,
         parsed.cwd,
+        Some(parsed.created_at),
         parsed.created_at,
         Some(mtime_ms),
         None,
-        parsed.messages,
-    )
-    .with_usage(parsed.usage_events, USAGE_PARSER_VERSION);
-    if include_events {
-        session = session.with_events(parsed.events, EVENT_PARSER_VERSION);
-    }
-    session.source_file_path = entry.stat_target.to_str().map(str::to_string);
+    ) else {
+        return Ok(None);
+    };
     session.custom_title = parsed.title;
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
@@ -218,31 +171,22 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
     let header_line = lines.next().transpose()?.context("empty session log")?;
     let header: Value = serde_json::from_str(&header_line).context("invalid session header")?;
 
-    if header.get("type").and_then(Value::as_str) != Some("session") {
+    if header.str_at("type") != Some("session") {
         bail!("first line is not a session header");
     }
-    let version =
-        header.get("version").and_then(Value::as_i64).context("missing format version")?;
+    let version = header.i64_at("version").context("missing format version")?;
     if version != DSH_SESSION_FORMAT_VERSION {
         bail!("unsupported session format version {version}");
     }
 
-    let id = header
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .context("missing session id")?
-        .to_string();
-    let created_at =
-        header.get("createdAt").and_then(Value::as_i64).context("missing creation time")?;
-    let cwd = header.get("cwd").and_then(Value::as_str).map(str::to_string);
+    let id = header.nonempty_string_at("id").context("missing session id")?;
+    let created_at = header.i64_at("createdAt").context("missing creation time")?;
+    let cwd = header.str_at("cwd").map(str::to_string);
     let mut title = None;
     let mut current_provider = None;
     let mut current_model = None;
     let mut last_usage_sample = None;
-    let mut messages = Vec::new();
-    let mut usage_events = Vec::new();
-    let mut events: Vec<RawSessionEvent> = Vec::new();
+    let mut turns = TurnCollector::new(path.to_str().map(str::to_string), include_events, VERSIONS);
     let mut call_indices = HashMap::new();
 
     for (line_index, line) in lines.enumerate() {
@@ -253,18 +197,16 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
         }
         let event: Value = serde_json::from_str(&line)
             .with_context(|| format!("invalid session record at line {}", line_index + 2))?;
-        let timestamp = event.get("time").and_then(Value::as_i64);
+        let timestamp = event.i64_at("time");
         let event_seq = event
-            .get("seq")
-            .and_then(Value::as_u64)
+            .u64_at("seq")
             .and_then(|value| u32::try_from(value).ok())
             .unwrap_or(sequence(line_index));
+        let event_type = event.str_at("type");
 
-        let assistant_message = if event.get("type").and_then(Value::as_str)
-            == Some("assistant/message")
-        {
-            match event.pointer("/data/message") {
-                Some(message) => (message.get("role").and_then(Value::as_str) == Some("assistant"))
+        let assistant_message = if event_type == Some("assistant/message") {
+            match event.val("/data/message") {
+                Some(message) => (message.str_at("role") == Some("assistant"))
                     .then_some((message, message.get("source"))),
                 None => event
                     .get("data")
@@ -278,28 +220,19 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
         };
 
         if include_events {
-            let event_type = event.get("type").and_then(Value::as_str);
             let parts: Vec<(usize, &Value)> = match event_type {
                 Some("tool/call") => event.get("data").map(|data| (0, data)).into_iter().collect(),
                 Some("assistant/message") => assistant_message
-                    .and_then(|(message, _)| message.get("content"))
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
+                    .map_or(&[][..], |(message, _)| message.slice_at("content"))
+                    .iter()
                     .enumerate()
-                    .filter(|(_, part)| {
-                        part.get("type").and_then(Value::as_str) == Some("tool-call")
-                    })
+                    .filter(|(_, part)| part.str_at("type") == Some("tool-call"))
                     .collect(),
-                Some("tool/result") if event.pointer("/data/message").is_some() => event
-                    .pointer("/data/message/content")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
+                Some("tool/result") if event.val("/data/message").is_some() => event
+                    .slice_at("/data/message/content")
+                    .iter()
                     .enumerate()
-                    .filter(|(_, part)| {
-                        part.get("type").and_then(Value::as_str) == Some("tool-result")
-                    })
+                    .filter(|(_, part)| part.str_at("type") == Some("tool-result"))
                     .collect(),
                 Some("tool/result") => {
                     event.get("data").map(|data| (0, data)).into_iter().collect()
@@ -307,71 +240,46 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                 _ => Vec::new(),
             };
             for (part_index, part) in parts {
-                let context = EventContext {
-                    event_seq: sequence(events.len()),
+                let context = turns.event_context(
                     timestamp,
-                    source_path: path.to_str().map(str::to_string),
-                    source_event_id: Some(format!("line:{}:part:{part_index}", line_index + 1)),
-                    message_seq: messages
-                        .len()
-                        .checked_sub(1)
-                        .and_then(|index| u32::try_from(index).ok()),
-                    parser_version: EVENT_PARSER_VERSION,
-                };
+                    Some(format!("line:{}:part:{part_index}", line_index + 1)),
+                );
                 let is_result = event_type == Some("tool/result");
                 let mut parsed = if is_result {
                     let mut parsed =
                         tool_result_event(context, None, part.get("content").map(value_summary));
                     parsed.tool_call_id = part
-                        .get("toolCallId")
-                        .or_else(|| part.get("callId"))
-                        .or_else(|| event.pointer("/data/message/source/callId"))
-                        .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_string);
-                    parsed.status = match event.pointer("/data/error/code").and_then(Value::as_str)
-                    {
+                        .nonempty_string_at("toolCallId")
+                        .or_else(|| part.nonempty_string_at("callId"))
+                        .or_else(|| event.nonempty_string_at("/data/message/source/callId"));
+                    parsed.status = match event.str_at("/data/error/code") {
                         Some("TOOL_OUTCOME_UNKNOWN") => None,
                         Some("TOOL_NOT_STARTED") => Some("not_started".to_string()),
                         _ => part
-                            .get("isError")
-                            .and_then(Value::as_bool)
+                            .bool_at("isError")
                             .map(|error| if error { "error" } else { "success" }.to_string()),
                     };
                     parsed
                 } else {
-                    let Some(name) = part
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .filter(|name| !name.trim().is_empty())
-                    else {
+                    let Some(name) = part.nonblank_at("name") else {
                         continue;
                     };
                     let args = part
-                        .get("arguments")
-                        .and_then(Value::as_str)
+                        .str_at("arguments")
                         .and_then(|args| serde_json::from_str::<Value>(args).ok());
                     let mut parsed = tool_call_event(context, name.to_string(), args.as_ref());
                     parsed.kind = "tool_call".to_string();
                     parsed.target = None;
-                    parsed.tool_call_id = part
-                        .get("callId")
-                        .or_else(|| part.get("id"))
-                        .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_string);
+                    parsed.tool_call_id =
+                        part.nonempty_string_at("callId").or_else(|| part.nonempty_string_at("id"));
                     let operation = match name {
                         "read" => Some(FileOperation::Read),
                         "edit" | "write" => Some(FileOperation::Write),
                         _ => None,
                     };
-                    if let (Some(operation), Some(file_path)) = (
-                        operation,
-                        args.as_ref()
-                            .and_then(|args| args.get("file_path"))
-                            .and_then(Value::as_str)
-                            .filter(|path| !path.trim().is_empty()),
-                    ) {
+                    if let (Some(operation), Some(file_path)) =
+                        (operation, args.as_ref().and_then(|args| args.nonblank_at("file_path")))
+                    {
                         parsed.kind = if operation == FileOperation::Read {
                             "file_read"
                         } else {
@@ -389,14 +297,10 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                         parsed.kind = "command".to_string();
                         parsed.target = args
                             .as_ref()
-                            .and_then(|args| args.get("command"))
-                            .and_then(Value::as_str)
+                            .and_then(|args| args.str_at("command"))
                             .map(str::to_string);
                         if let Some(command) = parsed.target.as_deref() {
-                            let workdir = args
-                                .as_ref()
-                                .and_then(|args| args.get("workdir"))
-                                .and_then(Value::as_str);
+                            let workdir = args.as_ref().and_then(|args| args.str_at("workdir"));
                             let command_cwd = match workdir {
                                 Some(path) => {
                                     crate::adapters::events::command_directory(cwd.as_deref(), path)
@@ -418,7 +322,7 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                 {
                     let key = (turn, step, call_id.clone());
                     if let Some(&index) = call_indices.get(&key) {
-                        let previous: &mut RawSessionEvent = &mut events[index];
+                        let previous: &mut RawSessionEvent = &mut turns.events[index];
                         let records = serde_json::json!({"records": [previous.attrs_json.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok()), event]});
                         if event_type == Some("tool/call") {
                             parsed.event_seq = previous.event_seq;
@@ -427,43 +331,26 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                         previous.attrs_json = Some(records.to_string());
                         continue;
                     }
-                    call_indices.insert(key, events.len());
+                    call_indices.insert(key, turns.events.len());
                 }
-                events.push(parsed);
+                turns.push_event(parsed);
             }
         }
-        match event.get("type").and_then(Value::as_str) {
+        match event_type {
             Some("request/header") => {
-                current_provider = event
-                    .pointer("/data/header/config/provider")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty())
-                    .map(str::to_string)
-                    .or(current_provider);
-                current_model = event
-                    .pointer("/data/header/config/model")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty())
-                    .map(str::to_string)
-                    .or(current_model);
+                current_provider =
+                    event.nonblank_string_at("/data/header/config/provider").or(current_provider);
+                current_model =
+                    event.nonblank_string_at("/data/header/config/model").or(current_model);
             }
-            Some("user/message")
-                if event.pointer("/data/source/kind").and_then(Value::as_str) == Some("user") =>
-            {
-                if let Some(content) = text_content(event.pointer("/data/content")) {
-                    messages.push(RawMessage {
-                        role: Role::User,
-                        content,
-                        timestamp,
-                        ..Default::default()
-                    });
+            Some("user/message") if event.str_at("/data/source/kind") == Some("user") => {
+                if let Some(content) = text_content(event.val("/data/content")) {
+                    turns.push_message(Role::User, content, timestamp);
                 }
             }
-            Some("assistant/chunk")
-                if event.pointer("/data/chunk/type").and_then(Value::as_str) == Some("usage") =>
-            {
+            Some("assistant/chunk") if event.str_at("/data/chunk/type") == Some("usage") => {
                 if let (Some(usage), Some((turn, step))) =
-                    (event.pointer("/data/chunk/usage"), dsh_turn_step(&event))
+                    (event.val("/data/chunk/usage"), dsh_turn_step(&event))
                 {
                     let usage_event = extract_dsh_usage_event(
                         usage,
@@ -475,7 +362,7 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                         path,
                     );
                     record_dsh_usage_sample(
-                        &mut usage_events,
+                        &mut turns.usage_events,
                         &mut last_usage_sample,
                         turn,
                         step,
@@ -488,24 +375,18 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                     continue;
                 };
                 let content = text_content(message.get("content"));
-                let message_seq = content.as_ref().map(|_| sequence(messages.len()));
+                let message_seq = content.as_ref().map(|_| sequence(turns.messages.len()));
                 let provider = source
-                    .and_then(|source| source.get("provider"))
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty())
-                    .map(str::to_string)
+                    .and_then(|source| source.nonblank_string_at("provider"))
                     .or_else(|| current_provider.clone());
                 let model = source
-                    .and_then(|source| source.get("model"))
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty())
-                    .map(str::to_string)
+                    .and_then(|source| source.nonblank_string_at("model"))
                     .or_else(|| current_model.clone());
                 current_provider.clone_from(&provider);
                 current_model.clone_from(&model);
 
                 if let (Some(usage), Some((turn, step))) =
-                    (event.pointer("/data/usage"), dsh_turn_step(&event))
+                    (event.val("/data/usage"), dsh_turn_step(&event))
                 {
                     let usage_event = extract_dsh_usage_event(
                         usage,
@@ -517,7 +398,7 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                         path,
                     );
                     record_dsh_usage_sample(
-                        &mut usage_events,
+                        &mut turns.usage_events,
                         &mut last_usage_sample,
                         turn,
                         step,
@@ -525,27 +406,17 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                     );
                 }
                 if let Some(content) = content {
-                    messages.push(RawMessage {
-                        role: Role::Assistant,
-                        content,
-                        timestamp,
-                        ..Default::default()
-                    });
+                    turns.push_message(Role::Assistant, content, timestamp);
                 }
             }
             Some("session/title") => {
-                title = event
-                    .pointer("/data/title")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty())
-                    .map(str::to_string)
-                    .or(title);
+                title = event.nonblank_string_at("/data/title").or(title);
             }
             _ => {}
         }
     }
 
-    Ok(ParsedDshSession { id, cwd, created_at, title, messages, usage_events, events })
+    Ok(ParsedDshSession { id, cwd, created_at, title, turns })
 }
 
 fn open_dsh_log(path: &Path) -> Result<Box<dyn BufRead>> {
@@ -564,9 +435,8 @@ fn text_content(value: Option<&Value>) -> Option<String> {
     let content = value?
         .as_array()?
         .iter()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .filter(|text| !text.trim().is_empty())
+        .filter(|part| part.str_at("type") == Some("text"))
+        .filter_map(|part| part.nonblank_at("text"))
         .collect::<Vec<_>>()
         .join("\n");
     (!content.is_empty()).then_some(content)
@@ -629,8 +499,8 @@ fn record_dsh_usage_sample(
 
 fn dsh_turn_step(event: &Value) -> Option<(u32, u32)> {
     Some((
-        u32::try_from(event.pointer("/data/turn")?.as_u64()?).ok()?,
-        u32::try_from(event.pointer("/data/step")?.as_u64()?).ok()?,
+        u32::try_from(event.u64_at("/data/turn")?).ok()?,
+        u32::try_from(event.u64_at("/data/step")?).ok()?,
     ))
 }
 

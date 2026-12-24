@@ -25,41 +25,21 @@ use crate::types::{
     RawSessionEvent, RawUsageEvent, Role, ThreadRole,
 };
 
-pub(crate) struct ClaudeCodeAdapter;
-
 pub(super) const USAGE_PARSER_VERSION: u32 = 8;
 event_version!(11);
 const METADATA_PARSER_VERSION: u32 = 6;
 
-impl SourceAdapter for ClaudeCodeAdapter {
-    fn id(&self) -> &str {
-        "claude-code"
-    }
-    fn label(&self) -> &str {
-        "CC"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("claude", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("claude", prompt))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        settings: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(ClaudeCodeAdapter {
+    id: "claude-code",
+    label: "CC",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("claude", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("claude", prompt)),
+    scan(context, settings) {
         let (roots, missing) = resolve_claude_roots_for_sync()?;
         scan_roots_for_sync_output(&roots, &missing, context, settings, "claude-code")
     }
-}
+});
 
 fn resolve_claude_dirs() -> anyhow::Result<Vec<PathBuf>> {
     let (roots, _) = resolve_claude_roots_for_sync()?;

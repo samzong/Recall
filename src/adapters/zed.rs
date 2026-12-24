@@ -25,39 +25,11 @@ const USAGE_PARSER_VERSION: u32 = 2;
 event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 2;
 
-pub(crate) struct ZedAdapter;
-
-impl SourceAdapter for ZedAdapter {
-    fn id(&self) -> &str {
-        "zed"
-    }
-
-    fn label(&self) -> &str {
-        "ZED"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
-        if force {
-            return Ok(SyncScanOutput::from_sessions(
-                scan_database(&database_path()?, None, None, true)?.sessions,
-            ));
-        }
-        Ok(scan_database(&database_path()?, Some(context), since_ts, include_events)?.into())
-    }
-
-    fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
-        None
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
+adapter_spec!(ZedAdapter {
+    id: "zed",
+    label: "ZED",
+    usage_version: USAGE_PARSER_VERSION,
+    start: |prompt| {
         let mut url = String::from("zed://agent?prompt=");
         for byte in prompt.bytes() {
             if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
@@ -67,8 +39,16 @@ impl SourceAdapter for ZedAdapter {
             }
         }
         Some(ResumeCommand { program: "zed".into(), args: vec![url] })
+    },
+    scan(context, ScanSettings { since_ts, include_events, force }) {
+        if force {
+            return Ok(SyncScanOutput::from_sessions(
+                scan_database(&database_path()?, None, None, true)?.sessions,
+            ));
+        }
+        Ok(scan_database(&database_path()?, Some(context), since_ts, include_events)?.into())
     }
-}
+});
 
 fn database_path() -> Result<PathBuf> {
     let data = crate::dirs::data_local_dir().context("cannot determine Zed data directory")?;

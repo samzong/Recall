@@ -9,54 +9,39 @@ use walkdir::WalkDir;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{
-    EventContext, shell_file_evidence, tool_call_event, tool_result_event, value_summary,
+    shell_file_evidence, tool_call_event, tool_result_event, value_summary,
 };
-use crate::adapters::file_scan::{self, FileMetadataSnapshot, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
+use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
+use crate::adapters::json_util::{ValueExt, jsonl_indexed};
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    InventoryIssue, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
-    SyncScanOutput, first_timestamp,
+    InventoryIssue, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    TurnCollector,
 };
 use crate::types::{FileEvidence, FileOperation, RawUsageEvent, Role};
 
 const USAGE_PARSER_VERSION: u32 = 2;
 event_version!(1);
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
 
-pub(crate) struct DroidAdapter;
-
-impl SourceAdapter for DroidAdapter {
-    fn id(&self) -> &str {
-        "droid"
-    }
-
-    fn label(&self) -> &str {
-        "DR"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("droid", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("droid", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(DroidAdapter {
+    id: "droid",
+    label: "DR",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("droid", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("droid", prompt)),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let Some(sessions_dir) = resolve_sessions_dir() else {
             return Ok(file_scan::reconcile::unavailable_scan_output(context));
         };
         scan_droid_for_sync_output(&sessions_dir, context, since_ts, include_events, force)
     }
-}
+});
 
 pub(crate) fn scan_droid_for_sync_output(
     sessions_dir: &Path,
@@ -207,26 +192,10 @@ fn settings_path(jsonl: &Path) -> PathBuf {
     jsonl.with_file_name(format!("{stem}.settings.json"))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct DroidSessionSnapshot {
-    jsonl: FileMetadataSnapshot,
-    settings: Option<FileMetadataSnapshot>,
-}
-
 fn droid_session_snapshot(
     entry: &FileScanEntry,
-) -> Option<file_scan::FileScanSnapshot<DroidSessionSnapshot>> {
-    let jsonl = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-    let settings = file_scan::file_metadata_snapshot(&settings_path(&entry.stat_target));
-    let settings_mtime = settings.as_ref().and_then(FileMetadataSnapshot::mtime_ms);
-    let effective_mtime_ms = match (jsonl.mtime_ms()?, settings_mtime) {
-        (jsonl_mtime, Some(settings_mtime)) => jsonl_mtime.max(settings_mtime),
-        (jsonl_mtime, None) => jsonl_mtime,
-    };
-    Some(file_scan::FileScanSnapshot::new(
-        effective_mtime_ms,
-        DroidSessionSnapshot { jsonl, settings },
-    ))
+) -> Option<file_scan::FileScanSnapshot<spec::MultiFileFingerprint>> {
+    spec::primary_and_sidecars_snapshot(&entry.stat_target, [settings_path(&entry.stat_target)])
 }
 
 fn parse_droid_session_file(
@@ -242,14 +211,7 @@ fn parse_droid_session_file_impl(
     mtime_ms: i64,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
-    let file = fs::File::open(&entry.stat_target)?;
-    let reader = std::io::BufReader::new(file);
-    let lines =
-        reader.lines().enumerate().map(|(index, line)| {
-            line.map(|value| {
-                if index == 0 { value.trim_start_matches('\u{feff}').to_string() } else { value }
-            })
-        });
+    let reader = std::io::BufReader::new(fs::File::open(&entry.stat_target)?);
     let settings = read_settings(&settings_path(&entry.stat_target));
     let usage_available = matches!(settings, Ok(Some(_)));
     let settings = settings.unwrap_or_else(|error| {
@@ -257,7 +219,7 @@ fn parse_droid_session_file_impl(
         None
     });
     let mut session = parse_droid_jsonl(
-        lines,
+        reader.lines(),
         entry.session_id.clone(),
         mtime_ms,
         entry.stat_target.to_str().map(str::to_string),
@@ -293,13 +255,9 @@ fn settings_meta_from_value(value: &Value, source_path: Option<String>) -> Optio
     if !value.is_object() {
         return None;
     }
-    let model = value
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|model| !model.is_empty())
-        .map(str::to_string);
-    let duration_minutes = json_i64(value.get("assistantActiveTimeMs"))
+    let model = value.trimmed_string_at("model");
+    let duration_minutes = value
+        .ts_at("assistantActiveTimeMs")
         .filter(|ms| *ms > 0)
         .and_then(|ms| u32::try_from(ms / 60_000).ok());
     let usage = value.get("tokenUsage").cloned().filter(Value::is_object);
@@ -314,91 +272,52 @@ fn parse_droid_jsonl(
     settings: Option<&SettingsMeta>,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
-    let mut messages = Vec::new();
-    let mut events = Vec::new();
+    let mut turns = TurnCollector::new(source_path, include_events, VERSIONS);
     let mut directory = None;
     let mut custom_title = None;
     let mut started_meta = None;
+    let record_ts = |r: &Value| r.rfc3339_at("timestamp").or_else(|| r.ts_at("timestamp"));
 
     for item in jsonl_indexed(lines) {
         let (line_index, record) = item?;
-        match record.get("type").and_then(Value::as_str).unwrap_or("") {
+        match record.str_at("type").unwrap_or("") {
             "session_start" => {
-                if directory.is_none() {
-                    directory = record
-                        .get("cwd")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|cwd| !cwd.is_empty())
-                        .map(str::to_string);
-                }
-                if custom_title.is_none() {
-                    custom_title = record
-                        .get("sessionTitle")
-                        .or_else(|| record.get("title"))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|title| !title.is_empty())
-                        .map(str::to_string);
-                }
-                if started_meta.is_none() {
-                    started_meta = rfc3339_ms(record.get("timestamp"))
-                        .or_else(|| json_i64(record.get("timestamp")));
-                }
+                directory = directory.or_else(|| record.trimmed_string_at("cwd"));
+                custom_title = custom_title.or_else(|| {
+                    record
+                        .trimmed_string_at("sessionTitle")
+                        .or_else(|| record.trimmed_string_at("title"))
+                });
+                started_meta = started_meta.or_else(|| record_ts(&record));
             }
             "message" => {
+                let ts = record_ts(&record);
                 if include_events {
-                    for (part_index, part) in record
-                        .pointer("/message/content")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .enumerate()
+                    let record_id = record.str_at("id").unwrap_or("");
+                    for (part_index, part) in record.slice_at("/message/content").iter().enumerate()
                     {
-                        let context = EventContext {
-                            event_seq: crate::adapters::sequence(events.len()),
-                            timestamp: rfc3339_ms(record.get("timestamp"))
-                                .or_else(|| json_i64(record.get("timestamp"))),
-                            source_path: source_path.clone(),
-                            source_event_id: Some(format!(
-                                "{}:line:{line_index}:part:{part_index}",
-                                record.get("id").and_then(Value::as_str).unwrap_or("")
-                            )),
-                            message_seq: messages
-                                .len()
-                                .checked_sub(1)
-                                .and_then(|index| u32::try_from(index).ok()),
-                            parser_version: EVENT_PARSER_VERSION,
-                        };
-                        let mut event = match part.get("type").and_then(Value::as_str) {
+                        let context = turns.event_context(
+                            ts,
+                            Some(format!("{record_id}:line:{line_index}:part:{part_index}")),
+                        );
+                        let mut event = match part.str_at("type") {
                             Some("tool_use") => {
-                                let Some(name) = part
-                                    .get("name")
-                                    .and_then(Value::as_str)
-                                    .filter(|name| !name.trim().is_empty())
-                                else {
+                                let Some(name) = part.nonblank_at("name") else {
                                     continue;
                                 };
                                 let args = part.get("input");
                                 let mut event = tool_call_event(context, name.to_string(), args);
                                 event.kind = "tool_call".to_string();
                                 event.target = None;
-                                event.tool_call_id = part
-                                    .get("id")
-                                    .and_then(Value::as_str)
-                                    .filter(|id| !id.is_empty())
-                                    .map(str::to_string);
+                                event.tool_call_id = part.nonempty_string_at("id");
                                 let operation = match name {
                                     "Read" => Some(FileOperation::Read),
                                     "Edit" | "Create" => Some(FileOperation::Write),
                                     _ => None,
                                 };
-                                if let (Some(operation), Some(path)) = (
-                                    operation,
-                                    args.and_then(|args| args.get("file_path"))
-                                        .and_then(Value::as_str)
-                                        .filter(|path| !path.trim().is_empty()),
-                                ) {
+                                if let (Some(operation), Some(path)) =
+                                    (operation, args.and_then(|args| args.nonblank_at("file_path")))
+                                {
                                     event.kind = if operation == FileOperation::Read {
                                         "file_read"
                                     } else {
@@ -415,8 +334,7 @@ fn parse_droid_jsonl(
                                 if name == "Execute" {
                                     event.kind = "command".to_string();
                                     event.target = args
-                                        .and_then(|args| args.get("command"))
-                                        .and_then(Value::as_str)
+                                        .and_then(|args| args.str_at("command"))
                                         .map(str::to_string);
                                     if let Some(command) = event.target.as_deref() {
                                         let (files, status) =
@@ -433,72 +351,47 @@ fn parse_droid_jsonl(
                                     None,
                                     part.get("content").map(value_summary),
                                 );
-                                event.tool_call_id = part
-                                    .get("tool_use_id")
-                                    .and_then(Value::as_str)
-                                    .filter(|id| !id.is_empty())
-                                    .map(str::to_string);
-                                event.status =
-                                    part.get("is_error").and_then(Value::as_bool).map(|error| {
-                                        if error { "error" } else { "success" }.to_string()
-                                    });
+                                event.tool_call_id = part.nonempty_string_at("tool_use_id");
+                                event.status = part.bool_at("is_error").map(|error| {
+                                    if error { "error" } else { "success" }.to_string()
+                                });
                                 event
                             }
                             _ => continue,
                         };
                         event.attrs_json = Some(record.to_string());
-                        events.push(event);
+                        turns.push_event(event);
                     }
                 }
-                let role = match record.pointer("/message/role").and_then(Value::as_str) {
+                let role = match record.str_at("/message/role") {
                     Some("user") => Role::User,
                     Some("assistant") => Role::Assistant,
                     _ => continue,
                 };
-                let content = extract_text(record.pointer("/message/content"));
-                if content.is_empty() {
-                    continue;
-                }
-                messages.push(RawMessage {
-                    role,
-                    content,
-                    timestamp: rfc3339_ms(record.get("timestamp"))
-                        .or_else(|| json_i64(record.get("timestamp"))),
-                    ..Default::default()
-                });
+                turns.push_message(role, extract_text(record.val("/message/content")), ts);
             }
             _ => {}
         }
     }
 
-    let usage_events = settings
-        .as_ref()
-        .and_then(|meta| {
-            extract_settings_usage(
-                meta,
-                &session_id,
-                mtime_ms,
-                messages.last().and_then(|message| message.timestamp),
-            )
-        })
-        .into_iter()
-        .collect::<Vec<_>>();
+    if let Some(meta) = settings
+        && let Some(usage) = extract_settings_usage(
+            meta,
+            &session_id,
+            mtime_ms,
+            turns.messages.last().and_then(|message| message.timestamp),
+        )
+    {
+        turns.push_usage(usage);
+    }
 
-    if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
+    let Some(mut session) =
+        turns.into_session(session_id, directory, started_meta, mtime_ms, Some(mtime_ms), None)
+    else {
         return Ok(None);
-    }
-
-    let started_at =
-        first_timestamp(started_meta, &messages, &usage_events, &events).unwrap_or(mtime_ms);
-    let mut session =
-        RawSession::search_only(session_id, directory, started_at, Some(mtime_ms), None, messages);
-    session.source_file_path = source_path;
+    };
     session.custom_title = custom_title;
-    session.duration_minutes = settings.as_ref().and_then(|meta| meta.duration_minutes);
-    session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
-    if include_events {
-        session = session.with_events(events, EVENT_PARSER_VERSION);
-    }
+    session.duration_minutes = settings.and_then(|meta| meta.duration_minutes);
     Ok(Some(session))
 }
 
@@ -512,14 +405,15 @@ fn extract_text(content: Option<&Value>) -> String {
     let Some(parts) = content.as_array() else {
         return String::new();
     };
-    let text = parts
+    parts
         .iter()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .filter(|part| part.str_at("type") == Some("text"))
+        .filter_map(|part| part.str_at("text"))
         .filter(|text| !text.trim_start().starts_with("<system"))
         .collect::<Vec<_>>()
-        .join("\n");
-    text.trim().to_string()
+        .join("\n")
+        .trim()
+        .to_string()
 }
 
 fn extract_settings_usage(

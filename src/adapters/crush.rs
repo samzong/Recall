@@ -22,8 +22,6 @@ event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 1;
 const MS_THRESHOLD: i64 = 1_000_000_000_000;
 
-pub(crate) struct CrushAdapter;
-
 #[derive(Debug, Deserialize)]
 struct ProjectList {
     #[serde(default)]
@@ -55,28 +53,12 @@ struct MessageRow {
     created_at: i64,
 }
 
-impl SourceAdapter for CrushAdapter {
-    fn id(&self) -> &str {
-        "crush"
-    }
-
-    fn label(&self) -> &str {
-        "CR"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("crush", &["--session", source_id]))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(CrushAdapter {
+    id: "crush",
+    label: "CR",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("crush", &["--session", id])),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         if force {
             return Ok(SyncScanOutput::from_sessions(
                 scan_projects(&load_projects()?, None, None, true)?.sessions,
@@ -84,7 +66,7 @@ impl SourceAdapter for CrushAdapter {
         }
         Ok(scan_projects(&load_projects()?, Some(context), since_ts, include_events)?.into())
     }
-}
+});
 
 fn load_projects() -> anyhow::Result<Vec<ProjectRef>> {
     load_projects_from(resolve_projects_json())

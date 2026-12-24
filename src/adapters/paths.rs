@@ -84,6 +84,58 @@ fn expand_user_path(raw: &str) -> Option<PathBuf> {
     Some(PathBuf::from(raw))
 }
 
+pub(crate) fn resolve_env_or_home_dir(
+    envs: &[(&str, &str)],
+    home_rel: &str,
+    missing_message: &str,
+) -> anyhow::Result<Option<PathBuf>> {
+    for &(var, subpath) in envs {
+        if let Some(base) = env_path_dir(var) {
+            let dir = join_optional(base, subpath);
+            if dir.is_dir() {
+                return Ok(Some(dir));
+            }
+            tracing::debug!("{var} not found, {missing_message}");
+            return Ok(None);
+        }
+    }
+    resolve_home_dir(home_rel, missing_message)
+}
+
+pub(crate) fn env_or_home_subdir(
+    envs: &[&str],
+    home_rels: &[&str],
+    subpath: &str,
+) -> Option<PathBuf> {
+    for &var in envs {
+        if let Some(base) = env_path_dir(var) {
+            return existing_dir(join_optional(base, subpath));
+        }
+    }
+    let home = crate::dirs::home_dir()?;
+    home_rels.iter().find_map(|rel| existing_dir(join_optional(home.join(rel), subpath)))
+}
+
+pub(crate) fn xdg_data_subdir(subpath: &str) -> Option<PathBuf> {
+    xdg_data_subdir_from(std::env::var_os("XDG_DATA_HOME"), crate::dirs::home_dir(), subpath)
+}
+
+fn xdg_data_subdir_from(
+    xdg: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+    subpath: &str,
+) -> Option<PathBuf> {
+    let base = xdg
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| home.map(|home| home.join(".local/share")))?;
+    existing_dir(base.join(subpath))
+}
+
+fn join_optional(base: PathBuf, subpath: &str) -> PathBuf {
+    if subpath.is_empty() { base } else { base.join(subpath) }
+}
+
 pub(crate) fn existing_dir(path: PathBuf) -> Option<PathBuf> {
     path.is_dir().then_some(path)
 }
@@ -245,5 +297,33 @@ mod tests {
             }
             assert_eq!(database_path(app, Some(":memory:"), None, home), None);
         }
+    }
+
+    #[test]
+    fn xdg_data_subdir_prefers_absolute_xdg_and_falls_back_to_home() {
+        let root = tempfile::tempdir().unwrap();
+        let xdg = root.path().join("xdg");
+        let home = root.path().join("home");
+        let xdg_sub = xdg.join("muse/sessions");
+        let home_sub = home.join(".local/share/muse/sessions");
+        fs::create_dir_all(&xdg_sub).unwrap();
+        fs::create_dir_all(&home_sub).unwrap();
+        assert_eq!(
+            xdg_data_subdir_from(
+                Some(xdg.as_os_str().to_owned()),
+                Some(home.clone()),
+                "muse/sessions",
+            ),
+            Some(xdg_sub),
+        );
+        assert_eq!(
+            xdg_data_subdir_from(
+                Some(std::ffi::OsString::from("relative/path")),
+                Some(home.clone()),
+                "muse/sessions",
+            ),
+            Some(home_sub.clone()),
+        );
+        assert_eq!(xdg_data_subdir_from(None, Some(home), "muse/sessions"), Some(home_sub));
     }
 }

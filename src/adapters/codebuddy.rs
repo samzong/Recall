@@ -4,23 +4,20 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tracing::debug;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{self, EventContext};
-use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::{json_i64, jsonl_indexed, usage_json_count, usage_json_i64};
-use crate::adapters::paths::{self, resolve_home_dir};
+use crate::adapters::file_scan::FileScanEntry;
+use crate::adapters::json_util::{ValueExt, jsonl_indexed, usage_json_count, usage_json_i64};
+use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
-    first_timestamp, sequence,
+    RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, TurnCollector, sequence,
 };
 use crate::types::{
     FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role,
     ThreadRole,
 };
-
-pub(crate) struct CodeBuddyAdapter;
 
 const SOURCE: &str = "codebuddy";
 const USAGE_PARSER_VERSION: u32 = 2;
@@ -38,74 +35,41 @@ const ENVELOPE_PREFIXES: &[&str] = &[
     "<agent-notification",
 ];
 
-impl SourceAdapter for CodeBuddyAdapter {
-    fn id(&self) -> &str {
-        SOURCE
-    }
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(METADATA_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
 
-    fn label(&self) -> &str {
-        "CB"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("codebuddy", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("codebuddy", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(CodeBuddyAdapter {
+    id: SOURCE,
+    label: "CB",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("codebuddy", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("codebuddy", prompt)),
+    scan(context, settings) {
         let Some(config_dir) = resolve_config_dir()? else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            let mut sessions = Vec::new();
-            for entry in collect_entries(&config_dir) {
-                let Some(mtime_ms) = file_scan::stat_mtime_ms(&entry.stat_target) else {
-                    continue;
-                };
-                sessions.extend(parse_entry(&entry, mtime_ms, true)?);
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
-        Ok(file_scan::run_file_scan_with_options_and_snapshot(
+        Ok(spec::scan_entries(
             context,
-            since_ts,
-            FileScanOptions {
-                stream_sessions: true,
-                usage_parser_version: Some(USAGE_PARSER_VERSION),
-                event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-                metadata_parser_version: Some(METADATA_PARSER_VERSION),
-            },
+            settings,
+            VERSIONS,
             collect_entries(&config_dir),
-            |entry| {
-                let snapshot = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-                Some(file_scan::FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot))
-            },
-            |entry, mtime_ms| parse_entry(&entry, mtime_ms, include_events),
+            spec::single_file_snapshot,
+            |e, m, ev| parse_entry(&e, m, ev),
         )?
         .into())
     }
-}
+});
 
 fn resolve_config_dir() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(dir) = paths::env_path_dir("CODEBUDDY_CONFIG_DIR") {
-        if dir.is_dir() {
-            return Ok(Some(dir));
-        }
-        debug!("CODEBUDDY_CONFIG_DIR not found, skipping CodeBuddy");
-        return Ok(None);
-    }
-    resolve_home_dir(".codebuddy", "~/.codebuddy not found, skipping CodeBuddy")
+    paths::resolve_env_or_home_dir(
+        &[("CODEBUDDY_CONFIG_DIR", "")],
+        ".codebuddy",
+        "skipping CodeBuddy",
+    )
 }
 
 fn collect_entries(config_dir: &Path) -> Vec<FileScanEntry> {
@@ -177,12 +141,7 @@ impl Titles {
             "topic" => (&mut self.topic, "topic"),
             _ => return,
         };
-        if let Some(title) = record
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|title| !is_placeholder_title(title))
-        {
+        if let Some(title) = record.trimmed_at(key).filter(|title| !is_placeholder_title(title)) {
             *slot = Some(title.to_string());
         }
     }
@@ -206,22 +165,16 @@ fn parse_transcript(
     let source_path = path.to_str().map(str::to_string);
     let mut directory = None;
     let mut titles = Titles::default();
-    let mut messages = Vec::new();
-    let mut events = Vec::new();
+    let mut turns = TurnCollector::new(source_path, include_events, VERSIONS);
     let mut usage = UsageCollector::default();
     let mut call_names = HashMap::new();
 
     for item in jsonl_indexed(reader.lines()) {
         let (line_index, record) = item?;
         if directory.is_none() {
-            directory = record
-                .get("cwd")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|cwd| !cwd.is_empty())
-                .map(str::to_string);
+            directory = record.trimmed_string_at("cwd");
         }
-        let record_type = record.get("type").and_then(Value::as_str).unwrap_or("");
+        let record_type = record.str_at("type").unwrap_or("");
         titles.observe(record_type, &record);
         if !matches!(
             record_type,
@@ -229,60 +182,51 @@ fn parse_transcript(
         ) {
             continue;
         }
-        let timestamp = json_i64(record.get("timestamp"));
-        usage.observe(&record, line_index, timestamp.unwrap_or(mtime_ms), source_path.as_deref());
+        let timestamp = record.ts_at("timestamp");
+        usage.observe(
+            &record,
+            line_index,
+            timestamp.unwrap_or(mtime_ms),
+            turns.source_path.as_deref(),
+        );
         if record_type == "model-usage" || is_client_plumbing(&record) {
             continue;
         }
-        let context = EventContext {
-            event_seq: sequence(events.len()),
-            timestamp,
-            source_path: source_path.clone(),
-            source_event_id: Some(
-                record
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map_or_else(|| format!("line:{line_index}"), str::to_string),
-            ),
-            message_seq: messages.len().checked_sub(1).map(sequence),
-            parser_version: EVENT_PARSER_VERSION,
-        };
+        let event_id =
+            record.str_at("id").map_or_else(|| format!("line:{line_index}"), str::to_string);
         match record_type {
             "message" => {
-                let role = match record.get("role").and_then(Value::as_str) {
+                let role = match record.str_at("role") {
                     Some("user") => Role::User,
                     Some("assistant") => Role::Assistant,
                     _ => continue,
                 };
-                let content = message_text(record.get("content"));
-                if !content.is_empty() {
-                    messages.push(RawMessage { role, content, timestamp, ..Default::default() });
-                }
+                turns.push_message(role, message_text(record.get("content")), timestamp);
             }
             "function_call" if include_events => {
+                let context = turns.event_context(timestamp, Some(event_id));
                 if let Some(event) = tool_call_event(&record, context, directory.as_deref()) {
                     if let (Some(id), Some(name)) = (&event.tool_call_id, &event.name) {
                         call_names.insert(id.clone(), name.clone());
                     }
-                    events.push(event);
+                    turns.push_event(event);
                 }
             }
             "function_call_result" if include_events => {
-                events.push(tool_result_event(&record, context, &call_names));
+                let context = turns.event_context(timestamp, Some(event_id));
+                turns.push_event(tool_result_event(&record, context, &call_names));
             }
             _ => {}
         }
     }
 
-    let usage_events = usage.finish();
-    if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
+    turns.usage_events = usage.finish();
+    let Some(mut session) =
+        turns.into_session(session_id, directory, None, mtime_ms, Some(mtime_ms), None)
+    else {
         return Ok(None);
-    }
-    let started_at = first_timestamp(None, &messages, &usage_events, &events).unwrap_or(mtime_ms);
+    };
     let parent = parent_session_id(path);
-    let mut session =
-        RawSession::search_only(session_id, directory, started_at, Some(mtime_ms), None, messages);
-    session.source_file_path = source_path;
     session.custom_title = titles.best();
     let is_subagent = path.parent().and_then(Path::file_name).is_some_and(|dir| dir == "subagents");
     session.thread_role =
@@ -297,10 +241,6 @@ fn parse_transcript(
         })
         .collect();
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
-    session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
-    if include_events {
-        session = session.with_events(events, EVENT_PARSER_VERSION);
-    }
     Ok(Some(session))
 }
 
@@ -308,14 +248,12 @@ fn is_client_plumbing(record: &Value) -> bool {
     let Some(provider_data) = record.get("providerData") else {
         return false;
     };
-    let flag = |key: &str| provider_data.get(key).and_then(Value::as_bool) == Some(true);
-    ["skipRun", "isMeta", "isCompactInternal", "isCompacted", "isSummary"].into_iter().any(flag)
+    ["skipRun", "isMeta", "isCompactInternal", "isCompacted", "isSummary"]
+        .into_iter()
+        .any(|key| provider_data.bool_at(key) == Some(true))
         || provider_data.get("compactType").is_some_and(Value::is_string)
-        || provider_data.get("agent").and_then(Value::as_str) == Some("compact")
-        || provider_data
-            .pointer("/teammateMessage/from")
-            .and_then(Value::as_str)
-            .is_some_and(|from| !from.is_empty())
+        || provider_data.str_at("agent") == Some("compact")
+        || provider_data.nonempty_at("/teammateMessage/from").is_some()
 }
 
 fn message_text(content: Option<&Value>) -> String {
@@ -324,12 +262,9 @@ fn message_text(content: Option<&Value>) -> String {
         Some(Value::Array(items)) => items
             .iter()
             .filter(|item| {
-                matches!(
-                    item.get("type").and_then(Value::as_str),
-                    Some("input_text" | "output_text" | "text")
-                )
+                matches!(item.str_at("type"), Some("input_text" | "output_text" | "text"))
             })
-            .filter_map(|item| item.get("text").and_then(Value::as_str))
+            .filter_map(|item| item.str_at("text"))
             .collect(),
         _ => Vec::new(),
     };
@@ -350,18 +285,9 @@ fn tool_call_event(
     context: EventContext,
     cwd: Option<&str>,
 ) -> Option<RawSessionEvent> {
-    let name = record.get("name").and_then(Value::as_str).filter(|name| !name.is_empty())?;
-    let args = match record.get("arguments") {
-        Some(Value::String(text)) => serde_json::from_str::<Value>(text).ok(),
-        Some(other) => Some(other.clone()),
-        None => None,
-    };
-    let arg = |key: &str| {
-        args.as_ref()
-            .and_then(|args| args.get(key))
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-    };
+    let name = record.nonempty_at("name")?;
+    let args = record.parsed_json_at("arguments");
+    let arg = |key: &str| args.as_ref().and_then(|args| args.nonblank_at(key));
     let mut event = events::tool_call_event(context, name.to_string(), args.as_ref());
     let operation = match name {
         "Read" => Some(FileOperation::Read),
@@ -379,7 +305,7 @@ fn tool_call_event(
         event.files = files;
         event.command_evidence_status = Some(status);
     }
-    event.tool_call_id = call_id(record);
+    event.tool_call_id = record.nonempty_string_at("callId");
     Some(event)
 }
 
@@ -388,31 +314,24 @@ fn tool_result_event(
     context: EventContext,
     call_names: &HashMap<String, String>,
 ) -> RawSessionEvent {
-    let call_id = call_id(record);
+    let call_id = record.nonempty_string_at("callId");
     let name = call_id.as_ref().and_then(|id| call_names.get(id)).cloned();
     let mut event = events::tool_result_event(context, name, output_text(record.get("output")));
-    let raw_response = record.pointer("/providerData/toolResult/rawResponse");
-    event.status = raw_response
-        .and_then(|raw| json_i64(raw.get("exitCode")))
+    event.status = record
+        .ts_at("/providerData/toolResult/rawResponse/exitCode")
         .map(|code| if code == 0 { "success" } else { "error" }.to_string());
     event.tool_call_id = call_id;
     event.attrs_json = Some(record.to_string());
     event
 }
 
-fn call_id(record: &Value) -> Option<String> {
-    record.get("callId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string)
-}
-
 fn output_text(output: Option<&Value>) -> Option<String> {
     let text = match output? {
         Value::String(text) => text.clone(),
         Value::Object(item) => item.get("text").and_then(Value::as_str)?.to_string(),
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| item.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Value::Array(items) => {
+            items.iter().filter_map(|item| item.str_at("text")).collect::<Vec<_>>().join("\n")
+        }
         other => other.to_string(),
     };
     (!text.trim().is_empty()).then_some(text)
@@ -520,17 +439,13 @@ fn usage_event(
     {
         return None;
     }
-    let text = |key: &str| {
-        provider_data
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|text| !text.trim().is_empty())
-            .map(str::to_string)
-    };
-    let model =
-        text("model").or_else(|| text("requestModelId")).unwrap_or_else(|| "unknown".into());
-    let event_key = text("messageId")
-        .or_else(|| record.get("id").and_then(Value::as_str).map(str::to_string))
+    let model = provider_data
+        .nonblank_string_at("model")
+        .or_else(|| provider_data.nonblank_string_at("requestModelId"))
+        .unwrap_or_else(|| "unknown".into());
+    let event_key = provider_data
+        .nonblank_string_at("messageId")
+        .or_else(|| record.str_at("id").map(str::to_string))
         .map_or_else(|| format!("line:{line_index}"), |id| format!("message:{id}"));
     Some(RawUsageEvent {
         model,
