@@ -29,7 +29,7 @@ pub(crate) struct ClaudeCodeAdapter;
 
 pub(super) const USAGE_PARSER_VERSION: u32 = 8;
 event_version!(11);
-const METADATA_PARSER_VERSION: u32 = 7;
+const METADATA_PARSER_VERSION: u32 = 6;
 
 impl SourceAdapter for ClaudeCodeAdapter {
     fn id(&self) -> &str {

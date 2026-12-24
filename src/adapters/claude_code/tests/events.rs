@@ -349,9 +349,10 @@ fn claude_code_event_execution_and_truncation_export_valid_atif_v2() {
     let big_out = format!("Exit code 2\n{}", "b".repeat(5000));
     let lines = [
         serde_json::json!({"type":"user","cwd":"/tmp/repo","truncated":true,"originalBytes":12345,"timestamp":"2026-06-01T10:00:00Z","message":{"role":"user","content":"Run tests"}}),
-        serde_json::json!({"type":"assistant","requestId":"req-e1","timestamp":"2026-06-01T10:00:01Z","message":{"id":"msg_e1","model":"claude-sonnet-4-6","role":"assistant","content":[{"type":"text","text":"Running bash."},{"type":"tool_use","id":"toolu_bash_1","name":"Bash","truncated":true,"originalBytes":6144,"input":{"command":"cargo test"}},{"type":"tool_use","id":"toolu_read_1","name":"Read","input":{"file_path":"log.txt"}}]}}),
+        serde_json::json!({"type":"assistant","requestId":"req-e1","timestamp":"2026-06-01T10:00:01Z","message":{"id":"msg_e1","model":"claude-sonnet-4-6","role":"assistant","content":[{"type":"text","text":"Running bash."},{"type":"tool_use","id":"toolu_bash_1","name":"Bash","truncated":true,"originalBytes":6144,"input":{"command":"cargo test"}},{"type":"tool_use","id":"toolu_read_1","name":"Read","input":{"file_path":"log.txt"}},{"type":"tool_use","id":"toolu_bg_1","name":"Bash","input":{"command":"sleep 300"}}]}}),
         serde_json::json!({"type":"user","timestamp":"2026-06-01T10:00:05Z","toolUseResult":{"stderr":"error[E0425]: missing symbol","persistedOutputSize":9876,"durationMs":4000},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bash_1","is_error":true,"content":big_out}]}}),
         serde_json::json!({"type":"user","timestamp":"2026-06-01T10:00:06Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_read_1","content":"Exit code 9\nplain file content"}]}}),
+        serde_json::json!({"type":"user","timestamp":"2026-06-01T10:00:07Z","toolUseResult":{"timedOutAfterMs":120000,"backgroundTaskId":"bg-1","interrupted":false},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg_1","is_error":false,"content":"Moved to background task bg-1"}]}}),
     ];
     fs::write(
         proj.join("exec-trunc-v44.jsonl"),
@@ -409,6 +410,10 @@ fn claude_code_event_execution_and_truncation_export_valid_atif_v2() {
     assert_eq!(read_action["action_id"], "toolu_read_1");
     assert!(read_action.get("errored").is_none());
     assert!(read_action.get("error").is_none());
+    let bg_action = &agent["step"]["actions"][2];
+    assert_eq!(bg_action["action_id"], "toolu_bg_1");
+    assert_eq!(bg_action["errored"], false);
+    assert!(bg_action.get("error").is_none());
 
     fs::remove_dir_all(&root).unwrap();
 }

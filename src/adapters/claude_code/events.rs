@@ -117,13 +117,15 @@ pub(super) fn collect_claude_content_events(
                     (explicit_err == Some(true)).then_some(summary.as_deref()).flatten(),
                 );
                 let errored = explicit_err == Some(true)
-                    || exit_code.is_some_and(|c| c != 0)
-                    || single_meta.is_some_and(|m| {
-                        m.get("is_error").and_then(Value::as_bool) == Some(true)
-                            || m.get("interrupted").and_then(Value::as_bool) == Some(true)
-                            || m.get("timedOutAfterMs").and_then(Value::as_i64).is_some()
-                            || trimmed_json_str(m.get("error")).is_some()
-                    });
+                    || (explicit_err != Some(false)
+                        && (exit_code.is_some_and(|c| c != 0)
+                            || single_meta.is_some_and(|m| {
+                                m.get("is_error").and_then(Value::as_bool) == Some(true)
+                                    || m.get("interrupted").and_then(Value::as_bool) == Some(true)
+                                    || (m.get("timedOutAfterMs").and_then(Value::as_i64).is_some()
+                                        && trimmed_json_str(m.get("backgroundTaskId")).is_none())
+                                    || trimmed_json_str(m.get("error")).is_some()
+                            })));
                 let error_message = errored
                     .then(|| claude_error_message(item, single_meta, summary.as_deref()))
                     .flatten();
@@ -248,15 +250,14 @@ fn claude_error_message(item: &Value, meta: Option<&Value>, raw: Option<&str>) -
         .or_else(|| raw.map(str::trim).filter(|s| !s.is_empty()))
         .or_else(|| meta.and_then(|m| trimmed_json_str(m.get("returnCodeInterpretation"))));
     if let Some(text) = msg {
-        let mut end = ERROR_MAX_BYTES.min(text.len());
+        if text.len() <= ERROR_MAX_BYTES {
+            return Some(text.to_string());
+        }
+        let mut end = ERROR_MAX_BYTES.saturating_sub('…'.len_utf8()).min(text.len());
         while end > 0 && !text.is_char_boundary(end) {
             end -= 1;
         }
-        return Some(if text.len() <= ERROR_MAX_BYTES {
-            text.to_string()
-        } else {
-            format!("{}…", text[..end].trim_end())
-        });
+        return Some(format!("{}…", text[..end].trim_end()));
     }
     if let Some(ms) = meta.and_then(|m| m.get("timedOutAfterMs").and_then(Value::as_i64)) {
         return Some(format!("Timed out after {ms} ms"));
