@@ -93,3 +93,64 @@ fn cursor_composer_v44_atif_v2_conformance() {
     assert!(steps.iter().any(|s| s["step"]["compaction"]["trigger"] == "limit"
         && s["step"]["compaction"]["summary"].is_string()));
 }
+
+#[test]
+fn cursor_agent_transcript_v44_atif_v2_conformance() {
+    let dir = tempfile::tempdir().unwrap();
+    let (pid, cid) =
+        ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+    let base = dir.path().join("proj/agent-transcripts").join(pid);
+    std::fs::create_dir_all(base.join("subagents")).unwrap();
+    let write_lines = |p: std::path::PathBuf, ls: &[Value]| {
+        std::fs::write(p, ls.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")).unwrap();
+    };
+    write_lines(
+        base.join(format!("{pid}.jsonl")),
+        &[
+            json!({"role":"user","timestamp":"2026-04-14T10:00:00Z","message":{"content":[{"type":"text","text":"delegate"}]}}),
+            json!({"role":"assistant","timestamp":"2026-04-14T10:00:01Z","model":"claude-sonnet-4","message":{"content":[{"type":"text","text":"spawning"},{"type":"tool_use","id":"tr-spawn-1","name":"Task","input":{"prompt":"check"}}]}}),
+        ],
+    );
+    write_lines(
+        base.join("subagents").join(format!("{cid}.jsonl")),
+        &[
+            json!({"role":"user","timestamp":"2026-04-14T10:00:02Z","parentToolCallId":"tr-spawn-1","message":{"content":[{"type":"text","text":"run tests"}]}}),
+            json!({"role":"assistant","timestamp":"2026-04-14T10:00:03Z","responseId":"tr-r1","model":"claude-sonnet-4","message":{"content":[{"type":"text","text":"running"},{"type":"tool_use","id":"tr-sh-1","name":"Shell","startedAt":"2026-04-14T10:00:04Z","input":{"command":"cargo test"}},{"type":"tool_use","id":"tr-sh-2","name":"Shell","startedAt":"2026-04-14T10:00:07Z","input":{"command":"cat missing"}}]}}),
+            json!({"role":"user","timestamp":"2026-04-14T10:00:06Z","message":{"content":[{"type":"tool_result","tool_use_id":"tr-sh-1","is_error":true,"endedAt":"2026-04-14T10:00:06Z","error":"tests failed","content":format!("{}\nExit code: 2", "T".repeat(5000))},{"type":"tool_result","tool_use_id":"tr-sh-2","is_error":true,"endedAt":"2026-04-14T10:00:08Z","content":{"exitCode":1,"output":"short","error":"E".repeat(600)}}]}}),
+            json!({"role":"compaction","timestamp":"2026-04-14T10:00:10Z","trigger":"limit","summary":"Transcript compacted","tokensBefore":50000,"tokensAfter":4000}),
+        ],
+    );
+    let entries = collect_agent_transcript_paths_from_dir(dir.path());
+    assert_eq!(entries.len(), 2);
+    let mut store = Store::open_in_memory().unwrap();
+    for e in entries {
+        let raw =
+            load_transcript(&e.path, &e.session_id, e.directory, None, 1_760_400_010_000, true)
+                .unwrap()
+                .unwrap();
+        store = persist(store, "cursor", raw).unwrap();
+    }
+    let recs = export_and_validate(&store);
+    let ext = "/trajectory/extensions/io.github.recall-org.recall/source_id";
+    let traj = recs.iter().find(|r| r.pointer(ext) == Some(&Value::from(cid))).unwrap();
+    assert_eq!(traj["trajectory"]["parent_reason"], "subagent");
+    assert_eq!(traj["trajectory"]["parent_action_id"], "tr-spawn-1");
+    assert_eq!(traj["trajectory"]["agent"]["model"]["name"], "claude-sonnet-4");
+    let tid = &traj["trajectory_id"];
+    let steps: Vec<_> =
+        recs.iter().filter(|r| r["type"] == "step" && &r["trajectory_id"] == tid).collect();
+    let s1 = steps.iter().find(|s| s["step"]["metrics"]["response_id"] == "tr-r1").unwrap();
+    let (a1, a2) = (&s1["step"]["actions"][0], &s1["step"]["actions"][1]);
+    assert_eq!(s1["step"]["model"]["name"], "claude-sonnet-4");
+    assert_eq!(a1["canonical"]["shell_command"]["exit_code"], 2);
+    assert!(a1["start_time"].is_string() && a1["end_time"].is_string());
+    assert_eq!(a1["errored"], true);
+    assert_eq!(a1["error"]["message"], "tests failed");
+    let ob = a1.pointer("/modified_fields/output/truncation/original_bytes");
+    assert!(ob.and_then(Value::as_u64).unwrap() >= 5000);
+    assert_eq!(a2["canonical"]["shell_command"]["exit_code"], 1);
+    assert!(a2["error"]["message"].as_str().unwrap().ends_with('…'));
+    assert!(a2.pointer("/modified_fields/output/truncation").is_none());
+    assert!(steps.iter().any(|s| s["step"]["compaction"]["trigger"] == "limit"
+        && s["step"]["compaction"]["summary"].is_string()));
+}
