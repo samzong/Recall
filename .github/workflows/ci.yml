@@ -83,6 +83,11 @@ jobs:
       - if: needs.plan.outputs.mode == 'full'
         run: rustup toolchain install --no-self-update
       - if: needs.plan.outputs.mode == 'full'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: governance-doc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: needs.plan.outputs.mode == 'full'
         uses: ./.github/actions/quality-tools
       - if: needs.plan.outputs.mode == 'full'
         run: cargo metadata --locked --format-version 1 > /dev/null
@@ -125,13 +130,28 @@ jobs:
             sleep 0.1
           done
           XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user --version
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: python3 scripts/run-tests --print-hash
       - run: cargo test --locked --workspace --doc
       - &build
         run: cargo build --locked --workspace
       - run: python3 scripts/check-contracts target/debug/recall
+
+  clippy:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: *strict
+    steps:
+      - *checkout
+      - *assert-ref
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: native-d0
+          save-if: false
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   macos:
     needs: plan
@@ -177,6 +197,10 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["rust-version"])')
           rustup toolchain install "$version" --profile minimal --no-self-update
           echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: msrv-check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --locked --workspace --all-targets
       - run: cargo check --locked --workspace --all-targets --all-features
 
@@ -190,7 +214,7 @@ jobs:
 
   merge-gate:
     if: always()
-    needs: [plan, governance, msrv, linux, macos, windows, rehearsal]
+    needs: [plan, governance, clippy, msrv, linux, macos, windows, rehearsal]
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -211,10 +235,10 @@ jobs:
                 $input_ref == ""
                 and ($event == "pull_request" or ($event == "push" and $ref == "refs/heads/main"))
                 and .plan.outputs.rehearsal == "false"
-                and ([.linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
+                and ([.clippy, .linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
               else
                 .plan.outputs.mode == "full"
-                and ([.linux, .macos, .windows, .msrv] | all(.result == "success"))
+                and ([.clippy, .linux, .macos, .windows, .msrv] | all(.result == "success"))
                 and (
                   if $event == "pull_request" and $input_ref == "" and .plan.outputs.rehearsal == "true" then
                     .rehearsal.result == "success"
