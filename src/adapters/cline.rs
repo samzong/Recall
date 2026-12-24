@@ -19,9 +19,12 @@ use tracing::debug;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{self, EventContext};
-use crate::adapters::file_scan::{self, FileScanEntry};
+#[cfg(test)]
+use crate::adapters::file_scan;
+use crate::adapters::file_scan::FileScanEntry;
 use crate::adapters::json_util;
 use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
     SyncScanResult, first_timestamp,
@@ -33,73 +36,57 @@ pub(super) const METADATA_PARSER_VERSION: u32 = 1;
 
 const CLINE_EXTENSION_ID: &str = "saoudrizwan.claude-dev";
 
-pub(crate) struct ClineAdapter;
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(METADATA_PARSER_VERSION),
+    metadata_requires_events: true,
+    buffered: true,
+};
 
-impl SourceAdapter for ClineAdapter {
-    fn id(&self) -> &str {
-        "cline"
-    }
-
-    fn label(&self) -> &str {
-        "CL"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        cli_store::resume_command(source_id)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
-        if force {
-            return Ok(SyncScanOutput::from_sessions(append_cli_store_sessions(scan_task_dirs(
-                &resolve_tasks_dirs(),
-                TaskDialect::Cline,
-            )?)?));
+adapter_spec!(ClineAdapter {
+    id: "cline",
+    label: "CL",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| cli_store::resume_command(id),
+    scan(context, settings) {
+        let mut result =
+            scan_task_dirs_at(&resolve_tasks_dirs(), context, settings, TaskDialect::Cline)?;
+        if settings.force {
+            return Ok(SyncScanOutput::from_sessions(append_cli_store_sessions(result.sessions)?));
         }
-        let mut result = scan_task_dirs_for_sync(
-            &resolve_tasks_dirs(),
-            context,
-            since_ts,
-            include_events,
-            TaskDialect::Cline,
-        )?;
         let covered = legacy::ids_covered_by_plugin(context, &result.sessions);
         legacy::merge_scan_results(
             &mut result,
-            cli_store::scan_for_sync(context, since_ts, &covered, include_events)?,
+            cli_store::scan_for_sync(
+                context,
+                settings.since_ts,
+                &covered,
+                settings.include_events,
+            )?,
         );
         Ok(result.into())
     }
-}
+});
 
+#[cfg(test)]
 pub(crate) fn scan_task_dirs(
     tasks_dirs: &[PathBuf],
     dialect: TaskDialect,
 ) -> anyhow::Result<Vec<RawSession>> {
-    let mut sessions = Vec::new();
-    for entry in legacy::collect_all_entries(tasks_dirs) {
-        let Some(snapshot) = legacy::task_snapshot(&entry) else {
-            continue;
-        };
-        let observed = entry.clone();
-        let raw = parse_cline_task(entry, snapshot.effective_mtime_ms(), dialect)?;
-        if legacy::task_snapshot(&observed).as_ref() != Some(&snapshot) {
-            continue;
-        }
-        if let Some(raw) = raw {
-            sessions.push(raw);
-        }
-    }
-    Ok(sessions)
+    Ok(scan_task_dirs_at(
+        tasks_dirs,
+        &AdapterSyncContext::empty_for_test(match dialect {
+            TaskDialect::Cline => "cline",
+            TaskDialect::Roo => "roo",
+        }),
+        ScanSettings::FULL,
+        dialect,
+    )?
+    .sessions)
 }
 
+#[cfg(test)]
 pub(crate) fn scan_task_dirs_for_sync(
     tasks_dirs: &[PathBuf],
     context: &AdapterSyncContext,
@@ -107,20 +94,30 @@ pub(crate) fn scan_task_dirs_for_sync(
     include_events: bool,
     dialect: TaskDialect,
 ) -> anyhow::Result<SyncScanResult> {
-    let entries = legacy::collect_all_entries(tasks_dirs);
-    let effective_since = if include_events || context.is_usage_only() { None } else { since_ts };
-    file_scan::run_file_scan_with_options_and_snapshot(
+    scan_task_dirs_at(
+        tasks_dirs,
         context,
-        effective_since,
-        file_scan::FileScanOptions {
-            usage_parser_version: Some(USAGE_PARSER_VERSION),
-            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-            metadata_parser_version: include_events.then_some(METADATA_PARSER_VERSION),
-            ..Default::default()
-        },
-        entries,
+        ScanSettings { since_ts, include_events, force: false },
+        dialect,
+    )
+}
+
+pub(crate) fn scan_task_dirs_at(
+    tasks_dirs: &[PathBuf],
+    context: &AdapterSyncContext,
+    mut settings: ScanSettings,
+    dialect: TaskDialect,
+) -> anyhow::Result<SyncScanResult> {
+    if settings.force || settings.include_events || context.is_usage_only() {
+        settings.since_ts = None;
+    }
+    spec::scan_entries(
+        context,
+        settings,
+        VERSIONS,
+        legacy::collect_all_entries(tasks_dirs),
         legacy::task_snapshot,
-        |entry, mtime_ms| parse_cline_task(entry, mtime_ms, dialect),
+        |entry, mtime_ms, _| parse_cline_task(entry, mtime_ms, dialect),
     )
 }
 

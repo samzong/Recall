@@ -10,6 +10,8 @@ use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{self, EventContext};
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms};
+use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SourceObservation,
     SyncScanOutput, SyncScanResult, first_timestamp, last_timestamp,
@@ -20,56 +22,37 @@ use crate::types::{CommandEvidenceStatus, FileEvidence, FileOperation, RawSessio
 event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 1;
 
-pub(crate) struct KiroAdapter;
+const VERSIONS: ScanVersions = ScanVersions {
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(METADATA_PARSER_VERSION),
+    buffered: true,
+    ..ScanVersions::EMPTY
+};
 
-impl SourceAdapter for KiroAdapter {
-    fn id(&self) -> &str {
-        "kiro-cli"
-    }
-    fn label(&self) -> &str {
-        "KIRO"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("kiro-cli", &["chat", "--resume-id", source_id]))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
-        if force {
-            let mut sessions = scan_file_sessions();
-            let covered = covered_ids(&sessions);
-            for session in scan_sqlite_sessions() {
-                if covered_contains(&covered, &session.source_id) {
-                    continue;
-                }
-                sessions.push(session);
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
+adapter_spec!(KiroAdapter {
+    id: "kiro-cli",
+    label: "KIRO",
+    resume: |id| Some(ResumeCommand::new("kiro-cli", &["chat", "--resume-id", id])),
+    scan(context, settings) {
         let mut result = if let Some(sessions_dir) = resolve_sessions_dir() {
-            file_scan::run_file_scan_with_options_and_snapshot(
+            spec::scan_entries(
                 context,
-                since_ts,
-                file_scan::FileScanOptions {
-                    event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-                    metadata_parser_version: Some(METADATA_PARSER_VERSION),
-                    ..Default::default()
-                },
+                settings,
+                VERSIONS,
                 collect_file_entries(&sessions_dir),
                 kiro_file_snapshot,
-                |entry, mtime| parse_kiro_file_entry(&entry, mtime),
+                |entry, mtime, _| parse_kiro_file_entry(&entry, mtime),
             )?
         } else {
             SyncScanResult::default()
         };
-
-        let paths = context.session_paths().cloned().collect::<Vec<_>>();
-        reconcile_file_source_ids(&mut result.sessions, &paths);
-        let mut covered = covered_for_sqlite(&result.sessions, &result.observations, &paths);
+        let mut covered = if settings.force {
+            covered_ids(&result.sessions)
+        } else {
+            let paths = context.session_paths().cloned().collect::<Vec<_>>();
+            reconcile_file_source_ids(&mut result.sessions, &paths);
+            covered_for_sqlite(&result.sessions, &result.observations, &paths)
+        };
         for session in scan_sqlite_sessions() {
             if covered_contains(&covered, &session.source_id) {
                 continue;
@@ -81,21 +64,10 @@ impl SourceAdapter for KiroAdapter {
         }
         Ok(result.into())
     }
-}
-
-fn resolve_kiro_home() -> Option<PathBuf> {
-    if let Ok(raw) = std::env::var("KIRO_HOME") {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
-    }
-    crate::dirs::home_dir().map(|home| home.join(".kiro"))
-}
+});
 
 fn resolve_sessions_dir() -> Option<PathBuf> {
-    let dir = resolve_kiro_home()?.join("sessions");
-    if dir.is_dir() { Some(dir) } else { None }
+    paths::env_or_home_subdir(&["KIRO_HOME"], &[".kiro"], "sessions")
 }
 
 fn kiro_db_path() -> Option<PathBuf> {
@@ -106,28 +78,6 @@ fn kiro_db_path() -> Option<PathBuf> {
         }
     }
     crate::dirs::data_dir().map(|data_dir| data_dir.join("kiro-cli/data.sqlite3"))
-}
-
-fn scan_file_sessions() -> Vec<RawSession> {
-    let Some(sessions_dir) = resolve_sessions_dir() else {
-        return Vec::new();
-    };
-    let mut sessions = Vec::new();
-    for entry in collect_file_entries(&sessions_dir) {
-        let Some(snapshot) = kiro_file_snapshot(&entry) else {
-            continue;
-        };
-        let parsed = parse_kiro_file_entry(&entry, snapshot.effective_mtime_ms());
-        if kiro_file_snapshot(&entry).as_ref() != Some(&snapshot) {
-            continue;
-        }
-        match parsed {
-            Ok(Some(session)) => sessions.push(session),
-            Ok(None) => {}
-            Err(error) => warn!("failed to parse kiro session: {error}"),
-        }
-    }
-    sessions
 }
 
 fn collect_file_entries(sessions_dir: &Path) -> Vec<FileScanEntry> {
@@ -211,19 +161,14 @@ fn collect_v3_entries(sessions_dir: &Path, entries: &mut Vec<FileScanEntry>) {
 
 fn kiro_file_snapshot(
     entry: &FileScanEntry,
-) -> Option<file_scan::FileScanSnapshot<Vec<Option<file_scan::FileMetadataSnapshot>>>> {
-    let primary = file_scan::file_metadata_snapshot(&entry.stat_target)?;
+) -> Option<file_scan::FileScanSnapshot<spec::MultiFileFingerprint>> {
     let sidecar_path =
         if entry.stat_target.file_name().and_then(|name| name.to_str()) == Some("messages.jsonl") {
             entry.stat_target.parent()?.join("session.json")
         } else {
             entry.stat_target.with_extension("json")
         };
-    let sidecar = file_scan::file_metadata_snapshot(&sidecar_path);
-    let effective_mtime = primary
-        .mtime_ms()?
-        .max(sidecar.as_ref().and_then(file_scan::FileMetadataSnapshot::mtime_ms).unwrap_or(0));
-    Some(file_scan::FileScanSnapshot::new(effective_mtime, vec![Some(primary), sidecar]))
+    spec::primary_and_sidecars_snapshot(&entry.stat_target, [sidecar_path])
 }
 
 fn parse_kiro_file_entry(

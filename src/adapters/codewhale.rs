@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions, FileScanSnapshot};
+use crate::adapters::file_scan::{self, FileScanEntry, FileScanSnapshot};
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
     AdapterSyncContext, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, SyncScanResult,
     paths,
@@ -16,52 +17,24 @@ mod tests;
 
 const PARSER_VERSION: u32 = 1;
 event_version!(1);
-pub(crate) struct CodeWhaleAdapter;
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(PARSER_VERSION),
+    metadata_requires_events: true,
+    ..ScanVersions::EMPTY
+};
 
-impl SourceAdapter for CodeWhaleAdapter {
-    fn id(&self) -> &str {
-        "codewhale"
+adapter_spec!(CodeWhaleAdapter {
+    id: "codewhale",
+    label: "CWH",
+    usage_version: PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("codewhale", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("codewhale", prompt)),
+    scan(context, settings) {
+        Ok(scan_roots(&resolve_roots()?, context, settings)?.into())
     }
-
-    fn label(&self) -> &str {
-        "CWH"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("codewhale", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("codewhale", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
-        if force {
-            let mut sessions = Vec::new();
-            for entry in collect_entries(&resolve_roots()?)? {
-                let Some(before) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
-                    continue;
-                };
-                if let Some(raw) = parse::session(&entry, before.mtime_ms().unwrap_or(0), true)?
-                    && file_scan::file_metadata_snapshot(&entry.stat_target).as_ref()
-                        == Some(&before)
-                {
-                    sessions.push(raw);
-                }
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
-        Ok(scan_roots(&resolve_roots()?, context, since_ts, include_events)?.into())
-    }
-}
+});
 
 fn resolve_roots() -> Result<Vec<PathBuf>> {
     if let Some(root) = paths::env_path_dir("CODEWHALE_HOME") {
@@ -109,18 +82,12 @@ fn collect_entries(roots: &[PathBuf]) -> Result<Vec<FileScanEntry>> {
 fn scan_roots(
     roots: &[PathBuf],
     context: &AdapterSyncContext,
-    since_ts: Option<i64>,
-    include_events: bool,
+    settings: ScanSettings,
 ) -> Result<SyncScanResult> {
-    file_scan::run_file_scan_with_options_and_snapshot(
+    spec::scan_entries(
         context,
-        since_ts,
-        FileScanOptions {
-            usage_parser_version: Some(PARSER_VERSION),
-            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-            metadata_parser_version: include_events.then_some(PARSER_VERSION),
-            stream_sessions: true,
-        },
+        settings,
+        VERSIONS,
         collect_entries(roots)?,
         |entry| {
             let snapshot = file_scan::file_metadata_snapshot(&entry.stat_target)?;
@@ -131,6 +98,6 @@ fn scan_roots(
                 FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot).requiring_parse(changed_path),
             )
         },
-        |entry, mtime| parse::session(&entry, mtime, include_events),
+        |entry, mtime, include_events| parse::session(&entry, mtime, include_events),
     )
 }

@@ -1,40 +1,17 @@
 use std::path::PathBuf;
 
-use tracing::debug;
-
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::codex::{self, RolloutDialect};
-use crate::adapters::paths::{self, resolve_home_dir};
+use crate::adapters::paths;
 use crate::adapters::{ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput};
 
-pub(crate) struct TraeCliAdapter;
-
-impl SourceAdapter for TraeCliAdapter {
-    fn id(&self) -> &str {
-        "trae-cli"
-    }
-
-    fn label(&self) -> &str {
-        "TR"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(codex::usage_parser_version_for_dialect(RolloutDialect::Trae))
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("traecli", &["resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("traecli", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(TraeCliAdapter {
+    id: "trae-cli",
+    label: "TR",
+    usage_version: codex::usage_parser_version_for_dialect(RolloutDialect::Trae),
+    resume: |id| Some(ResumeCommand::new("traecli", &["resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("traecli", prompt)),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let Some(root) = resolve_cli_home()? else {
             return Ok(SyncScanOutput::default());
         };
@@ -53,25 +30,14 @@ impl SourceAdapter for TraeCliAdapter {
         )?
         .into())
     }
-}
+});
 
 fn resolve_cli_home() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(dir) = paths::env_path_dir("TRAECLI_HOME") {
-        if dir.is_dir() {
-            return Ok(Some(dir));
-        }
-        debug!("TRAECLI_HOME not found, skipping TRAE CLI");
-        return Ok(None);
-    }
-    if let Some(dir) = paths::env_path_dir("TRAE_HOME") {
-        let dir = dir.join("cli");
-        if dir.is_dir() {
-            return Ok(Some(dir));
-        }
-        debug!("TRAE_HOME has no cli directory, skipping TRAE CLI");
-        return Ok(None);
-    }
-    resolve_home_dir(".trae/cli", "~/.trae/cli not found, skipping TRAE CLI")
+    paths::resolve_env_or_home_dir(
+        &[("TRAECLI_HOME", ""), ("TRAE_HOME", "cli")],
+        ".trae/cli",
+        "skipping TRAE CLI",
+    )
 }
 
 #[cfg(test)]

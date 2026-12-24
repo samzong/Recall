@@ -27,8 +27,6 @@ use crate::types::{
     RawUsageEvent, Role, ThreadRole,
 };
 
-pub(crate) struct CursorAdapter;
-
 const METADATA_PARSER_VERSION: u32 = 6;
 const USAGE_PARSER_VERSION: u32 = 4;
 event_version!(8);
@@ -49,32 +47,13 @@ struct AgentTranscriptPath {
     directory: Option<String>,
 }
 
-impl SourceAdapter for CursorAdapter {
-    fn id(&self) -> &str {
-        "cursor"
-    }
-
-    fn label(&self) -> &str {
-        "CUR"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        cli_store::resume_command(source_id)
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("agent", prompt))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(CursorAdapter {
+    id: "cursor",
+    label: "CUR",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| cli_store::resume_command(id),
+    start: |prompt| Some(crate::adapters::prompt_start("agent", prompt)),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         if !force {
             return scan_for_sync(context, since_ts, include_events);
         }
@@ -94,7 +73,7 @@ impl SourceAdapter for CursorAdapter {
         }
         scan_for_sync(&forced, None, include_events)
     }
-}
+});
 
 fn scan_for_sync(
     context: &AdapterSyncContext,

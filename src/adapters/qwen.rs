@@ -4,116 +4,71 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use crate::adapters::AdapterSyncContext;
-use crate::adapters::events::{EventContext, tool_call_event, tool_result_event};
-use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
-use crate::adapters::paths::{self, resolve_home_dir};
+use crate::adapters::events::{tool_call_event, tool_result_event};
+use crate::adapters::file_scan::FileScanEntry;
+use crate::adapters::json_util::{ValueExt, jsonl_indexed};
+use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
-    first_timestamp,
+    RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, TurnCollector, sequence,
 };
-use crate::types::{
-    EvidenceVisibility, FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role,
-};
+use crate::types::{EvidenceVisibility, FileEvidence, FileOperation, RawUsageEvent, Role};
 
 const USAGE_PARSER_VERSION: u32 = 3;
 event_version!(1);
 
-pub(crate) struct QwenAdapter;
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
 
-impl SourceAdapter for QwenAdapter {
-    fn id(&self) -> &str {
-        "qwen-code"
-    }
-
-    fn label(&self) -> &str {
-        "QW"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("qwen", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("qwen", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(QwenAdapter {
+    id: "qwen-code",
+    label: "QW",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("qwen", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("qwen", prompt)),
+    scan(context, settings) {
         let Some(runtime_dir) = resolve_qwen_runtime_dir()? else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            return Ok(SyncScanOutput::from_sessions(scan_qwen_sessions(&runtime_dir)));
-        }
-        Ok(file_scan::run_file_scan_with_options_and_snapshot(
+        Ok(spec::scan_entries(
             context,
-            since_ts,
-            FileScanOptions {
-                stream_sessions: true,
-                usage_parser_version: Some(USAGE_PARSER_VERSION),
-                event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-                metadata_parser_version: None,
-            },
+            settings,
+            VERSIONS,
             collect_session_entries(&runtime_dir),
-            |entry| {
-                let snapshot = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-                Some(file_scan::FileScanSnapshot::new(snapshot.mtime_ms()?, snapshot))
-            },
-            |entry, mtime_ms| Ok(parse_qwen_session_file(&entry, mtime_ms, include_events)),
+            spec::single_file_snapshot,
+            |e, m, ev| Ok(parse_qwen_session_file(&e, m, ev)),
         )?
         .into())
     }
-}
+});
 
 fn resolve_qwen_runtime_dir() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(dir) = paths::env_path_dir("QWEN_RUNTIME_DIR") {
-        return Ok(existing_dir(dir, "QWEN_RUNTIME_DIR not found, skipping Qwen Code"));
-    }
-    if let Some(dir) = paths::env_path_dir("QWEN_HOME") {
-        return Ok(existing_dir(dir, "QWEN_HOME not found, skipping Qwen Code"));
-    }
-    resolve_home_dir(".qwen", "~/.qwen not found, skipping Qwen Code")
+    paths::resolve_env_or_home_dir(
+        &[("QWEN_RUNTIME_DIR", ""), ("QWEN_HOME", "")],
+        ".qwen",
+        "skipping Qwen Code",
+    )
 }
 
-fn existing_dir(dir: PathBuf, missing_message: &str) -> Option<PathBuf> {
-    if !dir.exists() {
-        tracing::debug!("{missing_message}");
-        return None;
-    }
-    Some(dir)
-}
-
+#[cfg(test)]
 fn scan_qwen_sessions(runtime_dir: &Path) -> Vec<RawSession> {
-    let mut sessions = Vec::new();
-    for entry in collect_session_entries(runtime_dir) {
-        let Some(snapshot) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
-            continue;
-        };
-        let Some(mtime_ms) = snapshot.mtime_ms() else {
-            continue;
-        };
-        let raw = parse_qwen_session_file(&entry, mtime_ms, true);
-        if file_scan::file_metadata_snapshot(&entry.stat_target).as_ref() != Some(&snapshot) {
-            debug!("skipping unstable Qwen session {}", entry.stat_target.display());
-            continue;
-        }
-        if let Some(raw) = raw {
-            sessions.push(raw);
-        }
-    }
-    sessions
+    spec::scan_entries(
+        &AdapterSyncContext::empty_for_test("qwen-code"),
+        ScanSettings::FULL,
+        VERSIONS,
+        collect_session_entries(runtime_dir),
+        spec::single_file_snapshot,
+        |e, m, ev| Ok(parse_qwen_session_file(&e, m, ev)),
+    )
+    .unwrap()
+    .sessions
 }
 
 fn collect_session_entries(runtime_dir: &Path) -> Vec<FileScanEntry> {
@@ -198,9 +153,7 @@ fn parse_qwen_jsonl(
     source_path: Option<String>,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
-    let mut messages = Vec::new();
-    let mut usage_events = Vec::new();
-    let mut events = Vec::new();
+    let mut turns = TurnCollector::new(source_path, include_events, VERSIONS);
     let mut parents = HashMap::new();
     let mut leaf = None;
     let mut has_rewind = false;
@@ -211,30 +164,22 @@ fn parse_qwen_jsonl(
 
     for item in jsonl_indexed(lines) {
         let (line_index, record) = item?;
-        let artifact = record.get("type").and_then(Value::as_str) == Some("system")
-            && matches!(
-                record.get("subtype").and_then(Value::as_str),
-                Some("session_artifact_event" | "session_artifact_snapshot")
-            );
+        let record_type = record.str_at("type").unwrap_or("");
+        let subtype = record.str_at("subtype");
+        let artifact = record_type == "system"
+            && matches!(subtype, Some("session_artifact_event" | "session_artifact_snapshot"));
         if include_events
             && !artifact
-            && let Some(uuid) =
-                record.get("uuid").and_then(Value::as_str).filter(|uuid| !uuid.is_empty())
+            && let Some(uuid) = record.nonempty_at("uuid")
             && let Some(parent) =
                 record.get("parentUuid").filter(|parent| parent.is_string() || parent.is_null())
         {
             parents.entry(uuid.to_string()).or_insert_with(|| parent.as_str().map(str::to_string));
             leaf = Some(uuid.to_string());
-            has_rewind |= record.get("type").and_then(Value::as_str) == Some("system")
-                && record.get("subtype").and_then(Value::as_str) == Some("rewind");
+            has_rewind |= record_type == "system" && subtype == Some("rewind");
         }
         if directory.is_none() {
-            directory = record
-                .get("cwd")
-                .and_then(|value| value.as_str())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string);
+            directory = record.trimmed_string_at("cwd");
         }
 
         if let Some((title, source)) = custom_title_from(&record) {
@@ -248,29 +193,20 @@ fn parse_qwen_jsonl(
             continue;
         }
 
-        let record_type = record.get("type").and_then(|value| value.as_str()).unwrap_or("");
-        let timestamp = rfc3339_ms(record.get("timestamp"));
+        let timestamp = record.rfc3339_at("timestamp");
         if include_events && matches!(record_type, "assistant" | "tool_result" | "user") {
-            let first_event = events.len();
+            let first_event = turns.events.len();
             extract_qwen_events(
                 &record,
-                |event_seq, index| EventContext {
-                    event_seq,
-                    timestamp,
-                    source_path: source_path.clone(),
-                    source_event_id: Some(format!(
-                        "{}:line:{line_index}:part:{index}",
-                        record.get("uuid").and_then(Value::as_str).unwrap_or("record")
-                    )),
-                    message_seq: messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok()),
-                    parser_version: EVENT_PARSER_VERSION,
-                },
-                record.get("cwd").and_then(Value::as_str).or(directory.as_deref()),
-                &mut events,
-            )?;
-            if let Some(uuid) = record.get("uuid").and_then(Value::as_str) {
-                event_records
-                    .extend((first_event..events.len()).map(|index| (index, uuid.to_string())));
+                line_index,
+                timestamp,
+                record.str_at("cwd").or(directory.as_deref()),
+                &mut turns,
+            );
+            if let Some(uuid) = record.str_at("uuid") {
+                event_records.extend(
+                    (first_event..turns.events.len()).map(|index| (index, uuid.to_string())),
+                );
             }
         }
         let role = match record_type {
@@ -279,14 +215,9 @@ fn parse_qwen_jsonl(
             _ => continue,
         };
 
-        let content = extract_text_parts(record.pointer("/message/parts"));
-        let message_seq = if content.is_empty() {
-            None
-        } else {
-            let seq = u32::try_from(messages.len())?;
-            messages.push(RawMessage::new(role, content, timestamp));
-            Some(seq)
-        };
+        let content = extract_text_parts(record.slice_at("/message/parts"));
+        let message_seq = (!content.is_empty()).then(|| sequence(turns.messages.len()));
+        turns.push_message(role, content, timestamp);
 
         if record_type == "assistant"
             && let Some(event) = extract_usage_event(
@@ -294,10 +225,10 @@ fn parse_qwen_jsonl(
                 line_index,
                 message_seq,
                 timestamp.unwrap_or(mtime_ms),
-                source_path.as_deref(),
+                turns.source_path.as_deref(),
             )
         {
-            usage_events.push(event);
+            turns.push_usage(event);
         }
     }
 
@@ -318,43 +249,37 @@ fn parse_qwen_jsonl(
         if complete {
             for (index, uuid) in event_records {
                 if !active.contains(&uuid) {
-                    events[index].visibility = Some(EvidenceVisibility::Inactive);
+                    turns.events[index].visibility = Some(EvidenceVisibility::Inactive);
                 }
             }
         }
     }
-    if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
-        return Ok(None);
-    }
 
-    let started_at = first_timestamp(None, &messages, &usage_events, &events).unwrap_or(mtime_ms);
-    let mut session =
-        RawSession::search_only(session_id, directory, started_at, Some(mtime_ms), None, messages);
-    session.source_file_path = source_path;
+    let Some(mut session) =
+        turns.into_session(session_id, directory, None, mtime_ms, Some(mtime_ms), None)
+    else {
+        return Ok(None);
+    };
     session.custom_title = custom_title;
     session.summary = summary;
-    session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
-    if include_events {
-        session = session.with_events(events, EVENT_PARSER_VERSION);
-    }
     Ok(Some(session))
 }
 
 fn extract_qwen_events(
     record: &Value,
-    context: impl Fn(u32, usize) -> EventContext,
+    line_index: usize,
+    timestamp: Option<i64>,
     cwd: Option<&str>,
-    events: &mut Vec<RawSessionEvent>,
-) -> anyhow::Result<()> {
-    let Some(parts) = record.pointer("/message/parts").and_then(Value::as_array) else {
-        return Ok(());
-    };
-    for (index, part) in parts.iter().enumerate() {
-        let context = context(u32::try_from(events.len())?, index);
+    turns: &mut TurnCollector,
+) {
+    let uuid = record.str_at("uuid").unwrap_or("record");
+    for (index, part) in record.slice_at("/message/parts").iter().enumerate() {
+        let context =
+            turns.event_context(timestamp, Some(format!("{uuid}:line:{line_index}:part:{index}")));
         let mut event = if let Some(call) = part.get("functionCall")
-            && record.get("type").and_then(Value::as_str) == Some("assistant")
+            && record.str_at("type") == Some("assistant")
         {
-            let Some(name) = call.get("name").and_then(Value::as_str) else {
+            let Some(name) = call.str_at("name") else {
                 continue;
             };
             let args = call.get("args");
@@ -367,10 +292,7 @@ fn extract_qwen_events(
                 _ => None,
             };
             if let Some(operation) = operation
-                && let Some(path) = args
-                    .and_then(|args| args.get("file_path"))
-                    .and_then(Value::as_str)
-                    .filter(|path| !path.trim().is_empty())
+                && let Some(path) = args.and_then(|args| args.nonblank_at("file_path"))
             {
                 event.kind =
                     if operation == FileOperation::Read { "file_read" } else { "file_write" }
@@ -383,10 +305,7 @@ fn extract_qwen_events(
                 ));
             } else if name == "run_shell_command" {
                 event.kind = "command".to_string();
-                event.target = args
-                    .and_then(|args| args.get("command"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                event.target = args.and_then(|args| args.str_at("command")).map(str::to_string);
                 if let Some(command) = event.target.as_deref() {
                     let cwd = match args.and_then(|args| args.get("directory")) {
                         Some(directory) => {
@@ -400,94 +319,65 @@ fn extract_qwen_events(
                     event.command_evidence_status = Some(status);
                 }
             }
-            event.tool_call_id = call
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .map(str::to_string);
+            event.tool_call_id = call.nonempty_string_at("id");
             event
         } else if let Some(response) = part.get("functionResponse") {
             let mut event = tool_result_event(
                 context,
-                response.get("name").and_then(Value::as_str).map(str::to_string),
+                response.str_at("name").map(str::to_string),
                 response.get("response").map(Value::to_string),
             );
-            event.tool_call_id = response
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .map(str::to_string);
+            event.tool_call_id = response.nonempty_string_at("id");
             let metadata = record.get("toolCallResult").filter(|metadata| {
                 event
                     .tool_call_id
                     .as_deref()
-                    .is_some_and(|id| metadata.get("callId").and_then(Value::as_str) == Some(id))
+                    .is_some_and(|id| metadata.str_at("callId") == Some(id))
             });
             event.status = metadata
                 .and_then(|metadata| {
-                    metadata.get("executionStatus").or_else(|| metadata.get("status"))
+                    metadata.str_at("executionStatus").or_else(|| metadata.str_at("status"))
                 })
-                .and_then(Value::as_str)
                 .filter(|status| {
                     matches!(*status, "not_started" | "success" | "error" | "cancelled")
                 })
                 .map(str::to_string)
-                .or_else(|| {
-                    response
-                        .pointer("/response/error")
-                        .and_then(Value::as_str)
-                        .filter(|error| !error.is_empty())
-                        .map(|_| "error".to_string())
-                });
+                .or_else(|| response.nonempty_at("/response/error").map(|_| "error".to_string()));
             event
         } else {
             continue;
         };
-        if part.get("thought").and_then(Value::as_bool) == Some(true)
-            || record.get("subtype").is_some()
-        {
+        if part.bool_at("thought") == Some(true) || record.get("subtype").is_some() {
             event.visibility = Some(EvidenceVisibility::Hidden);
             event.message_seq = None;
         }
         event.attrs_json = Some(record.to_string());
-        events.push(event);
+        turns.push_event(event);
     }
-    Ok(())
 }
 
 fn custom_title_from(record: &Value) -> Option<(String, Option<&str>)> {
-    if record.get("type").and_then(|value| value.as_str()) != Some("system") {
-        return None;
-    }
-    if record.get("subtype").and_then(|value| value.as_str()) != Some("custom_title") {
+    if record.str_at("type") != Some("system") || record.str_at("subtype") != Some("custom_title") {
         return None;
     }
     let title = record
-        .pointer("/systemPayload/customTitle")
-        .or_else(|| record.get("customTitle"))
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())?
-        .to_string();
-    let source = record
-        .pointer("/systemPayload/titleSource")
-        .or_else(|| record.get("titleSource"))
-        .and_then(|value| value.as_str());
+        .trimmed_string_at("/systemPayload/customTitle")
+        .or_else(|| record.trimmed_string_at("customTitle"))?;
+    let source =
+        record.str_at("/systemPayload/titleSource").or_else(|| record.str_at("titleSource"));
     Some((title, source))
 }
 
-fn extract_text_parts(parts: Option<&Value>) -> String {
-    let Some(parts) = parts.and_then(|value| value.as_array()) else {
-        return String::new();
-    };
-    let text = parts
+fn extract_text_parts(parts: &[Value]) -> String {
+    parts
         .iter()
-        .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
+        .filter(|part| part.bool_at("thought") != Some(true))
         .filter(|part| part.get("functionCall").is_none() && part.get("functionResponse").is_none())
-        .filter_map(|part| part.get("text").and_then(|value| value.as_str()))
+        .filter_map(|part| part.str_at("text"))
         .collect::<Vec<_>>()
-        .join("");
-    text.trim().to_string()
+        .join("")
+        .trim()
+        .to_string()
 }
 
 fn extract_usage_event(
@@ -507,16 +397,9 @@ fn extract_usage_event(
         return None;
     }
 
-    let model = record
-        .get("model")
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or("unknown")
-        .to_string();
+    let model = record.nonblank_at("model").unwrap_or("unknown").to_string();
     let event_key = record
-        .get("uuid")
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.is_empty())
+        .nonempty_at("uuid")
         .map_or_else(|| format!("line:{event_seq}"), |uuid| format!("message:{uuid}"));
 
     Some(RawUsageEvent {
@@ -547,6 +430,7 @@ fn parse_qwen_session(jsonl: &str, session_id: &str) -> Option<RawSession> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::file_scan::{self, FileScanOptions};
     use crate::adapters::test_support::{seed_empty_event_state, seed_empty_usage_state};
     use crate::db::store::Store;
 

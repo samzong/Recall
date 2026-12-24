@@ -9,11 +9,11 @@ use tracing::debug;
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events::{self, EventContext};
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::{json_i64, jsonl_indexed, rfc3339_ms, usage_json_i64};
-use crate::adapters::paths::{self, resolve_home_dir};
+use crate::adapters::json_util::{ValueExt, jsonl_indexed, usage_json_i64};
+use crate::adapters::paths;
 use crate::adapters::{
     InventoryIssue, RawMessage, RawSession, ReconcilePlan, ResumeCommand, ScanSettings,
-    SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats,
+    SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats, sequence,
 };
 use crate::types::{
     FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, RawUsageEvent, Role,
@@ -23,40 +23,19 @@ const USAGE_PARSER_VERSION: u32 = 5;
 const METADATA_PARSER_VERSION: u32 = 4;
 event_version!(3);
 
-pub(crate) struct GrokAdapter;
-
-impl SourceAdapter for GrokAdapter {
-    fn id(&self) -> &str {
-        "grok"
-    }
-
-    fn label(&self) -> &str {
-        "GRK"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("grok", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("grok", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(GrokAdapter {
+    id: "grok",
+    label: "GRK",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("grok", &["--resume", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("grok", prompt)),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let Some(sessions_dir) = resolve_grok_sessions_dir()? else {
             return Ok(file_scan::reconcile::unavailable_scan_output(context));
         };
         scan_for_sync_impl(&sessions_dir, context, since_ts, include_events, force)
     }
-}
+});
 
 struct GrokSummary {
     session_id: String,
@@ -116,15 +95,7 @@ struct PendingAgentMessage {
 }
 
 fn resolve_grok_sessions_dir() -> anyhow::Result<Option<PathBuf>> {
-    if let Some(home) = paths::env_path_dir("GROK_HOME") {
-        let sessions = home.join("sessions");
-        if sessions.is_dir() {
-            return Ok(Some(sessions));
-        }
-        debug!("GROK_HOME/sessions not found, skipping Grok");
-        return Ok(None);
-    }
-    resolve_home_dir(".grok/sessions", "~/.grok/sessions not found, skipping Grok")
+    paths::resolve_env_or_home_dir(&[("GROK_HOME", "sessions")], ".grok/sessions", "skipping Grok")
 }
 
 fn scan_for_sync_impl(
@@ -320,35 +291,21 @@ fn load_unified_log_index_from_path(path: &Path) -> UnifiedLogIndex {
                 continue;
             }
         };
-        let Some(msg) = doc.get("msg").and_then(Value::as_str) else {
+        let Some(msg) = doc.str_at("msg") else {
             continue;
         };
-        let Some(sid) =
-            doc.get("sid").and_then(Value::as_str).map(str::trim).filter(|sid| !sid.is_empty())
-        else {
+        let Some(sid) = doc.trimmed_at("sid") else {
             continue;
         };
         match msg {
             "model changed" => {
-                if let Some(model) = doc
-                    .get("ctx")
-                    .and_then(|ctx| ctx.get("model"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|model| !model.is_empty())
-                {
-                    current_models.insert(sid.to_string(), model.to_string());
+                if let Some(model) = doc.trimmed_string_at("/ctx/model") {
+                    current_models.insert(sid.to_string(), model);
                 }
             }
             "backend_search: model switch" => {
-                if let Some(model) = doc
-                    .get("ctx")
-                    .and_then(|ctx| ctx.get("new_model"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|model| !model.is_empty())
-                {
-                    current_models.insert(sid.to_string(), model.to_string());
+                if let Some(model) = doc.trimmed_string_at("/ctx/new_model") {
+                    current_models.insert(sid.to_string(), model);
                 }
             }
             "shell.turn.inference_done" => {
@@ -371,13 +328,20 @@ fn load_unified_log_index_from_path(path: &Path) -> UnifiedLogIndex {
     index
 }
 
+fn unique_event_key(seen: &mut HashMap<String, usize>, base: String) -> String {
+    let occurrence = seen.entry(base.clone()).or_insert(0);
+    let key = if *occurrence == 0 { base } else { format!("{base}:{}", *occurrence) };
+    *occurrence += 1;
+    key
+}
+
 fn parse_unified_inference_event(
     doc: &Value,
     line_index: usize,
     tracked_model: Option<&str>,
     seen_keys: &mut HashMap<String, usize>,
 ) -> Option<UnifiedInferenceEvent> {
-    let ts_ms = rfc3339_ms(doc.get("ts"))?;
+    let ts_ms = doc.rfc3339_at("ts")?;
     let ctx = doc.get("ctx")?;
     let raw_prompt = usage_json_i64(ctx.get("prompt_tokens")).unwrap_or(0).max(0);
     let raw_cached = usage_json_i64(ctx.get("cached_prompt_tokens")).unwrap_or(0).max(0);
@@ -395,12 +359,8 @@ fn parse_unified_inference_event(
     let elapsed_since_turn_start_ms =
         usage_json_i64(ctx.get("elapsed_since_turn_start_ms")).filter(|value| *value >= 0);
     let model = ctx
-        .get("model")
-        .or_else(|| ctx.get("model_id"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|model| !model.is_empty())
-        .map(str::to_string)
+        .trimmed_string_at("model")
+        .or_else(|| ctx.trimmed_string_at("model_id"))
         .or_else(|| tracked_model.map(str::to_string))
         .unwrap_or_default();
 
@@ -408,9 +368,7 @@ fn parse_unified_inference_event(
         Some(loop_idx) => format!("unified:{ts_ms}:loop:{loop_idx}"),
         None => format!("unified:{ts_ms}:line:{line_index}"),
     };
-    let occurrence = seen_keys.entry(base_key.clone()).or_insert(0);
-    let event_key = if *occurrence == 0 { base_key } else { format!("{base_key}:{}", *occurrence) };
-    *occurrence += 1;
+    let event_key = unique_event_key(seen_keys, base_key);
 
     Some(UnifiedInferenceEvent {
         event_key,
@@ -572,15 +530,7 @@ fn load_summary_probe(session_dir: &Path) -> (Option<String>, Option<String>) {
     else {
         return (None, None);
     };
-    let directory = doc
-        .get("info")
-        .and_then(|info| info.get("cwd"))
-        .and_then(|cwd| cwd.as_str())
-        .map(str::trim)
-        .filter(|cwd| !cwd.is_empty())
-        .map(str::to_string);
-    let session_kind = doc.get("session_kind").and_then(|kind| kind.as_str()).map(str::to_string);
-    (directory, session_kind)
+    (doc.trimmed_string_at("/info/cwd"), doc.str_at("session_kind").map(str::to_string))
 }
 
 fn is_grok_session_id(id: &str) -> bool {
@@ -798,32 +748,13 @@ fn load_grok_summary(session_dir: &Path, fallback_id: &str) -> anyhow::Result<Gr
     let summary_path = session_dir.join("summary.json");
     let content = fs::read_to_string(&summary_path)?;
     let doc: Value = serde_json::from_str(&content)?;
-
-    let session_id = doc
-        .get("info")
-        .and_then(|info| info.get("id"))
-        .and_then(|id| id.as_str())
-        .filter(|id| !id.is_empty())
-        .map_or_else(|| fallback_id.to_string(), str::to_string);
-
-    let directory = doc
-        .get("info")
-        .and_then(|info| info.get("cwd"))
-        .and_then(|cwd| cwd.as_str())
-        .map(str::trim)
-        .filter(|cwd| !cwd.is_empty())
-        .map(str::to_string);
-
-    let current_model_id = doc
-        .get("current_model_id")
-        .and_then(|model| model.as_str())
-        .map(str::trim)
-        .filter(|model| !model.is_empty())
-        .map(str::to_string);
-
-    let started_at = rfc3339_ms(doc.get("created_at")).unwrap_or(0);
-    let updated_at = rfc3339_ms(doc.get("updated_at"));
-    Ok(GrokSummary { session_id, directory, started_at, updated_at, current_model_id })
+    Ok(GrokSummary {
+        session_id: doc.nonempty_string_at("/info/id").unwrap_or_else(|| fallback_id.to_string()),
+        directory: doc.trimmed_string_at("/info/cwd"),
+        started_at: doc.rfc3339_at("created_at").unwrap_or(0),
+        updated_at: doc.rfc3339_at("updated_at"),
+        current_model_id: doc.trimmed_string_at("current_model_id"),
+    })
 }
 
 fn parse_chat_history_fallback(
@@ -836,8 +767,7 @@ fn parse_chat_history_fallback(
     let mut session_events = Vec::new();
     for item in jsonl_indexed(BufReader::new(file).lines()) {
         let (line, val) = item?;
-        let msg_type = val.get("type").and_then(Value::as_str).unwrap_or("");
-        match msg_type {
+        match val.str_at("type").unwrap_or("") {
             "user" => {
                 if val.get("synthetic_reason").is_some_and(|reason| !reason.is_null()) {
                     continue;
@@ -846,31 +776,19 @@ fn parse_chat_history_fallback(
                 let queries = extract_user_queries(&text);
                 let body = if queries.is_empty() { text } else { queries.join("\n\n") };
                 if !body.is_empty() {
-                    messages.push(RawMessage {
-                        role: Role::User,
-                        content: body,
-                        timestamp: None,
-                        ..Default::default()
-                    });
+                    messages.push(RawMessage::new(Role::User, body, None));
                 }
             }
             "assistant" => {
                 let text = grok_history_text(val.get("content"));
                 if !text.is_empty() {
-                    messages.push(RawMessage {
-                        role: Role::Assistant,
-                        content: text,
-                        timestamp: None,
-                        ..Default::default()
-                    });
+                    messages.push(RawMessage::new(Role::Assistant, text, None));
                 }
-                if include_events
-                    && let Some(calls) = val.get("tool_calls").and_then(Value::as_array)
-                {
-                    for (index, call) in calls.iter().enumerate() {
-                        let input = call.get("arguments").and_then(|value| {
-                            value.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok())
-                        });
+                if include_events {
+                    for (index, call) in val.slice_at("tool_calls").iter().enumerate() {
+                        let input = call
+                            .str_at("arguments")
+                            .and_then(|text| serde_json::from_str::<Value>(text).ok());
                         let update = serde_json::json!({
                             "sessionUpdate":"tool_call", "title":call.get("name"),
                             "toolCallId":call.get("id"), "rawInput":input
@@ -879,14 +797,11 @@ fn parse_chat_history_fallback(
                             &val,
                             &update,
                             EventContext {
-                                event_seq: u32::try_from(session_events.len())?,
+                                event_seq: sequence(session_events.len()),
                                 timestamp: None,
                                 source_path: path.to_str().map(str::to_string),
                                 source_event_id: Some(format!("history:{line}:tool:{index}")),
-                                message_seq: messages
-                                    .len()
-                                    .checked_sub(1)
-                                    .and_then(|n| u32::try_from(n).ok()),
+                                message_seq: messages.len().checked_sub(1).map(sequence),
                                 parser_version: EVENT_PARSER_VERSION,
                             },
                             cwd,
@@ -897,24 +812,17 @@ fn parse_chat_history_fallback(
             "tool_result" if include_events => {
                 let mut event = events::tool_result_event(
                     EventContext {
-                        event_seq: u32::try_from(session_events.len())?,
+                        event_seq: sequence(session_events.len()),
                         timestamp: None,
                         source_path: path.to_str().map(str::to_string),
                         source_event_id: Some(format!("history:{line}")),
-                        message_seq: messages
-                            .len()
-                            .checked_sub(1)
-                            .and_then(|n| u32::try_from(n).ok()),
+                        message_seq: messages.len().checked_sub(1).map(sequence),
                         parser_version: EVENT_PARSER_VERSION,
                     },
                     None,
-                    val.get("content").and_then(Value::as_str).map(str::to_string),
+                    val.str_at("content").map(str::to_string),
                 );
-                event.tool_call_id = val
-                    .get("tool_call_id")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.trim().is_empty())
-                    .map(str::to_string);
+                event.tool_call_id = val.nonblank_string_at("tool_call_id");
                 event.attrs_json = Some(val.to_string());
                 session_events.push(event);
             }
@@ -929,18 +837,12 @@ fn grok_history_text(content: Option<&Value>) -> String {
         Some(Value::String(text)) => text.trim().to_string(),
         Some(Value::Array(items)) => items
             .iter()
-            .filter_map(|item| {
-                item.as_str()
-                    .or_else(|| item.get("text").and_then(Value::as_str))
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_string)
-            })
+            .filter_map(|item| item.as_str().or_else(|| item.str_at("text")))
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n"),
-        Some(Value::Object(object)) => {
-            object.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string()
-        }
+        Some(obj @ Value::Object(_)) => obj.trimmed_string_at("text").unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -1008,9 +910,8 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
 
         let Some(params) = doc.get("params") else { continue };
         let Some(update) = params.get("update") else { continue };
-        let session_update =
-            update.get("sessionUpdate").and_then(|value| value.as_str()).unwrap_or("");
-        let timestamp_ms = json_i64(doc.get("timestamp")).and_then(|ts| ts.checked_mul(1000));
+        let session_update = update.str_at("sessionUpdate").unwrap_or("");
+        let timestamp_ms = doc.ts_at("timestamp").and_then(|ts| ts.checked_mul(1000));
         let prompt_idx = track_prompt_tokens(
             params,
             update,
@@ -1023,18 +924,13 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
         match session_update {
             "user_message_chunk" => {
                 pending_agent = None;
-                let content = extract_update_text(update.get("content"));
+                let content = extract_update_text(update.get("content"), true);
                 if !content.is_empty() {
-                    messages.push(RawMessage {
-                        role: Role::User,
-                        content,
-                        timestamp: timestamp_ms,
-                        ..Default::default()
-                    });
+                    messages.push(RawMessage::new(Role::User, content, timestamp_ms));
                 }
             }
             "agent_message_chunk" => {
-                let content = extract_update_chunk_text(update.get("content"));
+                let content = extract_update_text(update.get("content"), false);
                 if !content.trim().is_empty() {
                     push_or_append_agent_message(
                         &mut messages,
@@ -1049,14 +945,11 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
                 pending_agent = None;
                 if include_events {
                     let context = EventContext {
-                        event_seq: u32::try_from(session_events.len())?,
+                        event_seq: sequence(session_events.len()),
                         timestamp: timestamp_ms,
                         source_path: source_path.map(str::to_string),
                         source_event_id: Some(line_index.to_string()),
-                        message_seq: messages
-                            .len()
-                            .checked_sub(1)
-                            .and_then(|n| u32::try_from(n).ok()),
+                        message_seq: messages.len().checked_sub(1).map(sequence),
                         parser_version: EVENT_PARSER_VERSION,
                     };
                     session_events.push(parse_grok_tool_event(&doc, update, context, cwd));
@@ -1067,8 +960,7 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
                 if let Some(index) = prompt_idx
                     && let Some(usage) = update.get("usage").filter(|value| value.is_object())
                 {
-                    let meta_agent_ms =
-                        params.get("_meta").and_then(|meta| json_i64(meta.get("agentTimestampMs")));
+                    let meta_agent_ms = params.ts_at("/_meta/agentTimestampMs");
                     let prompt = &mut prompts[index];
                     let tc_timestamp =
                         timestamp_ms.or(meta_agent_ms).or(prompt.timestamp).unwrap_or_default();
@@ -1092,24 +984,12 @@ fn track_prompt_tokens(
     prompt_index: &mut HashMap<String, usize>,
     last_model: &mut Option<String>,
 ) -> Option<usize> {
-    let meta = params.get("_meta");
-    if let Some(model) = meta.and_then(|m| m.get("modelId")).and_then(|value| value.as_str())
-        && !model.is_empty()
-    {
-        *last_model = Some(model.to_string());
+    if let Some(model) = params.nonempty_string_at("/_meta/modelId") {
+        *last_model = Some(model);
     }
-    let prompt_id = update
-        .get("prompt_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .or_else(|| {
-            meta.and_then(|m| m.get("promptId"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-        })?;
-    let total_tokens = meta.and_then(|m| usage_json_i64(m.get("totalTokens"))).filter(|n| *n >= 0);
+    let prompt_id =
+        update.trimmed_at("prompt_id").or_else(|| params.trimmed_at("/_meta/promptId"))?;
+    let total_tokens = usage_json_i64(params.val("/_meta/totalTokens")).filter(|n| *n >= 0);
     let index = if let Some(index) = prompt_index.get(prompt_id) {
         *index
     } else {
@@ -1136,9 +1016,9 @@ fn track_prompt_tokens(
         prompt.timestamp = Some(ts);
     }
     if prompt.turn_start_ms.is_none() {
-        prompt.turn_start_ms = meta.and_then(|m| json_i64(m.get("turnStartMs")));
+        prompt.turn_start_ms = params.ts_at("/_meta/turnStartMs");
     }
-    if let Some(agent_ms) = meta.and_then(|m| json_i64(m.get("agentTimestampMs"))) {
+    if let Some(agent_ms) = params.ts_at("/_meta/agentTimestampMs") {
         prompt.min_agent_ms = Some(prompt.min_agent_ms.map_or(agent_ms, |prev| prev.min(agent_ms)));
         prompt.max_agent_ms = Some(prompt.max_agent_ms.map_or(agent_ms, |prev| prev.max(agent_ms)));
     }
@@ -1266,11 +1146,8 @@ fn turn_completed_usage_events(
                 continue;
             }
 
-            let base_key = format!("turn:{}:{model}", prompt.prompt_id);
-            let occurrence = seen_keys.entry(base_key.clone()).or_insert(0);
             let event_key =
-                if *occurrence == 0 { base_key } else { format!("{base_key}:{}", *occurrence) };
-            *occurrence += 1;
+                unique_event_key(seen_keys, format!("turn:{}:{model}", prompt.prompt_id));
 
             events.push(RawUsageEvent {
                 model: model.to_string(),
@@ -1417,14 +1294,9 @@ fn prompt_usage_events(
 }
 
 fn agent_chunk_key(params: &Value) -> AgentChunkKey {
-    let meta = params.get("_meta");
     AgentChunkKey {
-        prompt_id: meta
-            .and_then(|meta| meta.get("promptId"))
-            .and_then(|prompt| prompt.as_str())
-            .filter(|prompt| !prompt.is_empty())
-            .map(str::to_string),
-        turn_start_ms: json_i64(meta.and_then(|meta| meta.get("turnStartMs"))),
+        prompt_id: params.nonempty_string_at("/_meta/promptId"),
+        turn_start_ms: params.ts_at("/_meta/turnStartMs"),
     }
 }
 
@@ -1444,55 +1316,24 @@ fn push_or_append_agent_message(
     }
 
     let message_index = messages.len();
-    messages.push(RawMessage { role: Role::Assistant, content, timestamp, ..Default::default() });
+    messages.push(RawMessage::new(Role::Assistant, content, timestamp));
     *pending_agent = Some(PendingAgentMessage { key, message_index });
 }
 
-fn extract_update_text(content: Option<&Value>) -> String {
+fn extract_update_text(content: Option<&Value>, trim: bool) -> String {
     let Some(content) = content else {
         return String::new();
     };
-    if let Some(text) = content.as_str() {
-        return text.trim().to_string();
-    }
-    if let Some(text) = content.get("text").and_then(|text| text.as_str()) {
-        return text.trim().to_string();
+    if let Some(text) = content.as_str().or_else(|| content.str_at("text")) {
+        return if trim { text.trim() } else { text }.to_string();
     }
     if let Some(parts) = content.as_array() {
-        let mut out = Vec::new();
-        for part in parts {
-            if let Some(text) = part.get("text").and_then(|text| text.as_str()) {
-                let text = text.trim();
-                if !text.is_empty() {
-                    out.push(text);
-                }
-            }
-        }
-        return out.join("\n");
-    }
-    String::new()
-}
-
-fn extract_update_chunk_text(content: Option<&Value>) -> String {
-    let Some(content) = content else {
-        return String::new();
-    };
-    if let Some(text) = content.as_str() {
-        return text.to_string();
-    }
-    if let Some(text) = content.get("text").and_then(|text| text.as_str()) {
-        return text.to_string();
-    }
-    if let Some(parts) = content.as_array() {
-        let mut out = Vec::new();
-        for part in parts {
-            if let Some(text) = part.get("text").and_then(|text| text.as_str())
-                && !text.trim().is_empty()
-            {
-                out.push(text);
-            }
-        }
-        return out.join("\n");
+        return parts
+            .iter()
+            .filter_map(|part| part.nonblank_at("text"))
+            .map(|text| if trim { text.trim() } else { text })
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     String::new()
 }
@@ -1503,25 +1344,21 @@ fn parse_grok_tool_event(
     context: EventContext,
     cwd: Option<&str>,
 ) -> RawSessionEvent {
-    let is_call = update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call");
-    let name = update.get("title").and_then(Value::as_str);
+    let is_call = update.str_at("sessionUpdate") == Some("tool_call");
+    let name = update.str_at("title");
     let input = update.get("rawInput");
     let mut event = if is_call {
         events::tool_call_event(context, name.unwrap_or("tool").to_string(), input)
     } else {
         events::tool_result_event(context, name.map(str::to_string), None)
     };
-    event.status = update.get("status").and_then(Value::as_str).map(str::to_string);
-    event.tool_call_id = update
-        .get("toolCallId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.trim().is_empty())
-        .map(str::to_string);
+    event.status = update.str_at("status").map(str::to_string);
+    event.tool_call_id = update.nonblank_string_at("toolCallId");
     event.attrs_json = Some(doc.to_string());
     event.files = grok_file_evidence(update, cwd);
     if is_call
         && name == Some("run_terminal_command")
-        && let Some(command) = input.and_then(|input| input.get("command")).and_then(Value::as_str)
+        && let Some(command) = update.str_at("/rawInput/command")
     {
         let (files, status) = events::shell_file_evidence(command, None);
         event.files = files;
@@ -1536,7 +1373,7 @@ fn parse_grok_tool_event(
         }
         .to_string();
         event.target = if name == Some("run_terminal_command") {
-            input.and_then(|input| input.get("command")).and_then(Value::as_str).map(str::to_string)
+            update.str_at("/rawInput/command").map(str::to_string)
         } else {
             event.files.first().map(|file| file.path.clone())
         };
@@ -1548,7 +1385,7 @@ fn parse_grok_tool_event(
 
 fn grok_file_evidence(update: &Value, cwd: Option<&str>) -> Vec<FileEvidence> {
     let mut files = Vec::new();
-    let is_call = update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call");
+    let is_call = update.str_at("sessionUpdate") == Some("tool_call");
     let kind = if is_call { FileEvidenceKind::Call } else { FileEvidenceKind::Observation };
     let mut add = |path: Option<&str>, operation| {
         if let Some(path) = path.filter(|path| !path.trim().is_empty()) {
@@ -1565,37 +1402,28 @@ fn grok_file_evidence(update: &Value, cwd: Option<&str>) -> Vec<FileEvidence> {
         }
     };
     if is_call {
-        let input = update.get("rawInput");
-        match update.get("title").and_then(Value::as_str) {
-            Some("read_file") => add(
-                input.and_then(|input| input.get("target_file")).and_then(Value::as_str),
-                FileOperation::Read,
-            ),
-            Some("search_replace" | "write") => add(
-                input.and_then(|input| input.get("file_path")).and_then(Value::as_str),
-                FileOperation::Write,
-            ),
+        match update.str_at("title") {
+            Some("read_file") => add(update.str_at("/rawInput/target_file"), FileOperation::Read),
+            Some("search_replace" | "write") => {
+                add(update.str_at("/rawInput/file_path"), FileOperation::Write);
+            }
             _ => {}
         }
     } else {
         if let Some(output) = update.get("rawOutput") {
-            match output.get("type").and_then(Value::as_str) {
-                Some("ReadFile") => add(
-                    output.pointer("/FileContent/absolute_path").and_then(Value::as_str),
-                    FileOperation::Read,
-                ),
-                Some("SearchReplace") => add(
-                    output.pointer("/EditsApplied/absolute_path").and_then(Value::as_str),
-                    FileOperation::Write,
-                ),
+            match output.str_at("type") {
+                Some("ReadFile") => {
+                    add(output.str_at("/FileContent/absolute_path"), FileOperation::Read);
+                }
+                Some("SearchReplace") => {
+                    add(output.str_at("/EditsApplied/absolute_path"), FileOperation::Write);
+                }
                 _ => {}
             }
         }
-        if let Some(content) = update.get("content").and_then(Value::as_array) {
-            for item in content {
-                if item.get("type").and_then(Value::as_str) == Some("diff") {
-                    add(item.get("path").and_then(Value::as_str), FileOperation::Write);
-                }
+        for item in update.slice_at("content") {
+            if item.str_at("type") == Some("diff") {
+                add(item.str_at("path"), FileOperation::Write);
             }
         }
     }

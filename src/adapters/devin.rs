@@ -15,8 +15,6 @@ use crate::adapters::{
 use crate::adapters::{opencode, paths, sync_state};
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, Role};
 
-pub(crate) struct DevinAdapter;
-
 const USAGE_PARSER_VERSION: u32 = 4;
 event_version!(1);
 
@@ -36,31 +34,13 @@ struct MessageNode {
     created_at: i64,
 }
 
-impl SourceAdapter for DevinAdapter {
-    fn id(&self) -> &str {
-        "devin"
-    }
-    fn label(&self) -> &str {
-        "DVN"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("devin", &["--resume", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("devin", &["--", &prompt]))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(DevinAdapter {
+    id: "devin",
+    label: "DVN",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("devin", &["--resume", id])),
+    start: |prompt| Some(ResumeCommand::new("devin", &["--", &prompt])),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let Some((conn, db_path)) = open_sessions_db()? else {
             return Ok(SyncScanOutput::default());
         };
@@ -71,7 +51,7 @@ impl SourceAdapter for DevinAdapter {
         }
         Ok(scan_db(&conn, &db_path, Some(context), since_ts, include_events)?.into())
     }
-}
+});
 
 pub(crate) fn sessions_db_path() -> Option<PathBuf> {
     let root = match paths::env_path_dir("DEVIN_HOME") {

@@ -7,9 +7,10 @@ use serde_json::Value;
 use tracing::warn;
 
 use crate::adapters::events::{self, EventContext};
-use crate::adapters::file_scan::{self, FileMetadataSnapshot, FileScanEntry, FileScanOptions};
-use crate::adapters::json_util::{json_i64, jsonl_indexed, usage_json_i64};
+use crate::adapters::file_scan::{self, FileMetadataSnapshot, FileScanEntry};
+use crate::adapters::json_util::{ValueExt, jsonl_indexed, usage_json_i64};
 use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
     AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
@@ -18,71 +19,53 @@ use crate::adapters::{
 use crate::db::store::IndexedSessionMeta;
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role};
 
-pub(crate) struct JunieAdapter;
-
 const USAGE_PARSER_VERSION: u32 = 3;
 event_version!(1);
 
 type Fingerprint = Vec<(PathBuf, Option<FileMetadataSnapshot>)>;
 
-impl SourceAdapter for JunieAdapter {
-    fn id(&self) -> &str {
-        "junie"
-    }
-    fn label(&self) -> &str {
-        "JN"
-    }
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("junie", &["--session-id", source_id]))
-    }
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
+
+adapter_spec!(JunieAdapter {
+    id: "junie",
+    label: "JN",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("junie", &["--session-id", id])),
+    start: |prompt| {
         Some(ResumeCommand { program: "junie".into(), args: vec!["--prompt".into(), prompt] })
-    }
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+    },
+    scan(context, settings) {
         let Some(root) = sessions_root() else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            let index = read_index(&root)?;
-            let mut sessions = Vec::new();
-            for entry in collect_entries(&root)? {
-                let Some(before) = session_snapshot(&entry, &index) else {
-                    continue;
-                };
-                let session = parse_entry(&entry, before.effective_mtime_ms(), true, &index);
-                if session_snapshot(&entry, &index).as_ref() == Some(&before) {
-                    sessions.extend(session);
-                }
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
-        Ok(scan_for_sync_at(&root, context, since_ts, include_events)?.into())
+        Ok(scan_at(&root, context, settings)?.into())
     }
-}
+});
 
+#[cfg(test)]
 fn scan_for_sync_at(
     root: &Path,
     context: &AdapterSyncContext,
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
+    scan_at(root, context, ScanSettings { since_ts, include_events, force: false })
+}
+
+fn scan_at(
+    root: &Path,
+    context: &AdapterSyncContext,
+    settings: ScanSettings,
+) -> anyhow::Result<SyncScanResult> {
     let index = read_index(root)?;
-    file_scan::run_file_scan_with_options_and_snapshot(
+    spec::scan_entries(
         context,
-        since_ts,
-        FileScanOptions {
-            stream_sessions: true,
-            usage_parser_version: Some(USAGE_PARSER_VERSION),
-            event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-            metadata_parser_version: None,
-        },
+        settings,
+        VERSIONS,
         collect_entries(root)?,
         |entry| {
             session_snapshot(entry, &index).map(|snapshot| {
@@ -92,7 +75,7 @@ fn scan_for_sync_at(
                 ))
             })
         },
-        |entry, mtime| {
+        |entry, mtime, include_events| {
             let changed = index_metadata_changed(
                 index.values.get(&entry.session_id),
                 context.session_meta().get(&entry.session_id),
@@ -107,9 +90,7 @@ fn scan_for_sync_at(
 }
 
 fn sessions_root() -> Option<PathBuf> {
-    let home = paths::env_path_dir("JUNIE_HOME")
-        .or_else(|| crate::dirs::home_dir().map(|home| home.join(".junie")))?;
-    paths::existing_dir(home.join("sessions"))
+    paths::env_or_home_subdir(&["JUNIE_HOME"], &[".junie"], "sessions")
 }
 
 fn collect_entries(root: &Path) -> anyhow::Result<Vec<FileScanEntry>> {
@@ -157,8 +138,10 @@ fn index_metadata_changed(meta: Option<&Value>, old: Option<&IndexedSessionMeta>
     let (Some(meta), Some(old)) = (meta, old) else {
         return false;
     };
-    text(meta, "projectDir").is_some_and(|cwd| old.directory.as_ref() != Some(&cwd))
-        || text(meta, "taskName").is_some_and(|title| old.custom_title.as_ref() != Some(&title))
+    meta.nonblank_at("projectDir").is_some_and(|cwd| old.directory.as_deref() != Some(cwd))
+        || meta
+            .nonblank_at("taskName")
+            .is_some_and(|title| old.custom_title.as_deref() != Some(title))
         || timestamp(meta, "createdAt").is_some_and(|created| old.started_at != created)
 }
 
@@ -176,7 +159,7 @@ fn read_index(root: &Path) -> anyhow::Result<SessionIndex> {
     }
     for record in jsonl_indexed(BufReader::new(fs::File::open(&path)?).lines()) {
         let (_, value) = record?;
-        if let Some(id) = value.get("sessionId").and_then(Value::as_str) {
+        if let Some(id) = value.str_at("sessionId") {
             index.insert(id.to_string(), value);
         }
     }
@@ -213,12 +196,8 @@ fn parse_entry(
     }
 }
 
-fn text(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string)
-}
-
 fn timestamp(value: &Value, key: &str) -> Option<i64> {
-    json_i64(value.get(key)).filter(|ts| *ts > 0)
+    value.ts_at(key).filter(|ts| *ts > 0)
 }
 
 struct Message {
@@ -249,7 +228,7 @@ fn parse_session(
     let mut usage_seen = HashSet::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut block_ids = HashMap::new();
-    let mut directory = meta.and_then(|m| text(m, "projectDir"));
+    let mut directory = meta.and_then(|m| m.nonblank_string_at("projectDir"));
     let mut current_directory = directory.clone();
     let mut title = None;
     let mut started = meta.and_then(|m| timestamp(m, "createdAt"));
@@ -261,19 +240,20 @@ fn parse_session(
         first_event_timestamp = first_event_timestamp.or(ts);
         previous_event_timestamp = ts.or(previous_event_timestamp);
         started = started.or(ts);
-        match value.get("kind").and_then(Value::as_str).unwrap_or("") {
+        match value.str_at("kind").unwrap_or("") {
             "TaskStartedEvent" => task_times.push(ts),
-            "SessionTitleSetEvent" => title = text(&value, "name"),
+            "SessionTitleSetEvent" => title = value.nonblank_string_at("name"),
             "UserPromptEvent" => {
                 saw_prompt = true;
-                let content = text(&value, "presentablePrompt")
-                    .or_else(|| text(&value, "prompt"))
+                let content = value
+                    .nonblank_string_at("presentablePrompt")
+                    .or_else(|| value.nonblank_string_at("prompt"))
                     .unwrap_or_default();
-                let active = value.get("delivery").and_then(Value::as_str) != Some("Failed");
+                let active = value.str_at("delivery") != Some("Failed");
                 upsert_message(
                     &mut messages,
                     &mut user_ids,
-                    text(&value, "requestId"),
+                    value.nonblank_string_at("requestId"),
                     Role::User,
                     content,
                     ts,
@@ -282,59 +262,47 @@ fn parse_session(
             }
             "UserResponseEvent" => {
                 messages.push(Message {
-                    raw: RawMessage {
-                        role: Role::User,
-                        content: text(&value, "prompt").unwrap_or_default(),
-                        timestamp: ts,
-                        ..Default::default()
-                    },
+                    raw: RawMessage::new(
+                        Role::User,
+                        value.nonblank_string_at("prompt").unwrap_or_default(),
+                        ts,
+                    ),
                     active: true,
                 });
             }
             "UserAsyncResponseEvent" => {
-                let content =
-                    value.get("entries").and_then(Value::as_array).map_or_default(|entries| {
-                        entries
-                            .iter()
-                            .map(|entry| {
-                                [text(entry, "question"), text(entry, "answer")]
-                                    .into_iter()
-                                    .flatten()
-                                    .collect::<Vec<_>>()
-                                    .join("\n")
-                            })
+                let content = value
+                    .slice_at("entries")
+                    .iter()
+                    .map(|entry| {
+                        [entry.nonblank_string_at("question"), entry.nonblank_string_at("answer")]
+                            .into_iter()
+                            .flatten()
                             .collect::<Vec<_>>()
-                            .join("\n\n")
-                    });
-                messages.push(Message {
-                    raw: RawMessage {
-                        role: Role::User,
-                        content,
-                        timestamp: ts,
-                        ..Default::default()
-                    },
-                    active: true,
-                });
+                            .join("\n")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                messages
+                    .push(Message { raw: RawMessage::new(Role::User, content, ts), active: true });
             }
             "UserMessagesCommittedToHistory"
             | "UserMessagesDroppedFromHistory"
             | "UserMessagesFailedInHistory" => {
                 let active = value["kind"] == "UserMessagesCommittedToHistory";
-                if let Some(ids) = value.get("userMessageIds").and_then(Value::as_array) {
-                    for id in ids.iter().filter_map(Value::as_str) {
-                        if let Some(&index) = user_ids.get(id) {
-                            messages[index].active = active;
-                        }
+                for id in value.slice_at("userMessageIds").iter().filter_map(Value::as_str) {
+                    if let Some(&index) = user_ids.get(id) {
+                        messages[index].active = active;
                     }
                 }
             }
             "SessionA2uxEvent" => {
-                let Some(agent) = value.pointer("/event/agentEvent") else {
+                let Some(agent) = value.val("/event/agentEvent") else {
                     continue;
                 };
-                let kind = agent.get("kind").and_then(Value::as_str).unwrap_or("");
+                let kind = agent.str_at("kind").unwrap_or("");
                 if kind == "LlmResponseMetadataEvent"
-                    && let Some(rows) = agent.get("modelUsage").and_then(Value::as_array)
+                    && let Some(rows) = agent.val("modelUsage").and_then(Value::as_array)
                 {
                     let identity = match ts {
                         Some(ts) => format!("{ts}:{agent}"),
@@ -346,29 +314,27 @@ fn parse_session(
                         }
                     }
                 }
-                if agent
-                    .pointer("/agent/kind")
-                    .and_then(Value::as_str)
-                    .is_some_and(|kind| kind != "MainAgent")
-                {
+                if agent.str_at("/agent/kind").is_some_and(|kind| kind != "MainAgent") {
                     continue;
                 }
                 match kind {
                     "CurrentDirectoryUpdatedEvent" => {
-                        if let Some(cwd) = text(agent, "currentDirectory") {
+                        if let Some(cwd) = agent.nonblank_string_at("currentDirectory") {
                             directory = directory.or_else(|| Some(cwd.clone()));
                             current_directory = Some(cwd);
                         }
                     }
                     "AgentTaskNameUpdatedEvent" => {
-                        title = title.or_else(|| text(agent, "name"));
+                        title = title.or_else(|| agent.nonblank_string_at("name"));
                     }
                     "MarkdownBlockUpdatedEvent" | "ResultBlockUpdatedEvent" => {
-                        let content = text(
-                            agent,
-                            if kind == "MarkdownBlockUpdatedEvent" { "text" } else { "result" },
-                        )
-                        .unwrap_or_default();
+                        let content = agent
+                            .nonblank_string_at(if kind == "MarkdownBlockUpdatedEvent" {
+                                "text"
+                            } else {
+                                "result"
+                            })
+                            .unwrap_or_default();
                         let content = content
                             .strip_prefix("<!-- ANSWER -->")
                             .unwrap_or(&content)
@@ -377,7 +343,7 @@ fn parse_session(
                         upsert_message(
                             &mut messages,
                             &mut assistant_ids,
-                            text(agent, "stepId"),
+                            agent.nonblank_string_at("stepId"),
                             Role::Assistant,
                             content,
                             ts,
@@ -390,7 +356,9 @@ fn parse_session(
                     | "ToolBlockUpdatedEvent"
                         if include_events =>
                     {
-                        let key = text(agent, "stepId").unwrap_or_else(|| format!("line:{line}"));
+                        let key = agent
+                            .nonblank_string_at("stepId")
+                            .unwrap_or_else(|| format!("line:{line}"));
                         if let Some(&index) = block_ids.get(&key) {
                             let block: &mut Block = &mut blocks[index];
                             if (kind != "ToolBlockUpdatedEvent" || block.value["kind"] == kind)
@@ -426,21 +394,16 @@ fn parse_session(
         if state_path.exists() {
             match read_state(&state_path) {
                 Ok(state) => {
-                    directory = directory.or_else(|| text(&state, "currentDirectory"));
+                    directory = directory.or_else(|| state.nonblank_string_at("currentDirectory"));
                     let prompts = state_prompts(&state);
                     let offset = task_times.len().saturating_sub(prompts.len());
                     for (index, content) in prompts.into_iter().enumerate() {
                         messages.push(Message {
-                            raw: RawMessage {
-                                role: Role::User,
+                            raw: RawMessage::new(
+                                Role::User,
                                 content,
-                                timestamp: task_times
-                                    .get(offset + index)
-                                    .copied()
-                                    .flatten()
-                                    .or(started),
-                                ..Default::default()
-                            },
+                                task_times.get(offset + index).copied().flatten().or(started),
+                            ),
                             active: true,
                         });
                     }
@@ -473,7 +436,7 @@ fn parse_session(
     )
     .with_usage(usage, USAGE_PARSER_VERSION);
     session.source_file_path = path.to_str().map(str::to_string);
-    session.custom_title = meta.and_then(|m| text(m, "taskName")).or(title);
+    session.custom_title = meta.and_then(|m| m.nonblank_string_at("taskName")).or(title);
     if include_events {
         session = session.with_events(session_events, EVENT_PARSER_VERSION);
     }
@@ -496,36 +459,26 @@ fn upsert_message(
         if let Some(id) = id {
             ids.insert(id, messages.len());
         }
-        messages.push(Message {
-            raw: RawMessage { role, content, timestamp, ..Default::default() },
-            active,
-        });
+        messages.push(Message { raw: RawMessage::new(role, content, timestamp), active });
     }
 }
 
 fn read_state(path: &Path) -> anyhow::Result<Value> {
     let value: Value = serde_json::from_reader(fs::File::open(path)?)?;
     let blob = value
-        .pointer("/event/agentEvent/blob")
-        .and_then(Value::as_str)
+        .str_at("/event/agentEvent/blob")
         .ok_or_else(|| anyhow::anyhow!("missing agent state blob"))?;
     Ok(serde_json::from_str(blob)?)
 }
 
 fn state_prompts(state: &Value) -> Vec<String> {
-    let mut prompts = state
-        .get("previousPromptDescriptions")
-        .and_then(Value::as_array)
-        .map_or_default(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|prompt| prompt.strip_prefix("## Issue Task\n").unwrap_or(prompt).to_string())
-                .collect::<Vec<_>>()
-        });
-    if let Some(issue) = state.pointer("/lastAgentState/issue")
-        && let Some(prompt) = text(issue, "description")
-    {
+    let mut prompts: Vec<_> = state
+        .slice_at("previousPromptDescriptions")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|prompt| prompt.strip_prefix("## Issue Task\n").unwrap_or(prompt).to_string())
+        .collect();
+    if let Some(prompt) = state.nonblank_string_at("/lastAgentState/issue/description") {
         prompts.push(prompt);
     }
     prompts
@@ -551,8 +504,8 @@ fn parse_usage(
         ts,
         USAGE_PARSER_VERSION,
     );
-    event.model = text(tokens, "model").unwrap_or_else(|| "unknown".into());
-    event.provider = text(tokens, "provider").unwrap_or_else(|| "unknown".into());
+    event.model = tokens.nonblank_string_at("model").unwrap_or_else(|| "unknown".into());
+    event.provider = tokens.nonblank_string_at("provider").unwrap_or_else(|| "unknown".into());
     event.input_tokens = usage_count(tokens, &["inputTokens"]);
     event.output_tokens = usage_count(tokens, &["outputTokens"]);
     event.cache_read_tokens = usage_count(tokens, &["cacheInputTokens"]);
@@ -564,7 +517,7 @@ fn parse_usage(
 
 fn parse_block(block: &Block, seq: u32, path: &Path) -> RawSessionEvent {
     let value = &block.value;
-    let kind = value["kind"].as_str().unwrap_or("");
+    let kind = value.str_at("kind").unwrap_or("");
     let (event_kind, name) = match kind {
         "ViewFilesBlockUpdatedEvent" => ("file_read", "open"),
         "TerminalBlockUpdatedEvent" => ("command", "bash"),
@@ -581,49 +534,45 @@ fn parse_block(block: &Block, seq: u32, path: &Path) -> RawSessionEvent {
     }
     .event(event_kind, "assistant");
     event.name = Some(name.into());
-    event.tool_call_id = text(value, "stepId");
-    event.status = text(value, "status").map(|status| match status.as_str() {
+    event.tool_call_id = value.nonblank_string_at("stepId");
+    event.status = value.nonblank_string_at("status").map(|status| match status.as_str() {
         "COMPLETED" => "success".into(),
         "FAILED" => "error".into(),
         _ => status.to_ascii_lowercase(),
     });
-    event.summary = text(value, "output")
-        .or_else(|| text(value, "details"))
-        .or_else(|| text(value, "text"))
+    event.summary = value
+        .nonblank_string_at("output")
+        .or_else(|| value.nonblank_string_at("details"))
+        .or_else(|| value.nonblank_string_at("text"))
         .map(events::bounded_tool_result_summary);
     if kind == "TerminalBlockUpdatedEvent" {
-        event.target = text(value, "command");
+        event.target = value.nonblank_string_at("command");
         if let Some(command) = &event.target {
             let (files, status) = events::shell_file_evidence(command, block.cwd.as_deref());
             event.files = files;
             event.command_evidence_status = Some(status);
         }
-        if let Some(code) = json_i64(value.get("exitCode")) {
+        if let Some(code) = value.ts_at("exitCode") {
             event.status = Some(if code == 0 { "success" } else { "error" }.into());
             event.attrs_json = Some(serde_json::json!({"exit_code": code}).to_string());
         }
     } else if kind == "ViewFilesBlockUpdatedEvent" {
-        if let Some(files) = value.get("files").and_then(Value::as_array) {
-            for file in files {
-                if let Some(path) =
-                    text(file, "absolutePath").or_else(|| text(file, "relativePath"))
-                {
-                    event.files.push(FileEvidence::call(
-                        path,
-                        FileOperation::Read,
-                        block.cwd.clone(),
-                    ));
-                }
+        for file in value.slice_at("files") {
+            if let Some(path) = file
+                .nonblank_string_at("absolutePath")
+                .or_else(|| file.nonblank_string_at("relativePath"))
+            {
+                event.files.push(FileEvidence::call(path, FileOperation::Read, block.cwd.clone()));
             }
         }
-    } else if kind == "FileChangesBlockUpdatedEvent"
-        && let Some(changes) = value.get("changes").and_then(Value::as_array)
-    {
-        for change in changes {
-            let before =
-                text(change, "beforeAbsolutePath").or_else(|| text(change, "beforeRelativePath"));
-            let after =
-                text(change, "afterAbsolutePath").or_else(|| text(change, "afterRelativePath"));
+    } else if kind == "FileChangesBlockUpdatedEvent" {
+        for change in value.slice_at("changes") {
+            let before = change
+                .nonblank_string_at("beforeAbsolutePath")
+                .or_else(|| change.nonblank_string_at("beforeRelativePath"));
+            let after = change
+                .nonblank_string_at("afterAbsolutePath")
+                .or_else(|| change.nonblank_string_at("afterRelativePath"));
             match (before, after) {
                 (Some(before), Some(after)) if before != after => {
                     event.files.push(FileEvidence::call(

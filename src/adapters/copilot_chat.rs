@@ -23,34 +23,15 @@ use parse::{ChatProvider, classify_chat_provider, messages_from_doc};
 use replay::load_chat_document;
 use usage::USAGE_PARSER_VERSION;
 
-pub(crate) struct CopilotChatAdapter;
-
 const HOSTS: &[&str] = &["Code", "Code - Insiders", "VSCodium"];
 const METADATA_PARSER_VERSION: u32 = 1;
 event_version!(1);
 
-impl SourceAdapter for CopilotChatAdapter {
-    fn id(&self) -> &str {
-        "copilot-chat"
-    }
-
-    fn label(&self) -> &str {
-        "CCH"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
-        None
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(CopilotChatAdapter {
+    id: "copilot-chat",
+    label: "CCH",
+    usage_version: USAGE_PARSER_VERSION,
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         scan_chat_entries_for_sync(
             collect_chat_entries(&vscode_user_roots()),
             context,
@@ -59,7 +40,7 @@ impl SourceAdapter for CopilotChatAdapter {
             force,
         )
     }
-}
+});
 
 fn scan_chat_entries_for_sync(
     entries: Vec<FileScanEntry>,
@@ -69,75 +50,52 @@ fn scan_chat_entries_for_sync(
     force: bool,
 ) -> anyhow::Result<SyncScanOutput> {
     let tombstones = RefCell::new(HashSet::new());
-    let scan = if force {
-        let mut result = SyncScanResult::default();
-        for entry in entries {
-            result.stats.candidates += 1;
-            let Some(snapshot) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
-                result.stats.rejected_before_parse += 1;
-                continue;
-            };
-            let Some(mtime_ms) = snapshot.mtime_ms() else {
-                result.stats.rejected_before_parse += 1;
-                continue;
-            };
-            result.stats.parsed += 1;
-            let Some(parsed) =
-                parse_stable_chat_entry_with(entry, mtime_ms, &snapshot, parse_chat_entry)?
-            else {
-                result.stats.unstable_sessions += 1;
-                continue;
-            };
-            if let Some(source_id) = parsed.other_provider {
-                tombstones.borrow_mut().insert(source_id);
-            }
-            if let Some(session) = parsed.session {
-                result.sessions.push(session);
-            }
+    let include_events = include_events || force;
+    let mut migration = SyncScanResult::default();
+    let mut current_entries = Vec::new();
+    let unstable = Cell::new(0);
+    for entry in entries {
+        if force {
+            current_entries.push(entry);
+            continue;
         }
-        result
-    } else {
-        let mut migration = SyncScanResult::default();
-        let mut current_entries = Vec::new();
-        let unstable = Cell::new(0);
-        for entry in entries {
-            let Some(snapshot) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
-                current_entries.push(entry);
-                continue;
-            };
-            let Some(mtime_ms) = snapshot.mtime_ms() else {
-                current_entries.push(entry);
-                continue;
-            };
-            let needs_migration = !context.is_usage_only()
-                && context.session_meta().contains_key(&entry.session_id)
-                && !parser_state_is_current_for_mtime(
-                    Some(METADATA_PARSER_VERSION),
-                    context.metadata_state().get(&entry.session_id).copied(),
-                    mtime_ms,
-                );
-            if !needs_migration {
-                current_entries.push(entry);
-                continue;
-            }
-            migration.stats.candidates += 1;
-            migration.stats.parsed += 1;
-            let Some(parsed) =
-                parse_stable_chat_entry_with(entry, mtime_ms, &snapshot, parse_chat_entry)?
-            else {
-                migration.stats.unstable_sessions += 1;
-                continue;
-            };
-            if let Some(source_id) = parsed.other_provider {
-                tombstones.borrow_mut().insert(source_id);
-            }
-            if let Some(session) = parsed.session {
-                migration.sessions.push(session);
-            }
+        let Some(snapshot) = file_scan::file_metadata_snapshot(&entry.stat_target) else {
+            current_entries.push(entry);
+            continue;
+        };
+        let Some(mtime_ms) = snapshot.mtime_ms() else {
+            current_entries.push(entry);
+            continue;
+        };
+        let needs_migration = !context.is_usage_only()
+            && context.session_meta().contains_key(&entry.session_id)
+            && !parser_state_is_current_for_mtime(
+                Some(METADATA_PARSER_VERSION),
+                context.metadata_state().get(&entry.session_id).copied(),
+                mtime_ms,
+            );
+        if !needs_migration {
+            current_entries.push(entry);
+            continue;
         }
-        let effective_since =
-            if include_events || context.is_usage_only() { None } else { since_ts };
-        let mut result = file_scan::run_file_scan_with_options(
+        migration.stats.candidates += 1;
+        migration.stats.parsed += 1;
+        let Some(parsed) =
+            parse_stable_chat_entry_with(entry, mtime_ms, &snapshot, parse_chat_entry)?
+        else {
+            migration.stats.unstable_sessions += 1;
+            continue;
+        };
+        if let Some(source_id) = parsed.other_provider {
+            tombstones.borrow_mut().insert(source_id);
+        }
+        if let Some(session) = parsed.session {
+            migration.sessions.push(session);
+        }
+    }
+    let effective_since = if include_events || context.is_usage_only() { None } else { since_ts };
+    let mut scan = context.scoped_force(force, || {
+        file_scan::run_file_scan_with_options(
             context,
             effective_since,
             file_scan::FileScanOptions {
@@ -163,11 +121,10 @@ fn scan_chat_entries_for_sync(
                 }
                 Ok(parsed.session)
             },
-        )?;
-        result.stats.unstable_sessions += unstable.get();
-        result.absorb(migration);
-        result
-    };
+        )
+    })?;
+    scan.stats.unstable_sessions += unstable.get();
+    scan.absorb(migration);
     Ok(SyncScanOutput {
         scan,
         reconcile: Some(ReconcilePlan::ExactTombstones(tombstones.into_inner())),

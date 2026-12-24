@@ -24,8 +24,6 @@ event_version!(3);
 const METADATA_PARSER_VERSION: u32 = 3;
 const MS_THRESHOLD: i64 = 10_000_000_000;
 
-pub(crate) struct GooseAdapter;
-
 struct SessionRow {
     id: String,
     working_dir: String,
@@ -70,31 +68,15 @@ struct UsageRow {
     cache_write_tokens: i64,
 }
 
-impl SourceAdapter for GooseAdapter {
-    fn id(&self) -> &str {
-        SOURCE
-    }
-
-    fn label(&self) -> &str {
-        "GS"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("goose", &["session", "--resume", "--session-id", source_id]))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(GooseAdapter {
+    id: SOURCE,
+    label: "GS",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("goose", &["session", "--resume", "--session-id", id])),
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         scan_db(open_goose_db()?, Some(context), since_ts, include_events, force)
     }
-}
+});
 
 fn open_goose_db() -> anyhow::Result<Option<(Connection, PathBuf)>> {
     let Some(db_path) = resolve_db_path() else {

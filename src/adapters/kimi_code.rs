@@ -12,6 +12,7 @@ use crate::adapters::AdapterSyncContext;
 use crate::adapters::file_scan::{self, FileScanEntry};
 use crate::adapters::json_util::json_i64;
 use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
     RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, SyncScanResult,
 };
@@ -22,11 +23,16 @@ mod wire;
 
 use wire::parse_kimi_wire;
 
-pub(crate) struct KimiCodeAdapter;
-
 pub(super) const USAGE_PARSER_VERSION: u32 = 2;
 event_version!(1, pub(super));
 
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
+
+#[cfg(test)]
 fn kimi_scan_options(include_events: bool) -> file_scan::FileScanOptions {
     file_scan::FileScanOptions {
         stream_sessions: true,
@@ -36,80 +42,61 @@ fn kimi_scan_options(include_events: bool) -> file_scan::FileScanOptions {
     }
 }
 
-impl SourceAdapter for KimiCodeAdapter {
-    fn id(&self) -> &str {
-        "kimi-code"
-    }
-    fn label(&self) -> &str {
-        "KC"
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("kimi", &["--session", source_id]))
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(KimiCodeAdapter {
+    id: "kimi-code",
+    label: "KC",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("kimi", &["--session", id])),
+    scan(context, settings) {
         let dirs = resolve_kimi_dirs()?;
-        if force {
-            return Ok(SyncScanOutput::from_sessions(scan_kimi_dirs_with_context(
-                &dirs,
-                Some(context),
-            )?));
-        }
-        Ok(scan_kimi_dirs_for_sync(&dirs, context, since_ts, include_events)?.into())
+        Ok(scan_kimi_dirs_at(&dirs, context, settings)?.into())
     }
-}
+});
 
 #[cfg(test)]
 fn scan_kimi_dirs(sessions_dirs: &[PathBuf]) -> anyhow::Result<Vec<RawSession>> {
-    scan_kimi_dirs_with_context(sessions_dirs, None)
+    Ok(scan_kimi_dirs_at(
+        sessions_dirs,
+        &AdapterSyncContext::empty_for_test("kimi-code"),
+        ScanSettings::FULL,
+    )?
+    .sessions)
 }
 
-fn scan_kimi_dirs_with_context(
-    sessions_dirs: &[PathBuf],
-    context: Option<&AdapterSyncContext>,
-) -> anyhow::Result<Vec<RawSession>> {
-    let mut sessions = Vec::new();
-    let mut claimed = HashSet::new();
-    for sessions_dir in sessions_dirs {
-        sessions.extend(scan_kimi_session_entries_with_parser(
-            claim_session_entries(
-                collect_session_entries_with_context(sessions_dir, context),
-                &mut claimed,
-            ),
-            |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, true)),
-        )?);
-    }
-    Ok(sessions)
-}
-
+#[cfg(test)]
 fn scan_kimi_dirs_for_sync(
     sessions_dirs: &[PathBuf],
     context: &AdapterSyncContext,
     since_ts: Option<i64>,
     include_events: bool,
 ) -> anyhow::Result<SyncScanResult> {
+    scan_kimi_dirs_at(
+        sessions_dirs,
+        context,
+        ScanSettings { since_ts, include_events, force: false },
+    )
+}
+
+fn scan_kimi_dirs_at(
+    sessions_dirs: &[PathBuf],
+    context: &AdapterSyncContext,
+    settings: ScanSettings,
+) -> anyhow::Result<SyncScanResult> {
     let mut combined = SyncScanResult::default();
     let mut claimed = HashSet::new();
     for sessions_dir in sessions_dirs {
-        combined.absorb(file_scan::run_file_scan_with_options_and_snapshot(
+        combined.absorb(spec::scan_entries(
             context,
-            since_ts,
-            kimi_scan_options(include_events),
+            settings,
+            VERSIONS,
             claim_session_entries(
                 collect_session_entries_with_context(sessions_dir, Some(context)),
                 &mut claimed,
             ),
             kimi_session_snapshot,
-            |entry, mtime_ms| Ok(parse_kimi_session_file(&entry, mtime_ms, include_events)),
+            |entry, mtime_ms, include_events| {
+                Ok(parse_kimi_session_file(&entry, mtime_ms, include_events))
+            },
         )?);
     }
     Ok(combined)
@@ -143,6 +130,7 @@ fn resolve_kimi_dirs() -> anyhow::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
+#[cfg(test)]
 fn scan_kimi_session_entries_with_parser<F>(
     entries: Vec<FileScanEntry>,
     parse_fn: F,
@@ -325,22 +313,11 @@ fn session_dir_for_wire(wire_path: &Path) -> Option<&Path> {
     wire_path.parent().and_then(Path::parent).and_then(Path::parent)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct KimiSessionSnapshot {
-    state: Option<file_scan::FileMetadataSnapshot>,
-    wire: file_scan::FileMetadataSnapshot,
-}
-
 fn kimi_session_snapshot(
     entry: &FileScanEntry,
-) -> Option<file_scan::FileScanSnapshot<KimiSessionSnapshot>> {
+) -> Option<file_scan::FileScanSnapshot<spec::MultiFileFingerprint>> {
     let session_dir = session_dir_for_wire(&entry.stat_target)?;
-    let state = file_scan::file_metadata_snapshot(&session_dir.join("state.json"));
-    let wire = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-    let effective_mtime_ms = wire
-        .mtime_ms()?
-        .max(state.as_ref().and_then(file_scan::FileMetadataSnapshot::mtime_ms).unwrap_or(0));
-    Some(file_scan::FileScanSnapshot::new(effective_mtime_ms, KimiSessionSnapshot { state, wire }))
+    spec::primary_and_sidecars_snapshot(&entry.stat_target, [session_dir.join("state.json")])
 }
 
 #[cfg(test)]

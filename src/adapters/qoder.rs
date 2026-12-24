@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use tracing::warn;
 
-use crate::adapters::events::{self, EventContext};
-use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions, FileScanSnapshot};
-use crate::adapters::json_util::{jsonl_indexed, rfc3339_ms};
+use crate::adapters::events;
+use crate::adapters::file_scan::FileScanEntry;
+use crate::adapters::json_util::{ValueExt, jsonl_indexed};
 use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::{
-    AdapterSyncContext, RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter,
-    SyncScanOutput, first_timestamp,
+    AdapterSyncContext, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
+    TurnCollector, sequence,
 };
 use crate::types::{
     CommandEvidenceStatus, EvidenceVisibility, FileEvidence, FileOperation, ParentLink,
@@ -23,62 +24,34 @@ const USAGE_PARSER_VERSION: u32 = 3;
 event_version!(2);
 const METADATA_PARSER_VERSION: u32 = 3;
 
-pub(crate) struct QoderAdapter;
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(METADATA_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
 
-impl SourceAdapter for QoderAdapter {
-    fn id(&self) -> &str {
-        "qoder"
-    }
-
-    fn label(&self) -> &str {
-        "QD"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
+adapter_spec!(QoderAdapter {
+    id: "qoder",
+    label: "QD",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |source_id| {
         let (program, id) = native_command(source_id);
         (!id.contains(":agent-")).then(|| ResumeCommand::new(program, &["--resume", id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("qodercli", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
-        if force {
-            let mut sessions = Vec::new();
-            for entry in collect_entries(&config_dirs()) {
-                let Some(before) = snapshot(&entry) else { continue };
-                let raw = parse_entry(&entry, before.effective_mtime_ms(), true);
-                if snapshot(&entry).as_ref() == Some(&before) {
-                    sessions.extend(raw);
-                }
-            }
-            return Ok(SyncScanOutput::from_sessions(sessions));
-        }
-        Ok(file_scan::run_file_scan_with_options_and_snapshot(
+    },
+    start: |prompt| Some(crate::adapters::prompt_start("qodercli", prompt)),
+    scan(context, settings) {
+        Ok(spec::scan_entries(
             context,
-            since_ts,
-            FileScanOptions {
-                stream_sessions: true,
-                usage_parser_version: Some(USAGE_PARSER_VERSION),
-                event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-                metadata_parser_version: Some(METADATA_PARSER_VERSION),
-            },
+            settings,
+            VERSIONS,
             collect_entries(&config_dirs()),
-            snapshot,
-            |entry, mtime| Ok(parse_entry(&entry, mtime, include_events)),
+            spec::single_file_snapshot,
+            |e, m, ev| Ok(parse_entry(&e, m, ev)),
         )?
         .into())
     }
-}
+});
 
 fn native_command(id: &str) -> (&str, &str) {
     id.strip_prefix("cn:").map_or(("qodercli", id), |id| ("qoderclicn", id))
@@ -163,11 +136,6 @@ fn transcript_id(path: &Path, subagent: bool) -> Option<String> {
     valid.then(|| id.to_string())
 }
 
-fn snapshot(entry: &FileScanEntry) -> Option<FileScanSnapshot<file_scan::FileMetadataSnapshot>> {
-    let transcript = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-    Some(FileScanSnapshot::new(transcript.mtime_ms()?, transcript))
-}
-
 fn parse_entry(entry: &FileScanEntry, mtime: i64, include_events: bool) -> Option<RawSession> {
     match parse_transcript(entry, mtime, include_events) {
         Ok(session) => session,
@@ -198,9 +166,7 @@ fn parse_transcript(
     let mut custom_title = None;
     let mut generated_title = None;
     let mut fork_parent = None;
-    let mut messages = Vec::new();
-    let mut events = Vec::new();
-    let mut usage = Vec::<RawUsageEvent>::new();
+    let mut turns = TurnCollector::new(Some(source_path.clone()), include_events, VERSIONS);
     let mut usage_index = HashMap::<String, usize>::new();
     let mut calls = HashMap::new();
     let mut parents = HashMap::new();
@@ -209,55 +175,57 @@ fn parse_transcript(
     let mut rewound = false;
     for item in jsonl_indexed(BufReader::new(fs::File::open(path)?).lines()) {
         let (line, record) = item?;
-        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+        let kind = record.str_at("type").unwrap_or("");
         if matches!(kind, "user" | "assistant" | "system")
-            && (subagent || record.get("isSidechain").and_then(Value::as_bool) != Some(true))
-            && let Some(cwd) = nonempty(record.get("cwd"))
+            && (subagent || record.bool_at("isSidechain") != Some(true))
+            && let Some(cwd) = record.trimmed_string_at("cwd")
         {
             directory = Some(cwd);
         }
         if fork_parent.is_none() {
-            fork_parent = nonempty(record.pointer("/forkedFrom/sessionId"));
+            fork_parent = record.trimmed_string_at("/forkedFrom/sessionId");
         }
         match kind {
             "relocated" => {
-                relocated_cwd = nonempty(record.get("relocatedCwd"));
+                relocated_cwd = record.trimmed_string_at("relocatedCwd");
                 continue;
             }
             "worktree-state" => {
                 if record.get("worktreeSession").is_some_and(Value::is_null) {
                     worktree_cwd.clone_from(&original_cwd);
                 } else {
-                    original_cwd = nonempty(record.pointer("/worktreeSession/originalCwd"));
-                    worktree_cwd = nonempty(record.pointer("/worktreeSession/worktreeCwd"))
-                        .or_else(|| nonempty(record.pointer("/worktreeSession/worktreePath")));
+                    original_cwd = record.trimmed_string_at("/worktreeSession/originalCwd");
+                    worktree_cwd = record
+                        .trimmed_string_at("/worktreeSession/worktreeCwd")
+                        .or_else(|| record.trimmed_string_at("/worktreeSession/worktreePath"));
                 }
                 continue;
             }
             "custom-title" => {
-                custom_title = nonempty(record.get("customTitle"));
+                custom_title = record.trimmed_string_at("customTitle");
                 continue;
             }
             "ai-title" => {
-                generated_title = nonempty(record.get("aiTitle"));
+                generated_title = record.trimmed_string_at("aiTitle");
                 continue;
             }
             "active-leaf" => {
-                active_leaf = nonempty(record.get("leafUuid"));
-                rewound |= record.get("rewound").and_then(Value::as_bool) == Some(true);
+                active_leaf = record.trimmed_string_at("leafUuid");
+                rewound |= record.bool_at("rewound") == Some(true);
                 continue;
             }
             _ => {}
         }
-        let uuid = nonempty(record.get("uuid"));
+        let uuid = record.trimmed_string_at("uuid");
         if let Some(id) = &uuid {
             if parents.contains_key(id) {
                 continue;
             }
             parents.insert(
                 id.clone(),
-                nonempty(record.get("parentUuid"))
-                    .or_else(|| nonempty(record.get("logicalParentUuid"))),
+                record
+                    .trimmed_string_at("parentUuid")
+                    .or_else(|| record.trimmed_string_at("logicalParentUuid")),
             );
         }
         let role = match kind {
@@ -265,19 +233,18 @@ fn parse_transcript(
             "assistant" => Role::Assistant,
             _ => continue,
         };
-        if (!subagent && record.get("isSidechain").and_then(Value::as_bool) == Some(true))
-            || record.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
+        if (!subagent && record.bool_at("isSidechain") == Some(true))
+            || record.bool_at("isApiErrorMessage") == Some(true)
         {
             continue;
         }
-        let timestamp = rfc3339_ms(record.get("timestamp"));
+        let timestamp = record.rfc3339_at("timestamp");
         let hidden = ["isMeta", "isCompactSummary", "isVirtual", "isVisibleInTranscriptOnly"]
             .iter()
-            .any(|key| record.get(*key).and_then(Value::as_bool) == Some(true));
-        let content = record.pointer("/message/content");
+            .any(|key| record.bool_at(key) == Some(true));
+        let content = record.val("/message/content");
         let text = visible_text(content);
-        let message_seq =
-            (!hidden && !text.is_empty()).then(|| u32::try_from(messages.len()).ok()).flatten();
+        let message_seq = (!hidden && !text.is_empty()).then(|| sequence(turns.messages.len()));
         if role == Role::Assistant
             && let Some(mut event) = usage_event(
                 &record,
@@ -288,7 +255,7 @@ fn parse_transcript(
             )
         {
             if let Some(index) = usage_index.get(&event.event_key) {
-                let existing = &mut usage[*index];
+                let existing = &mut turns.usage_events[*index];
                 existing.input_tokens = existing.input_tokens.max(event.input_tokens);
                 existing.output_tokens = existing.output_tokens.max(event.output_tokens);
                 existing.cache_read_tokens =
@@ -297,35 +264,29 @@ fn parse_transcript(
                     existing.cache_write_tokens.max(event.cache_write_tokens);
                 existing.message_seq = existing.message_seq.or(event.message_seq);
             } else {
-                event.event_seq = u32::try_from(usage.len())?;
-                usage_index.insert(event.event_key.clone(), usage.len());
-                usage.push(event);
+                event.event_seq = turns.next_usage_seq();
+                usage_index.insert(event.event_key.clone(), turns.usage_events.len());
+                turns.push_usage(event);
             }
         }
-        if include_events
-            && !hidden
-            && let Some(items) = content.and_then(Value::as_array)
-        {
-            for (index, item) in items.iter().enumerate() {
-                let context = EventContext {
-                    event_seq: u32::try_from(events.len())?,
+        if include_events && !hidden {
+            for (index, item) in record.slice_at("/message/content").iter().enumerate() {
+                let mut context = turns.event_context(
                     timestamp,
-                    source_path: Some(source_path.clone()),
-                    source_event_id: Some(format!(
+                    Some(format!(
                         "{}:{index}",
                         uuid.as_deref().map_or_else(|| format!("line:{line}"), str::to_string)
                     )),
-                    message_seq: message_seq.or_else(|| {
-                        messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok())
-                    }),
-                    parser_version: EVENT_PARSER_VERSION,
-                };
-                let event = match item.get("type").and_then(Value::as_str) {
+                );
+                if message_seq.is_some() {
+                    context.message_seq = message_seq;
+                }
+                let event = match item.str_at("type") {
                     Some("tool_use") if role == Role::Assistant => {
-                        let Some(name) = nonempty(item.get("name")) else { continue };
+                        let Some(name) = item.trimmed_string_at("name") else { continue };
                         let mut event =
                             events::tool_call_event(context, name.clone(), item.get("input"));
-                        event.tool_call_id = nonempty(item.get("id"));
+                        event.tool_call_id = item.trimmed_string_at("id");
                         if let Some(id) = &event.tool_call_id {
                             calls.insert(id.clone(), name.clone());
                         }
@@ -337,8 +298,9 @@ fn parse_transcript(
                             _ => None,
                         };
                         if let Some((operation, kind)) = operation
-                            && let Some(file) = nonempty(item.pointer("/input/file_path"))
-                                .or_else(|| nonempty(item.pointer("/input/notebook_path")))
+                            && let Some(file) = item
+                                .trimmed_string_at("/input/file_path")
+                                .or_else(|| item.trimmed_string_at("/input/notebook_path"))
                         {
                             event.target = Some(file.clone());
                             event.kind = kind.to_string();
@@ -349,8 +311,7 @@ fn parse_transcript(
                             ));
                         }
                         if matches!(name.as_str(), "Bash" | "PowerShell")
-                            && let Some(command) =
-                                item.pointer("/input/command").and_then(Value::as_str)
+                            && let Some(command) = item.str_at("/input/command")
                         {
                             let (files, status) = if name == "Bash" {
                                 events::shell_file_evidence(command, directory.as_deref())
@@ -363,7 +324,7 @@ fn parse_transcript(
                         event
                     }
                     Some("tool_result") => {
-                        let id = nonempty(item.get("tool_use_id"));
+                        let id = item.trimmed_string_at("tool_use_id");
                         let mut event = events::tool_result_event(
                             context,
                             id.as_ref().and_then(|id| calls.get(id)).cloned(),
@@ -371,8 +332,7 @@ fn parse_transcript(
                         );
                         event.tool_call_id = id;
                         event.status = item
-                            .get("is_error")
-                            .and_then(Value::as_bool)
+                            .bool_at("is_error")
                             .map(|error| if error { "error" } else { "success" }.to_string());
                         event.attrs_json = Some(item.to_string());
                         event
@@ -380,11 +340,11 @@ fn parse_transcript(
                     _ => continue,
                 };
                 event_uuids.push(uuid.clone());
-                events.push(event);
+                turns.push_event(event);
             }
         }
         if message_seq.is_some() {
-            messages.push(RawMessage { role, content: text, timestamp, ..Default::default() });
+            turns.push_message(role, text, timestamp);
         }
     }
     if rewound {
@@ -398,26 +358,23 @@ fn parse_transcript(
             active_leaf.clone_from(parent);
         };
         if complete {
-            for (event, uuid) in events.iter_mut().zip(event_uuids) {
+            for (event, uuid) in turns.events.iter_mut().zip(event_uuids) {
                 if uuid.is_some_and(|id| !active.contains(&id)) {
                     event.visibility = Some(EvidenceVisibility::Inactive);
                 }
             }
         }
     }
-    if messages.is_empty() && usage.is_empty() && events.is_empty() {
-        return Ok(None);
-    }
-    let mut session = RawSession::search_only(
+    let Some(mut session) = turns.into_session(
         &entry.session_id,
         worktree_cwd.or(relocated_cwd).or(directory),
-        first_timestamp(None, &messages, &usage, &events).unwrap_or(mtime),
+        None,
+        mtime,
         Some(mtime),
         Some("cli".to_string()),
-        messages,
-    )
-    .with_usage(usage, USAGE_PARSER_VERSION);
-    session.source_file_path = Some(source_path);
+    ) else {
+        return Ok(None);
+    };
     session.custom_title = custom_title.or(generated_title);
     session.thread_role = Some(if subagent { ThreadRole::Subagent } else { ThreadRole::Primary });
     if let Some(parent) = parent_id {
@@ -437,14 +394,7 @@ fn parse_transcript(
     }
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
-    if include_events {
-        session = session.with_events(events, EVENT_PARSER_VERSION);
-    }
     Ok(Some(session))
-}
-
-fn nonempty(value: Option<&Value>) -> Option<String> {
-    value.and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
 fn visible_text(content: Option<&Value>) -> String {
@@ -452,8 +402,8 @@ fn visible_text(content: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(items)) => items
             .iter()
-            .filter(|item| item.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|item| item.get("text").and_then(Value::as_str))
+            .filter(|item| item.str_at("type") == Some("text"))
+            .filter_map(|item| item.str_at("text"))
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),
@@ -467,8 +417,8 @@ fn usage_event(
     path: &str,
     message_seq: Option<u32>,
 ) -> Option<RawUsageEvent> {
-    let usage = record.pointer("/message/usage")?;
-    let count = |key: &str| usage.get(key).and_then(Value::as_i64).filter(|n| *n >= 0).unwrap_or(0);
+    let usage = record.val("/message/usage")?;
+    let count = |key: &str| usage.i64_at(key).filter(|n| *n >= 0).unwrap_or(0);
     let input_tokens = count("input_tokens");
     let output_tokens = count("output_tokens");
     let cache_read_tokens = count("cache_read_input_tokens");
@@ -479,8 +429,8 @@ fn usage_event(
     }
     let input_tokens =
         input_tokens.saturating_sub(cache_read_tokens).saturating_sub(cache_write_tokens).max(0);
-    let id = nonempty(record.pointer("/message/id")).unwrap_or_else(|| format!("line:{seq}"));
-    let model = nonempty(record.pointer("/message/model")).unwrap_or_else(|| "unknown".to_string());
+    let id = record.trimmed_string_at("/message/id").unwrap_or_else(|| format!("line:{seq}"));
+    let model = record.trimmed_string_at("/message/model").unwrap_or_else(|| "unknown".to_string());
     let provider = infer_provider(&model);
     Some(RawUsageEvent {
         message_seq,

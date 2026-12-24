@@ -9,46 +9,20 @@ use crate::adapters::{ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput
 
 const EXTENSION_ID: &str = "rooveterinaryinc.roo-cline";
 
-pub(crate) struct RooAdapter;
-
-impl SourceAdapter for RooAdapter {
-    fn id(&self) -> &str {
-        "roo"
-    }
-
-    fn label(&self) -> &str {
-        "ROO"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(cline::USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, _source_id: &str) -> Option<ResumeCommand> {
-        None
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
-        if force {
-            return Ok(SyncScanOutput::from_sessions(cline::scan_task_dirs(
-                &resolve_tasks_dirs(),
-                cline::TaskDialect::Roo,
-            )?));
-        }
-        Ok(cline::scan_task_dirs_for_sync(
+adapter_spec!(RooAdapter {
+    id: "roo",
+    label: "ROO",
+    usage_version: cline::USAGE_PARSER_VERSION,
+    scan(context, settings) {
+        Ok(cline::scan_task_dirs_at(
             &resolve_tasks_dirs(),
             context,
-            since_ts,
-            include_events,
+            settings,
             cline::TaskDialect::Roo,
         )?
         .into())
     }
-}
+});
 
 fn resolve_tasks_dirs() -> Vec<PathBuf> {
     let dirs = paths::vscode_extension_task_dirs(EXTENSION_ID);

@@ -9,6 +9,9 @@ macro_rules! event_version {
     };
 }
 
+#[macro_use]
+pub(crate) mod spec;
+
 pub(crate) mod amp;
 pub(crate) mod antigravity;
 pub(crate) mod cherry_studio;
@@ -54,7 +57,7 @@ mod raw_session;
 pub(crate) mod scan_cache;
 pub(crate) mod senpi;
 pub(crate) mod stepcode;
-pub(crate) use raw_session::RawSession;
+pub(crate) use raw_session::{RawSession, TurnCollector};
 pub(crate) mod qoder;
 pub(crate) mod qwen;
 pub(crate) mod roo;

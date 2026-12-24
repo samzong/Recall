@@ -31,33 +31,19 @@ pub(crate) const USAGE_PARSER_VERSION: u32 = 1;
 event_version!(1, pub(crate));
 pub(crate) const METADATA_PARSER_VERSION: u32 = 1;
 
-pub(crate) struct HermesAdapter;
-
-impl SourceAdapter for HermesAdapter {
-    fn id(&self) -> &str {
-        SOURCE_ID
+fn hermes_resume(source_id: &str) -> Option<ResumeCommand> {
+    if source_id.is_empty() || source_id.starts_with(['-', '@']) {
+        return None;
     }
+    Some(ResumeCommand::new("hermes", &["--resume", source_id]))
+}
 
-    fn label(&self) -> &str {
-        LABEL
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        if source_id.is_empty() || source_id.starts_with(['-', '@']) {
-            return None;
-        }
-        Some(ResumeCommand::new("hermes", &["--resume", source_id]))
-    }
-
-    fn resume_command_for_session(
-        &self,
-        source_id: &str,
-        source_file_path: Option<&str>,
-    ) -> Option<ResumeCommand> {
+adapter_spec!(HermesAdapter {
+    id: SOURCE_ID,
+    label: LABEL,
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| hermes_resume(id),
+    resume_for_session: |source_id, source_file_path| {
         if source_id.is_empty() || source_id.starts_with(['-', '@']) {
             return None;
         }
@@ -66,23 +52,17 @@ impl SourceAdapter for HermesAdapter {
         {
             return Some(ResumeCommand::new("hermes", &["-p", &profile, "--resume", source_id]));
         }
-        self.resume_command(source_id)
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
+        hermes_resume(source_id)
+    },
+    start: |prompt| {
         let args = if prompt.starts_with('-') {
             vec!["chat".to_string(), format!("--query={prompt}")]
         } else {
             vec!["chat".to_string(), "-q".to_string(), prompt]
         };
         Some(ResumeCommand { program: "hermes".to_string(), args })
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+    },
+    scan(context, ScanSettings { since_ts, include_events, force }) {
         let db_paths = hermes_db_paths();
         if db_paths.is_empty() {
             return Ok(SyncScanOutput::default());
@@ -93,7 +73,7 @@ impl SourceAdapter for HermesAdapter {
             ScanSettings { since_ts, include_events, force: force || context.is_force() },
         ))
     }
-}
+});
 
 pub(crate) fn hermes_db_paths() -> Vec<PathBuf> {
     let env_home = crate::adapters::paths::env_path_dir("HERMES_HOME");

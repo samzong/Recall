@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::warn;
 use walkdir::WalkDir;
 
 use crate::adapters::AdapterSyncContext;
@@ -15,75 +15,63 @@ use crate::adapters::events::{
     EventContext, shell_file_evidence, tool_call_event, tool_result_event,
 };
 use crate::adapters::file_scan::{self, FileScanEntry};
-use crate::adapters::json_util::{json_i64, jsonl_indexed};
+use crate::adapters::json_util::{ValueExt, jsonl_indexed};
 use crate::adapters::paths;
+use crate::adapters::spec::{self, ScanVersions};
 use crate::adapters::usage::usage_count;
 use crate::adapters::{
-    RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SourceObservation,
-    SyncScanOutput, SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
+    RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput, TurnCollector,
 };
 use crate::types::{FileEvidence, FileOperation, RawSessionEvent, RawUsageEvent, Role};
-
-pub(crate) struct MinimaxCodeAdapter;
 
 const USAGE_PARSER_VERSION: u32 = 2;
 event_version!(1);
 const METADATA_PARSER_VERSION: u32 = 1;
 const RUNTIME_DB: &str = "runtime-state.sqlite";
 
-fn minimax_scan_options(include_events: bool) -> file_scan::FileScanOptions {
-    file_scan::FileScanOptions {
-        stream_sessions: true,
-        usage_parser_version: Some(USAGE_PARSER_VERSION),
-        event_parser_version: include_events.then_some(EVENT_PARSER_VERSION),
-        metadata_parser_version: Some(METADATA_PARSER_VERSION),
-    }
-}
+const VERSIONS: ScanVersions = ScanVersions {
+    usage: Some(USAGE_PARSER_VERSION),
+    event: Some(EVENT_PARSER_VERSION),
+    metadata: Some(METADATA_PARSER_VERSION),
+    ..ScanVersions::EMPTY
+};
 
-impl SourceAdapter for MinimaxCodeAdapter {
-    fn id(&self) -> &str {
-        "minimax-code"
-    }
-
-    fn label(&self) -> &str {
-        "MX"
-    }
-
-    fn usage_parser_version(&self) -> Option<u32> {
-        Some(USAGE_PARSER_VERSION)
-    }
-
-    fn resume_command(&self, source_id: &str) -> Option<ResumeCommand> {
-        Some(ResumeCommand::new("mcode", &["--session", source_id]))
-    }
-
-    fn start_command(&self, prompt: String) -> Option<ResumeCommand> {
-        Some(crate::adapters::prompt_start("mcode", prompt))
-    }
-
-    fn scan(
-        &self,
-        context: &AdapterSyncContext,
-        ScanSettings { since_ts, include_events, force }: ScanSettings,
-    ) -> anyhow::Result<SyncScanOutput> {
+adapter_spec!(MinimaxCodeAdapter {
+    id: "minimax-code",
+    label: "MX",
+    usage_version: USAGE_PARSER_VERSION,
+    resume: |id| Some(ResumeCommand::new("mcode", &["--session", id])),
+    start: |prompt| Some(crate::adapters::prompt_start("mcode", prompt)),
+    scan(context, settings) {
         let Some(entries) = minimax_session_entries(Some(context)) else {
             return Ok(SyncScanOutput::default());
         };
-        if force {
-            return Ok(rescan_moved_sessions(entries, true)?.into());
-        }
-        let (moved, unchanged) = split_moved_sessions(context, entries);
-        let mut result = rescan_moved_sessions(moved, include_events)?;
-        result.absorb(file_scan::run_file_scan_with_options_and_snapshot(
+        let indexed: HashMap<&str, Option<&str>> = context
+            .session_paths()
+            .map(|path| (path.source_id.as_str(), path.directory.as_deref()))
+            .collect();
+        Ok(spec::scan_entries(
             context,
-            since_ts,
-            minimax_scan_options(include_events),
-            unchanged,
-            minimax_session_snapshot,
-            |entry, mtime_ms| Ok(parse_minimax_session(&entry, mtime_ms, include_events)),
-        )?);
-        Ok(result.into())
+            settings,
+            VERSIONS,
+            entries,
+            |entry| {
+                let moved = is_moved_session(&indexed, entry);
+                minimax_session_snapshot(entry).map(|snap| snap.requiring_parse(moved))
+            },
+            |entry, mtime_ms, include_events| {
+                Ok(parse_minimax_session(&entry, mtime_ms, include_events))
+            },
+        )?
+        .into())
     }
+});
+
+fn is_moved_session(indexed: &HashMap<&str, Option<&str>>, entry: &FileScanEntry) -> bool {
+    let Some(directory) = entry.directory.as_deref() else {
+        return false;
+    };
+    indexed.get(entry.session_id.as_str()).is_some_and(|old| *old != Some(directory))
 }
 
 fn minimax_session_entries(context: Option<&AdapterSyncContext>) -> Option<Vec<FileScanEntry>> {
@@ -94,19 +82,10 @@ fn minimax_session_entries(context: Option<&AdapterSyncContext>) -> Option<Vec<F
 }
 
 fn resolve_minimax_data_dir() -> Option<PathBuf> {
-    for name in ["MINIMAX_DATA_DIR", "MAVIS_DATA_DIR"] {
-        if let Some(dir) = paths::env_path_dir(name) {
-            let existing = paths::existing_dir(dir);
-            if existing.is_none() {
-                debug!("{name} not found, skipping MiniMax Code");
-            }
-            return existing;
-        }
-    }
-    let home = crate::dirs::home_dir()?;
-    [".minimax", ".mavis"].into_iter().find_map(|relative| paths::existing_dir(home.join(relative)))
+    paths::env_or_home_subdir(&["MINIMAX_DATA_DIR", "MAVIS_DATA_DIR"], &[".minimax", ".mavis"], "")
 }
 
+#[cfg(test)]
 fn split_moved_sessions(
     context: &AdapterSyncContext,
     entries: Vec<FileScanEntry>,
@@ -115,69 +94,7 @@ fn split_moved_sessions(
         .session_paths()
         .map(|path| (path.source_id.as_str(), path.directory.as_deref()))
         .collect();
-    entries.into_iter().partition(|entry| {
-        let Some(directory) = entry.directory.as_deref() else {
-            return false;
-        };
-        indexed.get(entry.session_id.as_str()).is_some_and(|indexed| *indexed != Some(directory))
-    })
-}
-
-fn rescan_moved_sessions(
-    entries: Vec<FileScanEntry>,
-    include_events: bool,
-) -> anyhow::Result<SyncScanResult> {
-    let candidates = u32::try_from(entries.len())?;
-    let parsed = parse_stable_sessions(entries, include_events);
-    let observations = parsed
-        .sessions
-        .iter()
-        .map(|session| SourceObservation {
-            source_id: session.source_id.clone(),
-            source_file_path: session.source_file_path.clone(),
-        })
-        .collect();
-    Ok(SyncScanResult {
-        stats: SyncScanStats {
-            candidates,
-            parsed: candidates - parsed.missing,
-            rejected_before_parse: parsed.missing,
-            unstable_sessions: parsed.unstable,
-            ..SyncScanStats::default()
-        },
-        observations,
-        sessions: parsed.sessions,
-    })
-}
-
-struct ParsedSessions {
-    sessions: Vec<RawSession>,
-    unstable: u32,
-    missing: u32,
-}
-
-fn parse_stable_sessions(entries: Vec<FileScanEntry>, include_events: bool) -> ParsedSessions {
-    let mut sessions = Vec::new();
-    let mut unstable = 0;
-    let mut missing = 0;
-    for entry in entries {
-        let Some(snapshot) = minimax_session_snapshot(&entry) else {
-            missing += 1;
-            continue;
-        };
-        let raw = parse_minimax_session(&entry, snapshot.effective_mtime_ms(), include_events);
-        if minimax_session_snapshot(&entry).as_ref() != Some(&snapshot) {
-            debug!(
-                "skipping unstable MiniMax Code session {}: source files changed while parsing ({})",
-                entry.session_id,
-                entry.stat_target.display()
-            );
-            unstable += 1;
-            continue;
-        }
-        sessions.extend(raw);
-    }
-    ParsedSessions { sessions, unstable, missing }
+    entries.into_iter().partition(|entry| is_moved_session(&indexed, entry))
 }
 
 fn read_workspace_dirs(db_path: &Path) -> HashMap<String, String> {
@@ -210,11 +127,7 @@ fn query_workspace_dirs(db_path: &Path) -> anyhow::Result<HashMap<String, String
             workspace_dir.filter(|directory| !directory.trim().is_empty()).or_else(|| {
                 serde_json::from_str::<Value>(&record_json)
                     .ok()
-                    .as_ref()
-                    .and_then(|record| record.get("workspaceDir"))
-                    .and_then(Value::as_str)
-                    .filter(|directory| !directory.trim().is_empty())
-                    .map(str::to_string)
+                    .and_then(|record| record.trimmed_string_at("workspaceDir"))
             });
         if let Some(directory) = directory {
             workspaces.insert(session_id, directory.trim().to_string());
@@ -270,25 +183,11 @@ fn collect_session_entries(
     entries
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct MinimaxSessionSnapshot {
-    manifest: Option<file_scan::FileMetadataSnapshot>,
-    messages: file_scan::FileMetadataSnapshot,
-}
-
 fn minimax_session_snapshot(
     entry: &FileScanEntry,
-) -> Option<file_scan::FileScanSnapshot<MinimaxSessionSnapshot>> {
+) -> Option<file_scan::FileScanSnapshot<spec::MultiFileFingerprint>> {
     let session_dir = entry.stat_target.parent()?;
-    let manifest = file_scan::file_metadata_snapshot(&session_dir.join("manifest.json"));
-    let messages = file_scan::file_metadata_snapshot(&entry.stat_target)?;
-    let effective_mtime_ms = messages
-        .mtime_ms()?
-        .max(manifest.as_ref().and_then(file_scan::FileMetadataSnapshot::mtime_ms).unwrap_or(0));
-    Some(file_scan::FileScanSnapshot::new(
-        effective_mtime_ms,
-        MinimaxSessionSnapshot { manifest, messages },
-    ))
+    spec::primary_and_sidecars_snapshot(&entry.stat_target, [session_dir.join("manifest.json")])
 }
 
 struct MinimaxManifest {
@@ -303,13 +202,9 @@ fn read_manifest(session_dir: &Path) -> anyhow::Result<MinimaxManifest> {
     let manifest: Value = serde_json::from_str(&content)
         .with_context(|| format!("failed to parse {}", path.display()))?;
     let session_id = manifest
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
+        .trimmed_string_at("sessionId")
         .with_context(|| format!("{} has no sessionId", path.display()))?;
-    Ok(MinimaxManifest { session_id, created_at_ms: json_i64(manifest.get("createdAtMs")) })
+    Ok(MinimaxManifest { session_id, created_at_ms: manifest.ts_at("createdAtMs") })
 }
 
 fn parse_minimax_session(
@@ -366,18 +261,16 @@ fn parse_minimax_messages(
     source_path: Option<String>,
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
-    let mut messages: Vec<RawMessage> = Vec::new();
-    let mut events: Vec<RawSessionEvent> = Vec::new();
-    let mut usage_events: Vec<RawUsageEvent> = Vec::new();
+    let mut turns = TurnCollector::new(source_path, include_events, VERSIONS);
 
     for item in jsonl_indexed(lines) {
         let (line_index, record) = item?;
         let Some(message) = record.get("message") else {
             continue;
         };
-        let timestamp = json_i64(message.get("timestamp"));
+        let timestamp = message.ts_at("timestamp");
 
-        match message.get("role").and_then(Value::as_str).unwrap_or_default() {
+        match message.str_at("role").unwrap_or_default() {
             role @ ("user" | "assistant") => {
                 let content = message.get("content");
                 let text = if role == "user" {
@@ -385,101 +278,61 @@ fn parse_minimax_messages(
                 } else {
                     visible_text(content)
                 };
-                if !text.is_empty() {
-                    let role = if role == "user" { Role::User } else { Role::Assistant };
-                    messages.push(RawMessage {
-                        role,
-                        content: text,
-                        timestamp,
-                        ..Default::default()
-                    });
-                }
+                turns.push_message(
+                    if role == "user" { Role::User } else { Role::Assistant },
+                    text,
+                    timestamp,
+                );
                 if role != "assistant" {
                     continue;
                 }
-                let message_seq = messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
                 if let Some(event) = usage_event(
                     message,
                     line_index,
-                    u32::try_from(usage_events.len())?,
-                    message_seq,
+                    turns.next_usage_seq(),
+                    turns.last_message_seq(),
                     timestamp.unwrap_or(mtime_ms),
-                    source_path.as_deref(),
+                    turns.source_path.as_deref(),
                 ) {
-                    usage_events.push(event);
+                    turns.push_usage(event);
                 }
                 if !include_events {
                     continue;
                 }
-                let parts = content.and_then(Value::as_array).into_iter().flatten();
-                for (part_index, part) in parts.enumerate() {
-                    if part.get("type").and_then(Value::as_str) != Some("toolCall") {
+                for (part_index, part) in message.slice_at("content").iter().enumerate() {
+                    if part.str_at("type") != Some("toolCall") {
                         continue;
                     }
-                    if let Some(event) = tool_call_from_part(
-                        part,
-                        EventContext {
-                            event_seq: u32::try_from(events.len())?,
-                            timestamp,
-                            source_path: source_path.clone(),
-                            source_event_id: Some(format!("minimax:{line_index}:{part_index}")),
-                            message_seq,
-                            parser_version: EVENT_PARSER_VERSION,
-                        },
-                        directory.as_deref(),
-                    ) {
-                        events.push(event);
+                    let ctx = turns.event_context(
+                        timestamp,
+                        Some(format!("minimax:{line_index}:{part_index}")),
+                    );
+                    if let Some(event) = tool_call_from_part(part, ctx, directory.as_deref()) {
+                        turns.push_event(event);
                     }
                 }
             }
             "toolResult" if include_events => {
-                events.push(tool_result_from_message(
-                    message,
-                    EventContext {
-                        event_seq: u32::try_from(events.len())?,
-                        timestamp,
-                        source_path: source_path.clone(),
-                        source_event_id: Some(format!("minimax:{line_index}")),
-                        message_seq: messages
-                            .len()
-                            .checked_sub(1)
-                            .and_then(|n| u32::try_from(n).ok()),
-                        parser_version: EVENT_PARSER_VERSION,
-                    },
-                ));
+                let ctx = turns.event_context(timestamp, Some(format!("minimax:{line_index}")));
+                turns.push_event(tool_result_from_message(message, ctx));
             }
             _ => {}
         }
     }
 
-    if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
-        return Ok(None);
-    }
-
-    let first = first_timestamp(None, &messages, &usage_events, &events);
-    let started_at = manifest.created_at_ms.or(first).unwrap_or(0);
-    let duration_minutes = match (first, last_timestamp(None, &messages, &usage_events, &events)) {
-        (Some(first), Some(last)) if last >= first => {
-            u32::try_from(last.abs_diff(first) / 60_000).ok()
-        }
-        _ => None,
-    };
-
-    let mut session = RawSession::search_only(
+    let duration_minutes = turns.duration_minutes();
+    let Some(mut session) = turns.into_session(
         manifest.session_id,
         directory,
-        started_at,
+        manifest.created_at_ms,
+        0,
         Some(mtime_ms),
         None,
-        messages,
-    );
-    session.source_file_path = source_path;
+    ) else {
+        return Ok(None);
+    };
     session.duration_minutes = duration_minutes;
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
-    session = session.with_usage(usage_events, USAGE_PARSER_VERSION);
-    if include_events {
-        session = session.with_events(events, EVENT_PARSER_VERSION);
-    }
     Ok(Some(session))
 }
 
@@ -488,17 +341,15 @@ fn tool_call_from_part(
     context: EventContext,
     cwd: Option<&str>,
 ) -> Option<RawSessionEvent> {
-    let name = part.get("name").and_then(Value::as_str).filter(|name| !name.trim().is_empty())?;
+    let name = part.nonblank_at("name")?;
     let arguments = part.get("arguments");
     let mut event = tool_call_event(context, name.to_string(), arguments);
-    event.tool_call_id =
-        part.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
+    event.tool_call_id = part.nonempty_string_at("id");
 
     match (event.kind.as_str(), event.target.clone()) {
         ("command", Some(command)) => {
-            let shell_cwd = arguments
-                .and_then(|arguments| arguments.get("cwd"))
-                .and_then(Value::as_str)
+            let shell_cwd = part
+                .str_at("/arguments/cwd")
                 .filter(|cwd| crate::utils::recorded_absolute(cwd))
                 .or(cwd);
             let (files, status) = shell_file_evidence(&command, shell_cwd);
@@ -525,25 +376,16 @@ fn tool_call_from_part(
 }
 
 fn tool_result_from_message(message: &Value, context: EventContext) -> RawSessionEvent {
-    let name = message
-        .get("toolName")
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .map(str::to_string);
+    let name = message.nonblank_string_at("toolName");
     let output = message.get("content").map(|content| match content {
         Value::String(text) => text.clone(),
         Value::Array(_) => visible_text(Some(content)),
         other => other.to_string(),
     });
     let mut event = tool_result_event(context, name, output);
-    event.tool_call_id = message
-        .get("toolCallId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string);
+    event.tool_call_id = message.nonempty_string_at("toolCallId");
     event.status = message
-        .get("isError")
-        .and_then(Value::as_bool)
+        .bool_at("isError")
         .map(|is_error| if is_error { "error" } else { "success" }.to_string());
     event
 }
@@ -566,24 +408,12 @@ fn usage_event(
         return None;
     }
     let event_key = message
-        .get("responseId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+        .nonempty_at("responseId")
         .map_or_else(|| format!("minimax:{line_index}"), str::to_string);
     Some(RawUsageEvent {
         message_seq,
-        model: message
-            .get("model")
-            .and_then(Value::as_str)
-            .filter(|model| !model.trim().is_empty())
-            .unwrap_or("unknown")
-            .to_string(),
-        provider: message
-            .get("provider")
-            .and_then(Value::as_str)
-            .filter(|provider| !provider.trim().is_empty())
-            .unwrap_or("minimax")
-            .to_string(),
+        model: message.nonblank_at("model").unwrap_or("unknown").to_string(),
+        provider: message.nonblank_at("provider").unwrap_or("minimax").to_string(),
         input_tokens,
         output_tokens,
         cache_read_tokens,
@@ -596,9 +426,8 @@ fn usage_event(
 
 fn user_text(message: &Value, content: Option<&Value>) -> String {
     let text = joined_text(content);
-    let range = message.get("canonicalTextRange");
-    let start = json_i64(range.and_then(|range| range.get("startOffset")));
-    let end = json_i64(range.and_then(|range| range.get("endOffset")));
+    let start = message.ts_at("/canonicalTextRange/startOffset");
+    let end = message.ts_at("/canonicalTextRange/endOffset");
     let canonical = start.zip(end).filter(|(start, end)| (0..=*end).contains(start)).and_then(
         |(start, end)| Some(utf16_byte_offset(&text, start)?..utf16_byte_offset(&text, end)?),
     );
@@ -630,8 +459,8 @@ fn joined_text(content: Option<&Value>) -> String {
     };
     parts
         .iter()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .filter(|part| part.str_at("type") == Some("text"))
+        .filter_map(|part| part.str_at("text"))
         .collect::<Vec<_>>()
         .join("\n")
 }
