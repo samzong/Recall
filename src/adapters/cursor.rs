@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod atif_tests;
 mod cli_store;
+pub(crate) use cli_store::chats_dir_candidates;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;

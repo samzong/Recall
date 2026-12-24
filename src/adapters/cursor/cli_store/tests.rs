@@ -293,3 +293,89 @@ fn extract_visible_text_ignores_user_info_without_query() {
         Some("real ask")
     );
 }
+
+#[test]
+fn chats_dir_resolution_honors_cursor_config_override_and_xdg_fallback() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let xdg = root.path().join("xdg");
+    let custom = root.path().join("custom");
+    let missing = root.path().join("missing");
+
+    let home_chats = home.join(".cursor").join("chats");
+    let xdg_chats = xdg.join("cursor").join("chats");
+    let custom_chats = custom.join("chats");
+
+    let id_both = uuid::Uuid::new_v4().to_string();
+    let id_home = uuid::Uuid::new_v4().to_string();
+    let id_custom = uuid::Uuid::new_v4().to_string();
+
+    write_store(
+        &home_chats.join("ws").join(&id_both).join("store.db"),
+        &id_both,
+        r#"{"role":"user","content":"<user_query>home copy</user_query>"}"#,
+        r#"{"role":"assistant","content":[{"type":"text","text":"ok"}]}"#,
+        "/tmp/home",
+    );
+    write_store(
+        &xdg_chats.join("ws").join(&id_both).join("store.db"),
+        &id_both,
+        r#"{"role":"user","content":"<user_query>xdg copy</user_query>"}"#,
+        r#"{"role":"assistant","content":[{"type":"text","text":"ok"}]}"#,
+        "/tmp/xdg",
+    );
+    write_store(
+        &home_chats.join("ws").join(&id_home).join("store.db"),
+        &id_home,
+        r#"{"role":"user","content":"<user_query>home only</user_query>"}"#,
+        r#"{"role":"assistant","content":[{"type":"text","text":"ok"}]}"#,
+        "/tmp/home-only",
+    );
+    write_store(
+        &custom_chats.join("ws").join(&id_custom).join("store.db"),
+        &id_custom,
+        r#"{"role":"user","content":"<user_query>custom only</user_query>"}"#,
+        r#"{"role":"assistant","content":[{"type":"text","text":"ok"}]}"#,
+        "/tmp/custom",
+    );
+
+    let override_candidates = paths::resolve_chats_dir_candidates_from(
+        Some(custom.clone()),
+        Some(xdg.clone()),
+        Some(home.clone()),
+    )
+    .unwrap();
+    assert_eq!(override_candidates, vec![custom_chats.clone()]);
+    let override_dirs = paths::existing_chats_dirs_from(override_candidates);
+    let override_entries = collect_store_entries_from_dirs(&override_dirs, &HashSet::new());
+    assert_eq!(override_entries.len(), 1);
+    assert_eq!(override_entries[0].session_id, id_custom);
+    assert!(find_store_db_in(&override_dirs, &id_custom).is_some());
+    assert!(find_store_db_in(&override_dirs, &id_home).is_none());
+
+    let missing_override = paths::resolve_chats_dir_candidates_from(
+        Some(missing),
+        Some(xdg.clone()),
+        Some(home.clone()),
+    )
+    .unwrap();
+    assert!(paths::existing_chats_dirs_from(missing_override).is_empty());
+
+    let xdg_and_home =
+        paths::resolve_chats_dir_candidates_from(None, Some(xdg), Some(home)).unwrap();
+    assert_eq!(xdg_and_home, vec![xdg_chats.clone(), home_chats.clone()]);
+    let dirs = paths::existing_chats_dirs_from(xdg_and_home);
+    let entries = collect_store_entries_from_dirs(&dirs, &HashSet::new());
+    assert_eq!(entries.len(), 2);
+    let both_entry = entries.iter().find(|entry| entry.session_id == id_both).unwrap();
+    assert!(both_entry.stat_target.starts_with(&xdg_chats));
+    assert!(entries.iter().any(|entry| entry.session_id == id_home));
+    assert_eq!(
+        find_store_db_in(&dirs, &id_both),
+        Some(xdg_chats.join("ws").join(&id_both).join("store.db"))
+    );
+    assert_eq!(
+        find_store_db_in(&dirs, &id_home),
+        Some(home_chats.join("ws").join(&id_home).join("store.db"))
+    );
+}

@@ -9,11 +9,15 @@ use tracing::debug;
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::file_scan::{self, FileScanEntry, FileScanOptions};
 use crate::adapters::json_util::json_i64;
-use crate::adapters::paths::{file_uri_to_path, resolve_home_dir};
+use crate::adapters::paths::file_uri_to_path;
 use crate::adapters::{RawMessage, RawSession, ResumeCommand, SyncScanResult};
 use crate::types::{ParentLink, ParentRelation, Role, ThreadRole};
 
 use super::METADATA_PARSER_VERSION;
+
+mod paths;
+pub(crate) use paths::chats_dir_candidates;
+use paths::existing_chats_dirs_from;
 
 pub(super) fn resume_command(source_id: &str) -> Option<ResumeCommand> {
     find_store_db(source_id)?;
@@ -21,8 +25,8 @@ pub(super) fn resume_command(source_id: &str) -> Option<ResumeCommand> {
 }
 
 pub(super) fn store_entries() -> anyhow::Result<Vec<FileScanEntry>> {
-    Ok(resolve_chats_dir()?
-        .map_or_else(Vec::new, |dir| collect_store_entries(&dir, &HashSet::new())))
+    let dirs = existing_chats_dirs_from(chats_dir_candidates()?);
+    Ok(collect_store_entries_from_dirs(&dirs, &HashSet::new()))
 }
 
 pub(super) fn scan_for_sync(
@@ -74,8 +78,20 @@ fn scan_snapshot(
     Some(file_scan::FileScanSnapshot::new(updated.map_or(mtime, |value| value.max(mtime)), files))
 }
 
-fn resolve_chats_dir() -> anyhow::Result<Option<PathBuf>> {
-    resolve_home_dir(".cursor/chats", "~/.cursor/chats not found, skipping Cursor CLI store")
+fn collect_store_entries_from_dirs(
+    chats_dirs: &[PathBuf],
+    covered: &HashSet<String>,
+) -> Vec<FileScanEntry> {
+    let mut seen = covered.clone();
+    let mut entries = Vec::new();
+    for chats_dir in chats_dirs {
+        for entry in collect_store_entries(chats_dir, &seen) {
+            if seen.insert(entry.session_id.clone()) {
+                entries.push(entry);
+            }
+        }
+    }
+    entries
 }
 
 fn collect_store_entries(chats_dir: &Path, covered: &HashSet<String>) -> Vec<FileScanEntry> {
@@ -134,15 +150,23 @@ fn collect_store_entries(chats_dir: &Path, covered: &HashSet<String>) -> Vec<Fil
 }
 
 pub(super) fn find_store_db(source_id: &str) -> Option<PathBuf> {
+    let dirs = existing_chats_dirs_from(chats_dir_candidates().ok()?);
+    find_store_db_in(&dirs, source_id)
+}
+
+fn find_store_db_in(chats_dirs: &[PathBuf], source_id: &str) -> Option<PathBuf> {
     if uuid::Uuid::try_parse(source_id).is_err() {
         return None;
     }
-    let chats_dir = resolve_chats_dir().ok().flatten()?;
-    let workspaces = fs::read_dir(chats_dir).ok()?;
-    for workspace in workspaces.flatten() {
-        let store_db = workspace.path().join(source_id).join("store.db");
-        if store_db.is_file() {
-            return Some(store_db);
+    for chats_dir in chats_dirs {
+        let Ok(workspaces) = fs::read_dir(chats_dir) else {
+            continue;
+        };
+        for workspace in workspaces.flatten() {
+            let store_db = workspace.path().join(source_id).join("store.db");
+            if store_db.is_file() {
+                return Some(store_db);
+            }
         }
     }
     None
