@@ -32,7 +32,7 @@ pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
-event_version!(8);
+event_version!(9);
 const METADATA_PARSER_VERSION: u32 = 4;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
@@ -1249,6 +1249,19 @@ fn parse_components(
                     if pending_compaction.is_some() {
                         compacted_since_record = true;
                     }
+                    if include_events {
+                        let fb = compaction_fallback_tokens(
+                            pending_compaction.as_ref(),
+                            previous_totals,
+                        );
+                        collect_codex_compaction(
+                            payload,
+                            context(events.len(), parse_timestamp(&v), None, None),
+                            fb,
+                            "compacted",
+                            &mut events,
+                        );
+                    }
                 }
                 "event_msg" => {
                     let Some(payload) = payload else {
@@ -1256,9 +1269,24 @@ fn parse_components(
                     };
                     if dialect == RolloutDialect::Codex
                         && matches!(payload_type, "compacted" | "context_compacted")
-                        && pending_compaction.is_some()
                     {
-                        compacted_since_record = true;
+                        if pending_compaction.is_some() {
+                            compacted_since_record = true;
+                        }
+                        if include_events {
+                            let fb = compaction_fallback_tokens(
+                                pending_compaction.as_ref(),
+                                previous_totals,
+                            );
+                            collect_codex_compaction(
+                                Some(payload),
+                                context(events.len(), parse_timestamp(&v), None, None),
+                                fb,
+                                payload_type,
+                                &mut events,
+                            );
+                        }
+                        continue;
                     }
                     match payload_type {
                         "item_completed" | "user_message" | "agent_message" => {
@@ -1290,17 +1318,33 @@ fn parse_components(
                                     .map(|s| s as usize);
                             }
                             if include_events && payload_type == "item_completed" {
-                                collect_codex_file_change(
-                                    payload,
-                                    context(
-                                        events.len(),
-                                        timestamp,
-                                        last_visible_message_seq,
-                                        None,
-                                    ),
-                                    event_cwd.as_deref(),
-                                    &mut events,
-                                );
+                                if payload.pointer("/item/type").and_then(Value::as_str)
+                                    == Some("ContextCompaction")
+                                {
+                                    let fb = compaction_fallback_tokens(
+                                        pending_compaction.as_ref(),
+                                        previous_totals,
+                                    );
+                                    collect_codex_compaction(
+                                        Some(payload),
+                                        context(events.len(), timestamp, None, None),
+                                        fb,
+                                        "ContextCompaction",
+                                        &mut events,
+                                    );
+                                } else {
+                                    collect_codex_file_change(
+                                        payload,
+                                        context(
+                                            events.len(),
+                                            timestamp,
+                                            last_visible_message_seq,
+                                            None,
+                                        ),
+                                        event_cwd.as_deref(),
+                                        &mut events,
+                                    );
+                                }
                             }
                         }
                         "token_count" => {
@@ -1660,13 +1704,13 @@ fn collect_codex_file_change(
     else {
         return;
     };
-    let mut event = events::tool_result_event(
-        context,
-        Some("FileChange".into()),
-        item.get("stdout").and_then(Value::as_str).map(str::to_string),
-    );
+    let stdout = item.get("stdout").and_then(Value::as_str).map(str::to_string);
+    let raw_len = stdout.as_ref().map(String::len);
+    let native_trunc = codex_output_truncation(stdout.as_deref());
+    let mut event = events::tool_result_event(context, Some("FileChange".into()), stdout);
     event.kind = "file_change".into();
     event.status = item.get("status").and_then(Value::as_str).map(str::to_string);
+    codex_apply_truncation(&mut event, raw_len, native_trunc);
     event.attrs_json = Some(payload.to_string());
     if let Some(changes) = item.get("changes").and_then(Value::as_object) {
         for (path, change) in changes {
@@ -1715,11 +1759,16 @@ fn collect_codex_response_item_event(
     };
     let mut command_evidence_status = None;
     let mut event = if payload_type.ends_with("_output") {
-        events::tool_result_event(
+        let raw_summary = codex_output_summary(payload);
+        let raw_len = raw_summary.as_ref().map(String::len);
+        let native_trunc = codex_output_truncation(raw_summary.as_deref());
+        let mut ev = events::tool_result_event(
             context,
             payload.get("name").and_then(Value::as_str).map(String::from),
-            codex_output_summary(payload),
-        )
+            raw_summary,
+        );
+        codex_apply_truncation(&mut ev, raw_len, native_trunc);
+        ev
     } else if payload_type.ends_with("_call") {
         let name = codex_call_name(payload_type, payload);
         let input = codex_call_args(payload);
@@ -1755,6 +1804,17 @@ fn collect_codex_response_item_event(
                     vec![FileEvidence::call(path.into(), operation, None)]
                 })
         };
+        let raw_len = if matches!(name.as_str(), "apply_patch" | "functions.apply_patch")
+            && !files.is_empty()
+        {
+            Some(name.len() + 3 + files[0].path.len())
+        } else {
+            args.map(|v| match v {
+                Value::String(s) if s.trim().is_empty() => name.len() + 2,
+                Value::String(s) => name.len() + 3 + s.len(),
+                other => name.len() + 3 + other.to_string().len(),
+            })
+        };
         let mut event = if matches!(name.as_str(), "apply_patch" | "functions.apply_patch")
             && !files.is_empty()
         {
@@ -1764,6 +1824,7 @@ fn collect_codex_response_item_event(
         } else {
             events::tool_call_event(context, name, args)
         };
+        codex_apply_truncation(&mut event, raw_len, (false, None));
         event.files = files;
         for file in &mut event.files {
             if file.kind != FileEvidenceKind::Command {
@@ -2018,6 +2079,113 @@ fn codex_output_text_status(text: &str) -> Option<&'static str> {
     None
 }
 
+fn codex_output_truncation(raw_summary: Option<&str>) -> (bool, Option<u64>) {
+    let Some(text) = raw_summary else { return (false, None) };
+    let (mut trunc, mut bytes) = (false, None);
+    for line in text.trim_start().lines().take(6) {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Warning: truncated output") {
+            trunc = true;
+        }
+        if let Some(rest) = ["Original output bytes:", "Total output bytes:"]
+            .into_iter()
+            .find_map(|p| trimmed.strip_prefix(p))
+            && let Ok(n) = rest
+                .trim_start()
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or("")
+                .parse::<u64>()
+        {
+            trunc = true;
+            bytes = bytes.into_iter().chain([n]).max();
+        }
+    }
+    (trunc, bytes)
+}
+
+fn codex_apply_truncation(
+    event: &mut RawSessionEvent,
+    raw_len: Option<usize>,
+    (native_trunc, native_bytes): (bool, Option<u64>),
+) {
+    let summary_bytes = raw_len.filter(|&len| len > 4096).and_then(|l| u64::try_from(l).ok());
+    if summary_bytes.is_some() || native_trunc {
+        event.truncated = true;
+        event.original_bytes = summary_bytes.into_iter().chain(native_bytes).max();
+    }
+}
+
+fn compaction_fallback_tokens(
+    pending: Option<&PendingCompactionUsage>,
+    previous: Option<CodexUsageTotals>,
+) -> Option<u64> {
+    pending
+        .and_then(|p| u64::try_from(p.totals.input).ok())
+        .or_else(|| previous.and_then(|t| u64::try_from(t.input).ok()))
+}
+
+fn collect_codex_compaction(
+    payload: Option<&Value>,
+    context: events::EventContext,
+    fallback_before: Option<u64>,
+    name: &str,
+    events_out: &mut Vec<RawSessionEvent>,
+) {
+    let field = |k: &str| payload.and_then(|p| p.get(k).or_else(|| p.get("item")?.get(k)));
+    let raw_summary = trimmed_json_str(field("summary"))
+        .or_else(|| trimmed_json_str(field("message")))
+        .map(str::to_string);
+    let raw_len = raw_summary.as_ref().map(String::len);
+    let started_at = field("started_at_ms").and_then(Value::as_i64);
+    let ended_at = field("completed_at_ms").and_then(Value::as_i64);
+    if let Some(prev) = events_out.last_mut().filter(|e| e.kind == "compaction") {
+        if prev.summary.is_none()
+            && let Some(s) = raw_summary
+        {
+            codex_apply_truncation(prev, raw_len, (prev.truncated, prev.original_bytes));
+            prev.summary = Some(events::bounded_summary(s));
+        }
+        if prev.started_at.is_none() {
+            prev.started_at = started_at;
+        }
+        if let Some(end) = ended_at.or(context.timestamp)
+            && prev.started_at.or(prev.timestamp).is_none_or(|s| end >= s)
+        {
+            prev.ended_at = Some(prev.ended_at.map_or(end, |c| c.max(end)));
+        }
+        return;
+    }
+    let trigger = trimmed_json_str(field("trigger"))
+        .map_or("limit", |t| if t == "auto" { "limit" } else { t });
+    let boundary = trimmed_json_str(field("boundary")).unwrap_or("replace");
+    let before = field("tokens_before")
+        .or_else(|| field("pre_tokens"))
+        .or_else(|| payload?.pointer("/latest_token_usage_record/usage/input_tokens"))
+        .and_then(Value::as_u64)
+        .or(fallback_before);
+    let after = field("tokens_after").or_else(|| field("post_tokens")).and_then(Value::as_u64);
+    let mut attrs = serde_json::Map::from_iter([
+        ("trigger".into(), Value::from(trigger)),
+        ("boundary".into(), Value::from(boundary)),
+    ]);
+    if let Some(b) = before {
+        attrs.insert("tokens_before".into(), Value::from(b));
+    }
+    if let Some(a) = after {
+        attrs.insert("tokens_after".into(), Value::from(a));
+    }
+    let mut ev = context.event("compaction", "system");
+    ev.name = Some(name.into());
+    ev.summary = raw_summary.map(events::bounded_summary);
+    ev.started_at = started_at.or(ev.timestamp);
+    ev.ended_at = ended_at;
+    ev.is_meta = Some(true);
+    ev.attrs_json = Some(Value::Object(attrs).to_string());
+    codex_apply_truncation(&mut ev, raw_len, (false, None));
+    events_out.push(ev);
+}
+
 fn collect_codex_content_events(
     content: Option<&Value>,
     mut context: events::EventContext,
@@ -2085,7 +2253,8 @@ fn collect_codex_meta_event(
     if summary.is_empty() {
         return;
     }
-    events_out.push(RawSessionEvent {
+    let raw_len = summary.len();
+    let mut event = RawSessionEvent {
         summary: Some(events::bounded_summary(summary)),
         is_meta: Some(true),
         ..events::EventContext {
@@ -2097,7 +2266,9 @@ fn collect_codex_meta_event(
             parser_version: EVENT_PARSER_VERSION,
         }
         .event("message", actor)
-    });
+    };
+    codex_apply_truncation(&mut event, Some(raw_len), (false, None));
+    events_out.push(event);
 }
 
 fn codex_visible_content(content: Option<&Value>) -> String {
@@ -4672,6 +4843,47 @@ mod tests {
         assert_eq!(steps[1]["step"]["metrics"]["response_id"], "resp_real_1");
         assert_eq!(steps[1]["step"]["model"]["name"], "gpt-5.4");
         assert_eq!(steps[2]["step"]["metrics"]["response_id"], "msg_real_2");
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn codex_atif_v2_exports_real_compaction_and_truncation() {
+        let root = temp_codex_root("atif-l2");
+        let dir = root.join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let sid = "019a4c01-e8f4-7270-bdab-7f19273b2701";
+        let big_out = format!(
+            "Warning: truncated output (original token count: 12694)\nTotal output lines: 500\n{}",
+            "x".repeat(4500)
+        );
+        let lines = [
+            serde_json::json!({"type":"session_meta","timestamp":"2026-04-13T10:00:00Z","payload":{"id":sid,"timestamp":"2026-04-13T10:00:00Z","cwd":"/repo"}}),
+            serde_json::json!({"type":"turn_context","timestamp":"2026-04-13T10:00:01Z","payload":{"model":"gpt-5.4","cwd":"/repo"}}),
+            serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:02Z","payload":{"type":"user_message","message":"inspect logs"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:03Z","payload":{"type":"function_call","name":"exec_command","call_id":"call_big_1","arguments":"{\"cmd\":\"cat log\"}"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:04Z","payload":{"type":"function_call_output","call_id":"call_big_1","output":big_out}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:05Z","payload":{"type":"message","id":"msg_after_1","role":"assistant","content":[{"type":"output_text","text":"checked"}]}}),
+            serde_json::json!({"type":"compacted","timestamp":"2026-04-13T10:00:10Z","payload":{"message":"","compaction_response_id":"resp_cmp_1","latest_token_usage_record":{"usage":{"input_tokens":145000}}}}),
+            serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:10Z","payload":{"type":"item_completed","started_at_ms":1_776_074_408_000_i64,"completed_at_ms":1_776_074_410_500_i64,"item":{"id":"cmp_1","type":"ContextCompaction"}}}),
+        ];
+        fs::write(
+            dir.join(format!("rollout-2026-04-13T10-00-00-{sid}.jsonl")),
+            lines.map(|v| v.to_string()).join("\n"),
+        )
+        .unwrap();
+        let records = export_codex_atif_v2_checked(scan_rollouts(&root, RolloutDialect::Codex));
+        let steps: Vec<&Value> = records.iter().filter(|r| r["type"] == "step").collect();
+        let action = &steps[1]["step"]["actions"][0];
+        let orig =
+            action["modified_fields"]["output"]["truncation"]["original_bytes"].as_u64().unwrap();
+        assert!(orig > 4500);
+        let cmp = steps.iter().find(|s| s["step"]["compaction"].is_object()).unwrap();
+        assert_eq!(cmp["step"]["source"], "system");
+        assert_eq!(cmp["step"]["compaction"]["trigger"], "limit");
+        assert_eq!(cmp["step"]["compaction"]["boundary"], "replace");
+        assert_eq!(cmp["step"]["compaction"]["tokens_before"], 145000);
+        assert_eq!(cmp["step"]["start_time"], "2026-04-13T10:00:10Z");
+        assert_eq!(cmp["step"]["end_time"], "2026-04-13T10:00:10.5Z");
         drop(fs::remove_dir_all(&root));
     }
 }
