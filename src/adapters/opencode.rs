@@ -18,6 +18,7 @@ use crate::types::{
     RawUsageEvent, Role, ThreadRole,
 };
 
+pub(in crate::adapters) mod atif_meta;
 mod sync;
 #[path = "opencode_v2.rs"]
 mod v2;
