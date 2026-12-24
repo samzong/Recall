@@ -17,9 +17,13 @@ fn cursor_env_dir(name: &str) -> Option<PathBuf> {
     cursor_env_dir_from(std::env::var_os(name))
 }
 
+fn is_js_whitespace(ch: char) -> bool {
+    ch == '\u{feff}' || (ch != '\u{0085}' && ch.is_whitespace())
+}
+
 pub(super) fn cursor_env_dir_from(raw: Option<OsString>) -> Option<PathBuf> {
     let raw = raw?;
-    if raw.to_string_lossy().trim().is_empty() {
+    if raw.to_string_lossy().trim_matches(is_js_whitespace).is_empty() {
         return None;
     }
     Some(PathBuf::from(raw))

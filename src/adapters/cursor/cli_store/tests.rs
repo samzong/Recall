@@ -385,6 +385,11 @@ fn cursor_env_dir_preserves_non_blank_whitespace_and_ignores_blank() {
     assert_eq!(paths::cursor_env_dir_from(None), None);
     assert_eq!(paths::cursor_env_dir_from(Some("".into())), None);
     assert_eq!(paths::cursor_env_dir_from(Some(" \t\n ".into())), None);
+    assert_eq!(paths::cursor_env_dir_from(Some("\u{feff}".into())), None);
+    assert_eq!(
+        paths::cursor_env_dir_from(Some("\u{0085}".into())),
+        Some(PathBuf::from("\u{0085}"))
+    );
     assert_eq!(
         paths::cursor_env_dir_from(Some("/tmp/cursor-dir ".into())),
         Some(PathBuf::from("/tmp/cursor-dir "))
