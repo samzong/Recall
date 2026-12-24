@@ -31,7 +31,7 @@ jobs:
       - uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.language == 'rust' && 'autobuild' || 'none' }}
+          build-mode: none
       - uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063
         with:
           category: "/language:${{ matrix.language }}"
