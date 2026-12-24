@@ -11,6 +11,7 @@ pub(crate) struct ParsedConversation {
     pub(super) last_ts: Option<i64>,
     pub(super) session_id: Option<String>,
     pub(super) parent_agent_id: Option<String>,
+    pub(super) parent_tool_use_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -70,6 +71,7 @@ pub(crate) fn parse_conversation_jsonl(
     let mut first_ts: Option<i64> = None;
     let mut last_ts: Option<i64> = None;
     let mut session_id: Option<String> = None;
+    let mut row_parent_tool_use_id: Option<String> = None;
     let mut last_visible_message_seq: Option<u32> = None;
     let source_path = path.to_string_lossy().to_string();
 
@@ -88,6 +90,13 @@ pub(crate) fn parse_conversation_jsonl(
             && !sid.is_empty()
         {
             session_id = Some(sid.to_string());
+        }
+
+        if is_subagent_file && row_parent_tool_use_id.is_none() {
+            row_parent_tool_use_id = ["parentToolUseId", "parent_tool_use_id", "toolUseId"]
+                .into_iter()
+                .find_map(|k| trimmed_json_str(v.get(k)))
+                .map(str::to_string);
         }
 
         let msg_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
@@ -114,6 +123,26 @@ pub(crate) fn parse_conversation_jsonl(
             let trimmed = s.trim();
             if !trimmed.is_empty() {
                 summary = Some(trimmed.to_string());
+            }
+            continue;
+        }
+
+        if msg_type == "system"
+            && v.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
+        {
+            let timestamp = rfc3339_ms(v.get("timestamp"));
+            if let Some(ts) = timestamp {
+                first_ts = Some(first_ts.map_or(ts, |f| f.min(ts)));
+                last_ts = Some(last_ts.map_or(ts, |l| l.max(ts)));
+            }
+            if include_events {
+                collect_claude_compact_boundary(
+                    &v,
+                    timestamp,
+                    &source_path,
+                    line_index,
+                    &mut events,
+                );
             }
             continue;
         }
@@ -199,6 +228,7 @@ pub(crate) fn parse_conversation_jsonl(
                     timestamp,
                     &source_path,
                     line_index,
+                    is_compact_summary,
                     &mut events,
                 );
             }
@@ -219,7 +249,15 @@ pub(crate) fn parse_conversation_jsonl(
         }
 
         if !text.is_empty() {
-            messages.push(RawMessage { role, content: text, timestamp, ..Default::default() });
+            let mut msg = RawMessage::new(role.clone(), text, timestamp);
+            if role == Role::Assistant {
+                msg.response_id = [message.get("id"), v.get("requestId"), v.get("requestRef")]
+                    .into_iter()
+                    .find_map(trimmed_json_str)
+                    .map(str::to_string);
+                msg.model = trimmed_json_str(message.get("model")).map(str::to_string);
+            }
+            messages.push(msg);
         }
         if claude_content_has_visible_text(message.get("content")) {
             last_visible_message_seq = message_seq;
@@ -227,6 +265,7 @@ pub(crate) fn parse_conversation_jsonl(
     }
 
     let custom_title = custom_title.or(generated_title).or(subagent_meta.description);
+    let parent_tool_use_id = subagent_meta.tool_use_id.clone().or(row_parent_tool_use_id);
 
     if include_events && let Some(tool_use_id) = subagent_meta.tool_use_id {
         let meta_path = path.with_extension("meta.json");
@@ -258,6 +297,7 @@ pub(crate) fn parse_conversation_jsonl(
         last_ts,
         session_id,
         parent_agent_id: subagent_meta.parent_agent_id,
+        parent_tool_use_id,
     })
 }
 

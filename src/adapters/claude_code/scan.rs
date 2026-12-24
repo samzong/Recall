@@ -487,12 +487,15 @@ pub(super) fn parse_claude_session_file(
     };
     let summary =
         parsed.summary.or_else(|| indexes.project_summaries.get(&entry.session_id).cloned());
-    let (thread_role, parent_links) = claude_topology(
+    let (thread_role, mut parent_links) = claude_topology(
         &entry.stat_target,
         &entry.session_id,
         parsed.session_id.as_deref(),
         parsed.parent_agent_id.as_deref(),
     );
+    if let Some(link) = parent_links.first_mut() {
+        *link = link.clone().with_parent_action_id(parsed.parent_tool_use_id);
+    }
     Ok(Some(RawSession {
         source_id: entry.session_id,
         directory,
