@@ -1,6 +1,7 @@
 mod assets;
 mod inventory;
 pub(crate) mod meta;
+mod picker;
 mod publish;
 pub(crate) mod render;
 pub(crate) mod secrets;
