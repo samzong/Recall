@@ -32,7 +32,7 @@ pub(crate) struct CodexAdapter;
 
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
-event_version!(9);
+event_version!(10);
 const METADATA_PARSER_VERSION: u32 = 4;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
@@ -1703,6 +1703,7 @@ fn collect_codex_file_change(
     else {
         return;
     };
+    let ts = context.timestamp;
     let mut event = events::tool_result_event(
         context,
         Some("FileChange".into()),
@@ -1710,6 +1711,14 @@ fn collect_codex_file_change(
     );
     event.kind = "file_change".into();
     event.status = item.get("status").and_then(Value::as_str).map(str::to_string);
+    event.started_at = payload.get("started_at_ms").and_then(Value::as_i64);
+    event.ended_at = payload.get("completed_at_ms").and_then(Value::as_i64).or(ts);
+    if event.status.as_deref().is_some_and(codex_is_error_status) {
+        event.error_message = trimmed_json_str(item.get("stderr"))
+            .or_else(|| trimmed_json_str(item.get("error")))
+            .or_else(|| event.summary.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .map(codex_bounded_error);
+    }
     event.attrs_json = Some(payload.to_string());
     if let Some(changes) = item.get("changes").and_then(Value::as_object) {
         for (path, change) in changes {
@@ -1756,16 +1765,27 @@ fn collect_codex_response_item_event(
     let Some(payload_type) = payload.get("type").and_then(Value::as_str) else {
         return;
     };
+    let ts = context.timestamp;
     let mut command_evidence_status = None;
     let mut event = if payload_type.ends_with("_output") {
         let raw_summary = codex_output_summary(payload);
         let raw_len = raw_summary.as_ref().map(String::len);
         let native_trunc = codex_output_has_truncation_marker(raw_summary.as_deref());
-        let mut ev = events::tool_result_event(
-            context,
-            payload.get("name").and_then(Value::as_str).map(String::from),
-            raw_summary,
-        );
+        let exit_code = codex_output_exit_code(payload);
+        let status = codex_output_status(payload)
+            .or_else(|| exit_code.map(|c| if c == 0 { "success" } else { "error" }.into()));
+        let ended_at = codex_ts(payload, "completed_at_ms", "ended_at").or(ts);
+        let started_at = codex_ts(payload, "started_at_ms", "started_at").or_else(|| {
+            ended_at.zip(codex_output_duration_ms(payload)).map(|(e, d)| e.saturating_sub(d))
+        });
+        let err = (exit_code.is_some_and(|c| c != 0)
+            || status.as_deref().is_some_and(codex_is_error_status))
+        .then(|| codex_output_error(payload, raw_summary.as_deref()))
+        .flatten();
+        let name = payload.get("name").and_then(Value::as_str).map(String::from);
+        let mut ev = events::tool_result_event(context, name, raw_summary);
+        (ev.status, ev.exit_code, ev.started_at, ev.ended_at, ev.error_message) =
+            (status, exit_code, started_at, ended_at, err);
         codex_apply_truncation(&mut ev, raw_len, native_trunc);
         ev
     } else if payload_type.ends_with("_call") {
@@ -1818,14 +1838,12 @@ fn collect_codex_response_item_event(
                 file.cwd = effective_cwd.map(str::to_string);
             }
         }
+        event.status = payload.get("status").and_then(Value::as_str).map(String::from);
+        event.started_at = codex_ts(payload, "started_at_ms", "started_at").or(ts);
+        event.ended_at = codex_ts(payload, "completed_at_ms", "ended_at");
         event
     } else {
         return;
-    };
-    event.status = if payload_type.ends_with("_output") {
-        codex_output_status(payload)
-    } else {
-        payload.get("status").and_then(Value::as_str).map(String::from)
     };
     event.command_evidence_status = command_evidence_status;
     event.tool_call_id = codex_tool_call_id(payload);
@@ -2020,50 +2038,163 @@ fn codex_output_value_status(value: &Value) -> Option<&'static str> {
     }
 }
 
-fn codex_output_object_status(map: &serde_json::Map<String, Value>) -> Option<&'static str> {
-    if let Some(is_error) = map.get("is_error").and_then(Value::as_bool) {
-        return Some(if is_error { "error" } else { "success" });
+fn codex_ts(p: &Value, ms: &str, rfc: &str) -> Option<i64> {
+    p.get(ms).and_then(Value::as_i64).or_else(|| rfc3339_ms(p.get(rfc)))
+}
+
+fn codex_json_obj(text: &str) -> Option<serde_json::Map<String, Value>> {
+    let s = text.trim_start();
+    s.starts_with('{').then(|| serde_json::from_str::<Value>(s).ok()?.as_object().cloned())?
+}
+
+fn codex_line_token<'a>(text: &'a str, prefixes: &[&str], ok: fn(char) -> bool) -> Option<&'a str> {
+    text.trim_start().lines().take(6).find_map(|line| {
+        let rest = prefixes.iter().find_map(|p| line.trim().strip_prefix(p))?;
+        rest.trim_start().split(|c: char| !ok(c)).next().filter(|t| !t.is_empty())
+    })
+}
+
+fn codex_output_object_exit_code(m: &serde_json::Map<String, Value>) -> Option<i64> {
+    m.get("exit_code")
+        .or_else(|| m.get("exitCode"))
+        .or_else(|| m.get("metadata")?.get("exit_code"))
+        .or_else(|| m.get("value")?.get("exit_code"))
+        .and_then(Value::as_i64)
+}
+
+fn codex_output_text_exit_code(text: &str) -> Option<i64> {
+    if let Some(code) = codex_json_obj(text).and_then(|m| codex_output_object_exit_code(&m)) {
+        return Some(code);
     }
-    if let Some(code) = map.get("exit_code").and_then(Value::as_i64) {
-        return Some(if code == 0 { "success" } else { "error" });
+    let ps = [
+        "Exit code:",
+        "Exit code ",
+        "Process exited with code ",
+        "Command exited with code ",
+        "Command exited with status ",
+    ];
+    codex_line_token(text, &ps, |c| c.is_ascii_digit() || c == '-')?.parse().ok()
+}
+
+fn codex_output_exit_code(payload: &Value) -> Option<i64> {
+    std::iter::once(payload)
+        .chain(["output", "result", "content"].into_iter().filter_map(|k| payload.get(k)))
+        .find_map(|v| match v {
+            Value::String(s) => codex_output_text_exit_code(s),
+            Value::Object(m) => codex_output_object_exit_code(m),
+            Value::Array(items) => {
+                let texts = items.iter().filter_map(|i| i.get("text").and_then(Value::as_str));
+                let failed =
+                    texts.clone().next().is_some_and(|f| f.lines().next() == Some("Script failed"));
+                let mut zero = false;
+                for c in texts.filter_map(codex_output_text_exit_code) {
+                    if c != 0 {
+                        return Some(c);
+                    }
+                    zero = true;
+                }
+                (zero && !failed).then_some(0)
+            }
+            _ => None,
+        })
+}
+
+fn codex_output_object_status(m: &serde_json::Map<String, Value>) -> Option<&'static str> {
+    if let Some(err) = m.get("is_error").and_then(Value::as_bool) {
+        return Some(if err { "error" } else { "success" });
     }
-    if let Some(code) =
-        map.get("metadata").and_then(|meta| meta.get("exit_code")).and_then(Value::as_i64)
-    {
-        return Some(if code == 0 { "success" } else { "error" });
+    if m.get("status").and_then(Value::as_str) == Some("rejected") {
+        return Some("error");
     }
-    None
+    codex_output_object_exit_code(m).map(|c| if c == 0 { "success" } else { "error" })
 }
 
 fn codex_output_text_status(text: &str) -> Option<&'static str> {
-    let trimmed = text.trim_start();
-    if trimmed.starts_with('{')
-        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed)
-        && let Some(status) = codex_output_object_status(&map)
-    {
-        return Some(status);
+    codex_json_obj(text).and_then(|m| codex_output_object_status(&m)).or_else(|| {
+        codex_output_text_exit_code(text).map(|c| if c == 0 { "success" } else { "error" })
+    })
+}
+
+fn codex_is_error_status(s: &str) -> bool {
+    matches!(s.trim().to_ascii_lowercase().as_str(), "error" | "failed" | "denied" | "timeout")
+}
+
+fn codex_bounded_error(text: &str) -> String {
+    let t = text.trim();
+    if t.len() <= 1024 {
+        return t.to_string();
     }
-    for line in trimmed.lines().take(4) {
-        let line = line.trim();
-        for prefix in [
-            "Exit code:",
-            "Process exited with code ",
-            "Command exited with code ",
-            "Command exited with status ",
-        ] {
-            if let Some(rest) = line.strip_prefix(prefix) {
-                let token = rest
-                    .trim_start()
-                    .split(|ch: char| !(ch.is_ascii_digit() || ch == '-'))
-                    .next()
-                    .unwrap_or("");
-                if let Ok(code) = token.parse::<i64>() {
-                    return Some(if code == 0 { "success" } else { "error" });
-                }
-            }
+    format!("{}…", t[..t.floor_char_boundary(1024)].trim_end())
+}
+
+fn codex_output_error(payload: &Value, raw_summary: Option<&str>) -> Option<String> {
+    fn json_err(m: &serde_json::Map<String, Value>) -> Option<&str> {
+        ["error", "reason", "stderr", "message"]
+            .into_iter()
+            .find_map(|k| trimmed_json_str(m.get(k)))
+            .or_else(|| trimmed_json_str(m.get("value")?.get("output")))
+            .or_else(|| trimmed_json_str(m.get("output")))
+    }
+    let top = [payload.get("error"), payload.pointer("/error/message"), payload.get("stderr")];
+    if let Some(s) = top.into_iter().find_map(trimmed_json_str) {
+        return Some(codex_bounded_error(s));
+    }
+    if let Some(items) = payload.get("output").and_then(Value::as_array) {
+        let texts = items.iter().filter_map(|i| i.get("text").and_then(Value::as_str));
+        if let Some(s) = texts.clone().find_map(|t| {
+            t.trim_start().strip_prefix("Script error:").map(str::trim).filter(|s| !s.is_empty())
+        }) {
+            return Some(codex_bounded_error(s));
+        }
+        if let Some(s) = texts
+            .filter_map(codex_json_obj)
+            .filter(|m| codex_output_object_status(m) == Some("error"))
+            .find_map(|m| json_err(&m).map(codex_bounded_error))
+        {
+            return Some(s);
         }
     }
-    None
+    let summary = raw_summary.map(str::trim).filter(|s| !s.is_empty())?;
+    let msg = summary
+        .starts_with("Script failed")
+        .then(|| summary.split_once("\nScript error:"))
+        .flatten()
+        .map(|(_, r)| r.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(summary);
+    Some(codex_bounded_error(codex_json_obj(msg).as_ref().and_then(json_err).unwrap_or(msg)))
+}
+
+fn codex_output_duration_ms(payload: &Value) -> Option<i64> {
+    fn to_ms(s: f64) -> Option<i64> {
+        #[expect(clippy::cast_possible_truncation, reason = "bounded non-negative ms fits in i64")]
+        (s.is_finite() && (0.0..=86_400_000.0).contains(&s)).then(|| (s * 1000.0).round() as i64)
+    }
+    fn from_obj(m: &serde_json::Map<String, Value>) -> Option<i64> {
+        m.get("wall_time_seconds")
+            .or_else(|| m.get("duration_seconds"))
+            .or_else(|| m.get("metadata")?.get("duration_seconds"))
+            .or_else(|| m.get("value")?.get("wall_time_seconds"))
+            .and_then(Value::as_f64)
+            .and_then(to_ms)
+    }
+    fn from_text(t: &str) -> Option<i64> {
+        let ok = |c: char| c.is_ascii_digit() || c == '.';
+        codex_json_obj(t).as_ref().and_then(from_obj).or_else(|| {
+            codex_line_token(t, &["Wall time:", "Wall time "], ok)?.parse().ok().and_then(to_ms)
+        })
+    }
+    std::iter::once(payload)
+        .chain(["output", "result", "content"].into_iter().filter_map(|k| payload.get(k)))
+        .find_map(|v| match v {
+            Value::Object(m) => from_obj(m),
+            Value::String(s) => from_text(s),
+            Value::Array(items) => items
+                .iter()
+                .filter_map(|i| i.get("text").and_then(Value::as_str))
+                .find_map(from_text),
+            _ => None,
+        })
 }
 
 fn codex_output_has_truncation_marker(raw_summary: Option<&str>) -> bool {
@@ -4867,6 +4998,68 @@ mod tests {
         assert_eq!(cmp["step"]["compaction"]["tokens_before"], 145000);
         assert_eq!(cmp["step"]["start_time"], "2026-04-13T10:00:10Z");
         assert_eq!(cmp["step"]["end_time"], "2026-04-13T10:00:10.5Z");
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn codex_atif_v2_exports_tool_exit_timing_and_errors() {
+        let root = temp_codex_root("atif-l3");
+        let dir = root.join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let sid = "019a4c01-e8f4-7270-bdab-7f19273b2801";
+        let lines = [
+            serde_json::json!({"type":"session_meta","timestamp":"2026-04-13T10:00:00Z","payload":{"id":sid,"timestamp":"2026-04-13T10:00:00Z","cwd":"/repo"}}),
+            serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:01Z","payload":{"type":"user_message","message":"run checks"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:02Z","payload":{"type":"function_call","name":"exec_command","call_id":"call_ok","arguments":"{\"cmd\":\"true\"}"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:03Z","payload":{"type":"function_call_output","call_id":"call_ok","output":"Exit code: 0\nWall time: 0.25 seconds\nOutput:\nok"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:04Z","payload":{"type":"function_call","name":"exec_command","call_id":"call_fail","arguments":"{\"cmd\":\"rg [\"}"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:05Z","payload":{"type":"function_call_output","call_id":"call_fail","output":"Exit code: 2\nWall time: 0.5 seconds\nOutput:\nrg: bad regex"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:06Z","payload":{"type":"custom_tool_call","name":"exec","call_id":"call_multi","input":"Promise.allSettled(...)"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:07Z","payload":{"type":"custom_tool_call_output","call_id":"call_multi","output":[{"type":"input_text","text":"Script completed\nWall time 0.3 seconds\nOutput:\n"},{"type":"input_text","text":"{\"status\":\"fulfilled\",\"value\":{\"exit_code\":0,\"output\":\"ok\"}}"},{"type":"input_text","text":"{\"status\":\"fulfilled\",\"value\":{\"exit_code\":128,\"output\":\"fatal: link failed\"}}"}]}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:08Z","payload":{"type":"custom_tool_call","name":"exec","call_id":"call_script_err","input":"bad()"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:09Z","payload":{"type":"custom_tool_call_output","call_id":"call_script_err","output":[{"type":"input_text","text":"Script failed\nWall time 0.1 seconds\nOutput:\n"},{"type":"input_text","text":"{\"exit_code\":0}"},{"type":"input_text","text":"Script error:\nexec_command failed: Rejected"}]}}),
+            serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:10Z","payload":{"type":"item_completed","started_at_ms":1_776_074_409_200_i64,"completed_at_ms":1_776_074_409_900_i64,"item":{"id":"fc_1","type":"FileChange","status":"failed","stdout":"","stderr":"patch failed","changes":{"a.rs":{"type":"update"}}}}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:11Z","payload":{"type":"function_call_output","call_id":"call_orphan","output":"Wall time: 1.5 seconds\nOutput:\ndone"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:12Z","payload":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"done"}]}}),
+        ];
+        let body = lines.map(|v| v.to_string()).join("\n");
+        fs::write(dir.join(format!("rollout-2026-04-13T10-00-00-{sid}.jsonl")), body).unwrap();
+        let sessions = scan_rollouts(&root, RolloutDialect::Codex);
+        let ev_code = |id| {
+            sessions[0]
+                .events
+                .iter()
+                .find(|e| e.kind == "tool_result" && e.tool_call_id.as_deref() == Some(id))
+                .unwrap()
+                .exit_code
+        };
+        assert_eq!((ev_code("call_multi"), ev_code("call_script_err")), (Some(128), None));
+        let records = export_codex_atif_v2_checked(sessions);
+        let acts: Vec<&Value> = records
+            .iter()
+            .filter(|r| r["type"] == "step")
+            .flat_map(|s| s["step"]["actions"].as_array().into_iter().flatten())
+            .collect();
+        let act = |id| acts.iter().copied().find(|a| a["action_id"] == id).unwrap();
+        assert_eq!(act("call_ok")["canonical"]["shell_command"]["exit_code"], 0);
+        assert_eq!(act("call_ok")["errored"], false);
+        assert!(act("call_ok").get("error").is_none());
+        assert_eq!(act("call_ok")["start_time"], "2026-04-13T10:00:02Z");
+        assert_eq!(act("call_ok")["end_time"], "2026-04-13T10:00:03Z");
+        assert_eq!(act("call_fail")["canonical"]["shell_command"]["exit_code"], 2);
+        assert_eq!(act("call_fail")["errored"], true);
+        assert!(act("call_fail")["error"]["message"].as_str().unwrap().contains("rg: bad regex"));
+        assert_eq!(act("call_multi")["errored"], true);
+        assert_eq!(act("call_multi")["error"]["message"], "fatal: link failed");
+        assert_eq!(act("call_script_err")["errored"], true);
+        assert_eq!(act("call_script_err")["error"]["message"], "exec_command failed: Rejected");
+        assert_eq!(act("call_orphan")["start_time"], "2026-04-13T10:00:09.5Z");
+        assert_eq!(act("call_orphan")["end_time"], "2026-04-13T10:00:11Z");
+        let fc = acts.iter().copied().find(|a| a["name"] == "FileChange").unwrap();
+        assert_eq!(fc["start_time"], "2026-04-13T10:00:09.2Z");
+        assert_eq!(fc["end_time"], "2026-04-13T10:00:09.9Z");
+        assert_eq!(fc["errored"], true);
+        assert_eq!(fc["error"]["message"], "patch failed");
         drop(fs::remove_dir_all(&root));
     }
 }
