@@ -5,7 +5,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::adapters::{RawMessage, RawSession, claude_code, codex, cursor};
+use crate::adapters::{RawMessage, RawSession, claude_code, codex, cursor, gemini};
 use crate::db::store::Store;
 use crate::export::{ExportFormat, ExportTransform, MessageMode, run_cli_with_format};
 use crate::sync::persist_raw_session_for_conformance;
@@ -398,6 +398,68 @@ pub(super) fn seed_goose_fixture(store: Store) -> Store {
     raw.thread_role = Some(ThreadRole::Primary);
     raw.metadata_parser_version = Some(2);
     persist_raw_session_for_conformance(store, "goose", raw).unwrap()
+}
+
+pub(super) fn seed_gemini_fixture(store: Store) -> Store {
+    let payload = json!({
+        "sessionId": "gemini-atif-1",
+        "startTime": "2026-04-13T11:00:00Z",
+        "lastUpdated": "2026-04-13T11:00:05Z",
+        "messages": [
+            {
+                "id": "u1",
+                "type": "user",
+                "timestamp": "2026-04-13T11:00:00Z",
+                "content": "Read the config"
+            },
+            {
+                "id": "g1",
+                "type": "gemini",
+                "timestamp": "2026-04-13T11:00:01Z",
+                "model": "gemini-2.5-pro",
+                "content": "Reading.",
+                "tokens": {"input": 100, "output": 10, "cached": 20, "thoughts": 5},
+                "toolCalls": [
+                    {
+                        "id": "gem-call-1",
+                        "name": "read_file",
+                        "timestamp": "2026-04-13T11:00:02Z",
+                        "status": "success",
+                        "args": {"file_path": "Cargo.toml"},
+                        "result": "version = \"1.3.0-rc.1\""
+                    }
+                ]
+            },
+            {
+                "id": "g2",
+                "type": "gemini",
+                "timestamp": "2026-04-13T11:00:03Z",
+                "model": "gemini-2.5-pro",
+                "content": "",
+                "tokens": {"input": 200, "output": 20, "cached": 0, "thoughts": 0},
+                "toolCalls": [
+                    {
+                        "id": "gem-call-2",
+                        "name": "read_file",
+                        "timestamp": "2026-04-13T11:00:04Z",
+                        "status": "success",
+                        "args": {"file_path": "src/lib.rs"},
+                        "result": "pub mod export;"
+                    }
+                ]
+            },
+            {
+                "id": "g3",
+                "type": "gemini",
+                "timestamp": "2026-04-13T11:00:05Z",
+                "model": "gemini-2.5-pro",
+                "content": "Done.",
+                "tokens": {"input": 300, "output": 15, "cached": 0, "thoughts": 0}
+            }
+        ]
+    });
+    let raw = gemini::parse_gemini_session(&payload.to_string(), "gemini-atif-1").unwrap().unwrap();
+    persist_raw_session_for_conformance(store, "gemini-cli", raw).unwrap()
 }
 
 pub(super) fn seed_text_only_fixture(store: Store) -> Store {

@@ -11,7 +11,7 @@ use crate::types::{
 };
 use fixtures::{
     export_to_string, parse_ndjson, seed_claude_fixture, seed_codex_fixture, seed_cursor_fixture,
-    seed_goose_fixture, seed_text_only_fixture, validate_atif_document,
+    seed_gemini_fixture, seed_goose_fixture, seed_text_only_fixture, validate_atif_document,
 };
 
 #[test]
@@ -20,10 +20,11 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     store = seed_claude_fixture(store);
     store = seed_codex_fixture(store);
     store = seed_cursor_fixture(store);
+    store = seed_gemini_fixture(store);
     store = seed_goose_fixture(store);
     store = seed_text_only_fixture(store);
 
-    for source in ["claude-code", "codex", "cursor", "goose", "cherry-studio"] {
+    for source in ["claude-code", "codex", "cursor", "gemini-cli", "goose", "cherry-studio"] {
         let output =
             export_to_string(&store, ExportFormat::AtifV2, Some(source), false, Default::default())
                 .unwrap();
@@ -46,7 +47,7 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     validate_atif_document(&combined);
     let combined_records = parse_ndjson(&combined);
     let session_count = combined_records.iter().filter(|r| r["type"] == "session").count();
-    assert_eq!(session_count, 5);
+    assert_eq!(session_count, 6);
 
     let goose_out =
         export_to_string(&store, ExportFormat::AtifV2, Some("goose"), false, Default::default())
@@ -141,6 +142,29 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     assert_eq!(step4_actions.len(), 2);
     assert_eq!(step4_actions[0]["action_id"], "tool-claude-3a");
     assert_eq!(step4_actions[1]["action_id"], "tool-claude-3b");
+
+    let gemini_out = export_to_string(
+        &store,
+        ExportFormat::AtifV2,
+        Some("gemini-cli"),
+        false,
+        Default::default(),
+    )
+    .unwrap();
+    let gemini_records = parse_ndjson(&gemini_out);
+    let gemini_steps: Vec<&Value> = gemini_records.iter().filter(|r| r["type"] == "step").collect();
+    assert_eq!(gemini_steps.len(), 4);
+    assert_eq!(gemini_steps[0]["step"]["source"], "user");
+    assert!(gemini_steps[0]["step"].get("actions").is_none());
+    assert_eq!(gemini_steps[1]["step"]["source"], "agent");
+    assert_eq!(gemini_steps[1]["step"]["metrics"]["input_tokens"], 100);
+    assert_eq!(gemini_steps[1]["step"]["actions"][0]["action_id"], "gem-call-1");
+    assert_eq!(gemini_steps[2]["step"]["source"], "agent");
+    assert_eq!(gemini_steps[2]["step"]["metrics"]["input_tokens"], 200);
+    assert_eq!(gemini_steps[2]["step"]["actions"][0]["action_id"], "gem-call-2");
+    assert_eq!(gemini_steps[3]["step"]["source"], "agent");
+    assert_eq!(gemini_steps[3]["step"]["metrics"]["input_tokens"], 300);
+    assert!(gemini_steps[3]["step"].get("actions").is_none());
 }
 
 #[test]

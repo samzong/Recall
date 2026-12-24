@@ -108,6 +108,29 @@ pub(super) fn build_steps(
             && let Some(&idx) = msg_index.get(&seq)
         {
             let next_msg_ts = messages[idx + 1..].iter().find_map(|msg| msg.timestamp);
+            if messages[idx].role == Role::User && !event.actor.eq_ignore_ascii_case("user") {
+                let next_assistant = messages.get(idx + 1).filter(|msg| {
+                    msg.role == Role::Assistant
+                        && match (msg.timestamp, event.timestamp) {
+                            (Some(a_ts), Some(e_ts)) => a_ts <= e_ts,
+                            _ => true,
+                        }
+                });
+                if next_assistant.is_some() {
+                    attached_events[idx + 1].push(event);
+                } else if let Some(u_idx) = matching_intervening_usage(
+                    &event,
+                    messages[idx].timestamp,
+                    &[],
+                    next_msg_ts,
+                    &unattached_usage,
+                ) {
+                    usage_attached_events[u_idx].push(event);
+                } else {
+                    unattached_events.push(event);
+                }
+                continue;
+            }
             if let Some(u_idx) = matching_intervening_usage(
                 &event,
                 messages[idx].timestamp,
