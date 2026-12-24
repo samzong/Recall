@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 
-use super::actions::build_actions;
+use super::actions::{build_actions, normalized_call_id};
 use super::shaping::ShapedTracker;
 use crate::atif::{
     ContentPart, DisjointTokens, ModelMetadata, ModifiedFieldsMap, RecallStepExt, Step,
@@ -25,6 +25,7 @@ enum StepCandidate {
     },
     UnattachedUsage {
         usage: SessionUsageEventRecord,
+        events: Vec<SessionEventRecord>,
     },
     UnattachedEvent {
         event: SessionEventRecord,
@@ -79,11 +80,42 @@ pub(super) fn build_steps(
         }
     }
 
+    unattached_usage.sort_by_key(|usage| (usage.timestamp, usage.event_seq));
+    let mut usage_attached_events: Vec<Vec<SessionEventRecord>> =
+        vec![Vec::new(); unattached_usage.len()];
+
+    let call_ids: HashSet<String> = session_events
+        .iter()
+        .filter(|event| event.kind != "tool_result")
+        .filter_map(normalized_call_id)
+        .map(str::to_owned)
+        .collect();
+    let mut folded_results: HashMap<String, Vec<SessionEventRecord>> = HashMap::new();
+    let mut primary_events = Vec::with_capacity(session_events.len());
     for event in session_events {
+        if event.kind == "tool_result"
+            && let Some(call_id) = normalized_call_id(&event)
+            && call_ids.contains(call_id)
+        {
+            folded_results.entry(call_id.to_owned()).or_default().push(event);
+        } else {
+            primary_events.push(event);
+        }
+    }
+
+    for event in primary_events {
         if let Some(seq) = event.message_seq
             && let Some(&idx) = msg_index.get(&seq)
         {
-            attached_events[idx].push(event);
+            if let Some(u_idx) =
+                matching_intervening_usage(&event, messages[idx].timestamp, &unattached_usage)
+            {
+                usage_attached_events[u_idx].push(event);
+            } else {
+                attached_events[idx].push(event);
+            }
+        } else if let Some(u_idx) = matching_exact_usage(&event, &unattached_usage) {
+            usage_attached_events[u_idx].push(event);
         } else {
             unattached_events.push(event);
         }
@@ -94,6 +126,7 @@ pub(super) fn build_steps(
         attached_usage,
         attached_events,
         unattached_usage,
+        usage_attached_events,
         unattached_events,
     );
 
@@ -101,7 +134,8 @@ pub(super) fn build_steps(
     let mut records = Vec::with_capacity(ordered.len());
     for (idx, candidate) in ordered.into_iter().enumerate() {
         let step_id = (idx + 1) as u64;
-        let step = materialize_step(step_id, candidate, tracker, &mut used_action_ids)?;
+        let step =
+            materialize_step(step_id, candidate, &folded_results, tracker, &mut used_action_ids)?;
         records.push(StepRecord {
             session_id: Some(session.id.clone()),
             trajectory_id: session.id.clone(),
@@ -112,11 +146,39 @@ pub(super) fn build_steps(
     Ok(BuiltSteps { records, total_tokens, total_llm_calls, primary_model })
 }
 
+fn matching_intervening_usage(
+    event: &SessionEventRecord,
+    msg_ts: Option<i64>,
+    unattached_usage: &[SessionUsageEventRecord],
+) -> Option<usize> {
+    let ev_ts = event.timestamp?;
+    unattached_usage
+        .iter()
+        .enumerate()
+        .filter(|(_, usage)| usage.timestamp <= ev_ts && msg_ts.is_none_or(|m| usage.timestamp > m))
+        .max_by_key(|(_, usage)| (usage.timestamp, usage.event_seq))
+        .map(|(idx, _)| idx)
+}
+
+fn matching_exact_usage(
+    event: &SessionEventRecord,
+    unattached_usage: &[SessionUsageEventRecord],
+) -> Option<usize> {
+    let ev_ts = event.timestamp?;
+    unattached_usage
+        .iter()
+        .enumerate()
+        .filter(|(_, usage)| usage.timestamp == ev_ts)
+        .max_by_key(|(_, usage)| usage.event_seq)
+        .map(|(idx, _)| idx)
+}
+
 fn merge_chronologically(
     messages: Vec<Message>,
     attached_usage: Vec<Vec<SessionUsageEventRecord>>,
     attached_events: Vec<Vec<SessionEventRecord>>,
     unattached_usage: Vec<SessionUsageEventRecord>,
+    usage_attached_events: Vec<Vec<SessionEventRecord>>,
     unattached_events: Vec<SessionEventRecord>,
 ) -> Vec<StepCandidate> {
     let mut msg_candidates: Vec<(Option<i64>, StepCandidate)> = Vec::with_capacity(messages.len());
@@ -131,12 +193,12 @@ fn merge_chronologically(
 
     let mut unattached_timed: Vec<(i64, u8, u32, StepCandidate)> = Vec::new();
     let mut unattached_untimed: Vec<(u8, u32, StepCandidate)> = Vec::new();
-    for usage in unattached_usage {
+    for (usage, events) in unattached_usage.into_iter().zip(usage_attached_events) {
         unattached_timed.push((
             usage.timestamp,
             0,
             usage.event_seq,
-            StepCandidate::UnattachedUsage { usage },
+            StepCandidate::UnattachedUsage { usage, events },
         ));
     }
     for event in unattached_events {
@@ -194,17 +256,21 @@ fn merge_chronologically(
 fn materialize_step(
     step_id: u64,
     candidate: StepCandidate,
+    folded_results: &HashMap<String, Vec<SessionEventRecord>>,
     tracker: &ShapedTracker,
     used_action_ids: &mut HashSet<String>,
 ) -> Result<Step> {
     match candidate {
         StepCandidate::Message { message, usage, events } => {
-            let mut step_mods = ModifiedFieldsMap::new();
-            let shaped_text =
-                tracker.shape_string(&message.content, &mut step_mods, "content[0].text");
-            let mut content = vec![ContentPart::text(shaped_text)];
+            let mut text_mods = ModifiedFieldsMap::new();
+            let shaped_text = tracker.shape_string(&message.content, &mut text_mods, "text");
+            let mut content = vec![ContentPart::Text {
+                text: shaped_text,
+                modified_fields: (!text_mods.is_empty()).then_some(text_mods),
+                extensions: None,
+            }];
             let (actions, event_seqs, event_parser_version) =
-                build_actions(&events, tracker, &mut step_mods, used_action_ids)?;
+                build_actions(&events, folded_results, tracker, used_action_ids)?;
             for action in &actions {
                 content.push(ContentPart::action(action.action_id.clone()));
             }
@@ -244,21 +310,27 @@ fn materialize_step(
                 error: None,
                 stop_reason: None,
                 metrics: usage_agg.metrics,
-                modified_fields: (!step_mods.is_empty()).then_some(step_mods),
+                modified_fields: None,
                 extensions: step_ext,
             })
         }
-        StepCandidate::UnattachedUsage { usage } => {
+        StepCandidate::UnattachedUsage { usage, events } => {
             let usage_agg = aggregate_step_usage(std::slice::from_ref(&usage))?;
+            let (actions, event_seqs, event_parser_version) =
+                build_actions(&events, folded_results, tracker, used_action_ids)?;
+            let content = actions
+                .iter()
+                .map(|action| ContentPart::action(action.action_id.clone()))
+                .collect();
             let mut step_ext = None;
             insert_recall_extension(
                 &mut step_ext,
                 &RecallStepExt {
                     message_seq: None,
-                    event_seqs: Vec::new(),
+                    event_seqs,
                     usage_event_keys: usage_agg.keys,
                     token_source: usage_agg.token_source,
-                    parser_version: usage_agg.parser_version,
+                    parser_version: usage_agg.parser_version.or(event_parser_version),
                     visibility: None,
                     is_meta: None,
                     raw_event_kind: None,
@@ -275,8 +347,8 @@ fn materialize_step(
                 end_time: None,
                 model: usage_agg.model,
                 compaction: None,
-                content: Vec::new(),
-                actions: Vec::new(),
+                content,
+                actions,
                 citations: Vec::new(),
                 error: None,
                 stop_reason: None,
@@ -286,11 +358,10 @@ fn materialize_step(
             })
         }
         StepCandidate::UnattachedEvent { event } => {
-            let mut step_mods = ModifiedFieldsMap::new();
             let (actions, event_seqs, parser_version) = build_actions(
                 std::slice::from_ref(&event),
+                folded_results,
                 tracker,
-                &mut step_mods,
                 used_action_ids,
             )?;
             let content = actions
@@ -333,7 +404,7 @@ fn materialize_step(
                 error: None,
                 stop_reason: None,
                 metrics: None,
-                modified_fields: (!step_mods.is_empty()).then_some(step_mods),
+                modified_fields: None,
                 extensions: step_ext,
             })
         }

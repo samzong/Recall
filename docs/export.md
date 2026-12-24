@@ -25,13 +25,14 @@ recall export --format atif-v2 --project github.com/acme/widget --redact-secrets
 
 Recall stores disjoint token buckets in `recall.db` and converts them to inclusive ATIF v2.0 token counts during export.
 In ATIF v2.0 output, `input_tokens` includes `cache_read_tokens` and `cache_write_tokens`, and `output_tokens` includes `reasoning_tokens`.
+Recall folds matching `tool_result` events into their call `action` by `tool_call_id` to populate `output`, `errored`, and `end_time`.
 Recall preserves source-specific metadata under `extensions["io.github.recall-org.recall"]` on `meta`, `session`, `trajectory`, `step`, and `action` records.
 
 You can combine `--format atif-v2` with standard filters and privacy flags:
 
 - Filter flags: `--source`, `--time`, `--project`, `--thread-role`, and `--limit`.
 - Privacy flags: `--reject-secrets`, `--redact-secrets`, `--strip-host-paths`, and `--filter-event-files-to-project`.
-- Redaction tracking: `--redact-secrets`, `--strip-host-paths`, and `--filter-event-files-to-project` populate `modified_fields` on affected trajectory, step, and action records.
+- Redaction tracking: `--redact-secrets`, `--strip-host-paths`, and `--filter-event-files-to-project` populate `modified_fields` on affected trajectory, content part, and action records.
 
 Do not combine `--format atif-v2` with `--changes`, `--since-cursor`, `--messages none`, `--messages preview`, `--with-scope`, or `--include`.
 Those flags belong to schema 7 or the change feed, so Recall exits with an error and writes nothing to stdout.

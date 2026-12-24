@@ -1,273 +1,18 @@
-use std::fs;
-use std::io::Write;
-use std::path::Path;
-use std::process::Command;
+mod fixtures;
 
 use serde_json::{Value, json};
 
-use crate::adapters::{RawMessage, RawSession, claude_code, codex, cursor};
+use crate::adapters::{RawMessage, RawSession};
 use crate::db::store::Store;
 use crate::export::{ExportFormat, ExportTransform, MessageMode, run_cli_with_format};
 use crate::sync::persist_raw_session_for_conformance;
 use crate::types::{
-    FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, RawUsageEvent, Role,
-    ThreadRole, TokenSource,
+    FileEvidence, FileOperation, ParentLink, ParentRelation, RawSessionEvent, Role, ThreadRole,
 };
-
-fn write_jsonl(path: &Path, lines: &[Value]) {
-    let mut file = fs::File::create(path).unwrap();
-    for line in lines {
-        writeln!(file, "{line}").unwrap();
-    }
-}
-
-fn python_bin() -> &'static str {
-    let candidates: &[&str] =
-        if cfg!(windows) { &["python", "python3"] } else { &["python3", "python"] };
-    for bin in candidates {
-        if Command::new(bin).arg("--version").output().is_ok_and(|out| out.status.success()) {
-            return bin;
-        }
-    }
-    panic!("python interpreter not found for contract_atif_v2.py");
-}
-
-fn validate_atif_document(ndjson: &str) {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("export.atif.jsonl");
-    fs::write(&file, ndjson).unwrap();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts").join("contract_atif_v2.py");
-    let output = Command::new(python_bin())
-        .arg(&script)
-        .arg(&file)
-        .output()
-        .expect("failed to execute contract_atif_v2.py");
-    assert!(
-        output.status.success(),
-        "contract_atif_v2.py failed:\nstdout:\n{}\nstderr:\n{}\nndjson:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-        ndjson
-    );
-}
-
-fn export_to_string(
-    store: &Store,
-    format: ExportFormat,
-    source: Option<&str>,
-    reject_secrets: bool,
-    transform: ExportTransform,
-) -> anyhow::Result<String> {
-    let mut buf = Vec::new();
-    run_cli_with_format(
-        store,
-        &mut buf,
-        format,
-        source,
-        None,
-        Some("all"),
-        None,
-        0,
-        None,
-        MessageMode::All,
-        false,
-        reject_secrets,
-        transform,
-    )?;
-    Ok(String::from_utf8(buf)?)
-}
-
-fn parse_ndjson(ndjson: &str) -> Vec<Value> {
-    ndjson.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
-}
-
-fn seed_claude_fixture(store: Store) -> Store {
-    let root = tempfile::tempdir().unwrap();
-    let transcript_dir =
-        root.path().join("projects").join("fixture").join("parent-claude").join("subagents");
-    fs::create_dir_all(&transcript_dir).unwrap();
-    let path = transcript_dir.join("agent-claude.jsonl");
-    write_jsonl(
-        &path,
-        &[
-            json!({
-                "type": "custom-title",
-                "customTitle": "Claude ATIF export check"
-            }),
-            json!({
-                "type": "summary",
-                "summary": "Read store and inspect tokens"
-            }),
-            json!({
-                "type": "user",
-                "sessionId": "parent-claude",
-                "cwd": "/fixture/claude",
-                "timestamp": "2026-04-13T10:00:00Z",
-                "message": {"content": "Inspect the session store"}
-            }),
-            json!({
-                "type": "assistant",
-                "sessionId": "parent-claude",
-                "requestId": "req-atif-1",
-                "timestamp": "2026-04-13T10:00:01Z",
-                "message": {
-                    "id": "msg-atif-1",
-                    "model": "claude-sonnet-4-5",
-                    "content": [
-                        {"type": "text", "text": "Reading the store."},
-                        {
-                            "type": "tool_use",
-                            "id": "tool-claude-1",
-                            "name": "Read",
-                            "input": {"path": "src/db/session_store.rs"}
-                        }
-                    ],
-                    "usage": {
-                        "input_tokens": 100,
-                        "output_tokens": 20,
-                        "cache_read_input_tokens": 40,
-                        "cache_creation_input_tokens": 5
-                    }
-                }
-            }),
-        ],
-    );
-    let raw = claude_code::parse_conformance_fixture(root.path()).unwrap().unwrap();
-    persist_raw_session_for_conformance(store, "claude-code", raw).unwrap()
-}
-
-fn seed_codex_fixture(store: Store) -> Store {
-    let root = tempfile::tempdir().unwrap();
-    let sessions = root.path().join("sessions");
-    fs::create_dir_all(&sessions).unwrap();
-    let source_id = "019a4c01-e8f4-7270-bdab-7f19273b2381";
-    let path = sessions.join(format!("rollout-2026-11-26T10-00-00-{source_id}.jsonl"));
-    fs::write(&path, include_str!("../../tests/fixtures/codex-archive.jsonl")).unwrap();
-    let raw = codex::parse_rollout(&path, true, codex::RolloutDialect::Codex).unwrap().unwrap();
-    persist_raw_session_for_conformance(store, "codex", raw).unwrap()
-}
-
-fn seed_cursor_fixture(store: Store) -> Store {
-    let root = tempfile::tempdir().unwrap();
-    let source_id = "019a4c01-e8f4-7270-bdab-7f19273b2502";
-    let path = root.path().join(format!("{source_id}.jsonl"));
-    write_jsonl(
-        &path,
-        &[
-            json!({
-                "role": "user",
-                "message": {
-                    "content": [{"type": "text", "text": "Inspect the Cursor transcript"}]
-                }
-            }),
-            json!({
-                "role": "assistant",
-                "message": {
-                    "content": [
-                        {"type": "text", "text": "Reading the parser."},
-                        {
-                            "type": "tool_use",
-                            "id": "cursor-tool-atif",
-                            "name": "Read",
-                            "input": {"path": "src/adapters/cursor.rs"}
-                        }
-                    ]
-                }
-            }),
-        ],
-    );
-    let raw = cursor::parse_conformance_fixture(&path, source_id).unwrap().unwrap();
-    persist_raw_session_for_conformance(store, "cursor", raw).unwrap()
-}
-
-fn seed_goose_fixture(store: Store) -> Store {
-    let mut raw = RawSession::search_only(
-        "goose-atif-1",
-        Some("/fixture/goose".into()),
-        1_760_000_000_000,
-        Some(1_760_000_005_000),
-        Some("cli".into()),
-        vec![
-            RawMessage {
-                role: Role::User,
-                content: "Run cargo test".into(),
-                timestamp: Some(1_760_000_000_000),
-            },
-            RawMessage {
-                role: Role::Assistant,
-                content: "Tests finished cleanly.".into(),
-                timestamp: Some(1_760_000_004_000),
-            },
-        ],
-    )
-    .with_usage(
-        vec![RawUsageEvent {
-            event_key: "goose:1".into(),
-            event_seq: 0,
-            message_seq: Some(1),
-            timestamp: 1_760_000_004_000,
-            model: "gpt-5".into(),
-            provider: "openai".into(),
-            effort: Some("high".into()),
-            input_tokens: 200,
-            output_tokens: 50,
-            cache_read_tokens: 80,
-            cache_write_tokens: 20,
-            reasoning_tokens: 15,
-            token_source: TokenSource::Observed,
-            parser_version: 1,
-            source_path: None,
-            raw_usage_json: None,
-        }],
-        1,
-    )
-    .with_events(
-        vec![RawSessionEvent {
-            event_seq: 0,
-            timestamp: Some(1_760_000_002_000),
-            kind: "command".into(),
-            actor: "assistant".into(),
-            name: Some("shell".into()),
-            status: Some("ok".into()),
-            target: Some("cargo test".into()),
-            message_seq: Some(1),
-            summary: Some("ok: 42 passed".into()),
-            tool_call_id: Some("goose-call-1".into()),
-            attrs_json: Some(r#"{"command":"cargo test","exit_code":0}"#.into()),
-            parser_version: 2,
-            ..Default::default()
-        }],
-        2,
-    );
-    raw.summary = Some("Ran cargo test".into());
-    raw.source_file_path = Some("/Users/dev/.local/share/goose/sessions/sessions.db".into());
-    raw.thread_role = Some(ThreadRole::Primary);
-    raw.metadata_parser_version = Some(2);
-    persist_raw_session_for_conformance(store, "goose", raw).unwrap()
-}
-
-fn seed_text_only_fixture(store: Store) -> Store {
-    let raw = RawSession::search_only(
-        "text-only-1",
-        None,
-        1_760_100_000_000,
-        Some(1_760_100_010_000),
-        None,
-        vec![
-            RawMessage {
-                role: Role::User,
-                content: "Explain inclusive token accounting.".into(),
-                timestamp: Some(1_760_100_000_000),
-            },
-            RawMessage {
-                role: Role::Assistant,
-                content: "Input tokens include cache read and cache write tokens.".into(),
-                timestamp: Some(1_760_100_005_000),
-            },
-        ],
-    );
-    persist_raw_session_for_conformance(store, "cherry-studio", raw).unwrap()
-}
+use fixtures::{
+    export_to_string, parse_ndjson, seed_claude_fixture, seed_codex_fixture, seed_cursor_fixture,
+    seed_goose_fixture, seed_text_only_fixture, validate_atif_document,
+};
 
 #[test]
 fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
@@ -333,10 +78,46 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     .unwrap();
     let claude_records = parse_ndjson(&claude_out);
     let claude_sess = claude_records.iter().find(|r| r["type"] == "session").unwrap();
-    assert_eq!(claude_sess["session"]["final_metrics"]["total_input_tokens"], 145);
-    assert_eq!(claude_sess["session"]["final_metrics"]["total_cache_read_tokens"], 40);
+    assert_eq!(claude_sess["session"]["final_metrics"]["total_input_tokens"], 205);
+    assert_eq!(claude_sess["session"]["final_metrics"]["total_cache_read_tokens"], 50);
     assert_eq!(claude_sess["session"]["final_metrics"]["total_cache_write_tokens"], 5);
-    assert_eq!(claude_sess["session"]["final_metrics"]["total_output_tokens"], 20);
+    assert_eq!(claude_sess["session"]["final_metrics"]["total_output_tokens"], 30);
+
+    let claude_steps: Vec<&Value> = claude_records.iter().filter(|r| r["type"] == "step").collect();
+    assert_eq!(claude_steps.len(), 3);
+    for step in &claude_steps {
+        if let Some(actions) = step["step"]["actions"].as_array() {
+            assert!(
+                actions.iter().all(|a| a["name"] != "tool_result"),
+                "tool_result should be folded into its call action: {step}"
+            );
+        }
+    }
+    let step2 = claude_steps[1];
+    assert_eq!(step2["step"]["step_id"], 2);
+    let step2_actions = step2["step"]["actions"].as_array().unwrap();
+    assert_eq!(step2_actions.len(), 1);
+    assert_eq!(step2_actions[0]["action_id"], "tool-claude-1");
+    assert_eq!(step2_actions[0]["name"], "Read");
+    assert_eq!(step2_actions[0]["arguments"], json!({"file_path": "src/db/session_store.rs"}));
+    assert_eq!(step2_actions[0]["output"], json!([{"type": "text", "text": "fn persist() {}"}]));
+    assert_eq!(step2_actions[0]["errored"], false);
+    assert_eq!(step2_actions[0]["end_time"], "2026-04-13T10:00:02Z");
+
+    let step3 = claude_steps[2];
+    assert_eq!(step3["step"]["step_id"], 3);
+    assert_eq!(step3["step"]["metrics"]["input_tokens"], 60);
+    assert_eq!(step3["step"]["content"], json!([{"type": "action", "action_id": "tool-claude-2"}]));
+    let step3_actions = step3["step"]["actions"].as_array().unwrap();
+    assert_eq!(step3_actions.len(), 1);
+    assert_eq!(step3_actions[0]["action_id"], "tool-claude-2");
+    assert_eq!(step3_actions[0]["name"], "Bash");
+    assert_eq!(step3_actions[0]["arguments"], json!({"command": "cargo check"}));
+    assert_eq!(step3_actions[0]["output"], json!([{"type": "text", "text": "Exit code 1"}]));
+    assert_eq!(step3_actions[0]["errored"], true);
+    assert_eq!(step3_actions[0]["end_time"], "2026-04-13T10:00:04Z");
+    assert_eq!(step3_actions[0]["canonical"]["type"], "shell_command");
+    assert_eq!(step3_actions[0]["canonical"]["shell_command"]["command"], "cargo check");
 }
 
 #[test]
@@ -447,31 +228,47 @@ fn atif_v2_redacts_secrets_strips_host_paths_and_emits_modified_fields() {
         ],
     )
     .with_events(
-        vec![RawSessionEvent {
-            event_seq: 0,
-            timestamp: Some(1_760_200_001_000),
-            kind: "command".into(),
-            actor: "assistant".into(),
-            name: Some("Bash".into()),
-            status: Some("ok".into()),
-            target: Some(format!("cat /work/acme/api/src/lib.rs # {secret}")),
-            message_seq: Some(1),
-            summary: Some(format!("token={secret} path=/work/acme/api/src/lib.rs")),
-            attrs_json: Some(
-                json!({
-                    "command": "cat /work/acme/api/src/lib.rs",
-                    "exit_code": 9_999_999_999_i64
-                })
-                .to_string(),
-            ),
-            files: vec![FileEvidence::call(
-                "/work/acme/api/src/lib.rs".into(),
-                FileOperation::Read,
-                None,
-            )],
-            parser_version: 1,
-            ..Default::default()
-        }],
+        vec![
+            RawSessionEvent {
+                event_seq: 0,
+                timestamp: Some(1_760_200_001_000),
+                kind: "command".into(),
+                actor: "assistant".into(),
+                name: Some("Bash".into()),
+                status: Some("ok".into()),
+                target: Some(format!("cat /work/acme/api/src/lib.rs # {secret}")),
+                message_seq: Some(1),
+                summary: Some("[Bash] cat /work/acme/api/src/lib.rs".into()),
+                tool_call_id: Some("bash-priv-1".into()),
+                attrs_json: Some(
+                    json!({
+                        "command": "cat /work/acme/api/src/lib.rs",
+                        "exit_code": 9_999_999_999_i64
+                    })
+                    .to_string(),
+                ),
+                files: vec![FileEvidence::call(
+                    "/work/acme/api/src/lib.rs".into(),
+                    FileOperation::Read,
+                    None,
+                )],
+                parser_version: 1,
+                ..Default::default()
+            },
+            RawSessionEvent {
+                event_seq: 1,
+                timestamp: Some(1_760_200_002_000),
+                kind: "tool_result".into(),
+                actor: "tool".into(),
+                name: Some("Bash".into()),
+                status: Some("ok".into()),
+                message_seq: Some(1),
+                summary: Some(format!("token={secret} path=/work/acme/api/src/lib.rs")),
+                tool_call_id: Some("bash-priv-1".into()),
+                parser_version: 1,
+                ..Default::default()
+            },
+        ],
         1,
     );
     raw.custom_title = Some(format!("Debug /work/acme/api with {secret}"));
@@ -480,11 +277,12 @@ fn atif_v2_redacts_secrets_strips_host_paths_and_emits_modified_fields() {
     raw.parent_links = vec![ParentLink {
         relation: ParentRelation::Fork,
         source: "codex".into(),
-        source_id: "parent-fork-1".into(),
+        source_id: "unindexed-parent-1".into(),
     }];
     raw.metadata_parser_version = Some(1);
-    let store = persist_raw_session_for_conformance(Store::open_in_memory().unwrap(), "codex", raw)
-        .unwrap();
+    let mut store =
+        persist_raw_session_for_conformance(Store::open_in_memory().unwrap(), "codex", raw)
+            .unwrap();
 
     let mut rejected_out = Vec::new();
     let reject_err = run_cli_with_format(
@@ -520,24 +318,90 @@ fn atif_v2_redacts_secrets_strips_host_paths_and_emits_modified_fields() {
     assert!(!redacted.contains("/Users/dev/.codex/sessions/privacy.jsonl"));
 
     let records = parse_ndjson(&redacted);
+    let sess = records.iter().find(|r| r["type"] == "session").unwrap();
+    assert_eq!(
+        sess["session"]["extensions"]["io.github.recall-org.recall"]["parents"][0]["source_id"],
+        "unindexed-parent-1"
+    );
     let traj = records.iter().find(|r| r["type"] == "trajectory").unwrap();
     assert!(traj["trajectory"]["modified_fields"]["title"].is_object());
-    assert!(traj["trajectory"]["modified_fields"]["environments[0].cwd"].is_object());
-    assert_eq!(traj["trajectory"]["parent_trajectory_id"], "parent-fork-1");
-    assert_eq!(traj["trajectory"]["parent_reason"], "fork");
+    assert!(traj["trajectory"]["modified_fields"]["environments"].is_object());
+    assert!(traj["trajectory"]["modified_fields"]["extensions"].is_object());
+    assert!(traj["trajectory"].get("parent_trajectory_id").is_none());
+    assert!(traj["trajectory"].get("parent_reason").is_none());
     assert!(traj["trajectory"].get("trajectory_depth").is_none());
 
     let user_step =
         records.iter().find(|r| r["type"] == "step" && r["step"]["source"] == "user").unwrap();
-    assert!(user_step["step"]["modified_fields"]["content[0].text"].is_object());
+    assert!(user_step["step"].get("modified_fields").is_none());
+    assert!(user_step["step"]["content"][0]["modified_fields"]["text"].is_object());
 
     let agent_step =
         records.iter().find(|r| r["type"] == "step" && r["step"]["source"] == "agent").unwrap();
-    assert!(agent_step["step"]["modified_fields"]["actions[0].output"].is_object());
-    assert!(agent_step["step"]["actions"][0]["modified_fields"]["output"].is_object());
+    assert!(agent_step["step"].get("modified_fields").is_none());
+    let action_mods = &agent_step["step"]["actions"][0]["modified_fields"];
+    assert!(action_mods["output"].is_object());
+    assert!(action_mods["arguments"].is_object());
+    assert!(action_mods.get("source_path").is_none());
     assert!(
         agent_step["step"]["actions"][0]["canonical"]["shell_command"].get("exit_code").is_none()
     );
+
+    let parent_raw = RawSession::search_only(
+        "indexed-parent-1",
+        Some("/work/acme/api".into()),
+        1_760_190_000_000,
+        Some(1_760_190_005_000),
+        None,
+        vec![RawMessage {
+            role: Role::User,
+            content: "Parent session".into(),
+            timestamp: Some(1_760_190_000_000),
+        }],
+    );
+    store = persist_raw_session_for_conformance(store, "codex", parent_raw).unwrap();
+    let mut child_raw = RawSession::search_only(
+        "indexed-child-1",
+        Some("/work/acme/api".into()),
+        1_760_195_000_000,
+        Some(1_760_195_005_000),
+        None,
+        vec![RawMessage {
+            role: Role::User,
+            content: "Child session".into(),
+            timestamp: Some(1_760_195_000_000),
+        }],
+    );
+    child_raw.parent_links = vec![ParentLink {
+        relation: ParentRelation::Fork,
+        source: "codex".into(),
+        source_id: "indexed-parent-1".into(),
+    }];
+    child_raw.metadata_parser_version = Some(1);
+    store = persist_raw_session_for_conformance(store, "codex", child_raw).unwrap();
+    let lineage_out =
+        export_to_string(&store, ExportFormat::AtifV2, Some("codex"), false, Default::default())
+            .unwrap();
+    validate_atif_document(&lineage_out);
+    let lineage_records = parse_ndjson(&lineage_out);
+    let parent_traj = lineage_records
+        .iter()
+        .find(|r| {
+            r["type"] == "trajectory"
+                && r["trajectory"]["extensions"]["io.github.recall-org.recall"]["source_id"]
+                    == "indexed-parent-1"
+        })
+        .unwrap();
+    let child_traj = lineage_records
+        .iter()
+        .find(|r| {
+            r["type"] == "trajectory"
+                && r["trajectory"]["extensions"]["io.github.recall-org.recall"]["source_id"]
+                    == "indexed-child-1"
+        })
+        .unwrap();
+    assert_eq!(child_traj["trajectory"]["parent_trajectory_id"], parent_traj["trajectory_id"]);
+    assert_eq!(child_traj["trajectory"]["parent_reason"], "fork");
 }
 
 #[test]

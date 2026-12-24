@@ -93,34 +93,25 @@ fn write_session_trajectories(
 
     let mut traj_mods = ModifiedFieldsMap::new();
     let shaped_title = tracker.shape_string(&session.title, &mut traj_mods, "title");
-    let shaped_custom_title = tracker.shape_opt_string(
-        session.custom_title.as_deref(),
-        &mut traj_mods,
-        "extensions.custom_title",
-    );
+    let shaped_custom_title =
+        tracker.shape_opt_string(session.custom_title.as_deref(), &mut traj_mods, "extensions");
     let shaped_summary =
-        tracker.shape_opt_string(session.summary.as_deref(), &mut traj_mods, "extensions.summary");
+        tracker.shape_opt_string(session.summary.as_deref(), &mut traj_mods, "extensions");
     let shaped_directory = tracker.metadata_directory(
         session.directory.clone(),
         session.repo_name.as_deref(),
         &mut traj_mods,
-        "environments[0].cwd",
+        "environments",
     );
     let shaped_source_file_path = tracker.shape_source_file_path(
         session.source_file_path.as_deref(),
         &mut traj_mods,
-        "extensions.source_file_path",
+        "extensions",
     );
-    let shaped_repo_remote = tracker.shape_opt_string(
-        session.repo_remote.as_deref(),
-        &mut traj_mods,
-        "environments[0].vcs.repo_uri",
-    );
-    let shaped_git_branch = tracker.shape_opt_string(
-        team_meta.git_branch.as_deref(),
-        &mut traj_mods,
-        "environments[0].vcs.branch",
-    );
+    let shaped_repo_remote =
+        tracker.shape_opt_string(session.repo_remote.as_deref(), &mut traj_mods, "environments");
+    let shaped_git_branch =
+        tracker.shape_opt_string(team_meta.git_branch.as_deref(), &mut traj_mods, "environments");
     let shaped_observations = shape_git_observations(&raw_observations, &tracker, &mut traj_mods)?;
 
     let built = build_steps(session, messages, usage_events, events, &tracker)?;
@@ -313,13 +304,9 @@ fn resolve_lineage(
     let resolved_id = store
         .resolve_parent(&session.id, link)?
         .map(|parent| parent.id)
-        .filter(|id| !id.is_empty() && id != &session.id)
-        .or_else(|| {
-            (!link.source_id.is_empty() && link.source_id != session.id)
-                .then(|| link.source_id.clone())
-        });
+        .filter(|id| !id.is_empty() && id != &session.id);
     let Some(parent_id) = resolved_id else {
-        return Ok((None, None, Some(0)));
+        return Ok((None, None, None));
     };
     Ok((Some(parent_id), Some(TrajectoryLineageReason::from_parent_relation(link.relation)), None))
 }
@@ -330,14 +317,10 @@ fn shape_git_observations(
     mods: &mut ModifiedFieldsMap,
 ) -> Result<Vec<JsonObject>> {
     let mut objects = Vec::with_capacity(raw.len());
-    for (idx, observation) in raw.iter().enumerate() {
+    for observation in raw {
         let mut shaped = observation.clone();
         if tracker.transform().shapes_records() {
-            shaped.branch = tracker.shape_opt_string(
-                shaped.branch.as_deref(),
-                mods,
-                &format!("extensions.git_observations[{idx}].branch"),
-            );
+            shaped.branch = tracker.shape_opt_string(shaped.branch.as_deref(), mods, "extensions");
         }
         if let serde_json::Value::Object(map) = serde_json::to_value(shaped)? {
             objects.push(map);

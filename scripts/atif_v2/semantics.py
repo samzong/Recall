@@ -275,12 +275,12 @@ def _check_root_lineage(traj_obj, traj_id, line_no, errors):
     ancestors = traj_obj.get("ancestor_trajectory_ids")
     if isinstance(ancestors, list) and ancestors:
         errors.append(
-            f"line {line_no}: root-contradictory-lineage: root trajectory '{traj_id}' must have empty ancestor_trajectory_ids"
+            f"line {line_no}: recall-root-contradictory-lineage: root trajectory '{traj_id}' must have empty ancestor_trajectory_ids"
         )
     depth = traj_obj.get("trajectory_depth")
     if is_json_int(depth) and depth != 0:
         errors.append(
-            f"line {line_no}: root-contradictory-lineage: root trajectory '{traj_id}' must have trajectory_depth 0, got {depth}"
+            f"line {line_no}: recall-root-contradictory-lineage: root trajectory '{traj_id}' must have trajectory_depth 0, got {depth}"
         )
 
 

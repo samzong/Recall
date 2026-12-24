@@ -84,11 +84,15 @@ def run_self_test():
 
     bad_root_lineage = copy.deepcopy(base_records)
     bad_root_lineage[2]["trajectory"]["trajectory_depth"] = 1
-    cases.append(("root trajectory with non-zero depth", bad_root_lineage, "root-contradictory-lineage"))
+    cases.append(
+        ("root trajectory with non-zero depth", bad_root_lineage, "recall-root-contradictory-lineage")
+    )
 
     bad_root_ancestors = copy.deepcopy(base_records)
     bad_root_ancestors[2]["trajectory"]["ancestor_trajectory_ids"] = ["ghost"]
-    cases.append(("root trajectory with ancestors", bad_root_ancestors, "root-contradictory-lineage"))
+    cases.append(
+        ("root trajectory with ancestors", bad_root_ancestors, "recall-root-contradictory-lineage")
+    )
 
     bad_int32_exit = copy.deepcopy(base_records)
     bad_int32_exit[4]["step"]["actions"][0]["canonical"]["shell_command"]["exit_code"] = 2_147_483_648
@@ -187,16 +191,23 @@ def main():
             )
         failed = False
         for file_path in args.files:
+            warnings = []
             if str(file_path) == "-":
                 errors = validate_trajectories_lines(
                     sys.stdin.read().splitlines(),
                     registry=registry,
                     single_session=args.single_session,
+                    warnings=warnings,
                 )
             else:
                 errors = validate_file(
-                    file_path, registry=registry, single_session=args.single_session
+                    file_path,
+                    registry=registry,
+                    single_session=args.single_session,
+                    warnings=warnings,
                 )
+            for warn in warnings:
+                print(f"WARN: {file_path}: {warn}", file=sys.stderr)
             if errors:
                 failed = True
                 print(f"FAIL: {file_path}", file=sys.stderr)

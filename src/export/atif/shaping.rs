@@ -118,8 +118,7 @@ impl ShapedTracker {
         &self,
         raw: &SessionEventRecord,
         action_mods: &mut ModifiedFieldsMap,
-        step_mods: &mut ModifiedFieldsMap,
-        action_idx: usize,
+        summary_is_output: bool,
     ) -> SessionEventRecord {
         if !self.transform.shapes_records() {
             return raw.clone();
@@ -134,50 +133,27 @@ impl ShapedTracker {
             self.redact_shaper.opt_text(&mut shaped.name);
             self.redact_shaper.opt_text(&mut shaped.status);
         }
-        let mut track_change = |field: &str,
-                                policy_changed: bool,
-                                redact_changed: bool,
-                                omitted: bool| {
-            let mut redactions = Vec::new();
-            if policy_changed {
-                let strategy = if omitted { "omitted" } else { "masked" };
-                let code = if self.transform.strip_host_paths {
-                    "strip_host_paths"
-                } else {
-                    "filter_event_files_to_project"
-                };
-                redactions.push(redaction_info(strategy, "policy", code));
-            }
-            if redact_changed {
-                redactions.push(redaction_info("masked", "secret", "redact_secrets"));
-            }
-            if !redactions.is_empty() {
-                record_redactions(action_mods, field, redactions.clone());
-                record_redactions(step_mods, &format!("actions[{action_idx}].{field}"), redactions);
-            }
-        };
+        let mut track_change =
+            |field: &str, policy_changed: bool, redact_changed: bool, omitted: bool| {
+                let mut redactions = Vec::new();
+                if policy_changed {
+                    let strategy = if omitted { "omitted" } else { "masked" };
+                    let code = if self.transform.strip_host_paths {
+                        "strip_host_paths"
+                    } else {
+                        "filter_event_files_to_project"
+                    };
+                    redactions.push(redaction_info(strategy, "policy", code));
+                }
+                if redact_changed {
+                    redactions.push(redaction_info("masked", "secret", "redact_secrets"));
+                }
+                record_redactions(action_mods, field, redactions);
+            };
         track_change(
             "name",
             after_policy.name != raw.name,
             shaped.name != after_policy.name,
-            false,
-        );
-        track_change(
-            "status",
-            after_policy.status != raw.status,
-            shaped.status != after_policy.status,
-            false,
-        );
-        track_change(
-            "target",
-            after_policy.target != raw.target,
-            shaped.target != after_policy.target,
-            raw.target.is_some() && after_policy.target.is_none(),
-        );
-        track_change(
-            "output",
-            after_policy.summary != raw.summary,
-            shaped.summary != after_policy.summary,
             false,
         );
         track_change(
@@ -186,18 +162,23 @@ impl ShapedTracker {
             shaped.attrs_json != after_policy.attrs_json,
             false,
         );
-        track_change(
-            "source_path",
-            after_policy.source_path != raw.source_path,
-            shaped.source_path != after_policy.source_path,
-            raw.source_path.is_some() && after_policy.source_path.is_none(),
-        );
-        track_change(
-            "files",
-            after_policy.files != raw.files,
-            shaped.files != after_policy.files,
-            after_policy.files.len() < raw.files.len(),
-        );
+        if summary_is_output {
+            track_change(
+                "output",
+                after_policy.summary != raw.summary,
+                shaped.summary != after_policy.summary,
+                false,
+            );
+        }
+        let ext_policy_changed = after_policy.status != raw.status
+            || after_policy.target != raw.target
+            || after_policy.files != raw.files;
+        let ext_redact_changed = shaped.status != after_policy.status
+            || shaped.target != after_policy.target
+            || shaped.files != after_policy.files;
+        let ext_omitted = (raw.target.is_some() && after_policy.target.is_none())
+            || after_policy.files.len() < raw.files.len();
+        track_change("extensions", ext_policy_changed, ext_redact_changed, ext_omitted);
         shaped
     }
 }
@@ -216,12 +197,20 @@ fn record_redactions(mods: &mut ModifiedFieldsMap, key: &str, redactions: Vec<Re
     if redactions.is_empty() {
         return;
     }
-    mods.entry(key.to_owned())
-        .or_insert_with(|| FieldModification {
-            truncation: None,
-            redactions: Vec::new(),
-            extensions: None,
-        })
-        .redactions
-        .extend(redactions);
+    let entry = mods.entry(key.to_owned()).or_insert_with(|| FieldModification {
+        truncation: None,
+        redactions: Vec::new(),
+        extensions: None,
+    });
+    for incoming in redactions {
+        if let Some(existing) = entry.redactions.iter_mut().find(|item| {
+            item.strategy == incoming.strategy
+                && item.reason == incoming.reason
+                && item.code == incoming.code
+        }) {
+            existing.count = Some(existing.count.unwrap_or(1).saturating_add(1));
+        } else {
+            entry.redactions.push(incoming);
+        }
+    }
 }
