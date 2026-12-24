@@ -2068,13 +2068,11 @@ fn codex_output_text_status(text: &str) -> Option<&'static str> {
 
 fn codex_output_has_truncation_marker(raw_summary: Option<&str>) -> bool {
     let Some(text) = raw_summary else { return false };
-    let trimmed = text.trim_start();
-    if trimmed.lines().take(6).any(|line| line.trim().starts_with("Warning: truncated output")) {
-        return true;
-    }
-    if trimmed.starts_with('{')
-        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed)
-        && map.get("original_token_count").and_then(Value::as_u64).is_some()
+    if text
+        .trim_start()
+        .lines()
+        .take(6)
+        .any(|line| line.trim().starts_with("Warning: truncated output"))
     {
         return true;
     }
@@ -4830,6 +4828,8 @@ mod tests {
             serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:04Z","payload":{"type":"function_call_output","call_id":"call_big_1","output":big_out}}),
             serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:04Z","payload":{"type":"function_call","name":"exec_command","call_id":"call_mid_1","arguments":"{\"cmd\":\"ls\"}"}}),
             serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:04Z","payload":{"type":"function_call_output","call_id":"call_mid_1","output":mid_out}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:04Z","payload":{"type":"function_call","name":"exec_command","call_id":"call_ok_json","arguments":"{\"cmd\":\"git status\"}"}}),
+            serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:04Z","payload":{"type":"function_call_output","call_id":"call_ok_json","output":"{\"exit_code\":0,\"original_token_count\":15,\"output\":\"clean\"}"}}),
             serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:05Z","payload":{"type":"message","id":"msg_after_1","role":"assistant","content":[{"type":"output_text","text":"checked"}]}}),
             serde_json::json!({"type":"compacted","timestamp":"2026-04-13T10:00:10Z","payload":{"message":"","compaction_response_id":"resp_cmp_1","latest_token_usage_record":{"usage":{"input_tokens":145000}}}}),
             serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:10Z","payload":{"type":"item_completed","started_at_ms":1_776_074_408_000_i64,"completed_at_ms":1_776_074_410_500_i64,"item":{"id":"cmp_1","type":"ContextCompaction"}}}),
@@ -4859,6 +4859,7 @@ mod tests {
         assert!(
             mid_action["modified_fields"]["output"]["truncation"].get("original_bytes").is_none()
         );
+        assert!(find_action("call_ok_json").get("modified_fields").is_none());
         let cmp = steps.iter().find(|s| s["step"]["compaction"].is_object()).unwrap();
         assert_eq!(cmp["step"]["source"], "system");
         assert!(cmp["step"]["compaction"].get("trigger").is_none());
