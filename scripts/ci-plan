@@ -165,6 +165,8 @@ def plan_for_changes(
     input_ref: str = "",
 ) -> dict[str, str]:
     if not allows_fast_lane(event, ref, input_ref):
+        if event == "merge_group" and not input_ref:
+            return {"mode": "pr", "rehearsal": "false", "website_changed": "false"}
         return {"mode": "full", "rehearsal": "false", "website_changed": "false"}
 
     website_changed = (
@@ -196,7 +198,7 @@ def plan_for_changes(
             rehearsal = True
         elif "Cargo.toml" in changed_files and cargo_toml_changed_release:
             rehearsal = True
-        if not rehearsal and not any(is_main_push_full_path(path) for path in changed_files):
+        if not rehearsal:
             mode = "pr"
 
     return {
@@ -306,11 +308,11 @@ def self_test() -> None:
     }
     assert plan_for_changes("pull_request", ["skills/recall/SKILL.md"], "docs/skill", False)["mode"] == "pr"
     assert plan_for_changes("pull_request", ["examples/consume.py"], "docs/example", False)["mode"] == "pr"
-    assert plan_for_changes("pull_request", [".github/workflows/ci.yml"], "chore/ci", False)["mode"] == "full"
+    assert plan_for_changes("pull_request", [".github/workflows/ci.yml"], "chore/ci", False)["mode"] == "pr"
     assert plan_for_changes(
         "merge_group", None, "gh-readonly-queue/main/pr-1-abc", False, ref="refs/heads/gh-readonly-queue/main/pr-1-abc"
     ) == {
-        "mode": "full",
+        "mode": "pr",
         "rehearsal": "false",
         "website_changed": "false",
     }
@@ -323,6 +325,11 @@ def self_test() -> None:
         ref="refs/heads/gh-readonly-queue/main/pr-1-abc",
         input_ref="",
     ) == {
+        "mode": "pr",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
+    assert plan_for_changes("schedule", None, "main", False, ref="refs/heads/main") == {
         "mode": "full",
         "rehearsal": "false",
         "website_changed": "false",
@@ -343,7 +350,7 @@ def self_test() -> None:
         "website_changed": "false",
     }
     assert plan_for_changes("pull_request", ["Cargo.toml"], "chore/local-profile", False) == {
-        "mode": "full",
+        "mode": "pr",
         "rehearsal": "false",
         "website_changed": "false",
     }

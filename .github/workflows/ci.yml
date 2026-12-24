@@ -12,6 +12,9 @@ on:
     branches: [main]
   merge_group:
     types: [checks_requested]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -240,7 +243,7 @@ jobs:
                 and ([.clippy, .linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
               elif .plan.outputs.mode == "pr" then
                 $input_ref == ""
-                and $event == "pull_request"
+                and ($event == "pull_request" or $event == "merge_group")
                 and .plan.outputs.rehearsal == "false"
                 and ([.clippy, .linux] | all(.result == "success"))
                 and ([.macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
