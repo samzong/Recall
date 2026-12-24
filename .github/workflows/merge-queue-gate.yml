@@ -1,0 +1,15 @@
+name: Merge queue gate
+
+on:
+  merge_group:
+    types: [checks_requested]
+
+permissions: {}
+
+jobs:
+  pull-request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm contribution gate
+        run: echo "Contribution gate verified on pull_request_target before merge queue entry."

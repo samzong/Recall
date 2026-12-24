@@ -166,7 +166,7 @@ def plan_for_changes(
 ) -> dict[str, str]:
     if not allows_fast_lane(event, ref, input_ref):
         if event == "merge_group" and not input_ref:
-            return {"mode": "pr", "rehearsal": "false", "website_changed": "false"}
+            return {"mode": "queue", "rehearsal": "false", "website_changed": "false"}
         return {"mode": "full", "rehearsal": "false", "website_changed": "false"}
 
     website_changed = (
@@ -312,7 +312,7 @@ def self_test() -> None:
     assert plan_for_changes(
         "merge_group", None, "gh-readonly-queue/main/pr-1-abc", False, ref="refs/heads/gh-readonly-queue/main/pr-1-abc"
     ) == {
-        "mode": "pr",
+        "mode": "queue",
         "rehearsal": "false",
         "website_changed": "false",
     }
@@ -325,7 +325,7 @@ def self_test() -> None:
         ref="refs/heads/gh-readonly-queue/main/pr-1-abc",
         input_ref="",
     ) == {
-        "mode": "pr",
+        "mode": "queue",
         "rehearsal": "false",
         "website_changed": "false",
     }
