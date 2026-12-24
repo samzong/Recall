@@ -6,6 +6,8 @@ on:
   pull_request_target:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
     branches: [main]
+  merge_group:
+    types: [checks_requested]
 
 permissions: {}
 
@@ -46,26 +48,31 @@ jobs:
           scripts/contribution-gate assign "$ISSUE" "$LOGIN"
 
   pull-request:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request_target' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: contribution-gate-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+      group: contribution-gate-pr-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     permissions:
       contents: read
       issues: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - if: github.event_name == 'pull_request_target'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           sparse-checkout: scripts/contribution-gate
           sparse-checkout-cone-mode: false
-      - name: Check contribution rules
+      - if: github.event_name == 'pull_request_target'
+        name: Check contribution rules
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: scripts/contribution-gate pr "$PR"
+      - if: github.event_name == 'merge_group'
+        name: Confirm merge group check
+        run: echo "Contribution gate already passed on pull_request_target."
