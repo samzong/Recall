@@ -107,9 +107,14 @@ pub(super) fn build_steps(
         if let Some(seq) = event.message_seq
             && let Some(&idx) = msg_index.get(&seq)
         {
-            if let Some(u_idx) =
-                matching_intervening_usage(&event, messages[idx].timestamp, &unattached_usage)
-            {
+            let next_msg_ts = messages[idx + 1..].iter().find_map(|msg| msg.timestamp);
+            if let Some(u_idx) = matching_intervening_usage(
+                &event,
+                messages[idx].timestamp,
+                &attached_usage[idx],
+                next_msg_ts,
+                &unattached_usage,
+            ) {
                 usage_attached_events[u_idx].push(event);
             } else {
                 attached_events[idx].push(event);
@@ -149,13 +154,41 @@ pub(super) fn build_steps(
 fn matching_intervening_usage(
     event: &SessionEventRecord,
     msg_ts: Option<i64>,
+    msg_usage: &[SessionUsageEventRecord],
+    next_msg_ts: Option<i64>,
     unattached_usage: &[SessionUsageEventRecord],
 ) -> Option<usize> {
     let ev_ts = event.timestamp?;
+    let msg_ceiling = msg_usage.iter().map(|usage| usage.timestamp).max().or(msg_ts);
+    let in_window = |usage: &SessionUsageEventRecord| {
+        msg_ts.is_none_or(|start| usage.timestamp > start)
+            && next_msg_ts.is_none_or(|end| usage.timestamp <= end)
+    };
+    let earliest_unattached_after = unattached_usage
+        .iter()
+        .enumerate()
+        .filter(|(_, usage)| in_window(usage) && usage.timestamp >= ev_ts)
+        .min_by_key(|(_, usage)| (usage.timestamp, usage.event_seq));
+
+    if let Some((u_idx, usage)) = earliest_unattached_after {
+        if msg_ceiling.is_some_and(|ceiling| ceiling >= ev_ts && ceiling <= usage.timestamp) {
+            return None;
+        }
+        return Some(u_idx);
+    }
+
+    if msg_ceiling.is_some_and(|ceiling| ceiling >= ev_ts) {
+        return None;
+    }
+
     unattached_usage
         .iter()
         .enumerate()
-        .filter(|(_, usage)| usage.timestamp <= ev_ts && msg_ts.is_none_or(|m| usage.timestamp > m))
+        .filter(|(_, usage)| {
+            in_window(usage)
+                && usage.timestamp <= ev_ts
+                && msg_ceiling.is_none_or(|ceiling| usage.timestamp > ceiling)
+        })
         .max_by_key(|(_, usage)| (usage.timestamp, usage.event_seq))
         .map(|(idx, _)| idx)
 }

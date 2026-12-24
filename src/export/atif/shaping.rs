@@ -181,6 +181,38 @@ impl ShapedTracker {
         track_change("extensions", ext_policy_changed, ext_redact_changed, ext_omitted);
         shaped
     }
+
+    pub(super) fn shape_folded_result(
+        &self,
+        raw: &SessionEventRecord,
+        action_mods: &mut ModifiedFieldsMap,
+    ) -> SessionEventRecord {
+        if !self.transform.shapes_records() {
+            return raw.clone();
+        }
+        let mut after_policy = raw.clone();
+        if self.transform.strip_host_paths || self.transform.filter_event_files_to_project {
+            self.policy_shaper.event(&mut after_policy);
+        }
+        let mut shaped = after_policy.clone();
+        if self.transform.redact_secrets {
+            self.redact_shaper.event(&mut shaped);
+        }
+        let mut redactions = Vec::new();
+        if after_policy.summary != raw.summary {
+            let code = if self.transform.strip_host_paths {
+                "strip_host_paths"
+            } else {
+                "filter_event_files_to_project"
+            };
+            redactions.push(redaction_info("masked", "policy", code));
+        }
+        if shaped.summary != after_policy.summary {
+            redactions.push(redaction_info("masked", "secret", "redact_secrets"));
+        }
+        record_redactions(action_mods, "output", redactions);
+        shaped
+    }
 }
 
 fn redaction_info(strategy: &str, reason: &str, code: &str) -> RedactionInfo {

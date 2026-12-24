@@ -63,7 +63,7 @@ pub(super) fn build_actions(
         {
             for raw_result in results {
                 event_seqs.push(raw_result.event_seq);
-                let shaped_result = tracker.shape_event(raw_result, &mut action_mods, true);
+                let shaped_result = tracker.shape_folded_result(raw_result, &mut action_mods);
                 if let Some(text) = shaped_result.summary.as_deref().filter(|s| !s.is_empty()) {
                     output.push(OutputContentPart::text(text));
                 }

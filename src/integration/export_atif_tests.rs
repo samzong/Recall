@@ -78,13 +78,13 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     .unwrap();
     let claude_records = parse_ndjson(&claude_out);
     let claude_sess = claude_records.iter().find(|r| r["type"] == "session").unwrap();
-    assert_eq!(claude_sess["session"]["final_metrics"]["total_input_tokens"], 205);
-    assert_eq!(claude_sess["session"]["final_metrics"]["total_cache_read_tokens"], 50);
+    assert_eq!(claude_sess["session"]["final_metrics"]["total_input_tokens"], 240);
+    assert_eq!(claude_sess["session"]["final_metrics"]["total_cache_read_tokens"], 55);
     assert_eq!(claude_sess["session"]["final_metrics"]["total_cache_write_tokens"], 5);
-    assert_eq!(claude_sess["session"]["final_metrics"]["total_output_tokens"], 30);
+    assert_eq!(claude_sess["session"]["final_metrics"]["total_output_tokens"], 35);
 
     let claude_steps: Vec<&Value> = claude_records.iter().filter(|r| r["type"] == "step").collect();
-    assert_eq!(claude_steps.len(), 3);
+    assert_eq!(claude_steps.len(), 4);
     for step in &claude_steps {
         if let Some(actions) = step["step"]["actions"].as_array() {
             assert!(
@@ -102,22 +102,45 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     assert_eq!(step2_actions[0]["arguments"], json!({"file_path": "src/db/session_store.rs"}));
     assert_eq!(step2_actions[0]["output"], json!([{"type": "text", "text": "fn persist() {}"}]));
     assert_eq!(step2_actions[0]["errored"], false);
-    assert_eq!(step2_actions[0]["end_time"], "2026-04-13T10:00:02Z");
+    assert_eq!(step2_actions[0]["end_time"], "2026-04-13T10:00:03Z");
 
     let step3 = claude_steps[2];
     assert_eq!(step3["step"]["step_id"], 3);
     assert_eq!(step3["step"]["metrics"]["input_tokens"], 60);
-    assert_eq!(step3["step"]["content"], json!([{"type": "action", "action_id": "tool-claude-2"}]));
+    assert_eq!(
+        step3["step"]["content"],
+        json!([
+            {"type": "action", "action_id": "tool-claude-2a"},
+            {"type": "action", "action_id": "tool-claude-2b"}
+        ])
+    );
     let step3_actions = step3["step"]["actions"].as_array().unwrap();
-    assert_eq!(step3_actions.len(), 1);
-    assert_eq!(step3_actions[0]["action_id"], "tool-claude-2");
+    assert_eq!(step3_actions.len(), 2);
+    assert_eq!(step3_actions[0]["action_id"], "tool-claude-2a");
     assert_eq!(step3_actions[0]["name"], "Bash");
     assert_eq!(step3_actions[0]["arguments"], json!({"command": "cargo check"}));
     assert_eq!(step3_actions[0]["output"], json!([{"type": "text", "text": "Exit code 1"}]));
     assert_eq!(step3_actions[0]["errored"], true);
-    assert_eq!(step3_actions[0]["end_time"], "2026-04-13T10:00:04Z");
+    assert_eq!(step3_actions[0]["end_time"], "2026-04-13T10:00:07Z");
     assert_eq!(step3_actions[0]["canonical"]["type"], "shell_command");
     assert_eq!(step3_actions[0]["canonical"]["shell_command"]["command"], "cargo check");
+    assert_eq!(step3_actions[1]["action_id"], "tool-claude-2b");
+    assert_eq!(step3_actions[1]["output"], json!([{"type": "text", "text": "mod atif;"}]));
+
+    let step4 = claude_steps[3];
+    assert_eq!(step4["step"]["step_id"], 4);
+    assert_eq!(step4["step"]["metrics"]["input_tokens"], 35);
+    assert_eq!(
+        step4["step"]["content"],
+        json!([
+            {"type": "action", "action_id": "tool-claude-3a"},
+            {"type": "action", "action_id": "tool-claude-3b"}
+        ])
+    );
+    let step4_actions = step4["step"]["actions"].as_array().unwrap();
+    assert_eq!(step4_actions.len(), 2);
+    assert_eq!(step4_actions[0]["action_id"], "tool-claude-3a");
+    assert_eq!(step4_actions[1]["action_id"], "tool-claude-3b");
 }
 
 #[test]
