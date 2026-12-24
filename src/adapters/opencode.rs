@@ -398,6 +398,7 @@ fn scan_session_messages(
                 relation: ParentRelation::Spawn,
                 source: "opencode".into(),
                 source_id: id.into(),
+                parent_action_id: None,
             });
         }
         raw.metadata_parser_version = Some(options.metadata_parser_version(session.v2));
@@ -689,6 +690,7 @@ fn load_message_chunk(
             role,
             content,
             timestamp,
+            ..Default::default()
         });
     }
 
@@ -1431,6 +1433,7 @@ mod tests {
                             relation: ParentRelation::Spawn,
                             source: "opencode".to_string(),
                             source_id: id.to_string(),
+                            parent_action_id: None
                         })
                         .collect::<Vec<_>>()
                 );
@@ -1750,6 +1753,7 @@ mod tests {
                 role: Role::User,
                 content: "hello".to_string(),
                 timestamp: Some(1_800_000_000),
+                ..Default::default()
             }],
         )
         .with_usage(Vec::new(), USAGE_PARSER_VERSION)

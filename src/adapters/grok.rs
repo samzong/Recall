@@ -846,7 +846,12 @@ fn parse_chat_history_fallback(
                 let queries = extract_user_queries(&text);
                 let body = if queries.is_empty() { text } else { queries.join("\n\n") };
                 if !body.is_empty() {
-                    messages.push(RawMessage { role: Role::User, content: body, timestamp: None });
+                    messages.push(RawMessage {
+                        role: Role::User,
+                        content: body,
+                        timestamp: None,
+                        ..Default::default()
+                    });
                 }
             }
             "assistant" => {
@@ -856,6 +861,7 @@ fn parse_chat_history_fallback(
                         role: Role::Assistant,
                         content: text,
                         timestamp: None,
+                        ..Default::default()
                     });
                 }
                 if include_events
@@ -1023,6 +1029,7 @@ fn parse_grok_updates_reader_with_prompts<R: BufRead>(
                         role: Role::User,
                         content,
                         timestamp: timestamp_ms,
+                        ..Default::default()
                     });
                 }
             }
@@ -1437,7 +1444,7 @@ fn push_or_append_agent_message(
     }
 
     let message_index = messages.len();
-    messages.push(RawMessage { role: Role::Assistant, content, timestamp });
+    messages.push(RawMessage { role: Role::Assistant, content, timestamp, ..Default::default() });
     *pending_agent = Some(PendingAgentMessage { key, message_index });
 }
 

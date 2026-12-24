@@ -451,6 +451,7 @@ fn decode_record(
                 content: m.content,
                 timestamp: m.timestamp,
                 seq: m.seq,
+                ..Default::default()
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -491,11 +492,7 @@ fn decode_record(
         .parents
         .into_iter()
         .filter_map(|parent| {
-            Some(ParentLink {
-                relation: parent.relation.parse().ok()?,
-                source: parent.source,
-                source_id: parent.source_id,
-            })
+            Some(ParentLink::new(parent.relation.parse().ok()?, parent.source, parent.source_id))
         })
         .collect();
     Ok(DecodedSession {

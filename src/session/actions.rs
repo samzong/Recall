@@ -558,6 +558,7 @@ mod tests {
                             relation: ParentRelation::Spawn,
                             source: "codex".into(),
                             source_id: "root-src".into(),
+                            parent_action_id: None,
                         }],
                         parser_version: Some(1),
                     },

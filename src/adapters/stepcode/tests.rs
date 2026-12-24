@@ -193,6 +193,7 @@ fn parses_session_info_hidden_custom_message_and_child_metadata() {
             relation: ParentRelation::Spawn,
             source: "stepcode".to_string(),
             source_id: "parent-uuid".to_string(),
+            parent_action_id: None
         }]
     );
     assert_eq!(session.messages.len(), 1);

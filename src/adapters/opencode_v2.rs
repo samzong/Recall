@@ -83,6 +83,7 @@ pub(super) fn load_chunk(
                 role: if kind == "user" { Role::User } else { Role::Assistant },
                 content: text.to_string(),
                 timestamp,
+                ..Default::default()
             });
         }
         if kind != "assistant" && kind != "compaction" {

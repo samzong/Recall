@@ -83,6 +83,7 @@ fn raw_event(spec: EventFixture<'_>) -> RawSessionEvent {
         parser_version: 1,
         files: Vec::new(),
         command_evidence_status: None,
+        ..Default::default()
     }
 }
 
@@ -118,6 +119,7 @@ fn search_tool_calls_pairs_names_targets_next_same_tool_and_compressed_payloads(
                 content: "run cargo test".into(),
                 timestamp: Some(1_000),
                 seq: 0,
+                ..Default::default()
             },
             Message {
                 session_id: "s1".into(),
@@ -125,6 +127,7 @@ fn search_tool_calls_pairs_names_targets_next_same_tool_and_compressed_payloads(
                 content: "cargo failed with SIGBUS".into(),
                 timestamp: Some(2_000),
                 seq: 1,
+                ..Default::default()
             },
             Message {
                 session_id: "s1".into(),
@@ -132,6 +135,7 @@ fn search_tool_calls_pairs_names_targets_next_same_tool_and_compressed_payloads(
                 content: "fixed by switching binary".into(),
                 timestamp: Some(3_000),
                 seq: 2,
+                ..Default::default()
             },
         ])
         .unwrap();

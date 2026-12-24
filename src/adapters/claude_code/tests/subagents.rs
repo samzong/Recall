@@ -64,6 +64,7 @@ fn standalone_subagent_transcript_keeps_messages_events_and_meta_json() {
             relation: ParentRelation::Spawn,
             source: "claude-code".to_string(),
             source_id: "agent-parent123".to_string(),
+            parent_action_id: None
         }]
     );
     assert_eq!(raw.custom_title.as_deref(), Some("Analyze auth engine"));
@@ -104,6 +105,7 @@ fn standalone_subagent_transcript_keeps_messages_events_and_meta_json() {
             relation: ParentRelation::Spawn,
             source: "claude-code".to_string(),
             source_id: "root-uuid".to_string(),
+            parent_action_id: None
         }]
     );
     assert_eq!(malformed.events.len(), 1);
@@ -134,6 +136,7 @@ fn standalone_subagent_transcript_keeps_messages_events_and_meta_json() {
             relation: ParentRelation::Spawn,
             source: "claude-code".to_string(),
             source_id: "root-uuid".to_string(),
+            parent_action_id: None
         }]
     );
     assert_eq!(override_check.events.len(), 1);
@@ -185,6 +188,7 @@ fn subagent_meta_json_mtime_triggers_incremental_rescan() {
             content: m.content.clone(),
             timestamp: m.timestamp,
             seq: u32::try_from(seq).unwrap(),
+            ..Default::default()
         })
         .collect();
     let session = crate::types::Session {
@@ -249,6 +253,7 @@ fn subagent_meta_json_mtime_triggers_incremental_rescan() {
             relation: ParentRelation::Spawn,
             source: "claude-code".to_string(),
             source_id: "agent-parent999".to_string(),
+            parent_action_id: None
         }]
     );
 

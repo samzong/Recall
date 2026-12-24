@@ -25,6 +25,7 @@ fn message(session_id: &str, content: &str, seq: u32) -> Message {
         content: content.to_string(),
         timestamp: Some(jiff::Timestamp::now().as_millisecond()),
         seq,
+        ..Default::default()
     }
 }
 

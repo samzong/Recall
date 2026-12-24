@@ -397,7 +397,12 @@ fn parse_composer_session(
         });
 
         if !content.is_empty() {
-            messages.push(RawMessage { role: role.clone(), content, timestamp });
+            messages.push(RawMessage {
+                role: role.clone(),
+                content,
+                timestamp,
+                ..Default::default()
+            });
         }
         let message_seq = messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
 
@@ -1022,7 +1027,7 @@ fn parse_agent_transcript(path: &Path, include_events: bool) -> anyhow::Result<O
         if content.is_empty() {
             continue;
         }
-        messages.push(RawMessage { role, content, timestamp: None });
+        messages.push(RawMessage { role, content, timestamp: None, ..Default::default() });
         if transcript_content_has_visible_text(items) {
             last_visible_message_seq = current_message_seq;
         }

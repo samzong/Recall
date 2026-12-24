@@ -121,6 +121,7 @@ fn sync_prefers_full_transcript_and_refreshes_compact_indexed_session() {
                 content: "Draw architecture".to_string(),
                 timestamp: Some(1),
                 seq: 0,
+                ..Default::default()
             },
             crate::types::Message {
                 session_id: original_uuid.clone(),
@@ -128,6 +129,7 @@ fn sync_prefers_full_transcript_and_refreshes_compact_indexed_session() {
                 content: "```mermaid\nflowchart TD\n  A --> <truncated 8192 bytes>".to_string(),
                 timestamp: Some(2),
                 seq: 1,
+                ..Default::default()
             },
         ])
         .unwrap();

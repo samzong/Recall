@@ -112,11 +112,78 @@ pub(crate) trait SourceAdapter {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RawMessage {
     pub(crate) role: Role,
     pub(crate) content: String,
     pub(crate) timestamp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) response_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) original_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) is_compaction: bool,
+}
+
+impl Default for RawMessage {
+    fn default() -> Self {
+        Self {
+            role: Role::User,
+            content: String::new(),
+            timestamp: None,
+            response_id: None,
+            model: None,
+            truncated: false,
+            original_bytes: None,
+            is_compaction: false,
+        }
+    }
+}
+
+impl RawMessage {
+    pub(crate) fn new(role: Role, content: impl Into<String>, timestamp: Option<i64>) -> Self {
+        Self { role, content: content.into(), timestamp, ..Default::default() }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters"))]
+    pub(crate) fn with_turn_meta(
+        mut self,
+        response_id: Option<String>,
+        model: Option<String>,
+    ) -> Self {
+        self.response_id = response_id;
+        self.model = model;
+        self
+    }
+
+    #[expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters")]
+    pub(crate) fn with_response_id(mut self, response_id: Option<String>) -> Self {
+        self.response_id = response_id;
+        self
+    }
+
+    #[expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters")]
+    pub(crate) fn with_model(mut self, model: Option<String>) -> Self {
+        self.model = model;
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters"))]
+    pub(crate) fn with_truncation(mut self, original_bytes: Option<u64>) -> Self {
+        self.truncated = true;
+        self.original_bytes = original_bytes;
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters"))]
+    pub(crate) fn with_compaction(mut self) -> Self {
+        self.is_compaction = true;
+        self
+    }
 }
 
 pub(crate) fn first_timestamp(

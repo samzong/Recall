@@ -152,7 +152,8 @@ impl Store {
         let (first, last) = window.bounds(&tx, session_id)?;
         let order = if tail { "DESC" } else { "ASC" };
         let mut stmt = tx.prepare(&format!(
-            "SELECT role, content, timestamp, seq FROM messages
+            "SELECT role, content, timestamp, seq, response_id, model, truncated, original_bytes, is_compaction
+             FROM messages
              WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND (?4 IS NULL OR role = ?4)
              ORDER BY seq {order}, id {order} LIMIT ?5"
         ))?;
@@ -166,6 +167,11 @@ impl Store {
                         content: row.get(1)?,
                         timestamp: row.get(2)?,
                         seq: row.get(3)?,
+                        response_id: row.get(4)?,
+                        model: row.get(5)?,
+                        truncated: row.get(6)?,
+                        original_bytes: row.get(7)?,
+                        is_compaction: row.get(8)?,
                     })
                 },
             )?
@@ -240,7 +246,8 @@ impl Store {
         let mut remaining_bytes = read.max_rendered_bytes;
         let mut stmt = tx.prepare(
             "SELECT id, seq, role, timestamp, length(CAST(content AS BLOB)),
-                    COALESCE(substr(CAST(content AS BLOB), ?7 + 1, ?8), X'')
+                    COALESCE(substr(CAST(content AS BLOB), ?7 + 1, ?8), X''),
+                    response_id, model, truncated, original_bytes, is_compaction
              FROM messages WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3
                AND (?4 IS NULL OR role = ?4)
                AND (seq > ?5 OR (seq = ?5 AND id >= ?6))
@@ -269,11 +276,29 @@ impl Store {
                             row.get(3)?,
                             row.get::<_, usize>(4)?,
                             row.get::<_, Vec<u8>>(5)?,
+                            row.get::<_, Option<String>>(6)?,
+                            row.get::<_, Option<String>>(7)?,
+                            row.get::<_, bool>(8)?,
+                            row.get::<_, Option<u64>>(9)?,
+                            row.get::<_, bool>(10)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((id, seq, role, timestamp, total_bytes, bytes)) = row else {
+            let Some((
+                id,
+                seq,
+                role,
+                timestamp,
+                total_bytes,
+                bytes,
+                response_id,
+                model,
+                truncated,
+                original_bytes,
+                is_compaction,
+            )) = row
+            else {
                 break false;
             };
             cursor.next_id = id;
@@ -329,6 +354,11 @@ impl Store {
                 role,
                 timestamp,
                 content,
+                response_id,
+                model,
+                truncated,
+                original_bytes,
+                is_compaction,
             });
             if cursor.byte_offset < total_bytes {
                 break true;

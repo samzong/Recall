@@ -241,7 +241,8 @@ impl Store {
 
     pub(crate) fn get_messages(&self, session_id: &str) -> Result<Vec<Message>> {
         let mut stmt = self.conn.prepare(
-            "SELECT role, content, timestamp, seq FROM messages WHERE session_id = ?1 ORDER BY seq",
+            "SELECT role, content, timestamp, seq, response_id, model, truncated, original_bytes, is_compaction
+             FROM messages WHERE session_id = ?1 ORDER BY seq",
         )?;
         let rows = stmt.query_map(rusqlite::params![session_id], |row| {
             let role_str: String = row.get(0)?;
@@ -251,6 +252,11 @@ impl Store {
                 content: row.get(1)?,
                 timestamp: row.get(2)?,
                 seq: row.get(3)?,
+                response_id: row.get(4)?,
+                model: row.get(5)?,
+                truncated: row.get(6)?,
+                original_bytes: row.get(7)?,
+                is_compaction: row.get(8)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)

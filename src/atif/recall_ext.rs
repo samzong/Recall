@@ -6,8 +6,51 @@ use serde::{Deserialize, Serialize};
 use super::RECALL_EXTENSION_KEY;
 use super::types::{Extensions, JsonObject};
 use crate::types::{
-    CommandEvidenceStatus, EvidenceVisibility, FileEvidence, ParentLink, ThreadRole, TokenSource,
+    CommandEvidenceStatus, EvidenceVisibility, FileEvidence, ParentLink, ParentRelation,
+    ThreadRole, TokenSource,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecallParentLink {
+    pub(crate) relation: ParentRelation,
+    pub(crate) source: String,
+    pub(crate) source_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parent_action_id: Option<String>,
+}
+
+impl From<&ParentLink> for RecallParentLink {
+    fn from(link: &ParentLink) -> Self {
+        Self {
+            relation: link.relation,
+            source: link.source.clone(),
+            source_id: link.source_id.clone(),
+            parent_action_id: link.parent_action_id.clone(),
+        }
+    }
+}
+
+impl From<ParentLink> for RecallParentLink {
+    fn from(link: ParentLink) -> Self {
+        Self {
+            relation: link.relation,
+            source: link.source,
+            source_id: link.source_id,
+            parent_action_id: link.parent_action_id,
+        }
+    }
+}
+
+impl From<RecallParentLink> for ParentLink {
+    fn from(link: RecallParentLink) -> Self {
+        Self {
+            relation: link.relation,
+            source: link.source,
+            source_id: link.source_id,
+            parent_action_id: link.parent_action_id,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RecallMetaExt {
@@ -50,7 +93,7 @@ pub(crate) struct RecallSessionExt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) thread_role: Option<ThreadRole>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) parents: Vec<ParentLink>,
+    pub(crate) parents: Vec<RecallParentLink>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -89,6 +132,8 @@ pub(crate) struct RecallStepExt {
     pub(crate) is_meta: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) raw_event_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) response_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

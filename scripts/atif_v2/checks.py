@@ -209,6 +209,12 @@ def check_recall_extension(extensions, scope, path, errors):
                         errors.append(
                             f"{ext_path}.parents[{idx}].source_id: expected non-empty string"
                         )
+                    if "parent_action_id" in parent and not isinstance(
+                        parent["parent_action_id"], str
+                    ):
+                        errors.append(
+                            f"{ext_path}.parents[{idx}].parent_action_id: expected string"
+                        )
     elif scope == "trajectory":
         for key in ("source", "source_id", "git_branch", "head_commit"):
             expect_str(key)
@@ -227,6 +233,7 @@ def check_recall_extension(extensions, scope, path, errors):
         expect_nonneg_int("parser_version")
         expect_bool("is_meta")
         expect_str("raw_event_kind")
+        expect_str("response_id")
         expect_enum("token_source", {"observed", "derived", "estimated"})
         expect_enum("visibility", {"visible", "hidden", "inactive"})
         if "event_seqs" in ext:

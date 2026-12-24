@@ -50,19 +50,24 @@ impl Store {
             .flatten()
             .and_then(|role| role.parse::<ThreadRole>().ok());
         let mut stmt = self.conn.prepare(
-            "SELECT relation, parent_source, parent_source_id
+            "SELECT relation, parent_source, parent_source_id, parent_action_id
              FROM session_parent_links
              WHERE session_id = ?1
              ORDER BY relation, parent_source, parent_source_id",
         )?;
         let parents = stmt
             .query_map(rusqlite::params![session_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+                Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })?
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .filter_map(|(relation, source, source_id)| {
-                relation.parse().ok().map(|relation| ParentLink { relation, source, source_id })
+            .filter_map(|(relation, source, source_id, parent_action_id)| {
+                relation.parse().ok().map(|relation| ParentLink {
+                    relation,
+                    source,
+                    source_id,
+                    parent_action_id,
+                })
             })
             .collect();
         Ok(SessionTopology { thread_role, parents })
@@ -120,11 +125,7 @@ impl Store {
             let Ok(relation) = relation_str.parse::<ParentRelation>() else {
                 continue;
             };
-            let link = ParentLink {
-                relation,
-                source: parent.source.clone(),
-                source_id: parent.source_id.clone(),
-            };
+            let link = ParentLink::new(relation, parent.source.clone(), parent.source_id.clone());
             if self.resolve_parent(&id, &link)?.is_some_and(|resolved| resolved.id == parent_id)
                 && let Some(child) = self.get_session_by_id(&id)?
             {
@@ -153,8 +154,8 @@ pub(super) fn replace_parent_links_tx(
     }
     let mut stmt = tx.prepare(
         "INSERT OR IGNORE INTO session_parent_links
-            (session_id, relation, parent_source, parent_source_id)
-         VALUES (?1, ?2, ?3, ?4)",
+            (session_id, relation, parent_source, parent_source_id, parent_action_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for parent in parents {
         stmt.execute(rusqlite::params![
@@ -162,6 +163,7 @@ pub(super) fn replace_parent_links_tx(
             parent.relation.as_str(),
             parent.source,
             parent.source_id,
+            parent.parent_action_id,
         ])?;
     }
     Ok(())
@@ -199,6 +201,7 @@ mod tests {
             content: "hello world".to_string(),
             timestamp: Some(1),
             seq: 0,
+            ..Default::default()
         }]
     }
 
@@ -322,6 +325,7 @@ mod tests {
             relation: ParentRelation::Fork,
             source: "codex".to_string(),
             source_id: "p1".to_string(),
+            parent_action_id: None,
         }];
         let updated = store
             .persist_topology_for_existing_session(
@@ -420,6 +424,7 @@ mod tests {
             relation: ParentRelation::Spawn,
             source: "codex".to_string(),
             source_id: "primary".to_string(),
+            parent_action_id: None,
         };
         persist(
             &store,
@@ -472,6 +477,7 @@ mod tests {
             relation: ParentRelation::Spawn,
             source: "codex".to_string(),
             source_id: "primary".to_string(),
+            parent_action_id: None,
         };
         let mut child = sess("child");
         child.updated_at = Some(100);
@@ -546,6 +552,7 @@ mod tests {
             relation: ParentRelation::Spawn,
             source: "codex".to_string(),
             source_id: "primary".to_string(),
+            parent_action_id: None,
         };
         persist(
             &store,
@@ -592,11 +599,13 @@ mod tests {
             relation: ParentRelation::Spawn,
             source: "codex".to_string(),
             source_id: "parent".to_string(),
+            parent_action_id: None,
         };
         let fork_link = ParentLink {
             relation: ParentRelation::Fork,
             source: "codex".to_string(),
             source_id: "parent".to_string(),
+            parent_action_id: None,
         };
         let mut c_spawn = sess("c-spawn");
         c_spawn.started_at = 10;

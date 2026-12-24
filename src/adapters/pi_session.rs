@@ -251,6 +251,7 @@ pub(super) fn parse_session_file(
             relation: ParentRelation::Fork,
             source: format.source().to_string(),
             source_id: parent,
+            parent_action_id: None,
         });
     }
     if format == Format::StepCode
@@ -260,6 +261,7 @@ pub(super) fn parse_session_file(
             relation: ParentRelation::Spawn,
             source: format.source().to_string(),
             source_id: parent_id,
+            parent_action_id: None,
         });
     }
     let is_subagent = format == Format::StepCode
@@ -445,6 +447,7 @@ fn parse_session(
                         role: Role::User,
                         content,
                         timestamp: Some(timestamp),
+                        ..Default::default()
                     });
                 }
             }
@@ -457,6 +460,7 @@ fn parse_session(
                         role: Role::Assistant,
                         content: summary.to_string(),
                         timestamp: Some(timestamp),
+                        ..Default::default()
                     });
                 }
             }

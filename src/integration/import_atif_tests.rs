@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::atif::{
-    DisjointTokens, RecallActionExt, RecallSessionExt, RecallStepExt, RecallTrajectoryExt,
-    insert_recall_extension,
+    DisjointTokens, RecallActionExt, RecallParentLink, RecallSessionExt, RecallStepExt,
+    RecallTrajectoryExt, insert_recall_extension,
 };
 use crate::db::search::{SearchEngine, SearchFilters, TimeRange};
 use crate::db::store::Store;
@@ -147,10 +147,11 @@ fn roundtrip_preserves_recall_extensions_message_order_and_tokens() {
             source_file_path: Some("/tmp/gem.json".to_owned()),
             local_only: None,
             thread_role: Some(ThreadRole::Subagent),
-            parents: vec![ParentLink {
+            parents: vec![RecallParentLink {
                 relation: ParentRelation::Spawn,
                 source: "gemini-cli".to_owned(),
                 source_id: "gem-parent-1".to_owned(),
+                parent_action_id: None,
             }],
         },
     )
@@ -280,7 +281,8 @@ fn roundtrip_preserves_recall_extensions_message_order_and_tokens() {
         vec![ParentLink {
             relation: ParentRelation::Spawn,
             source: "gemini-cli".to_owned(),
-            source_id: "gem-parent-1".to_owned()
+            source_id: "gem-parent-1".to_owned(),
+            parent_action_id: None
         }]
     );
 

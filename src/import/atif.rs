@@ -13,6 +13,7 @@ use crate::db::store::Store;
 
 use super::{ImportSummary, persist_record};
 
+mod actions;
 mod map;
 mod steps;
 #[cfg(test)]

@@ -77,6 +77,7 @@ impl SourceAdapter for ReconcileAdapter {
                     role: Role::User,
                     content: "new".to_string(),
                     timestamp: Some(2_000),
+                    ..Default::default()
                 }],
             )]
         } else {
@@ -132,6 +133,7 @@ impl SourceAdapter for ObservationAdapter {
                     role: Role::User,
                     content: "new".to_string(),
                     timestamp: Some(2_000),
+                    ..Default::default()
                 }],
             )]
         } else {
@@ -175,6 +177,7 @@ impl SourceAdapter for StaticAdapter {
                 role: Role::User,
                 content: (*content).to_string(),
                 timestamp: Some(self.updated_at + i64::try_from(seq).unwrap()),
+                ..Default::default()
             })
             .collect();
         let mut raw =
@@ -235,6 +238,7 @@ impl SourceAdapter for StreamingAdapter {
                         role: Role::User,
                         content: entry.session_id.clone(),
                         timestamp: Some(mtime_ms),
+                        ..Default::default()
                     }],
                 )))
             },
@@ -346,6 +350,7 @@ fn usage_only_can_backfill_events_without_refresh() {
                             content: text.to_string(),
                             timestamp: Some(1),
                             seq: u32::try_from(index).unwrap(),
+                            ..Default::default()
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -386,11 +391,13 @@ fn usage_only_can_backfill_events_without_refresh() {
                             role: Role::User,
                             content: "question".to_string(),
                             timestamp: Some(1),
+                            ..Default::default()
                         },
                         RawMessage {
                             role: Role::Assistant,
                             content: "answer".to_string(),
                             timestamp: Some(1),
+                            ..Default::default()
                         },
                     ],
                 )
@@ -518,6 +525,7 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
                             role: Role::User,
                             content: "native discussion".to_string(),
                             timestamp: Some(1),
+                            ..Default::default()
                         }],
                     );
                     raw.custom_title = Some("native title".to_string());
@@ -526,6 +534,7 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
                         relation: crate::types::ParentRelation::Spawn,
                         source: "claude-code".into(),
                         source_id: "parent".into(),
+                        parent_action_id: None,
                     }];
                     raw.metadata_parser_version = Some(1);
                     raw.source_file_path = Some(format!("/native/{id}"));
@@ -583,6 +592,7 @@ fn event_maintenance_preserves_discussions_and_is_resumable() {
                 content: "stored discussion".to_string(),
                 timestamp: Some(1),
                 seq: 0,
+                ..Default::default()
             }])
             .unwrap();
     }
@@ -677,6 +687,7 @@ impl SourceAdapter for TwoProjectAdapter {
             role: Role::User,
             content: content.to_string(),
             timestamp: Some(1_000),
+            ..Default::default()
         };
         Ok(SyncScanOutput::from_sessions(vec![
             RawSession::search_only(
@@ -1101,6 +1112,7 @@ fn imported_session_takeover_preserves_session_id_and_replaces_content() {
             content: "importeduniquetoken".to_string(),
             timestamp: Some(2_000),
             seq: 0,
+            ..Default::default()
         }])
         .unwrap();
 
@@ -1370,6 +1382,7 @@ fn independent_scan_timestamp_survives_full_and_partial_syncs() {
                 role: Role::User,
                 content: "hello".into(),
                 timestamp: Some(updated_at),
+                ..Default::default()
             }],
         )
         .with_usage(Vec::new(), 1)

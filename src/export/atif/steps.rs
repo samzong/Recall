@@ -3,11 +3,15 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 
 use super::actions::{build_actions, normalized_call_id};
-use super::shaping::ShapedTracker;
+use super::compaction::{
+    StepCandidate, build_compaction_info, matching_exact_usage, matching_intervening_usage,
+    merge_chronologically, non_empty, uses_pre_push_event_anchor,
+};
+use super::shaping::{ShapedTracker, record_truncation};
 use super::usage::{add_disjoint, aggregate_step_usage, model_from_usage};
 use crate::atif::{
-    ContentPart, DisjointTokens, ModelMetadata, ModifiedFieldsMap, RecallStepExt, Step, StepRecord,
-    StepSource, format_rfc3339_utc, insert_recall_extension,
+    CompactionInfo, ContentPart, DisjointTokens, ModelMetadata, ModifiedFieldsMap, RecallStepExt,
+    Step, StepMetrics, StepRecord, StepSource, format_rfc3339_utc, insert_recall_extension,
 };
 use crate::types::{Message, Role, Session, SessionEventRecord, SessionUsageEventRecord};
 
@@ -16,21 +20,6 @@ pub(super) struct BuiltSteps {
     pub(super) total_tokens: DisjointTokens,
     pub(super) total_llm_calls: u64,
     pub(super) primary_model: Option<ModelMetadata>,
-}
-
-enum StepCandidate {
-    Message {
-        message: Message,
-        usage: Vec<SessionUsageEventRecord>,
-        events: Vec<SessionEventRecord>,
-    },
-    UnattachedUsage {
-        usage: SessionUsageEventRecord,
-        events: Vec<SessionEventRecord>,
-    },
-    UnattachedEvent {
-        event: SessionEventRecord,
-    },
 }
 
 pub(super) fn build_steps(
@@ -72,6 +61,14 @@ pub(super) fn build_steps(
         }
     }
 
+    if primary_model.is_none() {
+        primary_model = messages
+            .iter()
+            .filter(|msg| msg.role == Role::Assistant)
+            .find_map(|msg| non_empty(msg.model.as_deref()))
+            .map(|name| ModelMetadata { name: Some(name), ..ModelMetadata::default() });
+    }
+
     unattached_usage.sort_by_key(|usage| (usage.timestamp, usage.event_seq));
     let mut usage_attached_events: Vec<Vec<SessionEventRecord>> =
         vec![Vec::new(); unattached_usage.len()];
@@ -97,6 +94,16 @@ pub(super) fn build_steps(
 
     let walk_assistant_anchors = uses_pre_push_event_anchor(&session.source);
     for event in primary_events {
+        if event.kind == "compaction" {
+            if let Some(seq) = event.message_seq
+                && let Some(&idx) = msg_index.get(&seq)
+            {
+                attached_events[idx].push(event);
+            } else {
+                unattached_events.push(event);
+            }
+            continue;
+        }
         if let Some(seq) = event.message_seq
             && let Some(&idx) = msg_index.get(&seq)
         {
@@ -210,164 +217,6 @@ pub(super) fn build_steps(
     Ok(BuiltSteps { records, total_tokens, total_llm_calls, primary_model })
 }
 
-fn uses_pre_push_event_anchor(source: &str) -> bool {
-    matches!(
-        source,
-        "gemini-cli"
-            | "qwen-code"
-            | "amp"
-            | "pi"
-            | "omp"
-            | "prime-agent"
-            | "gjc"
-            | "kimchi"
-            | "senpi"
-            | "stepcode"
-            | "rx-agent"
-            | "droid"
-            | "deepseek-harness"
-            | "antigravity"
-            | "antigravity-cli"
-            | "copilot-chat"
-            | "kiro-cli"
-    )
-}
-
-fn matching_intervening_usage(
-    event: &SessionEventRecord,
-    msg_ts: Option<i64>,
-    msg_usage: &[SessionUsageEventRecord],
-    next_msg_ts: Option<i64>,
-    unattached_usage: &[SessionUsageEventRecord],
-) -> Option<usize> {
-    let ev_ts = event.timestamp?;
-    let msg_ceiling = msg_usage.iter().map(|usage| usage.timestamp).max().or(msg_ts);
-    let in_window = |usage: &SessionUsageEventRecord| {
-        msg_ts.is_none_or(|start| usage.timestamp > start)
-            && next_msg_ts.is_none_or(|end| usage.timestamp <= end)
-    };
-    let earliest_unattached_after = unattached_usage
-        .iter()
-        .enumerate()
-        .filter(|(_, usage)| in_window(usage) && usage.timestamp >= ev_ts)
-        .min_by_key(|(_, usage)| (usage.timestamp, usage.event_seq));
-
-    if let Some((u_idx, usage)) = earliest_unattached_after {
-        if msg_ceiling.is_some_and(|ceiling| ceiling >= ev_ts && ceiling <= usage.timestamp) {
-            return None;
-        }
-        return Some(u_idx);
-    }
-
-    if msg_ceiling.is_some_and(|ceiling| ceiling >= ev_ts) {
-        return None;
-    }
-
-    unattached_usage
-        .iter()
-        .enumerate()
-        .filter(|(_, usage)| {
-            in_window(usage)
-                && usage.timestamp <= ev_ts
-                && msg_ceiling.is_none_or(|ceiling| usage.timestamp > ceiling)
-        })
-        .max_by_key(|(_, usage)| (usage.timestamp, usage.event_seq))
-        .map(|(idx, _)| idx)
-}
-
-fn matching_exact_usage(
-    event: &SessionEventRecord,
-    unattached_usage: &[SessionUsageEventRecord],
-) -> Option<usize> {
-    let ev_ts = event.timestamp?;
-    unattached_usage
-        .iter()
-        .enumerate()
-        .filter(|(_, usage)| usage.timestamp == ev_ts)
-        .max_by_key(|(_, usage)| usage.event_seq)
-        .map(|(idx, _)| idx)
-}
-
-fn merge_chronologically(
-    messages: Vec<Message>,
-    attached_usage: Vec<Vec<SessionUsageEventRecord>>,
-    attached_events: Vec<Vec<SessionEventRecord>>,
-    unattached_usage: Vec<SessionUsageEventRecord>,
-    usage_attached_events: Vec<Vec<SessionEventRecord>>,
-    unattached_events: Vec<SessionEventRecord>,
-) -> Vec<StepCandidate> {
-    let mut msg_candidates: Vec<(Option<i64>, StepCandidate)> = Vec::with_capacity(messages.len());
-    let mut last_msg_ts: Option<i64> = None;
-    for ((message, usage), events) in messages.into_iter().zip(attached_usage).zip(attached_events)
-    {
-        if let Some(ts) = message.timestamp {
-            last_msg_ts = Some(ts);
-        }
-        msg_candidates.push((last_msg_ts, StepCandidate::Message { message, usage, events }));
-    }
-
-    let mut unattached_timed: Vec<(i64, u8, u32, StepCandidate)> = Vec::new();
-    let mut unattached_untimed: Vec<(u8, u32, StepCandidate)> = Vec::new();
-    for (usage, events) in unattached_usage.into_iter().zip(usage_attached_events) {
-        unattached_timed.push((
-            usage.timestamp,
-            0,
-            usage.event_seq,
-            StepCandidate::UnattachedUsage { usage, events },
-        ));
-    }
-    for event in unattached_events {
-        if let Some(ts) = event.timestamp {
-            unattached_timed.push((
-                ts,
-                1,
-                event.event_seq,
-                StepCandidate::UnattachedEvent { event },
-            ));
-        } else {
-            unattached_untimed.push((1, event.event_seq, StepCandidate::UnattachedEvent { event }));
-        }
-    }
-    unattached_timed.sort_by_key(|(ts, kind, seq, _)| (*ts, *kind, *seq));
-    unattached_untimed.sort_by_key(|(kind, seq, _)| (*kind, *seq));
-
-    let has_any_msg_ts = msg_candidates.iter().any(|(ts, _)| ts.is_some());
-    let mut merged = Vec::with_capacity(
-        msg_candidates.len() + unattached_timed.len() + unattached_untimed.len(),
-    );
-    if !has_any_msg_ts {
-        for (_, candidate) in msg_candidates {
-            merged.push(candidate);
-        }
-        for (_, _, _, candidate) in unattached_timed {
-            merged.push(candidate);
-        }
-        for (_, _, candidate) in unattached_untimed {
-            merged.push(candidate);
-        }
-        return merged;
-    }
-
-    let mut pending = unattached_timed.into_iter().peekable();
-    for (msg_ts, candidate) in msg_candidates {
-        if let Some(ts) = msg_ts {
-            while pending.peek().is_some_and(|(u_ts, _, _, _)| *u_ts < ts) {
-                if let Some((_, _, _, item)) = pending.next() {
-                    merged.push(item);
-                }
-            }
-        }
-        merged.push(candidate);
-    }
-    for (_, _, _, item) in pending {
-        merged.push(item);
-    }
-    for (_, _, item) in unattached_untimed {
-        merged.push(item);
-    }
-    merged
-}
-
 fn materialize_step(
     step_id: u64,
     candidate: StepCandidate,
@@ -379,17 +228,66 @@ fn materialize_step(
         StepCandidate::Message { message, usage, events } => {
             let mut text_mods = ModifiedFieldsMap::new();
             let shaped_text = tracker.shape_string(&message.content, &mut text_mods, "text");
+            if message.truncated || message.original_bytes.is_some() {
+                record_truncation(&mut text_mods, "text", message.original_bytes);
+            }
             let mut content = vec![ContentPart::Text {
                 text: shaped_text,
                 modified_fields: (!text_mods.is_empty()).then_some(text_mods),
                 extensions: None,
             }];
-            let (actions, event_seqs, event_parser_version) =
-                build_actions(&events, folded_results, tracker, used_action_ids)?;
+            let (compaction_events, action_events): (Vec<_>, Vec<_>) =
+                events.into_iter().partition(|event| event.kind == "compaction");
+            let (actions, mut event_seqs, mut event_parser_version) =
+                build_actions(&action_events, folded_results, tracker, used_action_ids)?;
             for action in &actions {
                 content.push(ContentPart::action(action.action_id.clone()));
             }
+            let mut step_mods = ModifiedFieldsMap::new();
+            let mut compaction = None;
+            for event in &compaction_events {
+                event_seqs.push(event.event_seq);
+                if event_parser_version.is_none() && event.parser_version > 0 {
+                    event_parser_version = Some(event.parser_version);
+                }
+                if compaction.is_none() {
+                    compaction = Some(build_compaction_info(event, tracker, &mut step_mods));
+                }
+            }
+            if message.is_compaction {
+                let info = compaction.get_or_insert_with(CompactionInfo::default);
+                if info.summary.is_none() && !message.content.is_empty() {
+                    info.summary =
+                        Some(tracker.shape_string(&message.content, &mut step_mods, "compaction"));
+                }
+            }
             let usage_agg = aggregate_step_usage(&usage)?;
+            let mut step_model = usage_agg.model;
+            if let Some(msg_model) = non_empty(message.model.as_deref()) {
+                match step_model.as_mut() {
+                    Some(model) if model.name.is_none() => model.name = Some(msg_model),
+                    Some(_) => {}
+                    None => {
+                        step_model = Some(ModelMetadata {
+                            name: Some(msg_model),
+                            ..ModelMetadata::default()
+                        });
+                    }
+                }
+            }
+            let response_id = non_empty(message.response_id.as_deref());
+            let mut metrics = usage_agg.metrics;
+            if let Some(resp_id) = response_id.as_ref() {
+                match metrics.as_mut() {
+                    Some(existing) => existing.response_id = Some(resp_id.clone()),
+                    None => {
+                        metrics = Some(StepMetrics {
+                            response_id: Some(resp_id.clone()),
+                            ..StepMetrics::default()
+                        });
+                    }
+                }
+            }
             let mut step_ext = None;
             insert_recall_extension(
                 &mut step_ext,
@@ -401,7 +299,9 @@ fn materialize_step(
                     parser_version: usage_agg.parser_version.or(event_parser_version),
                     visibility: None,
                     is_meta: None,
-                    raw_event_kind: None,
+                    raw_event_kind: (!compaction_events.is_empty())
+                        .then(|| "compaction".to_owned()),
+                    response_id,
                 },
             )?;
             let source = match message.role {
@@ -417,15 +317,15 @@ fn materialize_step(
                 agent_name: None,
                 start_time: message.timestamp.and_then(|ms| format_rfc3339_utc(ms).ok()),
                 end_time: None,
-                model: usage_agg.model,
-                compaction: None,
+                model: step_model,
+                compaction,
                 content,
                 actions,
                 citations: Vec::new(),
                 error: None,
                 stop_reason: None,
-                metrics: usage_agg.metrics,
-                modified_fields: None,
+                metrics,
+                modified_fields: (!step_mods.is_empty()).then_some(step_mods),
                 extensions: step_ext,
             })
         }
@@ -449,6 +349,7 @@ fn materialize_step(
                     visibility: None,
                     is_meta: None,
                     raw_event_kind: None,
+                    response_id: None,
                 },
             )?;
             Ok(Step {
@@ -473,6 +374,60 @@ fn materialize_step(
             })
         }
         StepCandidate::UnattachedEvent { event } => {
+            if event.kind == "compaction" {
+                let mut step_mods = ModifiedFieldsMap::new();
+                let compaction = build_compaction_info(&event, tracker, &mut step_mods);
+                let mut step_ext = None;
+                insert_recall_extension(
+                    &mut step_ext,
+                    &RecallStepExt {
+                        message_seq: None,
+                        event_seqs: vec![event.event_seq],
+                        usage_event_keys: Vec::new(),
+                        token_source: None,
+                        parser_version: (event.parser_version > 0).then_some(event.parser_version),
+                        visibility: event.visibility,
+                        is_meta: event.is_meta,
+                        raw_event_kind: Some("compaction".to_owned()),
+                        response_id: None,
+                    },
+                )?;
+                let source = if event.actor.eq_ignore_ascii_case("user") {
+                    StepSource::User
+                } else if event.actor.eq_ignore_ascii_case("assistant") {
+                    StepSource::Agent
+                } else {
+                    StepSource::System
+                };
+                return Ok(Step {
+                    step_id,
+                    event_ids: Vec::new(),
+                    original_trajectory_id: None,
+                    original_trajectory_reason: None,
+                    source,
+                    agent_name: None,
+                    start_time: event
+                        .started_at
+                        .or(event.timestamp)
+                        .and_then(|ms| format_rfc3339_utc(ms).ok()),
+                    end_time: event
+                        .ended_at
+                        .filter(|&end| {
+                            event.started_at.or(event.timestamp).is_none_or(|s| end >= s)
+                        })
+                        .and_then(|ms| format_rfc3339_utc(ms).ok()),
+                    model: None,
+                    compaction: Some(compaction),
+                    content: Vec::new(),
+                    actions: Vec::new(),
+                    citations: Vec::new(),
+                    error: None,
+                    stop_reason: None,
+                    metrics: None,
+                    modified_fields: (!step_mods.is_empty()).then_some(step_mods),
+                    extensions: step_ext,
+                });
+            }
             let (actions, event_seqs, parser_version) = build_actions(
                 std::slice::from_ref(&event),
                 folded_results,
@@ -495,6 +450,7 @@ fn materialize_step(
                     visibility: event.visibility,
                     is_meta: event.is_meta,
                     raw_event_kind: (!event.kind.is_empty()).then(|| event.kind.clone()),
+                    response_id: None,
                 },
             )?;
             let source = if event.actor.eq_ignore_ascii_case("system") {

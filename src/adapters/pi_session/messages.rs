@@ -19,7 +19,12 @@ pub(in crate::adapters) fn parse_message(
         "user" | "custom" => {
             let content = extract_content(message.get("content"));
             if !content.trim().is_empty() {
-                messages.push(RawMessage { role: Role::User, content, timestamp: Some(timestamp) });
+                messages.push(RawMessage {
+                    role: Role::User,
+                    content,
+                    timestamp: Some(timestamp),
+                    ..Default::default()
+                });
             }
         }
         "assistant" => {
@@ -49,6 +54,7 @@ pub(in crate::adapters) fn parse_message(
                     role: Role::Assistant,
                     content,
                     timestamp: Some(timestamp),
+                    ..Default::default()
                 });
             }
         }

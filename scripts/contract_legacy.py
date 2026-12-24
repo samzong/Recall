@@ -32,6 +32,17 @@ def remove_cold_payload_projection(connection):
     )
 
 def remove_post_v34_schema(connection):
+    connection.execute('DROP INDEX IF EXISTS idx_session_events_errors')
+    connection.execute('DROP INDEX IF EXISTS idx_session_events_tool_call')
+    for table, columns in (
+        ('session_parent_links', ('parent_action_id',)),
+        ('messages', ('response_id', 'model', 'truncated', 'original_bytes', 'is_compaction')),
+        ('session_events', ('exit_code', 'started_at', 'ended_at', 'error_message', 'truncated', 'original_bytes')),
+    ):
+        existing = {row[1] for row in connection.execute(f'PRAGMA table_info({table})')}
+        for column in columns:
+            if column in existing:
+                connection.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
     for name, in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND "
         "(name='invalidate_sync_target' OR name GLOB 'invalidate_snapshot_*' OR name GLOB 'invalidate_event_prefix_*')"
@@ -41,6 +52,17 @@ def remove_post_v34_schema(connection):
     connection.execute('DROP TABLE IF EXISTS sync_targets')
     connection.execute('DROP TABLE IF EXISTS sync_snapshots')
     connection.execute('DROP TABLE IF EXISTS team_retractions')
+    connection.execute('DROP INDEX IF EXISTS idx_session_events_errors')
+    connection.execute('DROP INDEX IF EXISTS idx_session_events_tool_call')
+    for table, columns in (
+        ('session_parent_links', ('parent_action_id',)),
+        ('messages', ('response_id', 'model', 'truncated', 'original_bytes', 'is_compaction')),
+        ('session_events', ('exit_code', 'started_at', 'ended_at', 'error_message', 'truncated', 'original_bytes')),
+    ):
+        existing = {row[1] for row in connection.execute(f'PRAGMA table_info({table})')}
+        for column in columns:
+            if column in existing:
+                connection.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
     for name, in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'export_mark_*'"
     ).fetchall():
@@ -87,7 +109,7 @@ def seed_legacy_index(home, env, database, record, run):
     run(env, home, "import", str(seed))
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         current_version, = connection.execute("PRAGMA user_version").fetchone()
-        assert current_version == 43, current_version
+        assert current_version == 44, current_version
         remove_post_v34_schema(connection)
         remove_short_projection(connection)
         remove_discovery_cache(connection)

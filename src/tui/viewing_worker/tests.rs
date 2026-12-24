@@ -16,6 +16,7 @@ fn file_backed_worker_loads_transcript_events_and_topology_read_only() {
         relation: ParentRelation::Spawn,
         source: parent.source.clone(),
         source_id: parent.source_id.clone(),
+        parent_action_id: None,
     };
     store
         .persist_session_with_usage_and_events_with_topology(

@@ -55,6 +55,7 @@ pub(super) fn collect_send_message_reports(
                 role: Role::Assistant,
                 content: message.to_string(),
                 timestamp,
+                ..Default::default()
             });
         }
     }

@@ -122,6 +122,7 @@ fn sync_resolves_cross_repository_files_and_keeps_native_paths() {
             role: Role::User,
             content: "Update the target file".into(),
             timestamp: Some(1000),
+            ..Default::default()
         }],
     )
     .with_events(vec![event], 1);

@@ -387,12 +387,14 @@ fn resolve_topology(
             (traj_count_for_session == 1).then(|| session_ext.and_then(|e| e.thread_role)).flatten()
         });
 
-    let mut parents = if traj_count_for_session == 1 {
-        session_ext.map_or_default(|ext| ext.parents.clone())
+    let mut parents: Vec<ParentLink> = if traj_count_for_session == 1 {
+        session_ext
+            .map_or_default(|ext| ext.parents.iter().cloned().map(ParentLink::from).collect())
     } else {
         Vec::new()
     };
 
+    let traj_parent_action_id = non_empty(traj.parent_action_id.as_deref());
     if parents.is_empty()
         && let Some(parent_tid) = non_empty(traj.parent_trajectory_id.as_deref())
         && let Some(relation) =
@@ -402,7 +404,20 @@ fn resolve_topology(
             || (identity.source.clone(), parent_tid),
             |&idx| (all_identities[idx].source.clone(), all_identities[idx].source_id.clone()),
         );
-        parents.push(ParentLink { relation, source: parent_source, source_id: parent_source_id });
+        parents.push(
+            ParentLink::new(relation, parent_source, parent_source_id)
+                .with_parent_action_id(traj_parent_action_id),
+        );
+    } else if let Some(action_id) = traj_parent_action_id {
+        let target_idx = parents
+            .iter()
+            .position(|link| link.relation == crate::types::ParentRelation::Spawn)
+            .or_else(|| (!parents.is_empty()).then_some(0));
+        if let Some(idx) = target_idx
+            && parents[idx].parent_action_id.is_none()
+        {
+            parents[idx].parent_action_id = Some(action_id);
+        }
     }
 
     SessionTopology { thread_role, parents }

@@ -772,7 +772,12 @@ fn codex_parent_links(payload: &Value, source: &str) -> Vec<ParentLink> {
         if id.is_empty() {
             return;
         }
-        let link = ParentLink { relation, source: source.to_string(), source_id: id.to_string() };
+        let link = ParentLink {
+            relation,
+            source: source.to_string(),
+            source_id: id.to_string(),
+            parent_action_id: None,
+        };
         if !links.contains(&link) {
             links.push(link);
         }
@@ -2466,7 +2471,7 @@ fn push_codex_message(
         return messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
     }
     let seq = u32::try_from(messages.len()).ok()?;
-    messages.push(RawMessage { role, content, timestamp });
+    messages.push(RawMessage { role, content, timestamp, ..Default::default() });
     Some(seq)
 }
 
@@ -3366,11 +3371,13 @@ mod tests {
                     relation: ParentRelation::Spawn,
                     source: "codex".to_string(),
                     source_id: "parent-session".to_string(),
+                    parent_action_id: None
                 },
                 ParentLink {
                     relation: ParentRelation::Fork,
                     source: "codex".to_string(),
                     source_id: "parent-session".to_string(),
+                    parent_action_id: None
                 },
             ]
         );
@@ -3426,6 +3433,7 @@ mod tests {
                 relation: ParentRelation::Fork,
                 source: "codex".to_string(),
                 source_id: "parent-abc".to_string(),
+                parent_action_id: None
             }]
         );
 

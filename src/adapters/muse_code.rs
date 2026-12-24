@@ -310,6 +310,7 @@ fn parse_session(
                 role: Role::User,
                 content: prompt,
                 timestamp: record.timestamp(),
+                ..Default::default()
             });
             continue;
         }
@@ -338,12 +339,22 @@ fn parse_session(
                 if let Some(prompt) = text("prompt")
                     && !intents.covers_run(record)
                 {
-                    messages.push(RawMessage { role: Role::User, content: prompt, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::User,
+                        content: prompt,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             Some("assistant_message_committed") => {
                 if let Some(reply) = text("text") {
-                    messages.push(RawMessage { role: Role::Assistant, content: reply, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::Assistant,
+                        content: reply,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             Some("model_completed") => {

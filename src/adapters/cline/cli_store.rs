@@ -269,7 +269,7 @@ fn load_records(path: &Path) -> anyhow::Result<LoadedCliRecords> {
         };
         let timestamp = json_util::json_i64(message.get("ts"));
         let seq = crate::adapters::sequence(result.len());
-        result.push(RawMessage { role, content, timestamp });
+        result.push(RawMessage { role, content, timestamp, ..Default::default() });
         message_seqs.insert(index, seq);
     }
     Ok((root, result, events, message_seqs))

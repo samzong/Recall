@@ -39,6 +39,7 @@ impl SourceAdapter for FakeAdapter {
                             role: Role::User,
                             content: format!("hello {id}"),
                             timestamp: Some(self.started_at),
+                            ..Default::default()
                         }],
                     )
                 })

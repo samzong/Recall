@@ -24,6 +24,7 @@ fn message(id: &str, content: &str) -> Message {
         content: content.to_string(),
         timestamp: Some(1_800_000_000_000),
         seq: 0,
+        ..Default::default()
     }
 }
 
@@ -399,6 +400,7 @@ fn sync_guards_git_head_for_stale_main_and_live_feature_sessions() {
             role: Role::User,
             content: "old session".into(),
             timestamp: Some(old_ms),
+            ..Default::default()
         }],
     );
     let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw_old).unwrap();
@@ -417,6 +419,7 @@ fn sync_guards_git_head_for_stale_main_and_live_feature_sessions() {
             role: Role::User,
             content: "main branch session".into(),
             timestamp: Some(now_ms),
+            ..Default::default()
         }],
     );
     let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw_main).unwrap();
@@ -437,6 +440,7 @@ fn sync_guards_git_head_for_stale_main_and_live_feature_sessions() {
             role: Role::User,
             content: "feature session".into(),
             timestamp: Some(now_ms),
+            ..Default::default()
         }],
     );
     let store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw_feat).unwrap();
@@ -457,6 +461,7 @@ fn sync_guards_git_head_for_stale_main_and_live_feature_sessions() {
             role: Role::User,
             content: "feature session refreshed later".into(),
             timestamp: Some(old_ms + 1_000),
+            ..Default::default()
         }],
     );
     raw_feat_old.refresh_session_metadata = true;
@@ -481,6 +486,7 @@ fn sync_strips_ephemeral_no_ingest_from_custom_title_and_event_target() {
             role: Role::User,
             content: "local user question".into(),
             timestamp: Some(1_800_000_000_000),
+            ..Default::default()
         }],
     );
     raw.custom_title = Some(wrapped.clone());

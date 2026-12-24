@@ -357,6 +357,7 @@ fn parse_antigravity_subagent_extracts_parent_turns_original_task_and_send_messa
             relation: ParentRelation::Spawn,
             source: "antigravity-cli".to_string(),
             source_id: parent_id.to_string(),
+            parent_action_id: None
         }]
     );
     assert_eq!(session.metadata_parser_version, Some(METADATA_PARSER_VERSION));
@@ -491,6 +492,7 @@ fn parse_antigravity_subagent_handles_nested_original_task_and_metadata_backfill
             relation: ParentRelation::Spawn,
             source: "antigravity-cli".to_string(),
             source_id: parent_id.to_string(),
+            parent_action_id: None
         }]
     );
     assert!(session.refresh_session_on_metadata_backfill);
@@ -803,6 +805,7 @@ fn antigravity_branch_skips_live_parent_prefix_and_dedups_orphan_siblings() {
                 content: m.content.clone(),
                 timestamp: m.timestamp,
                 seq: u32::try_from(i).unwrap(),
+                ..Default::default()
             })
             .collect();
         persisted

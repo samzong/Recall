@@ -48,6 +48,7 @@ fn make_message(session_id: &str, role: Role, content: &str, seq: u32) -> Messag
         content: content.to_string(),
         timestamp: Some(jiff::Timestamp::now().as_millisecond()),
         seq,
+        ..Default::default()
     }
 }
 

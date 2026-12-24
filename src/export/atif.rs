@@ -7,14 +7,15 @@ use super::{ExportOptions, ExportTransform, RECORD_SCHEMA_VERSION, visit_export_
 use crate::atif::{
     ATIF_SCHEMA_VERSION, AgentMetadata, AtifRecord, DocumentMeta, DocumentType,
     EnvironmentDefinition, FinalMetrics, JsonObject, MetaRecord, ModifiedFieldsMap, RecallMetaExt,
-    RecallSessionExt, RecallTrajectoryExt, Session as AtifSession, SessionRecord, Trajectory,
-    TrajectoryLineageReason, TrajectoryRecord, VcsMetadata, format_rfc3339_utc,
+    RecallParentLink, RecallSessionExt, RecallTrajectoryExt, Session as AtifSession, SessionRecord,
+    Trajectory, TrajectoryLineageReason, TrajectoryRecord, VcsMetadata, format_rfc3339_utc,
     insert_recall_extension,
 };
 use crate::db::store::Store;
 use crate::types::{ParentLink, ParentRelation, Session};
 
 mod actions;
+mod compaction;
 mod shaping;
 mod steps;
 mod usage;
@@ -160,7 +161,7 @@ fn write_session_trajectories(
             source_file_path: shaped_source_file_path,
             local_only: team_meta.team_retracted.then_some(true),
             thread_role: topology.thread_role,
-            parents: topology.parents.clone(),
+            parents: topology.parents.iter().map(RecallParentLink::from).collect(),
         },
     )?;
 
@@ -184,8 +185,7 @@ fn write_session_trajectories(
         shaped_git_branch.clone(),
         team_meta.head_commit.clone(),
     );
-    let (parent_trajectory_id, parent_reason, trajectory_depth) =
-        resolve_lineage(store, session, &topology.parents)?;
+    let lineage = resolve_lineage(store, session, &topology.parents)?;
 
     let mut traj_ext = None;
     insert_recall_extension(
@@ -210,15 +210,15 @@ fn write_session_trajectories(
         session_id: Some(session.id.clone()),
         trajectory_id: session.id.clone(),
         trajectory: Trajectory {
-            parent_trajectory_id,
-            parent_reason,
+            parent_trajectory_id: lineage.parent_trajectory_id,
+            parent_reason: lineage.parent_reason,
             parent_event_id: None,
-            parent_action_id: None,
+            parent_action_id: lineage.parent_action_id,
             parent_step_id: None,
             parent_steps_excluded: None,
             ancestor_trajectory_ids: Vec::new(),
             child_trajectory_ids: Vec::new(),
-            trajectory_depth,
+            trajectory_depth: lineage.trajectory_depth,
             version: None,
             title: title_opt,
             principal: None,
@@ -290,26 +290,55 @@ fn build_environments(
     vec![EnvironmentDefinition { cwd: directory, vcs, ..EnvironmentDefinition::default() }]
 }
 
+struct ResolvedLineage {
+    parent_trajectory_id: Option<String>,
+    parent_reason: Option<TrajectoryLineageReason>,
+    parent_action_id: Option<String>,
+    trajectory_depth: Option<u64>,
+}
+
 fn resolve_lineage(
     store: &Store,
     session: &Session,
     parents: &[ParentLink],
-) -> Result<(Option<String>, Option<TrajectoryLineageReason>, Option<u64>)> {
+) -> Result<ResolvedLineage> {
     let primary_parent = parents
         .iter()
         .find(|link| link.relation == ParentRelation::Spawn)
         .or_else(|| parents.first());
     let Some(link) = primary_parent else {
-        return Ok((None, None, Some(0)));
+        return Ok(ResolvedLineage {
+            parent_trajectory_id: None,
+            parent_reason: None,
+            parent_action_id: None,
+            trajectory_depth: Some(0),
+        });
     };
     let resolved_id = store
         .resolve_parent(&session.id, link)?
         .map(|parent| parent.id)
         .filter(|id| !id.is_empty() && id != &session.id);
     let Some(parent_id) = resolved_id else {
-        return Ok((None, None, None));
+        return Ok(ResolvedLineage {
+            parent_trajectory_id: None,
+            parent_reason: None,
+            parent_action_id: None,
+            trajectory_depth: None,
+        });
     };
-    Ok((Some(parent_id), Some(TrajectoryLineageReason::from_parent_relation(link.relation)), None))
+    let parent_action_id =
+        match link.parent_action_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+            Some(action_id) if store.session_has_action_id(&parent_id, action_id)? => {
+                Some(action_id.to_owned())
+            }
+            _ => None,
+        };
+    Ok(ResolvedLineage {
+        parent_trajectory_id: Some(parent_id),
+        parent_reason: Some(TrajectoryLineageReason::from_parent_relation(link.relation)),
+        parent_action_id,
+        trajectory_depth: None,
+    })
 }
 
 fn shape_git_observations(

@@ -380,6 +380,7 @@ mod tests {
                 role: Role::User,
                 content: "hi".to_string(),
                 timestamp: Some(mtime_ms),
+                ..Default::default()
             }],
         )
     }

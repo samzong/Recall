@@ -51,6 +51,7 @@ fn claude_topology_classifies_primary_and_subagent() {
                 relation: ParentRelation::Spawn,
                 source: "claude-code".to_string(),
                 source_id: "parent-uuid".to_string(),
+                parent_action_id: None
             }]
         )
     );
@@ -62,6 +63,7 @@ fn claude_topology_classifies_primary_and_subagent() {
                 relation: ParentRelation::Spawn,
                 source: "claude-code".to_string(),
                 source_id: "agent-parent-hex".to_string(),
+                parent_action_id: None
             }]
         )
     );
@@ -73,6 +75,7 @@ fn claude_topology_classifies_primary_and_subagent() {
                 relation: ParentRelation::Spawn,
                 source: "claude-code".to_string(),
                 source_id: "agent-parent-hex".to_string(),
+                parent_action_id: None
             }]
         )
     );
@@ -84,6 +87,7 @@ fn claude_topology_classifies_primary_and_subagent() {
                 relation: ParentRelation::Spawn,
                 source: "claude-code".to_string(),
                 source_id: "parent-uuid".to_string(),
+                parent_action_id: None
             }]
         )
     );

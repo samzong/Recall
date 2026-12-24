@@ -358,6 +358,7 @@ mod scroll_tests {
             content: String::new(),
             timestamp: None,
             seq: 0,
+            ..Default::default()
         }];
         app.viewing.lines = vec![
             (0..65550)

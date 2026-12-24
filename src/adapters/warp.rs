@@ -193,6 +193,7 @@ fn scan_db_with_seen(
                             relation: ParentRelation::Spawn,
                             source: "warp".into(),
                             source_id: parent.into(),
+                            parent_action_id: None,
                         }];
                     }
                 }
@@ -358,7 +359,12 @@ fn parse_conversation(
                 )
             }) && !query.query.trim().is_empty()
             {
-                messages.push(RawMessage { role: Role::User, content: query.query, timestamp });
+                messages.push(RawMessage {
+                    role: Role::User,
+                    content: query.query,
+                    timestamp,
+                    ..Default::default()
+                });
             }
         } else if let Some(output) = message.agent_output {
             if !output.text.trim().is_empty() {
@@ -366,6 +372,7 @@ fn parse_conversation(
                     role: Role::Assistant,
                     content: output.text,
                     timestamp,
+                    ..Default::default()
                 });
             }
         } else if include_events {

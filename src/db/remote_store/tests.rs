@@ -323,6 +323,7 @@ fn maintenance_round_robin_interleaves_backfills_and_reads_projected_rows_while_
             content: format!("短词会话 {seq}"),
             timestamp: Some(100 + i64::from(seq)),
             seq,
+            ..Default::default()
         })
         .collect();
     store.insert_messages(&extra_messages).unwrap();

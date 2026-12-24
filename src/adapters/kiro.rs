@@ -360,7 +360,12 @@ pub(crate) fn parse_kiro_v2_session(
                     .map(unix_ts_to_ms);
                 last_prompt_ts = timestamp.or(last_prompt_ts);
                 if !content.is_empty() {
-                    messages.push(RawMessage { role: Role::User, content, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::User,
+                        content,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             "AssistantMessage" => {
@@ -371,6 +376,7 @@ pub(crate) fn parse_kiro_v2_session(
                         role: Role::Assistant,
                         content,
                         timestamp: last_prompt_ts,
+                        ..Default::default()
                     });
                 }
             }
@@ -469,7 +475,12 @@ pub(crate) fn parse_kiro_v3_session(
             "user" => {
                 let content = extract_v3_text(payload.get("content"));
                 if !content.is_empty() {
-                    messages.push(RawMessage { role: Role::User, content, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::User,
+                        content,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             "assistant" => {
@@ -478,7 +489,12 @@ pub(crate) fn parse_kiro_v3_session(
                 }
                 let content = extract_v3_text(payload.get("content"));
                 if !content.is_empty() {
-                    messages.push(RawMessage { role: Role::Assistant, content, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::Assistant,
+                        content,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             _ => {}
@@ -934,6 +950,7 @@ pub(crate) fn parse_kiro_conversation(
                     role: Role::User,
                     content: content.to_string(),
                     timestamp,
+                    ..Default::default()
                 });
             }
         }
@@ -980,6 +997,7 @@ pub(crate) fn parse_kiro_conversation(
                     role: Role::Assistant,
                     content: content.to_string(),
                     timestamp,
+                    ..Default::default()
                 });
             }
         }

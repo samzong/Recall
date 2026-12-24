@@ -48,8 +48,8 @@ pub(crate) use metadata::{
     VcsMetadata,
 };
 pub(crate) use recall_ext::{
-    RecallActionExt, RecallMetaExt, RecallSessionExt, RecallStepExt, RecallTrajectoryExt,
-    extract_recall_extension, insert_recall_extension,
+    RecallActionExt, RecallMetaExt, RecallParentLink, RecallSessionExt, RecallStepExt,
+    RecallTrajectoryExt, extract_recall_extension, insert_recall_extension,
 };
 pub(crate) use records::{
     AtifRecord, DocumentManifest, DocumentMeta, DocumentType, EventRecord, ExtensionPayload,

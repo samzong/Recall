@@ -323,6 +323,7 @@ pub(super) fn clean_events(events: &mut [RawSessionEvent]) {
     for event in events {
         event.target = event.target.take().map(clean);
         event.summary = event.summary.take().map(clean);
+        event.error_message = event.error_message.take().map(clean);
     }
 }
 
@@ -402,6 +403,11 @@ impl SessionWrite {
                 content: m.content,
                 timestamp: m.timestamp,
                 seq,
+                response_id: m.response_id,
+                model: m.model,
+                truncated: m.truncated,
+                original_bytes: m.original_bytes,
+                is_compaction: m.is_compaction,
             })
             .collect();
 

@@ -260,7 +260,7 @@ fn parse_thread(
             .then(|| u32::try_from(messages.len()).ok())
             .flatten();
         if message_seq.is_some() {
-            messages.push(RawMessage { role, content, timestamp: None });
+            messages.push(RawMessage { role, content, timestamp: None, ..Default::default() });
         }
         if !include_events {
             continue;
@@ -329,6 +329,7 @@ fn parse_thread(
             relation: ParentRelation::Spawn,
             source: "zed".into(),
             source_id: parent.into(),
+            parent_action_id: None,
         }];
     }
     raw.source_file_path = Some(path.to_string_lossy().into_owned());
@@ -809,6 +810,7 @@ mod tests {
                 relation: crate::types::ParentRelation::Spawn,
                 source: "zed".into(),
                 source_id: "parent-native-id".into(),
+                parent_action_id: None
             }]
         );
         assert!(

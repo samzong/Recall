@@ -387,6 +387,7 @@ pub(crate) fn maps_parent_session_to_primary_fork(format: Format) {
             relation: ParentRelation::Fork,
             source: format.source().to_string(),
             source_id: "019e0000-0000-0000-0000-000000000001".to_string(),
+            parent_action_id: None
         }]
     );
     assert_eq!(raw.metadata_parser_version, Some(METADATA_PARSER_VERSION));

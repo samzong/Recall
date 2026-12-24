@@ -35,24 +35,15 @@ pub(crate) struct EventContext {
 impl EventContext {
     pub(crate) fn event(self, kind: &str, actor: &str) -> RawSessionEvent {
         RawSessionEvent {
-            command_evidence_status: None,
-            files: Vec::new(),
             event_seq: self.event_seq,
             timestamp: self.timestamp,
             kind: kind.into(),
             actor: actor.into(),
-            name: None,
-            status: None,
-            target: None,
             message_seq: self.message_seq,
-            summary: None,
             source_path: self.source_path,
             source_event_id: self.source_event_id,
-            tool_call_id: None,
-            is_meta: None,
-            visibility: None,
-            attrs_json: None,
             parser_version: self.parser_version,
+            ..Default::default()
         }
     }
 }
