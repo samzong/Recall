@@ -18,3 +18,6 @@ mod rx_agent;
 
 #[cfg(test)]
 mod team_seams;
+
+#[cfg(test)]
+mod import_atif_tests;
