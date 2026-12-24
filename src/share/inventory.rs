@@ -55,10 +55,18 @@ pub(crate) fn run_list(format: ShareFormat) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run_unpublish(id: &str, dry_run: bool, yes: bool, format: ShareFormat) -> Result<()> {
+pub(crate) fn run_unpublish(
+    id: Option<&str>,
+    dry_run: bool,
+    yes: bool,
+    format: ShareFormat,
+) -> Result<()> {
     let config = AppConfig::load()?;
     let share = require_share_config(&config)?;
-    let page = find_share_page(share, id)?;
+    let page = match id {
+        Some(id) => find_share_page(share, id)?,
+        None => select_share_page_interactively(&config)?,
+    };
     if dry_run {
         print_unpublish_result(&page, true, format)?;
         return Ok(());
@@ -67,6 +75,16 @@ pub(crate) fn run_unpublish(id: &str, dry_run: bool, yes: bool, format: ShareFor
     eprintln!("Unpublishing {}...", page.share_id);
     let unpublished = unpublish_share_page(share, &page.share_id)?;
     print_unpublish_result(&unpublished, false, format)
+}
+
+fn select_share_page_interactively(config: &AppConfig) -> Result<SharePage> {
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        bail!(
+            "missing <ID_OR_URL>; pass a share id or URL, or run in an interactive terminal to choose one"
+        );
+    }
+    let inventory = list_share_pages(config)?;
+    super::picker::pick_share_page(&inventory.shares)
 }
 
 pub(crate) fn list_share_pages(config: &AppConfig) -> Result<ShareInventory> {
@@ -301,6 +319,13 @@ fn inventory_text_with_width(inventory: &ShareInventory, columns: usize) -> Stri
         return "No published shares.\nPublish one with `recall session share --id <session-id>`.\n"
             .to_string();
     }
+    let id_width = inventory
+        .shares
+        .iter()
+        .map(|page| display_width(&page.share_id))
+        .chain(std::iter::once(display_width("ID")))
+        .max()
+        .unwrap_or(display_width("ID"));
     let source_width = inventory
         .shares
         .iter()
@@ -315,6 +340,8 @@ fn inventory_text_with_width(inventory: &ShareInventory, columns: usize) -> Stri
         .chain(std::iter::once(display_width("URL")))
         .max()
         .unwrap_or(display_width("URL"));
+    let fixed_width =
+        id_width.saturating_add(source_width).saturating_add(url_width).saturating_add(6);
     let title_width = inventory
         .shares
         .iter()
@@ -323,13 +350,12 @@ fn inventory_text_with_width(inventory: &ShareInventory, columns: usize) -> Stri
         .max()
         .unwrap_or(display_width("TITLE"))
         .min(TITLE_COL_MAX)
-        .min(
-            columns.saturating_sub(source_width.saturating_add(url_width).saturating_add(4)).max(5),
-        );
+        .min(columns.saturating_sub(fixed_width).max(16));
     let mut out = String::new();
     let _formatted = writeln!(
         out,
-        "{}  {}  {}",
+        "{}  {}  {}  {}",
+        pad_width("ID", id_width),
         pad_width("TITLE", title_width),
         pad_width("SOURCE", source_width),
         pad_width("URL", url_width)
@@ -337,7 +363,8 @@ fn inventory_text_with_width(inventory: &ShareInventory, columns: usize) -> Stri
     for page in &inventory.shares {
         let _formatted = writeln!(
             out,
-            "{}  {}  {}",
+            "{}  {}  {}  {}",
+            pad_width(&page.share_id, id_width),
             pad_width(&share_title(page), title_width),
             pad_width(page.source.as_deref().unwrap_or("-"), source_width),
             pad_width(&page.url, url_width)
@@ -355,7 +382,7 @@ fn inventory_text_with_width(inventory: &ShareInventory, columns: usize) -> Stri
 
 fn output_columns() -> usize {
     if !io::stdout().is_terminal() {
-        return 120;
+        return 160;
     }
     crossterm::terminal::size()
         .ok()
@@ -364,16 +391,16 @@ fn output_columns() -> usize {
         .unwrap_or(80)
 }
 
-fn share_title(page: &SharePage) -> String {
+pub(super) fn share_title(page: &SharePage) -> String {
     let cleaned = page.title.as_deref().map_or_default(clean_share_title);
     if cleaned.is_empty() { page.share_id.clone() } else { cleaned }
 }
 
-fn display_width(text: &str) -> usize {
+pub(super) fn display_width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
 }
 
-fn truncate_width(text: &str, max: usize) -> String {
+pub(super) fn truncate_width(text: &str, max: usize) -> String {
     if max == 0 {
         return String::new();
     }
@@ -398,7 +425,7 @@ fn truncate_width(text: &str, max: usize) -> String {
     out
 }
 
-fn pad_width(text: &str, width: usize) -> String {
+pub(super) fn pad_width(text: &str, width: usize) -> String {
     let truncated = truncate_width(text, width);
     let pad = width.saturating_sub(display_width(&truncated));
     format!("{truncated}{}", " ".repeat(pad))
@@ -715,16 +742,22 @@ mod tests {
         };
         let text = inventory_text_with_width(&inventory, 120);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0].split_whitespace().collect::<Vec<_>>(), ["TITLE", "SOURCE", "URL"]);
+        assert_eq!(
+            lines[0].split_whitespace().collect::<Vec<_>>(),
+            ["ID", "TITLE", "SOURCE", "URL"]
+        );
+        assert!(lines[1].starts_with("abc  "));
         assert!(lines[1].contains(".local/note.md leftover"));
         assert!(lines[1].contains("Grok"));
         assert!(lines[1].contains("https://recall-share-test.pages.dev/abc"));
         assert!(!lines[1].contains('\n'));
+        assert!(lines[2].starts_with("def  "));
         assert!(lines[2].contains(".local/note.md"));
         assert!(lines[2].contains("https://recall-share-test.pages.dev/def"));
         assert_eq!(lines[3], "");
         assert_eq!(lines[4], "2 shares  https://recall-share-test.pages.dev");
-        let header_title_width = lines[0].find("SOURCE").unwrap();
-        assert!(header_title_width <= TITLE_COL_MAX + 2);
+        let title_start = lines[0].find("TITLE").unwrap();
+        let source_start = lines[0].find("SOURCE").unwrap();
+        assert!(source_start - title_start <= TITLE_COL_MAX + 2);
     }
 }

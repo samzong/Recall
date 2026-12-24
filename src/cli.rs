@@ -160,8 +160,11 @@ enum ShareCommands {
     },
     #[command(about = "Remove a published share page and redeploy", visible_alias = "rm")]
     Unpublish {
-        #[arg(help = "Share id from `recall share list`, or the published URL")]
-        id: String,
+        #[arg(
+            value_name = "ID_OR_URL",
+            help = "Share id from `recall share list`, or the published URL (omit to pick interactively)"
+        )]
+        id: Option<String>,
         #[arg(long, help = "Show the target page without deleting or deploying")]
         dry_run: bool,
         #[arg(long, help = "Unpublish without confirmation")]
@@ -308,7 +311,7 @@ pub(crate) fn run() -> Result<()> {
             }
             ShareCommands::List { format } => crate::share::run_list(format)?,
             ShareCommands::Unpublish { id, dry_run, yes, format } => {
-                crate::share::run_unpublish(&id, dry_run, yes, format)?;
+                crate::share::run_unpublish(id.as_deref(), dry_run, yes, format)?;
             }
         },
         Some(Commands::Skill {
