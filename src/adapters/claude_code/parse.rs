@@ -215,6 +215,7 @@ pub(crate) fn parse_conversation_jsonl(
                         .filter(|value| !value.trim().is_empty())
                         .or(effective_cwd.as_deref()),
                     visibility: is_machinery.then_some(EvidenceVisibility::Hidden),
+                    tool_use_result: v.get("toolUseResult"),
                 },
                 &mut events,
             );
@@ -257,6 +258,7 @@ pub(crate) fn parse_conversation_jsonl(
                     .map(str::to_string);
                 msg.model = trimmed_json_str(message.get("model")).map(str::to_string);
             }
+            (msg.truncated, msg.original_bytes) = truncation_meta(&[message, &v]);
             messages.push(msg);
         }
         if claude_content_has_visible_text(message.get("content")) {
