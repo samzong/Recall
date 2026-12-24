@@ -185,13 +185,17 @@ fn build_inherited_usage_filter(
     let traj = &parsed.record.trajectory;
     let in_file_trajectories: HashSet<String> = doc.trajectory_index.keys().cloned().collect();
     let is_delta = traj.parent_steps_excluded == Some(true);
+    let is_fresh_context_reason = matches!(
+        traj.parent_reason,
+        Some(TrajectoryLineageReason::Subagent | TrajectoryLineageReason::Compaction)
+    );
     let in_file_parent = traj
         .parent_trajectory_id
         .as_deref()
         .filter(|pid| *pid != parsed.record.trajectory_id.as_str())
         .and_then(|pid| doc.trajectory_index.get(pid).copied());
 
-    let Some(parent_idx) = in_file_parent.filter(|_| !is_delta) else {
+    let Some(parent_idx) = in_file_parent.filter(|_| !is_delta && !is_fresh_context_reason) else {
         return InheritedUsageFilter {
             is_full_mode_child: false,
             skip_step_id_through: None,

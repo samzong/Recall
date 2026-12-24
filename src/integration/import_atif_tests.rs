@@ -118,47 +118,6 @@ fn dry_run_atif_reports_counts_without_mutating_database() {
 }
 
 #[test]
-fn standalone_trajectory_tolerates_clock_skew_and_uses_final_metrics_fallback() {
-    let payload = ndjson(&[
-        atif_meta(),
-        json!({
-            "type":"trajectory",
-            "trajectory_id":"standalone-codex-1",
-            "trajectory":{
-                "agent":{"name":"Codex","model":{"name":"gpt-5","provider":"openai","reasoning_effort":"high"}},
-                "environments":[{"cwd":"/repo/app","vcs":{"repo_uri":"https://github.com/recall-org/Recall.git"}}],
-                "final_metrics":{"total_input_tokens":500,"total_output_tokens":120,"total_cache_read_tokens":300,"total_reasoning_tokens":40}
-            }
-        }),
-        json!({"type":"step","trajectory_id":"standalone-codex-1","step":{"step_id":1,"source":"user","start_time":"2026-10-30T18:00:10Z","content":[{"type":"text","text":"Check clock skew"}]}}),
-        json!({"type":"step","trajectory_id":"standalone-codex-1","step":{"step_id":2,"source":"agent","start_time":"2026-10-30T18:00:05Z","content":[{"type":"text","text":"Handled skew"}]}}),
-    ]);
-
-    let store = Store::open_in_memory().unwrap();
-    let summary = import_jsonl(&store, false, payload.as_bytes()).unwrap();
-    assert_eq!(summary, ImportSummary { total: 1, imported: 1, skipped: 0 });
-
-    let session = store.get_session_by_source_id("codex", "standalone-codex-1").unwrap().unwrap();
-    assert_eq!(session.title, "Check clock skew");
-    assert_eq!(session.directory.as_deref(), Some("/repo/app"));
-    assert_eq!(session.repo_remote.as_deref(), Some("github.com/recall-org/Recall"));
-    assert_eq!(session.repo_slug.as_deref(), Some("recall-org/Recall"));
-    assert_eq!(session.repo_name.as_deref(), Some("Recall"));
-
-    let tokens = usage_totals(&store);
-    assert_eq!(
-        (
-            tokens.input_tokens,
-            tokens.cache_read_tokens,
-            tokens.output_tokens,
-            tokens.reasoning_tokens,
-            tokens.total_tokens
-        ),
-        (200, 300, 80, 40, 620)
-    );
-}
-
-#[test]
 fn roundtrip_preserves_recall_extensions_message_order_and_tokens() {
     let disjoint = DisjointTokens {
         input_tokens: 150,
@@ -364,4 +323,43 @@ fn full_mode_child_trajectories_do_not_double_count_parent_prefix_tokens() {
     assert_eq!(tokens.input_tokens, 1500);
     assert_eq!(tokens.output_tokens, 15);
     assert_eq!(tokens.total_tokens, 1515);
+}
+
+#[test]
+fn subagent_and_compaction_children_preserve_native_and_final_metrics_usage() {
+    let subagent_doc = ndjson(&[
+        atif_meta(),
+        json!({"type":"session","session_id":"sess-sub","session":{"final_metrics":{"total_input_tokens":800,"total_output_tokens":45}}}),
+        json!({"type":"trajectory","session_id":"sess-sub","trajectory_id":"traj-root","trajectory":{"agent":{"name":"claude-code","model":{"name":"claude-sonnet-4-5","provider":"anthropic"}},"step_count":2}}),
+        json!({"type":"step","session_id":"sess-sub","trajectory_id":"traj-root","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"spawn"}],"metrics":{"input_tokens":300,"output_tokens":20}}}),
+        json!({"type":"step","session_id":"sess-sub","trajectory_id":"traj-root","step":{"step_id":2,"source":"agent","content":[{"type":"text","text":"done"}],"metrics":{"input_tokens":350,"output_tokens":15}}}),
+        json!({"type":"trajectory","session_id":"sess-sub","trajectory_id":"traj-sub-1","trajectory":{"parent_trajectory_id":"traj-root","parent_reason":"subagent","parent_step_id":2,"agent":{"name":"claude-code","model":{"name":"claude-sonnet-4-5","provider":"anthropic"}},"step_count":1,"first_step_id":1}}),
+        json!({"type":"step","session_id":"sess-sub","trajectory_id":"traj-sub-1","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"subagent work"}],"metrics":{"input_tokens":150,"output_tokens":10}}}),
+    ]);
+
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(
+        import_jsonl(&store, false, subagent_doc.as_bytes()).unwrap(),
+        ImportSummary { total: 2, imported: 2, skipped: 0 }
+    );
+    let tokens = usage_totals(&store);
+    assert_eq!((tokens.input_tokens, tokens.output_tokens, tokens.total_tokens), (800, 45, 845));
+
+    let subagent_final_only = ndjson(&[
+        atif_meta(),
+        json!({"type":"session","session_id":"sess-sf","session":{}}),
+        json!({"type":"trajectory","session_id":"sess-sf","trajectory_id":"root-sf","trajectory":{"agent":{"name":"codex"},"step_count":2}}),
+        json!({"type":"step","session_id":"sess-sf","trajectory_id":"root-sf","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"go"}]}}),
+        json!({"type":"step","session_id":"sess-sf","trajectory_id":"root-sf","step":{"step_id":2,"source":"agent","content":[{"type":"text","text":"ok"}],"metrics":{"input_tokens":200,"output_tokens":20}}}),
+        json!({"type":"trajectory","session_id":"sess-sf","trajectory_id":"sub-sf","trajectory":{"parent_trajectory_id":"root-sf","parent_reason":"subagent","parent_step_id":2,"agent":{"name":"codex"},"step_count":1,"final_metrics":{"total_input_tokens":120,"total_output_tokens":12}}}),
+        json!({"type":"step","session_id":"sess-sf","trajectory_id":"sub-sf","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"final only"}]}}),
+    ]);
+
+    let sf_store = Store::open_in_memory().unwrap();
+    import_jsonl(&sf_store, false, subagent_final_only.as_bytes()).unwrap();
+    let sf_tokens = usage_totals(&sf_store);
+    assert_eq!(
+        (sf_tokens.input_tokens, sf_tokens.output_tokens, sf_tokens.total_tokens),
+        (320, 32, 352)
+    );
 }

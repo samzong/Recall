@@ -208,3 +208,48 @@ fn external_lineage_derives_topology_and_single_trajectory_session_fallback() {
         (300, 200, 80, 580)
     );
 }
+
+#[test]
+fn standalone_trajectory_tolerates_clock_skew_and_uses_final_metrics_fallback() {
+    let payload = ndjson(&[
+        atif_meta(),
+        json!({
+            "type":"trajectory",
+            "trajectory_id":"standalone-codex-1",
+            "trajectory":{
+                "agent":{"name":"Codex","model":{"name":"gpt-5","provider":"openai","reasoning_effort":"high"}},
+                "environments":[{"cwd":"/repo/app","vcs":{"repo_uri":"https://github.com/recall-org/Recall.git"}}],
+                "final_metrics":{"total_input_tokens":500,"total_output_tokens":120,"total_cache_read_tokens":300,"total_reasoning_tokens":40}
+            }
+        }),
+        json!({"type":"step","trajectory_id":"standalone-codex-1","step":{"step_id":1,"source":"user","start_time":"2026-10-30T18:00:10Z","content":[{"type":"text","text":"Check clock skew"}]}}),
+        json!({"type":"step","trajectory_id":"standalone-codex-1","step":{"step_id":2,"source":"agent","start_time":"2026-10-30T18:00:05Z","content":[{"type":"text","text":"Handled skew"}]}}),
+    ]);
+
+    let store = Store::open_in_memory().unwrap();
+    let summary = import_jsonl(&store, false, payload.as_bytes()).unwrap();
+    assert_eq!(summary, ImportSummary { total: 1, imported: 1, skipped: 0 });
+
+    let session = store.get_session_by_source_id("codex", "standalone-codex-1").unwrap().unwrap();
+    assert_eq!(session.title, "Check clock skew");
+    assert_eq!(session.directory.as_deref(), Some("/repo/app"));
+    assert_eq!(session.repo_remote.as_deref(), Some("github.com/recall-org/Recall"));
+    assert_eq!(session.repo_slug.as_deref(), Some("recall-org/Recall"));
+    assert_eq!(session.repo_name.as_deref(), Some("Recall"));
+
+    let tokens =
+        build_usage_report(&store, &UsageFilters { sources: None, time_range: TimeRange::All })
+            .unwrap()
+            .summary
+            .tokens;
+    assert_eq!(
+        (
+            tokens.input_tokens,
+            tokens.cache_read_tokens,
+            tokens.output_tokens,
+            tokens.reasoning_tokens,
+            tokens.total_tokens
+        ),
+        (200, 300, 80, 40, 620)
+    );
+}
