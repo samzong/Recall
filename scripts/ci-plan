@@ -190,14 +190,17 @@ def plan_for_changes(
         return {"mode": "fast", "rehearsal": "false", "website_changed": website_changed}
 
     rehearsal = False
+    mode = "full"
     if event == "pull_request":
         if any(is_rehearsal_path(path) for path in changed_files):
             rehearsal = True
         elif "Cargo.toml" in changed_files and cargo_toml_changed_release:
             rehearsal = True
+        if not rehearsal and not any(is_main_push_full_path(path) for path in changed_files):
+            mode = "pr"
 
     return {
-        "mode": "full",
+        "mode": mode,
         "rehearsal": "true" if rehearsal else "false",
         "website_changed": website_changed,
     }
@@ -297,13 +300,33 @@ def self_test() -> None:
         "website_changed": "false",
     }
     assert plan_for_changes("pull_request", ["website/index.html", "src/cli.rs"], "feat/x", False) == {
-        "mode": "full",
+        "mode": "pr",
         "rehearsal": "false",
         "website_changed": "true",
     }
-    assert plan_for_changes("pull_request", ["skills/recall/SKILL.md"], "docs/skill", False)["mode"] == "full"
-    assert plan_for_changes("pull_request", ["examples/consume.py"], "docs/example", False)["mode"] == "full"
+    assert plan_for_changes("pull_request", ["skills/recall/SKILL.md"], "docs/skill", False)["mode"] == "pr"
+    assert plan_for_changes("pull_request", ["examples/consume.py"], "docs/example", False)["mode"] == "pr"
     assert plan_for_changes("pull_request", [".github/workflows/ci.yml"], "chore/ci", False)["mode"] == "full"
+    assert plan_for_changes(
+        "merge_group", None, "gh-readonly-queue/main/pr-1-abc", False, ref="refs/heads/gh-readonly-queue/main/pr-1-abc"
+    ) == {
+        "mode": "full",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
+    assert compute_plan(
+        event="merge_group",
+        base=None,
+        head="HEAD",
+        branch="gh-readonly-queue/main/pr-1-abc",
+        expected_pr_head=None,
+        ref="refs/heads/gh-readonly-queue/main/pr-1-abc",
+        input_ref="",
+    ) == {
+        "mode": "full",
+        "rehearsal": "false",
+        "website_changed": "false",
+    }
     assert plan_for_changes("pull_request", None, "chore/x", False) == {
         "mode": "full",
         "rehearsal": "true",
@@ -393,7 +416,7 @@ def self_test() -> None:
         git("commit", "-q", "-m", "rename")
         renamed = git_changed_files("HEAD~1", "HEAD", cwd=repo)
         assert set(renamed) == {"src/code.rs", "docs/code.md"}, renamed
-        assert plan_for_changes("pull_request", renamed, "docs/rename", False)["mode"] == "full"
+        assert plan_for_changes("pull_request", renamed, "docs/rename", False)["mode"] == "pr"
 
         git("checkout", "-q", "-b", "pr-branch", "HEAD~1")
         (repo / "docs").mkdir(exist_ok=True)

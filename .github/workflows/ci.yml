@@ -10,6 +10,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -80,33 +82,33 @@ jobs:
           tool: typos@1.53.0
       - if: needs.plan.outputs.mode == 'fast'
         run: typos
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         run: rustup toolchain install --no-self-update
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: governance-doc
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         uses: ./.github/actions/quality-tools
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         run: cargo metadata --locked --format-version 1 > /dev/null
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         run: make audit
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         run: typos
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         run: make workflows
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         run: cargo fmt --all -- --check
-      - if: needs.plan.outputs.mode == 'full'
+      - if: needs.plan.outputs.mode != 'fast'
         run: make doc
       - if: needs.plan.outputs.website_changed == 'true'
         run: python3 scripts/ci-plan --verify-website
 
   linux:
     needs: plan
-    if: needs.plan.outputs.mode == 'full'
+    if: needs.plan.outputs.mode != 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env: &strict
@@ -138,7 +140,7 @@ jobs:
 
   clippy:
     needs: plan
-    if: needs.plan.outputs.mode == 'full'
+    if: needs.plan.outputs.mode != 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env: *strict
@@ -236,6 +238,12 @@ jobs:
                 and ($event == "pull_request" or ($event == "push" and $ref == "refs/heads/main"))
                 and .plan.outputs.rehearsal == "false"
                 and ([.clippy, .linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
+              elif .plan.outputs.mode == "pr" then
+                $input_ref == ""
+                and $event == "pull_request"
+                and .plan.outputs.rehearsal == "false"
+                and ([.clippy, .linux] | all(.result == "success"))
+                and ([.macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
               else
                 .plan.outputs.mode == "full"
                 and ([.clippy, .linux, .macos, .windows, .msrv] | all(.result == "success"))
