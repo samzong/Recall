@@ -153,3 +153,27 @@ fn save_advances_dirty_inventory_only_when_reads_complete() {
     assert!(changes_after.contains(&idle));
     assert!(changes_after.contains(&live));
 }
+
+#[test]
+fn last_conversations_change_marks_antigravity_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let canonical_root = fs::canonicalize(root.path()).unwrap();
+    let cid = "55555555-5555-4555-8555-555555555555";
+    let cache_file = canonical_root.join("cache").join("last_conversations.json");
+    fs::create_dir_all(cache_file.parent().unwrap()).unwrap();
+    fs::write(&cache_file, serde_json::json!({ "/work/proj": cid }).to_string()).unwrap();
+
+    let snapshot = Snapshot {
+        inventory: test_inventory(vec![Input::File(cache_file.clone())]),
+        version: 0,
+        failures: 0,
+        hit: None,
+        changed: HashSet::from([cache_file]),
+        delta: None,
+    };
+    let store = Store::open_in_memory().unwrap();
+    let mut context =
+        adapters::AdapterSyncContext::from_store_for_test(&store, "antigravity-cli").unwrap();
+    snapshot.apply_changes("antigravity-cli", &mut context);
+    assert!(context.changed_ids.contains(cid));
+}

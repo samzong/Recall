@@ -109,6 +109,7 @@ pub(super) fn inputs(source: &str) -> Option<Vec<Input>> {
                     Brain(base.join("brain")),
                     Tree(base.join("conversations"), 1),
                     File(base.join("history.jsonl")),
+                    File(base.join("cache/last_conversations.json")),
                 ]);
             }
         }

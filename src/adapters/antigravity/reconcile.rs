@@ -7,8 +7,9 @@ use walkdir::WalkDir;
 
 use super::{
     ACP_DIR, AntigravityAdapter, AntigravityScanData, CLI_DIR, DESKTOP_DIR,
-    load_history_workspace_map, load_summaries_workspace_map, read_meta_cwd,
-    resolve_transcript_path_checked, scan_for_sync_data,
+    load_history_workspace_map, load_last_conversations_workspace_map,
+    load_summaries_workspace_map, read_meta_cwd, resolve_transcript_path_checked,
+    scan_for_sync_data,
 };
 use crate::adapters::file_scan::FileScanEntry;
 use crate::adapters::file_scan::reconcile::{
@@ -80,6 +81,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
                     entries: Vec::new(),
                     db_paths: HashMap::new(),
                     live_cascade_ids: HashSet::new(),
+                    last_conversation_workspaces: HashMap::new(),
                 },
                 issues,
             );
@@ -90,6 +92,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
                     entries: Vec::new(),
                     db_paths: HashMap::new(),
                     live_cascade_ids: HashSet::new(),
+                    last_conversation_workspaces: HashMap::new(),
                 },
                 issues,
             );
@@ -101,6 +104,7 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
                     entries: Vec::new(),
                     db_paths: HashMap::new(),
                     live_cascade_ids: HashSet::new(),
+                    last_conversation_workspaces: HashMap::new(),
                 },
                 issues,
             );
@@ -124,6 +128,20 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
             warn!("failed to read Antigravity workspaces {}: {err}", history_path.display());
         }
     }
+
+    let last_conversations_path = root_dir.join("cache").join("last_conversations.json");
+    let last_conversation_workspaces =
+        match load_last_conversations_workspace_map(&last_conversations_path) {
+            Ok(map) => map,
+            Err(err) => {
+                crate::adapters::scan_cache::incomplete_read();
+                warn!(
+                    "failed to read Antigravity workspaces {}: {err}",
+                    last_conversations_path.display()
+                );
+                HashMap::new()
+            }
+        };
 
     let conversations_dir = root_dir.join("conversations");
     let mut db_paths = HashMap::new();
@@ -211,7 +229,10 @@ pub(super) fn collect_antigravity_scan_data_with_issues(
         });
     }
 
-    (AntigravityScanData { entries, db_paths, live_cascade_ids }, issues)
+    (
+        AntigravityScanData { entries, db_paths, live_cascade_ids, last_conversation_workspaces },
+        issues,
+    )
 }
 
 fn resolve_roots_for_sync(
