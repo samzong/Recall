@@ -33,7 +33,7 @@ pub(crate) struct CodexAdapter;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 8;
 const TRAE_USAGE_PARSER_VERSION: u32 = 6;
 event_version!(8);
-const METADATA_PARSER_VERSION: u32 = 3;
+const METADATA_PARSER_VERSION: u32 = 4;
 
 pub(crate) const fn usage_parser_version_for_dialect(dialect: RolloutDialect) -> u32 {
     match dialect {
@@ -764,37 +764,50 @@ fn codex_thread_role(payload: &Value) -> Option<ThreadRole> {
     source.as_str().filter(|s| !s.trim().is_empty()).map(|_| ThreadRole::Primary)
 }
 
-/// `spawn` ← `parent_thread_id` / `source.subagent.thread_spawn`; `fork` ← `forked_from_id`.
 fn codex_parent_links(payload: &Value, source: &str) -> Vec<ParentLink> {
     let mut links = Vec::new();
-    let mut push = |relation: ParentRelation, id: &str| {
+    let mut push = |relation: ParentRelation, id: &str, action_id: Option<String>| {
         let id = id.trim();
         if id.is_empty() {
             return;
         }
-        let link = ParentLink {
-            relation,
-            source: source.to_string(),
-            source_id: id.to_string(),
-            parent_action_id: None,
-        };
+        let link = ParentLink::new(relation, source, id).with_parent_action_id(action_id);
         if !links.contains(&link) {
             links.push(link);
         }
     };
-    let spawn_parent = payload.get("parent_thread_id").and_then(|v| v.as_str()).or_else(|| {
-        payload
-            .get("source")
-            .and_then(|s| s.get("subagent"))
-            .and_then(|s| s.get("thread_spawn"))
-            .and_then(|s| s.get("parent_thread_id"))
-            .and_then(|v| v.as_str())
+    let spawn_parent = payload.get("parent_thread_id").and_then(Value::as_str).or_else(|| {
+        payload.pointer("/source/subagent/thread_spawn/parent_thread_id").and_then(Value::as_str)
     });
+    let spawn_action = [
+        payload.get("parent_action_id"),
+        payload.get("parent_tool_call_id"),
+        payload.get("spawn_call_id"),
+        payload.get("parent_call_id"),
+        payload.get("tool_call_id"),
+        payload.get("call_id"),
+        payload.pointer("/source/subagent/thread_spawn/parent_action_id"),
+        payload.pointer("/source/subagent/thread_spawn/tool_call_id"),
+        payload.pointer("/source/subagent/thread_spawn/spawn_call_id"),
+        payload.pointer("/source/subagent/thread_spawn/call_id"),
+    ]
+    .into_iter()
+    .find_map(trimmed_json_str)
+    .map(str::to_string);
     if let Some(parent) = spawn_parent {
-        push(ParentRelation::Spawn, parent);
+        push(ParentRelation::Spawn, parent, spawn_action);
     }
-    if let Some(parent) = payload.get("forked_from_id").and_then(|v| v.as_str()) {
-        push(ParentRelation::Fork, parent);
+    if let Some(parent) = payload.get("forked_from_id").and_then(Value::as_str) {
+        let fork_action = [
+            payload.get("fork_action_id"),
+            payload.get("fork_call_id"),
+            payload.get("fork_tool_call_id"),
+            spawn_parent.is_none().then(|| payload.get("parent_action_id")).flatten(),
+        ]
+        .into_iter()
+        .find_map(trimmed_json_str)
+        .map(str::to_string);
+        push(ParentRelation::Fork, parent, fork_action);
     }
     links
 }
@@ -954,6 +967,8 @@ fn parse_components(
         mut previous_totals,
         mut pending_compaction,
         mut compacted_since_record,
+        mut current_turn_id,
+        ..
     } = initial;
     let mut seen_tool_items = HashSet::new();
     let mut trae_ledger = (dialect == RolloutDialect::Trae).then(TraeMessageLedger::default);
@@ -1104,14 +1119,17 @@ fn parse_components(
                     }
                 }
                 "turn_context" => {
-                    if skipping_copied_parent_usage
-                        && let Some(child_ms) = copied_parent_gate_child_ms
-                        && let Some(turn_id) =
-                            payload.and_then(|value| value.get("turn_id")).and_then(Value::as_str)
-                        && let Some(turn_ms) = uuid7_timestamp_ms(turn_id)
-                        && turn_ms >= child_ms
+                    if let Some(turn_id) =
+                        payload.and_then(|value| trimmed_json_str(value.get("turn_id")))
                     {
-                        skipping_copied_parent_usage = false;
+                        current_turn_id = Some(turn_id.to_string());
+                        if skipping_copied_parent_usage
+                            && let Some(child_ms) = copied_parent_gate_child_ms
+                            && let Some(turn_ms) = uuid7_timestamp_ms(turn_id)
+                            && turn_ms >= child_ms
+                        {
+                            skipping_copied_parent_usage = false;
+                        }
                     }
                     if let Some(cwd) =
                         payload.and_then(|value| value.get("cwd")).and_then(Value::as_str)
@@ -1152,6 +1170,9 @@ fn parse_components(
                     let Some(payload) = payload else {
                         continue;
                     };
+                    if let Some(turn_id) = trimmed_json_str(payload.get("turn_id")) {
+                        current_turn_id = Some(turn_id.to_string());
+                    }
                     if dialect == RolloutDialect::Codex
                         && matches!(payload_type, "compacted" | "context_compacted")
                         && pending_compaction.is_some()
@@ -1174,9 +1195,17 @@ fn parse_components(
                                         text,
                                         timestamp,
                                     ),
-                                    Role::Assistant => {
-                                        push_codex_message(&mut messages, role, text, timestamp)
-                                    }
+                                    Role::Assistant => push_codex_message(
+                                        &mut messages,
+                                        role,
+                                        text,
+                                        timestamp,
+                                        codex_msg_meta(
+                                            payload,
+                                            usage.model.as_deref(),
+                                            current_turn_id.as_deref(),
+                                        ),
+                                    ),
                                 };
                             }
                             if include_events && payload_type == "item_completed" {
@@ -1300,7 +1329,17 @@ fn parse_components(
                         {
                             None
                         } else {
-                            push_codex_message(&mut messages, Role::Assistant, text, timestamp)
+                            push_codex_message(
+                                &mut messages,
+                                Role::Assistant,
+                                text,
+                                timestamp,
+                                codex_msg_meta(
+                                    payload,
+                                    usage.model.as_deref(),
+                                    current_turn_id.as_deref(),
+                                ),
+                            )
                         };
                         if include_events {
                             collect_codex_content_events(
@@ -1389,6 +1428,11 @@ fn parse_components(
                                         Role::Assistant,
                                         text,
                                         timestamp,
+                                        codex_msg_meta(
+                                            item,
+                                            usage.model.as_deref(),
+                                            current_turn_id.as_deref(),
+                                        ),
                                     );
                                 }
                             }
@@ -1444,6 +1488,8 @@ fn parse_components(
         previous_totals,
         pending_compaction,
         compacted_since_record,
+        current_turn_id,
+        parent_action_ids: Vec::new(),
     };
     let state = if let Some(cache) = cache.filter(|_| reusable) {
         let count = prefix.events + events.len();
@@ -1473,7 +1519,9 @@ fn parse_components(
 
     let (thread_role, parent_links, subagent_title) = topology;
     let custom_title = subagent_title.filter(|_| thread_role == Some(ThreadRole::Subagent));
-    let refresh_session_on_metadata_backfill = custom_title.is_some();
+    let has_msg_meta =
+        messages.iter().any(|m| m.response_id.is_some() || m.model.is_some() || m.is_compaction);
+    let refresh_session_on_metadata_backfill = custom_title.is_some() || has_msg_meta;
 
     Ok(Some(RawSession {
         source_id,
@@ -2430,6 +2478,34 @@ struct CodexUserDedup {
     streams_seen: u8,
 }
 
+#[derive(Default)]
+struct CodexMsgMeta {
+    response_id: Option<String>,
+    explicit_id: bool,
+    model: Option<String>,
+    is_compaction: bool,
+}
+
+fn codex_msg_meta(
+    payload: &Value,
+    active_model: Option<&str>,
+    turn_id: Option<&str>,
+) -> CodexMsgMeta {
+    let explicit = [payload.get("response_id"), payload.get("id"), payload.pointer("/item/id")]
+        .into_iter()
+        .find_map(trimmed_json_str);
+    CodexMsgMeta {
+        response_id: explicit
+            .or_else(|| trimmed_json_str(payload.get("turn_id")))
+            .or(turn_id)
+            .map(str::to_string),
+        explicit_id: explicit.is_some(),
+        model: extract_codex_model(payload).or_else(|| active_model.map(str::to_string)),
+        is_compaction: payload.get("is_compaction").and_then(Value::as_bool) == Some(true)
+            || payload.get("isCompactSummary").and_then(Value::as_bool) == Some(true),
+    }
+}
+
 fn push_codex_user(
     messages: &mut Vec<RawMessage>,
     dedup: &mut CodexUserDedup,
@@ -2453,7 +2529,7 @@ fn push_codex_user(
         dedup.streams_seen |= stream_bit;
         return Some(seq);
     }
-    let seq = push_codex_message(messages, Role::User, content, timestamp);
+    let seq = push_codex_message(messages, Role::User, content, timestamp, CodexMsgMeta::default());
     dedup.last_seq = seq;
     dedup.streams_seen = stream_bit;
     seq
@@ -2464,14 +2540,27 @@ fn push_codex_message(
     role: Role,
     content: String,
     timestamp: Option<i64>,
+    meta: CodexMsgMeta,
 ) -> Option<u32> {
     if role == Role::Assistant
-        && messages.last().is_some_and(|m| m.role == Role::Assistant && m.content == content)
+        && let Some(last) =
+            messages.last_mut().filter(|m| m.role == Role::Assistant && m.content == content)
     {
+        if (last.response_id.is_none() || meta.explicit_id) && meta.response_id.is_some() {
+            last.response_id = meta.response_id;
+        }
+        if last.model.is_none() && meta.model.is_some() {
+            last.model = meta.model;
+        }
+        last.is_compaction |= meta.is_compaction;
         return messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
     }
     let seq = u32::try_from(messages.len()).ok()?;
-    messages.push(RawMessage { role, content, timestamp, ..Default::default() });
+    let mut msg = RawMessage::new(role, content, timestamp);
+    msg.response_id = meta.response_id;
+    msg.model = meta.model;
+    msg.is_compaction = meta.is_compaction;
+    messages.push(msg);
     Some(seq)
 }
 
@@ -4459,5 +4548,104 @@ mod tests {
             "output": "{\"output\":\"denied\",\"metadata\":{\"exit_code\":126}}"
         });
         assert_eq!(codex_output_status(&json_metadata_exit).as_deref(), Some("error"));
+    }
+
+    fn export_codex_atif_v2_checked(sessions: Vec<RawSession>) -> Vec<Value> {
+        let mut store = setup_store();
+        for raw in sessions {
+            store = crate::sync::persist_raw_session_for_conformance(store, "codex", raw).unwrap();
+        }
+        let mut buf = Vec::new();
+        crate::export::run_cli_with_format(
+            &store,
+            &mut buf,
+            crate::export::ExportFormat::AtifV2,
+            Some("codex"),
+            None,
+            Some("all"),
+            None,
+            0,
+            None,
+            crate::export::MessageMode::All,
+            false,
+            false,
+            Default::default(),
+        )
+        .unwrap();
+        let ndjson = String::from_utf8(buf).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("codex.atif.jsonl");
+        fs::write(&file, &ndjson).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/contract_atif_v2.py");
+        let py = if cfg!(windows) { "python" } else { "python3" };
+        let out = std::process::Command::new(py).arg(&script).arg(&file).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        ndjson.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn codex_atif_v2_exports_lineage_turn_meta_and_compaction_message() {
+        let root = temp_codex_root("atif-l1");
+        let dir = root.join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let write_lines = |name: &str, lines: &[Value]| {
+            let p = dir.join(name);
+            let mut f = fs::File::create(&p).unwrap();
+            for line in lines {
+                writeln!(f, "{line}").unwrap();
+            }
+            p
+        };
+        let parent_path = write_lines(
+            "rollout-2026-04-13T10-00-00-p1.jsonl",
+            &[
+                serde_json::json!({"type":"session_meta","timestamp":"2026-04-13T10:00:00Z","payload":{"id":"p1","timestamp":"2026-04-13T10:00:00Z","cwd":"/repo"}}),
+                serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:01Z","payload":{"type":"function_call","name":"spawn_agent","call_id":"call_spawn_1","arguments":"{}"}}),
+                serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:02Z","payload":{"type":"agent_message","message":"spawned"}}),
+            ],
+        );
+        let child_path = write_lines(
+            "rollout-2026-04-13T10-00-10-c1.jsonl",
+            &[
+                serde_json::json!({"type":"session_meta","timestamp":"2026-04-13T10:00:10Z","payload":{"id":"c1","timestamp":"2026-04-13T10:00:10Z","cwd":"/repo","source":{"subagent":{"thread_spawn":{"parent_thread_id":"p1","call_id":"call_spawn_1"}}}}}),
+                serde_json::json!({"type":"turn_context","timestamp":"2026-04-13T10:00:11Z","payload":{"turn_id":"turn_1","model":"gpt-5.4","cwd":"/repo"}}),
+                serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:12Z","payload":{"type":"user_message","message":"run check"}}),
+                serde_json::json!({"type":"event_msg","timestamp":"2026-04-13T10:00:13Z","payload":{"type":"agent_message","message":"done"}}),
+                serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:13Z","payload":{"type":"message","id":"resp_explicit_1","role":"assistant","content":[{"type":"output_text","text":"done"}]}}),
+                serde_json::json!({"type":"response_item","timestamp":"2026-04-13T10:00:14Z","payload":{"type":"message","role":"assistant","is_compaction":true,"content":[{"type":"output_text","text":"summary"}]}}),
+            ],
+        );
+        let parent = parse_codex_session(&parent_path).unwrap().unwrap();
+        let child = parse_codex_session(&child_path).unwrap().unwrap();
+        assert!(child.refresh_session_on_metadata_backfill);
+        assert_eq!(child.parent_links[0].parent_action_id.as_deref(), Some("call_spawn_1"));
+        assert_eq!(
+            codex_parent_links(
+                &serde_json::json!({"forked_from_id":"p1","fork_action_id":"call_fork_1"}),
+                "codex"
+            )[0]
+            .parent_action_id
+            .as_deref(),
+            Some("call_fork_1")
+        );
+        let records = export_codex_atif_v2_checked(vec![parent, child]);
+        let traj = records
+            .iter()
+            .find(|r| {
+                r["type"] == "trajectory"
+                    && r["trajectory"]["extensions"]["io.github.recall-org.recall"]["source_id"]
+                        == "c1"
+            })
+            .unwrap();
+        let tid = traj["trajectory_id"].as_str().unwrap();
+        assert_eq!(traj["trajectory"]["parent_action_id"], "call_spawn_1");
+        assert_eq!(traj["trajectory"]["agent"]["model"]["name"], "gpt-5.4");
+        let steps: Vec<&Value> =
+            records.iter().filter(|r| r["type"] == "step" && r["trajectory_id"] == tid).collect();
+        assert_eq!(steps[1]["step"]["metrics"]["response_id"], "resp_explicit_1");
+        assert_eq!(steps[1]["step"]["model"]["name"], "gpt-5.4");
+        assert_eq!(steps[2]["step"]["metrics"]["response_id"], "turn_1");
+        assert_eq!(steps[2]["step"]["compaction"]["summary"], "summary");
+        drop(fs::remove_dir_all(&root));
     }
 }
