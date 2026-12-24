@@ -369,6 +369,7 @@ impl TeamHit {
                     content: excerpt.clone(),
                     timestamp: self.started_at,
                     seq: 0,
+                    ..Default::default()
                 })
                 .collect();
         }
@@ -380,6 +381,7 @@ impl TeamHit {
                 content: message.content.clone(),
                 timestamp: message.timestamp,
                 seq: message.seq,
+                ..Default::default()
             })
             .collect()
     }
@@ -448,6 +450,7 @@ pub(crate) fn preview_messages(session: &Session) -> Vec<Message> {
             content: summary.clone(),
             timestamp: Some(session.started_at),
             seq: 0,
+            ..Default::default()
         })
         .collect()
 }

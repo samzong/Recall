@@ -451,7 +451,12 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                 if event.pointer("/data/source/kind").and_then(Value::as_str) == Some("user") =>
             {
                 if let Some(content) = text_content(event.pointer("/data/content")) {
-                    messages.push(RawMessage { role: Role::User, content, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::User,
+                        content,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             Some("assistant/chunk")
@@ -520,7 +525,12 @@ fn parse_dsh_session(path: &Path, include_events: bool) -> Result<ParsedDshSessi
                     );
                 }
                 if let Some(content) = content {
-                    messages.push(RawMessage { role: Role::Assistant, content, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::Assistant,
+                        content,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             Some("session/title") => {

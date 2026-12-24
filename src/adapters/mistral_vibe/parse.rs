@@ -44,7 +44,7 @@ impl Transcript {
         };
         let content = content(entry.get("content"));
         if !content.trim().is_empty() {
-            self.messages.push(RawMessage { role, content, timestamp });
+            self.messages.push(RawMessage { role, content, timestamp, ..Default::default() });
         }
     }
 

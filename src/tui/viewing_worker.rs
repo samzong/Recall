@@ -38,6 +38,7 @@ impl ViewingData {
                         content: summary.clone(),
                         timestamp: Some(session.started_at),
                         seq: 0,
+                        ..Default::default()
                     })
                     .collect();
                 (session, messages)

@@ -286,6 +286,7 @@ fn parse_session(
                         role: Role::User,
                         content: text(&value, "prompt").unwrap_or_default(),
                         timestamp: ts,
+                        ..Default::default()
                     },
                     active: true,
                 });
@@ -306,7 +307,12 @@ fn parse_session(
                             .join("\n\n")
                     });
                 messages.push(Message {
-                    raw: RawMessage { role: Role::User, content, timestamp: ts },
+                    raw: RawMessage {
+                        role: Role::User,
+                        content,
+                        timestamp: ts,
+                        ..Default::default()
+                    },
                     active: true,
                 });
             }
@@ -433,6 +439,7 @@ fn parse_session(
                                     .copied()
                                     .flatten()
                                     .or(started),
+                                ..Default::default()
                             },
                             active: true,
                         });
@@ -489,7 +496,10 @@ fn upsert_message(
         if let Some(id) = id {
             ids.insert(id, messages.len());
         }
-        messages.push(Message { raw: RawMessage { role, content, timestamp }, active });
+        messages.push(Message {
+            raw: RawMessage { role, content, timestamp, ..Default::default() },
+            active,
+        });
     }
 }
 

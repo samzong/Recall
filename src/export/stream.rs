@@ -46,7 +46,8 @@ pub(super) fn visit_export_messages(
     mut visit: impl FnMut(Message) -> Result<()>,
 ) -> Result<()> {
     let mut stmt = store.conn.prepare(
-        "SELECT role,content,timestamp,seq FROM messages WHERE session_id = ?1 ORDER BY seq",
+        "SELECT role,content,timestamp,seq,response_id,model,truncated,original_bytes,is_compaction
+         FROM messages WHERE session_id = ?1 ORDER BY seq",
     )?;
     let rows = stmt.query_map([session_id], |row| {
         Ok(Message {
@@ -55,6 +56,11 @@ pub(super) fn visit_export_messages(
             content: row.get(1)?,
             timestamp: row.get(2)?,
             seq: row.get(3)?,
+            response_id: row.get(4)?,
+            model: row.get(5)?,
+            truncated: row.get(6)?,
+            original_bytes: row.get(7)?,
+            is_compaction: row.get(8)?,
         })
     })?;
     for row in rows {
@@ -74,7 +80,8 @@ fn visit_export_events(
                 source_path,source_event_id,tool_call_id,is_meta,visibility,attrs_json,parser_version,
                 (SELECT json_group_array(json(evidence_json)) FROM
                     (SELECT evidence_json FROM event_files WHERE event_id = session_events.id ORDER BY position)),
-                command_evidence_status, id
+                command_evidence_status, id, exit_code, started_at, ended_at, error_message,
+                truncated, original_bytes
          FROM session_events WHERE session_id = ?1 ORDER BY event_seq ASC",
     )?;
     let rows = stmt.query_map([session_id], |row| {
@@ -114,6 +121,12 @@ fn visit_export_events(
                 .and_then(crate::types::EvidenceVisibility::parse),
             attrs_json,
             parser_version: row.get(15)?,
+            exit_code: row.get(19)?,
+            started_at: row.get(20)?,
+            ended_at: row.get(21)?,
+            error_message: row.get(22)?,
+            truncated: row.get(23)?,
+            original_bytes: row.get(24)?,
         })
     })?;
     for row in rows {

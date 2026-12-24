@@ -177,7 +177,8 @@ fn external_lineage_derives_topology_and_single_trajectory_session_fallback() {
             vec![ParentLink {
                 relation,
                 source: "cursor".to_owned(),
-                source_id: "t-root".to_owned()
+                source_id: "t-root".to_owned(),
+                parent_action_id: None
             }]
         );
     }

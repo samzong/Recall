@@ -471,7 +471,8 @@ fn changed_messages<'a>(
     messages: &'a [Message],
 ) -> Result<impl Iterator<Item = &'a Message> + use<'a>> {
     let mut stmt = tx.prepare(
-        "SELECT id, seq, role, timestamp, content, trigram_indexed FROM messages WHERE session_id = ?1"
+        "SELECT id, seq, role, timestamp, content, trigram_indexed, response_id, model, truncated, original_bytes, is_compaction
+         FROM messages WHERE session_id = ?1",
     )?;
     let mut rows = stmt.query([session_id])?;
     let mut retained = vec![false; messages.len()];
@@ -487,6 +488,11 @@ fn changed_messages<'a>(
             && row.get_ref(4)?.as_str()? == message.content
             && row.get::<_, Option<bool>>(5)?
                 == Some(crate::utils::text_needs_trigram(&message.content))
+            && row.get::<_, Option<String>>(6)? == message.response_id
+            && row.get::<_, Option<String>>(7)? == message.model
+            && row.get::<_, bool>(8)? == message.truncated
+            && row.get::<_, Option<u64>>(9)? == message.original_bytes
+            && row.get::<_, bool>(10)? == message.is_compaction
         {
             retained[index] = true;
         } else {
@@ -505,8 +511,8 @@ fn insert_messages_tx<'a>(
     messages: impl IntoIterator<Item = &'a Message>,
 ) -> Result<()> {
     let mut stmt = tx.prepare(
-        "INSERT INTO messages (session_id, role, content, timestamp, seq, trigram_indexed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO messages (session_id, role, content, timestamp, seq, trigram_indexed, response_id, model, truncated, original_bytes, is_compaction)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
     for msg in messages {
         let indexed = crate::utils::text_needs_trigram(&msg.content);
@@ -517,6 +523,11 @@ fn insert_messages_tx<'a>(
             msg.timestamp,
             msg.seq,
             indexed,
+            msg.response_id,
+            msg.model,
+            msg.truncated,
+            msg.original_bytes,
+            msg.is_compaction,
         ];
         stmt.execute(parameters)?;
         super::super::short_index::insert(

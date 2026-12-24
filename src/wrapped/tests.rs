@@ -221,6 +221,7 @@ fn store_backed_reports_use_indexed_session_counts() {
         content: "hello".to_string(),
         timestamp: Some(local_ts(2026, 8, 20, 14)),
         seq: 0,
+        ..Default::default()
     }];
     store
         .persist_session_with_usage(

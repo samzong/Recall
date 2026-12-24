@@ -576,6 +576,7 @@ mod tests {
                     content: "Hi".into(),
                     timestamp: None,
                     seq: 0,
+                    ..Default::default()
                 }],
                 events: vec![],
                 display_meta: SessionDisplayMeta::default(),
@@ -595,6 +596,7 @@ mod tests {
                     content: "Sub".into(),
                     timestamp: None,
                     seq: 0,
+                    ..Default::default()
                 }],
                 events: vec![],
                 display_meta: SessionDisplayMeta::default(),

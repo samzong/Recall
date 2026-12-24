@@ -22,6 +22,7 @@ fn message(role: Role, content: &str, seq: u32) -> Message {
         content: content.to_string(),
         timestamp: None,
         seq,
+        ..Default::default()
     }
 }
 
@@ -50,6 +51,7 @@ fn event(
         visibility: None,
         attrs_json: Some("{\"secret\":true}".to_string()),
         parser_version: 1,
+        ..Default::default()
     }
 }
 

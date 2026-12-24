@@ -46,7 +46,12 @@ pub(super) fn parse_kimi_wire(
                 if text.is_empty() {
                     continue;
                 }
-                messages.push(RawMessage { role, content: text, timestamp: time });
+                messages.push(RawMessage {
+                    role,
+                    content: text,
+                    timestamp: time,
+                    ..Default::default()
+                });
             }
             "context.append_loop_event" => {
                 let event = v.get("event");
@@ -92,6 +97,7 @@ pub(super) fn parse_kimi_wire(
                     role: Role::Assistant,
                     content: text.to_string(),
                     timestamp: time,
+                    ..Default::default()
                 });
             }
             "usage.record" => {

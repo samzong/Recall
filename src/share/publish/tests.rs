@@ -44,6 +44,7 @@ fn local_preview_and_publish_dry_run_share_identical_timeline_semantics() {
         content: "Answer".to_string(),
         timestamp: None,
         seq: 0,
+        ..Default::default()
     }];
     let events = [session_event(0, "tool_call"), session_event(1, "tool_result")];
     let local = create_session_preview(&session, &messages, &events, &[]).unwrap();
@@ -164,6 +165,7 @@ fn dry_run_output_and_overwrite_diff_work_with_multi_session_bundle() {
             content: "hi".into(),
             timestamp: None,
             seq: 0,
+            ..Default::default()
         }],
         events: vec![],
         display_meta: SessionDisplayMeta::default(),
@@ -219,6 +221,7 @@ fn session_event(event_seq: u32, kind: &str) -> SessionEventRecord {
         visibility: None,
         attrs_json: None,
         parser_version: 1,
+        ..Default::default()
     }
 }
 
@@ -288,6 +291,7 @@ fn public_fields_and_rendered_credentials_are_gated_before_writes() {
                 content: "Safe content".into(),
                 timestamp: None,
                 seq: 0,
+                ..Default::default()
             }],
             events: vec![session_event(0, "tool_call")],
             display_meta: Default::default(),
@@ -366,6 +370,7 @@ fn rendered_basic_auth_placeholders_remain_shareable() {
             content,
             timestamp: None,
             seq: 0,
+            ..Default::default()
         }];
         let mut event = session_event(0, "tool_call");
         event.target = Some(placeholder.into());

@@ -54,7 +54,10 @@ pub(crate) fn canonical_action_from_event(event: &RawSessionEvent) -> Option<Can
                         task_id: str_arg(args.as_ref(), &["task_id"]),
                         cwd: str_arg(args.as_ref(), &["cwd", "workdir", "Cwd"]),
                         command,
-                        exit_code: int_arg(args.as_ref(), &["exit_code", "exitCode"]),
+                        exit_code: event
+                            .exit_code
+                            .filter(|&v| i32::try_from(v).is_ok())
+                            .or_else(|| int_arg(args.as_ref(), &["exit_code", "exitCode"])),
                         timeout_sec: None,
                     },
                 })

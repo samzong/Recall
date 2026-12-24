@@ -32,6 +32,7 @@ fn persist_session(
         content: "hi".to_string(),
         timestamp: Some(100),
         seq: 0,
+        ..Default::default()
     }];
     store
         .persist_session_with_usage_and_events_with_topology(
@@ -77,6 +78,7 @@ fn resolves_recursive_spawn_and_subagent_fork_from_any_node() {
                 relation: ParentRelation::Spawn,
                 source: "codex".into(),
                 source_id: "root-src".into(),
+                parent_action_id: None,
             }],
             parser_version: Some(1),
         },
@@ -91,6 +93,7 @@ fn resolves_recursive_spawn_and_subagent_fork_from_any_node() {
                 relation: ParentRelation::Fork,
                 source: "codex".into(),
                 source_id: "child-src".into(),
+                parent_action_id: None,
             }],
             parser_version: Some(1),
         },
@@ -105,6 +108,7 @@ fn resolves_recursive_spawn_and_subagent_fork_from_any_node() {
                 relation: ParentRelation::Fork,
                 source: "codex".into(),
                 source_id: "root-src".into(),
+                parent_action_id: None,
             }],
             parser_version: Some(1),
         },
@@ -328,6 +332,7 @@ fn confer_multi_room_nested_seats_and_unpositioned_tool_result_anchors_resolve()
                 relation: ParentRelation::Spawn,
                 source: "codex".into(),
                 source_id: "host-src".into(),
+                parent_action_id: None,
             }],
             parser_version: Some(1),
         },

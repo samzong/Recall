@@ -117,12 +117,36 @@ impl std::str::FromStr for ParentRelation {
     }
 }
 
-/// Parent identity is `(source, source_id)`; the parent may not be indexed locally.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ParentLink {
     pub(crate) relation: ParentRelation,
     pub(crate) source: String,
     pub(crate) source_id: String,
+    #[serde(skip)]
+    pub(crate) parent_action_id: Option<String>,
+}
+
+impl ParentLink {
+    pub(crate) fn new(
+        relation: ParentRelation,
+        source: impl Into<String>,
+        source_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            relation,
+            source: source.into(),
+            source_id: source_id.into(),
+            parent_action_id: None,
+        }
+    }
+
+    pub(crate) fn with_parent_action_id(mut self, parent_action_id: Option<String>) -> Self {
+        self.parent_action_id = parent_action_id.and_then(|value| {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        });
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -162,6 +186,84 @@ pub(crate) struct Message {
     pub(crate) content: String,
     pub(crate) timestamp: Option<i64>,
     pub(crate) seq: u32,
+    pub(crate) response_id: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) truncated: bool,
+    pub(crate) original_bytes: Option<u64>,
+    pub(crate) is_compaction: bool,
+}
+
+impl Default for Message {
+    fn default() -> Self {
+        Self {
+            session_id: String::new(),
+            role: Role::User,
+            content: String::new(),
+            timestamp: None,
+            seq: 0,
+            response_id: None,
+            model: None,
+            truncated: false,
+            original_bytes: None,
+            is_compaction: false,
+        }
+    }
+}
+
+impl Message {
+    #[cfg_attr(
+        not(any(test, feature = "bench")),
+        expect(dead_code, reason = "Ergonomic constructor for Wave 2 adapters and callers")
+    )]
+    pub(crate) fn new(
+        session_id: impl Into<String>,
+        role: Role,
+        content: impl Into<String>,
+        timestamp: Option<i64>,
+        seq: u32,
+    ) -> Self {
+        Self {
+            session_id: session_id.into(),
+            role,
+            content: content.into(),
+            timestamp,
+            seq,
+            ..Default::default()
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters and callers")
+    )]
+    pub(crate) fn with_turn_meta(
+        mut self,
+        response_id: Option<String>,
+        model: Option<String>,
+    ) -> Self {
+        self.response_id = response_id;
+        self.model = model;
+        self
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters and callers")
+    )]
+    pub(crate) fn with_truncation(mut self, original_bytes: Option<u64>) -> Self {
+        self.truncated = true;
+        self.original_bytes = original_bytes;
+        self
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters and callers")
+    )]
+    pub(crate) fn with_compaction(mut self) -> Self {
+        self.is_compaction = true;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +287,7 @@ pub(crate) mod test_support {
             content: content.into(),
             timestamp: None,
             seq,
+            ..Default::default()
         }
     }
 
@@ -343,8 +446,7 @@ pub(crate) struct FileTarget {
     pub(crate) repo_remote: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportEvent {
     #[serde(default)]
     pub(crate) command_evidence_status: Option<crate::types::CommandEvidenceStatus>,
@@ -379,6 +481,49 @@ pub(crate) struct ImportEvent {
     pub(crate) attrs_json: Option<String>,
     #[serde(default)]
     pub(crate) parser_version: u32,
+    #[serde(skip)]
+    pub(crate) exit_code: Option<i64>,
+    #[serde(skip)]
+    pub(crate) started_at: Option<i64>,
+    #[serde(skip)]
+    pub(crate) ended_at: Option<i64>,
+    #[serde(skip)]
+    pub(crate) error_message: Option<String>,
+    #[serde(skip)]
+    pub(crate) truncated: bool,
+    #[serde(skip)]
+    pub(crate) original_bytes: Option<u64>,
+}
+
+impl ImportEvent {
+    #[cfg_attr(not(test), expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters"))]
+    pub(crate) fn with_exit_code(mut self, exit_code: Option<i64>) -> Self {
+        self.exit_code = exit_code;
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters"))]
+    pub(crate) fn with_timing(mut self, started_at: Option<i64>, ended_at: Option<i64>) -> Self {
+        self.started_at = started_at;
+        self.ended_at = ended_at;
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters"))]
+    pub(crate) fn with_error_message(mut self, error_message: Option<String>) -> Self {
+        self.error_message = error_message.and_then(|value| {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        });
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "Ergonomic builder for Wave 2 adapters"))]
+    pub(crate) fn with_truncation(mut self, original_bytes: Option<u64>) -> Self {
+        self.truncated = true;
+        self.original_bytes = original_bytes;
+        self
+    }
 }
 
 pub(crate) type RawSessionEvent = ImportEvent;

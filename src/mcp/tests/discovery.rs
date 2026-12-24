@@ -157,6 +157,7 @@ fn resolved_current_session_is_excluded_before_search_and_recent_limits() {
         relation: ParentRelation::Spawn,
         source: "codex".to_string(),
         source_id: "src-history-00".to_string(),
+        parent_action_id: None,
     };
     store
         .persist_topology_for_existing_session(

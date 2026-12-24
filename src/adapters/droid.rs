@@ -464,6 +464,7 @@ fn parse_droid_jsonl(
                     content,
                     timestamp: rfc3339_ms(record.get("timestamp"))
                         .or_else(|| json_i64(record.get("timestamp"))),
+                    ..Default::default()
                 });
             }
             _ => {}

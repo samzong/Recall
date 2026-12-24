@@ -292,6 +292,7 @@ fn conversation_message(node: &MessageNode) -> Option<RawMessage> {
                 role: Role::User,
                 content,
                 timestamp,
+                ..Default::default()
             })
         }
         Some("assistant") => {
@@ -300,6 +301,7 @@ fn conversation_message(node: &MessageNode) -> Option<RawMessage> {
                 role: Role::Assistant,
                 content: content.to_string(),
                 timestamp,
+                ..Default::default()
             })
         }
         _ => None,

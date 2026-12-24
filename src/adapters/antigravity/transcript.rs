@@ -228,7 +228,12 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                     v.get("content").and_then(|content| content.as_str()).unwrap_or("").trim();
                 let content = extract_user_request(content);
                 if !content.is_empty() {
-                    messages.push(RawMessage { role: Role::User, content, timestamp });
+                    messages.push(RawMessage {
+                        role: Role::User,
+                        content,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             ("SYSTEM", "SYSTEM_MESSAGE") => {
@@ -237,7 +242,12 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                 {
                     let content = extract_antigravity_system_body(body);
                     if !content.is_empty() {
-                        messages.push(RawMessage { role: Role::User, content, timestamp });
+                        messages.push(RawMessage {
+                            role: Role::User,
+                            content,
+                            timestamp,
+                            ..Default::default()
+                        });
                     }
                 }
             }
@@ -249,6 +259,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                         role: Role::Assistant,
                         content: content.to_string(),
                         timestamp,
+                        ..Default::default()
                     });
                 }
                 if let Some(parent_id) = subagent_parent_id.as_deref() {
@@ -271,6 +282,7 @@ pub(super) fn parse_antigravity_transcript_reader<R: BufRead>(
                 relation: ParentRelation::Spawn,
                 source: adapter_id.to_string(),
                 source_id: parent_id,
+                parent_action_id: None,
             }],
         ),
         None => (Some(ThreadRole::Primary), Vec::new()),

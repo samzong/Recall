@@ -293,11 +293,7 @@ fn forked_tasks_preserve_message_based_usage_keys_and_parent_links() {
     assert_eq!(child.thread_role, Some(ThreadRole::Subagent));
     assert_eq!(
         child.parent_links,
-        vec![ParentLink {
-            relation: ParentRelation::Spawn,
-            source: "warp".into(),
-            source_id: "conversation-1".into()
-        }]
+        vec![ParentLink::new(ParentRelation::Spawn, "warp", "conversation-1")]
     );
     assert_eq!(child.metadata_parser_version, Some(METADATA_PARSER_VERSION));
     assert!(root.thread_role.is_none());

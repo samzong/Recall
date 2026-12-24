@@ -455,7 +455,7 @@ fn parse_messages(value: Option<&Value>, path: &Path) -> ParsedMessages {
         let content = extract_text(item.get("content"));
         if !content.is_empty() {
             let seq = crate::adapters::sequence(messages.len());
-            messages.push(RawMessage { role, content, timestamp });
+            messages.push(RawMessage { role, content, timestamp, ..Default::default() });
             msg_seqs.insert(message_index, seq);
             if let Some(id_str) = match item.get("messageId") {
                 Some(Value::String(s)) => Some(s.trim().to_string()),

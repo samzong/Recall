@@ -21,6 +21,7 @@ fn seed_session(store: &Store, id: &str, source_id: &str, title: &str, updated_a
         content: format!("content for {title}"),
         timestamp: Some(updated_at),
         seq: 0,
+        ..Default::default()
     };
     store.persist_session_with_usage(&session, &[message], &[], None).unwrap();
     session
@@ -137,6 +138,7 @@ fn viewing_forget_exits_root_and_pops_subagent_to_parent() {
         content: "content for Child".to_string(),
         timestamp: Some(2000),
         seq: 0,
+        ..Default::default()
     };
     store
         .persist_session_with_usage_and_events_with_topology(
@@ -152,6 +154,7 @@ fn viewing_forget_exits_root_and_pops_subagent_to_parent() {
                     relation: ParentRelation::Spawn,
                     source: "codex".to_string(),
                     source_id: "src-parent".to_string(),
+                    parent_action_id: None,
                 }],
                 parser_version: Some(1),
             },

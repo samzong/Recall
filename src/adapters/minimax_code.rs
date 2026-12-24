@@ -387,7 +387,12 @@ fn parse_minimax_messages(
                 };
                 if !text.is_empty() {
                     let role = if role == "user" { Role::User } else { Role::Assistant };
-                    messages.push(RawMessage { role, content: text, timestamp });
+                    messages.push(RawMessage {
+                        role,
+                        content: text,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
                 if role != "assistant" {
                     continue;

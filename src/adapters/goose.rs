@@ -329,7 +329,7 @@ fn scan_session(
             && let Some(role) = parse_role(&row.role)
             && let Some(content) = extract_text(&parts)
         {
-            messages.push(RawMessage { role, content, timestamp });
+            messages.push(RawMessage { role, content, timestamp, ..Default::default() });
         }
         if include_events {
             for (part_index, part) in parts.iter().enumerate() {
@@ -396,6 +396,7 @@ fn scan_session(
             relation: ParentRelation::Spawn,
             source: SOURCE.to_string(),
             source_id: parent.to_string(),
+            parent_action_id: None,
         }];
     }
     Ok(Some(if include_events { raw.with_events(events, EVENT_PARSER_VERSION) } else { raw }))

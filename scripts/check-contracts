@@ -208,7 +208,7 @@ def main():
         if (ROOT / ".git").exists():
             assert isinstance(info.get("commit"), str) and len(info["commit"]) == 7 and all(c in "0123456789abcdef" for c in info["commit"]), info
         assert info["protocol_version"] == 2, info
-        assert info["schemas"] == {"export_record": 7, "database": 43}, info
+        assert info["schemas"] == {"export_record": 7, "database": 44}, info
         assert next(source for source in info["sources"] if source["id"] == "rx-agent")["sessions"] == 1
         listed = json.loads(run("session", "list", "--source", "rx-agent", "--project", "all", "--format", "json").stdout)
         assert len(listed["sessions"]) == 1, listed

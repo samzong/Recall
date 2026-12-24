@@ -491,7 +491,12 @@ where
                 if content.is_empty() {
                     continue;
                 }
-                messages.push(RawMessage { role: Role::User, content, timestamp });
+                messages.push(RawMessage {
+                    role: Role::User,
+                    content,
+                    timestamp,
+                    ..Default::default()
+                });
             }
             "assistant.message" => {
                 let Some(data) = v.get("data") else { continue };
@@ -501,6 +506,7 @@ where
                         role: Role::Assistant,
                         content: prose.to_string(),
                         timestamp,
+                        ..Default::default()
                     });
                 }
                 if let Some(requests) = data.get("toolRequests").and_then(Value::as_array) {

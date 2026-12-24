@@ -1,5 +1,5 @@
 use super::super::{ExportTransform, Shaper};
-use crate::atif::{FieldModification, ModifiedFieldsMap, RedactionInfo};
+use crate::atif::{FieldModification, ModifiedFieldsMap, RedactionInfo, TruncationInfo};
 use crate::types::SessionEventRecord;
 
 pub(super) struct ShapedTracker {
@@ -126,12 +126,14 @@ impl ShapedTracker {
         let mut after_policy = raw.clone();
         if self.transform.strip_host_paths || self.transform.filter_event_files_to_project {
             self.policy_shaper.event(&mut after_policy);
+            self.policy_shaper.opt_text(&mut after_policy.error_message);
         }
         let mut shaped = after_policy.clone();
         if self.transform.redact_secrets {
             self.redact_shaper.event(&mut shaped);
             self.redact_shaper.opt_text(&mut shaped.name);
             self.redact_shaper.opt_text(&mut shaped.status);
+            self.redact_shaper.opt_text(&mut shaped.error_message);
         }
         let mut track_change =
             |field: &str, policy_changed: bool, redact_changed: bool, omitted: bool| {
@@ -170,6 +172,12 @@ impl ShapedTracker {
                 false,
             );
         }
+        track_change(
+            "error",
+            after_policy.error_message != raw.error_message,
+            shaped.error_message != after_policy.error_message,
+            false,
+        );
         let ext_policy_changed = after_policy.status != raw.status
             || after_policy.target != raw.target
             || after_policy.files != raw.files;
@@ -193,10 +201,12 @@ impl ShapedTracker {
         let mut after_policy = raw.clone();
         if self.transform.strip_host_paths || self.transform.filter_event_files_to_project {
             self.policy_shaper.event(&mut after_policy);
+            self.policy_shaper.opt_text(&mut after_policy.error_message);
         }
         let mut shaped = after_policy.clone();
         if self.transform.redact_secrets {
             self.redact_shaper.event(&mut shaped);
+            self.redact_shaper.opt_text(&mut shaped.error_message);
         }
         let mut redactions = Vec::new();
         if after_policy.summary != raw.summary {
@@ -211,8 +221,46 @@ impl ShapedTracker {
             redactions.push(redaction_info("masked", "secret", "redact_secrets"));
         }
         record_redactions(action_mods, "output", redactions);
+        let mut err_redactions = Vec::new();
+        if after_policy.error_message != raw.error_message {
+            let code = if self.transform.strip_host_paths {
+                "strip_host_paths"
+            } else {
+                "filter_event_files_to_project"
+            };
+            err_redactions.push(redaction_info("masked", "policy", code));
+        }
+        if shaped.error_message != after_policy.error_message {
+            err_redactions.push(redaction_info("masked", "secret", "redact_secrets"));
+        }
+        record_redactions(action_mods, "error", err_redactions);
         shaped
     }
+}
+
+pub(super) fn record_truncation(
+    mods: &mut ModifiedFieldsMap,
+    key: &str,
+    original_bytes: Option<u64>,
+) {
+    let entry = mods.entry(key.to_owned()).or_insert_with(|| FieldModification {
+        truncation: None,
+        redactions: Vec::new(),
+        extensions: None,
+    });
+    let merged_bytes = match (
+        entry.truncation.as_ref().and_then(|existing| existing.original_bytes),
+        original_bytes,
+    ) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    entry.truncation = Some(TruncationInfo {
+        original_bytes: merged_bytes,
+        strategy: None,
+        blob: None,
+        extensions: None,
+    });
 }
 
 fn redaction_info(strategy: &str, reason: &str, code: &str) -> RedactionInfo {

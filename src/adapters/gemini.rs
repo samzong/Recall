@@ -433,7 +433,7 @@ fn parse_gemini_session_value(
             None
         } else {
             let seq = crate::adapters::sequence(messages.len());
-            messages.push(RawMessage { role, content, timestamp });
+            messages.push(RawMessage { role, content, timestamp, ..Default::default() });
             Some(seq)
         };
 

@@ -41,6 +41,7 @@ fn full_messages(session_id: &str) -> Vec<Message> {
             content: "zebraquery".to_string(),
             timestamp: Some(1_000),
             seq: 0,
+            ..Default::default()
         },
         Message {
             session_id: session_id.to_string(),
@@ -48,6 +49,7 @@ fn full_messages(session_id: &str) -> Vec<Message> {
             content: "assistant reply".to_string(),
             timestamp: Some(1_500),
             seq: 2,
+            ..Default::default()
         },
     ]
 }
@@ -113,6 +115,7 @@ fn full_event() -> RawSessionEvent {
         visibility: Some(EvidenceVisibility::Visible),
         attrs_json: Some("{\"exit_code\":0}".to_string()),
         parser_version: 5,
+        ..Default::default()
     }
 }
 
@@ -124,11 +127,13 @@ fn persist_full(store: &Store, source: &str, source_id: &str, title: &str) {
             relation: ParentRelation::Spawn,
             source: "codex".to_string(),
             source_id: "parent-session".to_string(),
+            parent_action_id: None,
         },
         ParentLink {
             relation: ParentRelation::Fork,
             source: "codex".to_string(),
             source_id: "parent-session".to_string(),
+            parent_action_id: None,
         },
     ];
     store

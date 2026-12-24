@@ -219,7 +219,7 @@ pub(crate) fn parse_conversation_jsonl(
         }
 
         if !text.is_empty() {
-            messages.push(RawMessage { role, content: text, timestamp });
+            messages.push(RawMessage { role, content: text, timestamp, ..Default::default() });
         }
         if claude_content_has_visible_text(message.get("content")) {
             last_visible_message_seq = message_seq;
@@ -285,6 +285,7 @@ pub(super) fn claude_topology(
             relation: ParentRelation::Spawn,
             source: "claude-code".to_string(),
             source_id: parent.to_string(),
+            parent_action_id: None,
         }]
     });
     (Some(ThreadRole::Subagent), parents)

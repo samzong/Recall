@@ -123,6 +123,7 @@ pub(super) fn load_messages_and_events_chunk(
                         role,
                         content: text.to_string(),
                         timestamp: row.timestamp,
+                        ..Default::default()
                     });
                 }
                 if include_events

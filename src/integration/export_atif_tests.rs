@@ -1,4 +1,6 @@
 mod fixtures;
+mod v44_invariance;
+mod v44_roundtrip;
 
 use serde_json::{Value, json};
 
@@ -298,11 +300,13 @@ fn atif_v2_redacts_secrets_strips_host_paths_and_emits_modified_fields() {
                 role: Role::User,
                 content: format!("Open /work/acme/api/src/lib.rs using token {secret}"),
                 timestamp: Some(1_760_200_000_000),
+                ..Default::default()
             },
             RawMessage {
                 role: Role::Assistant,
                 content: "Done.".into(),
                 timestamp: Some(1_760_200_002_000),
+                ..Default::default()
             },
         ],
     )
@@ -357,6 +361,7 @@ fn atif_v2_redacts_secrets_strips_host_paths_and_emits_modified_fields() {
         relation: ParentRelation::Fork,
         source: "codex".into(),
         source_id: "unindexed-parent-1".into(),
+        parent_action_id: None,
     }];
     raw.metadata_parser_version = Some(1);
     let mut store =
@@ -436,6 +441,7 @@ fn atif_v2_redacts_secrets_strips_host_paths_and_emits_modified_fields() {
             role: Role::User,
             content: "Parent session".into(),
             timestamp: Some(1_760_190_000_000),
+            ..Default::default()
         }],
     );
     store = persist_raw_session_for_conformance(store, "codex", parent_raw).unwrap();
@@ -449,12 +455,14 @@ fn atif_v2_redacts_secrets_strips_host_paths_and_emits_modified_fields() {
             role: Role::User,
             content: "Child session".into(),
             timestamp: Some(1_760_195_000_000),
+            ..Default::default()
         }],
     );
     child_raw.parent_links = vec![ParentLink {
         relation: ParentRelation::Fork,
         source: "codex".into(),
         source_id: "indexed-parent-1".into(),
+        parent_action_id: None,
     }];
     child_raw.metadata_parser_version = Some(1);
     store = persist_raw_session_for_conformance(store, "codex", child_raw).unwrap();

@@ -400,7 +400,12 @@ fn parse_ui_records(
                     "task" => {
                         if let Some(text) = extract_text(msg) {
                             let timestamp = msg.get("ts").and_then(Value::as_i64);
-                            result.push(RawMessage { role: Role::User, content: text, timestamp });
+                            result.push(RawMessage {
+                                role: Role::User,
+                                content: text,
+                                timestamp,
+                                ..Default::default()
+                            });
                             user_input_seen = true;
                         }
                     }
@@ -416,13 +421,23 @@ fn parse_ui_records(
                                 Role::User
                             };
                             let timestamp = msg.get("ts").and_then(Value::as_i64);
-                            result.push(RawMessage { role, content: text, timestamp });
+                            result.push(RawMessage {
+                                role,
+                                content: text,
+                                timestamp,
+                                ..Default::default()
+                            });
                         }
                     }
                     "user_feedback" => {
                         if let Some(text) = extract_text(msg) {
                             let timestamp = msg.get("ts").and_then(Value::as_i64);
-                            result.push(RawMessage { role: Role::User, content: text, timestamp });
+                            result.push(RawMessage {
+                                role: Role::User,
+                                content: text,
+                                timestamp,
+                                ..Default::default()
+                            });
                         }
                     }
                     "reasoning"
@@ -438,6 +453,7 @@ fn parse_ui_records(
                                 role: Role::Assistant,
                                 content: text,
                                 timestamp,
+                                ..Default::default()
                             });
                         }
                     }
@@ -447,7 +463,12 @@ fn parse_ui_records(
             "ask" => {
                 if let Some(text) = extract_text(msg) {
                     let timestamp = msg.get("ts").and_then(Value::as_i64);
-                    result.push(RawMessage { role: Role::Assistant, content: text, timestamp });
+                    result.push(RawMessage {
+                        role: Role::Assistant,
+                        content: text,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             "question" => {
@@ -455,7 +476,12 @@ fn parse_ui_records(
                     msg.get("question").and_then(|v| v.as_str()).map(ToString::to_string)
                 {
                     let timestamp = msg.get("ts").and_then(Value::as_i64);
-                    result.push(RawMessage { role: Role::Assistant, content: text, timestamp });
+                    result.push(RawMessage {
+                        role: Role::Assistant,
+                        content: text,
+                        timestamp,
+                        ..Default::default()
+                    });
                 }
             }
             _ => {}

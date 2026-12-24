@@ -76,7 +76,12 @@ pub(super) fn session(
             None
         } else {
             let seq = crate::adapters::sequence(messages.len());
-            messages.push(RawMessage { role: role.clone(), content: text, timestamp });
+            messages.push(RawMessage {
+                role: role.clone(),
+                content: text,
+                timestamp,
+                ..Default::default()
+            });
             Some(seq)
         };
         if !include_events {

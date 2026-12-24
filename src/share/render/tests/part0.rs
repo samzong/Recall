@@ -303,6 +303,7 @@ fn html_renderer_escapes_raw_html_and_filters_unsafe_links() {
                     .to_string(),
             timestamp: None,
             seq: 0,
+            ..Default::default()
         }],
     );
     assert!(html.contains("&lt;span&gt;html&lt;/span&gt;"));
@@ -373,6 +374,7 @@ fn html_renderer_replaces_duplicate_final_with_cited_version() {
                         .to_string(),
                 timestamp: None,
                 seq: 1,
+                ..Default::default()
             },
         ],
     );

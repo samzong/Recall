@@ -424,13 +424,13 @@ fn synthetic_messages(session: &Session, count: u32) -> Vec<Message> {
                 Role::User => user_prompt(&mut rng),
                 Role::Assistant => assistant_markdown(&mut rng),
             };
-            Message {
-                session_id: session.id.clone(),
+            Message::new(
+                session.id.clone(),
                 role,
                 content,
-                timestamp: Some(session.started_at + i64::from(seq) * 30_000),
+                Some(session.started_at + i64::from(seq) * 30_000),
                 seq,
-            }
+            )
         })
         .collect()
 }
@@ -498,11 +498,7 @@ fn sync_raw_session(revision: u32) -> RawSession {
     session.custom_title = Some(session.title.clone());
     let messages = sync_messages(&session, revision)
         .into_iter()
-        .map(|message| RawMessage {
-            role: message.role,
-            content: message.content,
-            timestamp: message.timestamp,
-        })
+        .map(|message| RawMessage::new(message.role, message.content, message.timestamp))
         .collect();
     let mut raw = RawSession::search_only(
         session.source_id,

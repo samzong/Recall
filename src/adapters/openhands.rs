@@ -243,7 +243,12 @@ fn parse_sdk_layout(
             && let Some(role) = message_role(&value)
             && let Some(content) = message_text(&value)
         {
-            messages.push(RawMessage { role, content, timestamp: event_timestamp(&value) });
+            messages.push(RawMessage {
+                role,
+                content,
+                timestamp: event_timestamp(&value),
+                ..Default::default()
+            });
         }
         active_anchors
             .insert(index, messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok()));
@@ -328,7 +333,12 @@ fn parse_docs_messages(value: &Value) -> Vec<RawMessage> {
         let Some(content) = extract_text(item.get("content")) else {
             continue;
         };
-        messages.push(RawMessage { role, content, timestamp: event_timestamp(item) });
+        messages.push(RawMessage {
+            role,
+            content,
+            timestamp: event_timestamp(item),
+            ..Default::default()
+        });
     }
     messages
 }

@@ -283,9 +283,9 @@ fn parse_qwen_jsonl(
         let message_seq = if content.is_empty() {
             None
         } else {
-            let message_seq = u32::try_from(messages.len())?;
-            messages.push(RawMessage { role, content, timestamp });
-            Some(message_seq)
+            let seq = u32::try_from(messages.len())?;
+            messages.push(RawMessage::new(role, content, timestamp));
+            Some(seq)
         };
 
         if record_type == "assistant"

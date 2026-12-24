@@ -65,6 +65,7 @@ fn remote_parent_identities_follow_keys_across_unknown_relations() {
             relation: relation.parse().unwrap(),
             source: source.into(),
             source_id: source_id.into(),
+            parent_action_id: None,
         };
         let resolved = destination.resolve_parent(&child.id, &parent).unwrap().unwrap();
         assert_eq!(resolved.title, format!("parent-{index}"));

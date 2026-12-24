@@ -67,6 +67,7 @@ fn show_json_preserves_topology_and_adds_children_and_related() {
                     relation: ParentRelation::Spawn,
                     source: "codex".into(),
                     source_id: "r1-src".into(),
+                    parent_action_id: None,
                 }],
                 parser_version: Some(1),
             },

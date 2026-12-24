@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::types::{
-    CommandEvidenceStatus, EvidenceVisibility, ParentLink, ParentRelation, ThreadRole, TokenSource,
+    CommandEvidenceStatus, EvidenceVisibility, ParentRelation, ThreadRole, TokenSource,
 };
 
 #[test]
@@ -51,10 +51,11 @@ fn timestamps_lineage_and_recall_extensions_round_trip() {
         source_file_path: None,
         local_only: Some(false),
         thread_role: Some(ThreadRole::Primary),
-        parents: vec![ParentLink {
+        parents: vec![RecallParentLink {
             relation: ParentRelation::Spawn,
             source: "codex".to_owned(),
             source_id: "parent-1".to_owned(),
+            parent_action_id: Some("call-spawn-1".to_owned()),
         }],
     };
     insert_recall_extension(&mut extensions, &session_ext).unwrap();
@@ -89,6 +90,7 @@ fn timestamps_lineage_and_recall_extensions_round_trip() {
         visibility: Some(EvidenceVisibility::Visible),
         is_meta: Some(false),
         raw_event_kind: Some("command".to_owned()),
+        response_id: Some("resp-1".to_owned()),
     };
     let action_ext = RecallActionExt {
         event_seq: Some(2),

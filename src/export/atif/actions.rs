@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 use serde_json::Value;
 
-use super::shaping::ShapedTracker;
+use super::shaping::{ShapedTracker, record_truncation};
 use crate::atif::{
-    Action, CanonicalAction, CanonicalActionPayload, JsonObject, ModifiedFieldsMap,
+    Action, CanonicalAction, CanonicalActionPayload, ErrorInfo, JsonObject, ModifiedFieldsMap,
     OutputContentPart, RecallActionExt, canonical_action_from_event, format_rfc3339_utc,
     insert_recall_extension,
 };
@@ -28,6 +28,10 @@ pub(super) fn build_actions(
         let is_tool_result = raw_event.kind == "tool_result";
         let mut action_mods = ModifiedFieldsMap::new();
         let shaped = tracker.shape_event(raw_event, &mut action_mods, is_tool_result);
+        if shaped.truncated || shaped.original_bytes.is_some() {
+            let key = if is_tool_result { "output" } else { "arguments" };
+            record_truncation(&mut action_mods, key, shaped.original_bytes);
+        }
         let action_id = allocate_action_id(&shaped, used_action_ids);
         let name = shaped
             .name
@@ -43,6 +47,12 @@ pub(super) fn build_actions(
         let action_type =
             Some(if shaped.kind == "system" { "system".to_owned() } else { "tool".to_owned() });
         let mut errored = shaped.status.as_deref().and_then(map_errored_status);
+        let mut error_message = shaped
+            .error_message
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let arguments = extract_action_arguments(shaped.attrs_json.as_deref());
         let mut output = if is_tool_result {
             shaped
@@ -53,7 +63,9 @@ pub(super) fn build_actions(
         } else {
             Vec::new()
         };
-        let mut end_ms: Option<i64> = None;
+        let start_ms = shaped.started_at.or(shaped.timestamp);
+        let mut end_ms: Option<i64> =
+            shaped.ended_at.filter(|&end| start_ms.is_none_or(|start| end >= start));
         let mut canonical = canonical_from_event_with_args(&shaped, arguments.as_ref())
             .and_then(sanitize_canonical);
 
@@ -64,20 +76,39 @@ pub(super) fn build_actions(
             for raw_result in results {
                 event_seqs.push(raw_result.event_seq);
                 let shaped_result = tracker.shape_folded_result(raw_result, &mut action_mods);
+                if shaped_result.truncated || shaped_result.original_bytes.is_some() {
+                    record_truncation(&mut action_mods, "output", shaped_result.original_bytes);
+                }
                 if let Some(text) = shaped_result.summary.as_deref().filter(|s| !s.is_empty()) {
                     output.push(OutputContentPart::text(text));
                 }
                 if let Some(result_errored) = result_errored_flag(&shaped_result) {
                     errored = Some(result_errored);
                 }
-                if let Some(ts) = shaped_result.timestamp
-                    && shaped.timestamp.is_none_or(|start| ts >= start)
+                if error_message.is_none() {
+                    error_message = shaped_result
+                        .error_message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                }
+                if let Some(ts) = shaped_result.ended_at.or(shaped_result.timestamp)
+                    && start_ms.is_none_or(|start| ts >= start)
                 {
                     end_ms = Some(end_ms.map_or(ts, |prev| prev.max(ts)));
                 }
-                apply_result_exit_code(&mut canonical, shaped_result.attrs_json.as_deref());
+                apply_result_exit_code(
+                    &mut canonical,
+                    shaped_result.exit_code,
+                    shaped_result.attrs_json.as_deref(),
+                );
             }
         }
+        let error = error_message.map(|message| {
+            errored = Some(true);
+            ErrorInfo { code: None, message: Some(message), extensions: None }
+        });
 
         let mut action_ext = None;
         insert_recall_extension(
@@ -103,7 +134,7 @@ pub(super) fn build_actions(
             task_id: None,
             task_detached: None,
             errored,
-            error: None,
+            error,
             name,
             uri: None,
             arguments,
@@ -112,7 +143,7 @@ pub(super) fn build_actions(
             canonical,
             model: None,
             metrics: None,
-            start_time: shaped.timestamp.and_then(|ms| format_rfc3339_utc(ms).ok()),
+            start_time: start_ms.and_then(|ms| format_rfc3339_utc(ms).ok()),
             end_time: end_ms.and_then(|ms| format_rfc3339_utc(ms).ok()),
             modified_fields: (!action_mods.is_empty()).then_some(action_mods),
             extensions: action_ext,
@@ -161,18 +192,19 @@ fn result_errored_flag(result: &SessionEventRecord) -> Option<bool> {
     parsed.get("is_error").and_then(Value::as_bool)
 }
 
-fn apply_result_exit_code(canonical: &mut Option<CanonicalAction>, attrs_json: Option<&str>) {
-    let Some(raw) = attrs_json else {
-        return;
-    };
-    let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
-        return;
-    };
-    let code = parsed
-        .get("exit_code")
-        .or_else(|| parsed.get("exitCode"))
-        .and_then(Value::as_i64)
-        .filter(|&v| i32::try_from(v).is_ok());
+fn apply_result_exit_code(
+    canonical: &mut Option<CanonicalAction>,
+    structured_exit_code: Option<i64>,
+    attrs_json: Option<&str>,
+) {
+    let code = structured_exit_code.filter(|&v| i32::try_from(v).is_ok()).or_else(|| {
+        let parsed = serde_json::from_str::<Value>(attrs_json?).ok()?;
+        parsed
+            .get("exit_code")
+            .or_else(|| parsed.get("exitCode"))
+            .and_then(Value::as_i64)
+            .filter(|&v| i32::try_from(v).is_ok())
+    });
     let Some(code) = code else {
         return;
     };

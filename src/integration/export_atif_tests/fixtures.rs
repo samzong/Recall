@@ -252,16 +252,19 @@ pub(super) fn seed_goose_fixture(store: Store) -> Store {
                 role: Role::User,
                 content: "Run cargo test".into(),
                 timestamp: Some(1_760_000_000_000),
+                ..Default::default()
             },
             RawMessage {
                 role: Role::Assistant,
                 content: "Running cargo test.".into(),
                 timestamp: Some(1_760_000_004_000),
+                ..Default::default()
             },
             RawMessage {
                 role: Role::Assistant,
                 content: "Tests finished cleanly.".into(),
                 timestamp: Some(1_760_000_004_000),
+                ..Default::default()
             },
         ],
     )
@@ -412,11 +415,13 @@ pub(super) fn seed_text_only_fixture(store: Store) -> Store {
                 role: Role::User,
                 content: "Explain inclusive token accounting.".into(),
                 timestamp: Some(1_760_100_000_000),
+                ..Default::default()
             },
             RawMessage {
                 role: Role::Assistant,
                 content: "Input tokens include cache read and cache write tokens.".into(),
                 timestamp: Some(1_760_100_005_000),
+                ..Default::default()
             },
         ],
     );

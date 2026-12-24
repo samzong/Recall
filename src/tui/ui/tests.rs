@@ -49,6 +49,7 @@ fn render_viewing_shows_subagent_hint_and_picker() {
         content: "hello".to_string(),
         timestamp: None,
         seq: 0,
+        ..Default::default()
     }];
 
     app.mode = AppMode::Viewing;
@@ -98,6 +99,7 @@ fn render_share_result_popup_shows_share_url() {
         content: "hello".to_string(),
         timestamp: None,
         seq: 0,
+        ..Default::default()
     }];
     app.viewing.lines =
         vec![vec![SanitizedLine { text: "hello".to_string(), lower: "hello".to_string() }]];
@@ -275,6 +277,7 @@ fn share_picker_defaults_toggles_and_renders_counts() {
                 content: "hi".into(),
                 timestamp: None,
                 seq: 0,
+                ..Default::default()
             }],
             &[],
             None,
@@ -296,6 +299,7 @@ fn share_picker_defaults_toggles_and_renders_counts() {
                 content: "sub".into(),
                 timestamp: None,
                 seq: 0,
+                ..Default::default()
             }],
             &[],
             None,
@@ -307,6 +311,7 @@ fn share_picker_defaults_toggles_and_renders_counts() {
                     relation: ParentRelation::Spawn,
                     source: "codex".into(),
                     source_id: "root-src".into(),
+                    parent_action_id: None,
                 }],
                 parser_version: Some(1),
             },
@@ -326,6 +331,7 @@ fn share_picker_defaults_toggles_and_renders_counts() {
                     relation: ParentRelation::Spawn,
                     source: "codex".into(),
                     source_id: "root-src".into(),
+                    parent_action_id: None,
                 }],
                 parser_version: Some(1),
             },

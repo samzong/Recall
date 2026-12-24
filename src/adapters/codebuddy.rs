@@ -256,7 +256,7 @@ fn parse_transcript(
                 };
                 let content = message_text(record.get("content"));
                 if !content.is_empty() {
-                    messages.push(RawMessage { role, content, timestamp });
+                    messages.push(RawMessage { role, content, timestamp, ..Default::default() });
                 }
             }
             "function_call" if include_events => {
@@ -293,6 +293,7 @@ fn parse_transcript(
             relation: ParentRelation::Spawn,
             source: SOURCE.to_string(),
             source_id: parent,
+            parent_action_id: None,
         })
         .collect();
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);

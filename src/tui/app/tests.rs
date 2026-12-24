@@ -52,6 +52,7 @@ fn message(role: Role, timestamp: Option<i64>, seq: u32) -> Message {
         content: "hello".to_string(),
         timestamp,
         seq,
+        ..Default::default()
     }
 }
 

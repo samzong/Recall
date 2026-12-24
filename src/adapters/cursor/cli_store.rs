@@ -276,13 +276,7 @@ fn apply_topology(
         .and_then(|info| info.get("parentAgentId"))
         .and_then(Value::as_str)
         .filter(|parent| !parent.is_empty() && *parent != session_id)
-        .map_or_default(|parent| {
-            vec![ParentLink {
-                relation: ParentRelation::Spawn,
-                source: "cursor".to_string(),
-                source_id: parent.to_string(),
-            }]
-        });
+        .map_or_default(|parent| vec![ParentLink::new(ParentRelation::Spawn, "cursor", parent)]);
 }
 
 fn read_store_meta(conn: &Connection) -> Option<Value> {
@@ -317,7 +311,7 @@ fn parse_message_blob(value: &Value) -> Option<RawMessage> {
         _ => return None,
     };
     let content = render_message_content(value.get("content"), matches!(role, Role::User))?;
-    Some(RawMessage { role, content, timestamp: None })
+    Some(RawMessage::new(role, content, None))
 }
 
 fn render_message_content(content: Option<&Value>, is_user: bool) -> Option<String> {

@@ -371,6 +371,7 @@ fn classify_topology(session: &SessionRow) -> (Option<ThreadRole>, Vec<ParentLin
                 relation: ParentRelation::Fork,
                 source: SOURCE_ID.to_string(),
                 source_id: target.to_string(),
+                parent_action_id: None,
             }],
         );
     }
@@ -392,6 +393,7 @@ fn classify_topology(session: &SessionRow) -> (Option<ThreadRole>, Vec<ParentLin
                 relation: ParentRelation::Fork,
                 source: SOURCE_ID.to_string(),
                 source_id: target.to_string(),
+                parent_action_id: None,
             }],
         );
     }
@@ -403,6 +405,7 @@ fn classify_topology(session: &SessionRow) -> (Option<ThreadRole>, Vec<ParentLin
                 relation: ParentRelation::Spawn,
                 source: SOURCE_ID.to_string(),
                 source_id: target.to_string(),
+                parent_action_id: None,
             }],
         );
     }
@@ -416,6 +419,7 @@ fn classify_topology(session: &SessionRow) -> (Option<ThreadRole>, Vec<ParentLin
                     relation: ParentRelation::Resume,
                     source: SOURCE_ID.to_string(),
                     source_id: parent.to_string(),
+                    parent_action_id: None,
                 }],
             );
         }
@@ -425,6 +429,7 @@ fn classify_topology(session: &SessionRow) -> (Option<ThreadRole>, Vec<ParentLin
                 relation: ParentRelation::Spawn,
                 source: SOURCE_ID.to_string(),
                 source_id: parent.to_string(),
+                parent_action_id: None,
             }],
         );
     }

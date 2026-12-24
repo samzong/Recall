@@ -384,7 +384,7 @@ fn parse_transcript(
             }
         }
         if message_seq.is_some() {
-            messages.push(RawMessage { role, content: text, timestamp });
+            messages.push(RawMessage { role, content: text, timestamp, ..Default::default() });
         }
     }
     if rewound {
@@ -425,12 +425,14 @@ fn parse_transcript(
             relation: ParentRelation::Spawn,
             source: "qoder".to_string(),
             source_id: parent,
+            parent_action_id: None,
         });
     } else if let Some(parent) = fork_parent {
         session.parent_links.push(ParentLink {
             relation: ParentRelation::Fork,
             source: "qoder".to_string(),
             source_id: format!("{prefix}{parent}"),
+            parent_action_id: None,
         });
     }
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);

@@ -16,7 +16,7 @@ use legacy::*;
 pub(crate) use usage_index::{REVISION_COMPRESSION_JOB, SKILL_USAGE_JOB, USAGE_INDEX_JOB};
 
 const V12_SCHEMA_VERSION: i64 = 12;
-pub(crate) const SCHEMA_VERSION: i64 = 43;
+pub(crate) const SCHEMA_VERSION: i64 = 44;
 
 pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     ensure_supported_version(conn)?;
@@ -150,6 +150,35 @@ pub(crate) fn init(conn: &Connection) -> anyhow::Result<()> {
     if version < 43 {
         migrate_v43(conn)?;
     }
+    if version < 44 {
+        migrate_v44(conn)?;
+    }
+    Ok(())
+}
+
+fn migrate_v44(conn: &Connection) -> anyhow::Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if read_schema_version(&tx)? >= 44 {
+        return Ok(());
+    }
+    for stmt in [
+        "ALTER TABLE session_parent_links ADD COLUMN parent_action_id TEXT",
+        "ALTER TABLE messages ADD COLUMN response_id TEXT",
+        "ALTER TABLE messages ADD COLUMN model TEXT",
+        "ALTER TABLE messages ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0, 1))",
+        "ALTER TABLE messages ADD COLUMN original_bytes INTEGER CHECK (original_bytes IS NULL OR original_bytes >= 0)",
+        "ALTER TABLE messages ADD COLUMN is_compaction INTEGER NOT NULL DEFAULT 0 CHECK (is_compaction IN (0, 1))",
+        "ALTER TABLE session_events ADD COLUMN exit_code INTEGER",
+        "ALTER TABLE session_events ADD COLUMN started_at INTEGER",
+        "ALTER TABLE session_events ADD COLUMN ended_at INTEGER",
+        "ALTER TABLE session_events ADD COLUMN error_message TEXT",
+        "ALTER TABLE session_events ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0, 1))",
+        "ALTER TABLE session_events ADD COLUMN original_bytes INTEGER CHECK (original_bytes IS NULL OR original_bytes >= 0)",
+    ] {
+        add_column_if_missing(&tx, stmt)?;
+    }
+    tx.execute_batch("PRAGMA user_version = 44;")?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -524,3 +553,5 @@ mod legacy_tests;
 mod tests;
 #[cfg(test)]
 mod trigram_tests;
+#[cfg(test)]
+mod v44_tests;

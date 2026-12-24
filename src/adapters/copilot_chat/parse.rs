@@ -89,7 +89,12 @@ pub(super) fn messages_from_doc(
             .or_else(|| json_i64(request.get("responseTimestamp")));
         let text = request_text(request.get("message"));
         if !hidden && !text.is_empty() {
-            messages.push(RawMessage { role: Role::User, content: text, timestamp });
+            messages.push(RawMessage {
+                role: Role::User,
+                content: text,
+                timestamp,
+                ..Default::default()
+            });
         }
         for (response_index, part) in
             request.get("response").and_then(Value::as_array).into_iter().flatten().enumerate()
@@ -254,7 +259,12 @@ pub(super) fn messages_from_doc(
         let mut assistant_seq = None;
         if !hidden && !assistant.is_empty() {
             assistant_seq = u32::try_from(messages.len()).ok();
-            messages.push(RawMessage { role: Role::Assistant, content: assistant, timestamp });
+            messages.push(RawMessage {
+                role: Role::Assistant,
+                content: assistant,
+                timestamp,
+                ..Default::default()
+            });
         }
         let usage_message_seq = if hidden {
             None
