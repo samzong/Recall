@@ -139,7 +139,7 @@ pub(super) fn load_chunk(
                 let part_id = format!("v2:{id}:{index}");
                 events.extend(super::parse_part_events(
                     (&part_id, &part),
-                    timestamp,
+                    (timestamp, None),
                     u32::try_from(events.len())?,
                     conn.path().filter(|path| !path.is_empty()),
                     &id,
