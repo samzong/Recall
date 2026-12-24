@@ -334,62 +334,34 @@ fn roundtrip_preserves_recall_extensions_message_order_and_tokens() {
 }
 
 #[test]
-fn external_lineage_derives_topology_and_single_trajectory_session_fallback() {
-    let lineage_payload = ndjson(&[
+fn full_mode_child_trajectories_do_not_double_count_parent_prefix_tokens() {
+    let fork_with_step_id = ndjson(&[
         atif_meta(),
-        json!({"type":"session","session_id":"s-lin","session":{"final_metrics":{"total_input_tokens":900,"total_output_tokens":90}}}),
-        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-root","trajectory":{"agent":{"name":"Cursor"},"step_count":1}}),
-        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-root","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"root"}]}}),
-        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-sub","trajectory":{"parent_trajectory_id":"t-root","parent_reason":"subagent","agent":{"name":"Cursor"},"step_count":1}}),
-        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-sub","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"sub"}]}}),
-        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-fork","trajectory":{"parent_trajectory_id":"t-root","parent_reason":"fork","agent":{"name":"Cursor"},"step_count":1}}),
-        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-fork","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"fork"}]}}),
-        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-cont","trajectory":{"parent_trajectory_id":"t-root","parent_reason":"continuation","agent":{"name":"Cursor"},"step_count":1}}),
-        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-cont","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"cont"}]}}),
+        json!({"type":"session","session_id":"s-fm","session":{"final_metrics":{"total_input_tokens":1500,"total_output_tokens":15}}}),
+        json!({"type":"trajectory","session_id":"s-fm","trajectory_id":"traj-a","trajectory":{"agent":{"name":"claude-code","model":{"name":"claude-sonnet-4-5","provider":"anthropic"}},"step_count":2,"final_metrics":{"total_input_tokens":1000,"total_output_tokens":10}}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-a","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"start"}]}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-a","step":{"step_id":2,"source":"agent","content":[{"type":"text","text":"first"}],"metrics":{"input_tokens":1000,"output_tokens":10,"response_id":"r1"}}}),
+        json!({"type":"trajectory","session_id":"s-fm","trajectory_id":"traj-b","trajectory":{"parent_trajectory_id":"traj-a","parent_reason":"fork","parent_step_id":2,"agent":{"name":"claude-code","model":{"name":"claude-sonnet-4-5","provider":"anthropic"}},"step_count":4,"final_metrics":{"total_input_tokens":1500,"total_output_tokens":15}}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-b","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"start"}]}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-b","step":{"step_id":2,"source":"agent","content":[{"type":"text","text":"first"}],"metrics":{"input_tokens":1000,"output_tokens":10,"response_id":"r1"}}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-b","step":{"step_id":3,"source":"user","content":[{"type":"text","text":"forked prompt"}]}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-b","step":{"step_id":4,"source":"agent","content":[{"type":"text","text":"forked reply"}],"metrics":{"input_tokens":500,"output_tokens":5,"response_id":"r2"}}}),
+        json!({"type":"trajectory","session_id":"s-fm","trajectory_id":"traj-c","trajectory":{"parent_trajectory_id":"traj-a","parent_reason":"retry","agent":{"name":"claude-code","model":{"name":"claude-sonnet-4-5","provider":"anthropic"}},"step_count":2,"final_metrics":{"total_input_tokens":1000,"total_output_tokens":10}}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-c","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"start"}]}}),
+        json!({"type":"step","session_id":"s-fm","trajectory_id":"traj-c","step":{"step_id":2,"source":"agent","content":[{"type":"text","text":"first"}],"metrics":{"input_tokens":1000,"output_tokens":10,"response_id":"r1"}}}),
     ]);
 
     let store = Store::open_in_memory().unwrap();
     assert_eq!(
-        import_jsonl(&store, false, lineage_payload.as_bytes()).unwrap(),
-        ImportSummary { total: 4, imported: 4, skipped: 0 }
+        import_jsonl(&store, false, fork_with_step_id.as_bytes()).unwrap(),
+        ImportSummary { total: 3, imported: 3, skipped: 0 }
     );
-    assert_eq!(usage_totals(&store).total_tokens, 0);
 
-    for (tid, role, relation) in [
-        ("t-sub", Some(ThreadRole::Subagent), ParentRelation::Spawn),
-        ("t-fork", None, ParentRelation::Fork),
-        ("t-cont", None, ParentRelation::Resume),
-    ] {
-        let s = store.get_session_by_source_id("cursor", tid).unwrap().unwrap();
-        let top = store.session_topology(&s.id).unwrap();
-        assert_eq!(top.thread_role, role);
-        assert_eq!(
-            top.parents,
-            vec![ParentLink {
-                relation,
-                source: "cursor".to_owned(),
-                source_id: "t-root".to_owned()
-            }]
-        );
-    }
+    let child_b = store.get_session_by_source_id("claude-code", "traj-b").unwrap().unwrap();
+    assert_eq!(store.get_messages(&child_b.id).unwrap().len(), 4);
 
-    let single_fallback = ndjson(&[
-        atif_meta(),
-        json!({"type":"session","session_id":"s-single","session":{"final_metrics":{"total_input_tokens":500,"total_output_tokens":80,"total_cache_read_tokens":200}}}),
-        json!({"type":"trajectory","session_id":"s-single","trajectory_id":"t-only","trajectory":{"agent":{"name":"goose"},"step_count":1}}),
-        json!({"type":"step","session_id":"s-single","trajectory_id":"t-only","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"single"}]}}),
-    ]);
-
-    let single_store = Store::open_in_memory().unwrap();
-    import_jsonl(&single_store, false, single_fallback.as_bytes()).unwrap();
-    let single_tokens = usage_totals(&single_store);
-    assert_eq!(
-        (
-            single_tokens.input_tokens,
-            single_tokens.cache_read_tokens,
-            single_tokens.output_tokens,
-            single_tokens.total_tokens
-        ),
-        (300, 200, 80, 580)
-    );
+    let tokens = usage_totals(&store);
+    assert_eq!(tokens.input_tokens, 1500);
+    assert_eq!(tokens.output_tokens, 15);
+    assert_eq!(tokens.total_tokens, 1515);
 }

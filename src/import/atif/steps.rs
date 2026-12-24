@@ -10,6 +10,13 @@ use crate::atif::{
 };
 use crate::types::{Message, RawSessionEvent, RawUsageEvent, Role, TokenSource};
 
+pub(super) struct InheritedUsageFilter {
+    pub(super) is_full_mode_child: bool,
+    pub(super) skip_step_id_through: Option<u64>,
+    pub(super) parent_response_ids: HashSet<String>,
+    pub(super) in_file_trajectories: HashSet<String>,
+}
+
 pub(super) struct StepMapContext<'a> {
     pub(super) session_uuid: &'a str,
     pub(super) source: &'a str,
@@ -21,6 +28,7 @@ pub(super) struct StepMapContext<'a> {
     pub(super) steps: &'a [StepRecord],
     pub(super) started_at: i64,
     pub(super) updated_at: Option<i64>,
+    pub(super) inherited_usage: &'a InheritedUsageFilter,
 }
 
 struct UsageBuildInput<'a> {
@@ -86,6 +94,7 @@ pub(super) fn map_steps_and_metrics(
 
         if let Some(metrics) = step.metrics.as_ref()
             && step_metrics_has_tokens(metrics)
+            && !is_inherited_usage_step(ctx.trajectory_id, step, metrics, ctx.inherited_usage)
         {
             let disjoint =
                 InclusiveTokens::from_step_metrics(metrics).to_disjoint().map_err(|err| {
@@ -140,7 +149,7 @@ pub(super) fn map_steps_and_metrics(
         }
     }
 
-    if usage_events.is_empty() {
+    if usage_events.is_empty() && !ctx.inherited_usage.is_full_mode_child {
         let fallback = ctx
             .traj
             .final_metrics
@@ -181,6 +190,29 @@ pub(super) fn map_steps_and_metrics(
     }
 
     Ok((messages, usage_events, events))
+}
+
+fn is_inherited_usage_step(
+    trajectory_id: &str,
+    step: &Step,
+    metrics: &StepMetrics,
+    filter: &InheritedUsageFilter,
+) -> bool {
+    if step
+        .original_trajectory_id
+        .as_deref()
+        .is_some_and(|orig| orig != trajectory_id && filter.in_file_trajectories.contains(orig))
+    {
+        return true;
+    }
+    if !filter.is_full_mode_child {
+        return false;
+    }
+    if let Some(parent_step_id) = filter.skip_step_id_through {
+        return step.step_id <= parent_step_id;
+    }
+    non_empty(metrics.response_id.as_deref())
+        .is_some_and(|resp_id| filter.parent_response_ids.contains(&resp_id))
 }
 
 fn maybe_emit_message(

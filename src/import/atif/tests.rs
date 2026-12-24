@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 
+use crate::db::search::TimeRange;
 use crate::db::store::Store;
 use crate::import::{ImportSummary, import_jsonl, reject_archive_path};
+use crate::types::{ParentLink, ParentRelation, ThreadRole};
+use crate::usage::{UsageFilters, build_usage_report};
 
 fn ndjson(records: &[Value]) -> String {
     let mut out = String::new();
@@ -34,6 +37,14 @@ fn rejects_atif_events_and_unsupported_versions() {
             .to_string();
     let err = import_jsonl(&store, false, v1_doc.as_bytes()).unwrap_err();
     assert!(err.to_string().contains("ATIF-v1.0"), "{err}");
+
+    let top_level_v1 =
+        json!({"schema_version":"ATIF-v1.6","session_id":"s1","steps":[]}).to_string();
+    let err = import_jsonl(&store, false, top_level_v1.as_bytes()).unwrap_err();
+    assert!(
+        err.to_string().contains("ATIF-v1.6") && err.to_string().contains("ATIF-v2.0"),
+        "{err}"
+    );
     assert_eq!(store.stats().unwrap(), (0, 0));
 }
 
@@ -126,4 +137,74 @@ fn rejects_invalid_inclusive_tokens_and_structural_violations_atomically() {
         assert!(err.to_string().contains(expected), "expected '{expected}', got: {err}");
         assert_eq!(store.stats().unwrap(), (0, 0));
     }
+}
+
+#[test]
+fn external_lineage_derives_topology_and_single_trajectory_session_fallback() {
+    let lineage_payload = ndjson(&[
+        atif_meta(),
+        json!({"type":"session","session_id":"s-lin","session":{"final_metrics":{"total_input_tokens":900,"total_output_tokens":90}}}),
+        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-root","trajectory":{"agent":{"name":"Cursor"},"step_count":1}}),
+        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-root","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"root"}]}}),
+        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-sub","trajectory":{"parent_trajectory_id":"t-root","parent_reason":"subagent","agent":{"name":"Cursor"},"step_count":1}}),
+        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-sub","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"sub"}]}}),
+        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-fork","trajectory":{"parent_trajectory_id":"t-root","parent_reason":"fork","agent":{"name":"Cursor"},"step_count":1}}),
+        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-fork","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"fork"}]}}),
+        json!({"type":"trajectory","session_id":"s-lin","trajectory_id":"t-cont","trajectory":{"parent_trajectory_id":"t-root","parent_reason":"continuation","agent":{"name":"Cursor"},"step_count":1}}),
+        json!({"type":"step","session_id":"s-lin","trajectory_id":"t-cont","step":{"step_id":1,"source":"agent","content":[{"type":"text","text":"cont"}]}}),
+    ]);
+
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(
+        import_jsonl(&store, false, lineage_payload.as_bytes()).unwrap(),
+        ImportSummary { total: 4, imported: 4, skipped: 0 }
+    );
+    let report =
+        build_usage_report(&store, &UsageFilters { sources: None, time_range: TimeRange::All })
+            .unwrap();
+    assert_eq!(report.summary.tokens.total_tokens, 0);
+
+    for (tid, role, relation) in [
+        ("t-sub", Some(ThreadRole::Subagent), ParentRelation::Spawn),
+        ("t-fork", None, ParentRelation::Fork),
+        ("t-cont", None, ParentRelation::Resume),
+    ] {
+        let s = store.get_session_by_source_id("cursor", tid).unwrap().unwrap();
+        let top = store.session_topology(&s.id).unwrap();
+        assert_eq!(top.thread_role, role);
+        assert_eq!(
+            top.parents,
+            vec![ParentLink {
+                relation,
+                source: "cursor".to_owned(),
+                source_id: "t-root".to_owned()
+            }]
+        );
+    }
+
+    let single_fallback = ndjson(&[
+        atif_meta(),
+        json!({"type":"session","session_id":"s-single","session":{"final_metrics":{"total_input_tokens":500,"total_output_tokens":80,"total_cache_read_tokens":200}}}),
+        json!({"type":"trajectory","session_id":"s-single","trajectory_id":"t-only","trajectory":{"agent":{"name":"goose"},"step_count":1}}),
+        json!({"type":"step","session_id":"s-single","trajectory_id":"t-only","step":{"step_id":1,"source":"user","content":[{"type":"text","text":"single"}]}}),
+    ]);
+
+    let single_store = Store::open_in_memory().unwrap();
+    import_jsonl(&single_store, false, single_fallback.as_bytes()).unwrap();
+    let single_tokens = build_usage_report(
+        &single_store,
+        &UsageFilters { sources: None, time_range: TimeRange::All },
+    )
+    .unwrap()
+    .summary
+    .tokens;
+    assert_eq!(
+        (
+            single_tokens.input_tokens,
+            single_tokens.cache_read_tokens,
+            single_tokens.output_tokens,
+            single_tokens.total_tokens
+        ),
+        (300, 200, 80, 580)
+    );
 }

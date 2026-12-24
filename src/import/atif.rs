@@ -32,7 +32,17 @@ pub(super) fn is_atif_meta_line(line: &str) -> bool {
     if obj.get("type").and_then(Value::as_str) == Some("meta") {
         return true;
     }
-    obj.get("meta").and_then(Value::as_object).and_then(|meta| meta.get("schema_version")).is_some()
+    if obj
+        .get("meta")
+        .and_then(Value::as_object)
+        .and_then(|meta| meta.get("schema_version"))
+        .is_some()
+    {
+        return true;
+    }
+    obj.get("schema_version")
+        .and_then(Value::as_str)
+        .is_some_and(|version| version.starts_with("ATIF-"))
 }
 
 pub(super) fn import_atif_jsonl<R: BufRead>(
@@ -87,7 +97,7 @@ pub(super) fn import_atif_jsonl<R: BufRead>(
             traj,
             identity,
             traj_count,
-            &parsed.trajectory_index,
+            &parsed,
             &resolved_identities,
         )?;
         if !dry_run {
@@ -111,6 +121,11 @@ fn parse_atif_meta_header(line_no: usize, line: &str) -> Result<MetaRecord> {
         bail!("line {line_no}: ATIF meta record must be a JSON object");
     };
     let Some(meta_obj) = obj.get("meta").and_then(Value::as_object) else {
+        if let Some(version) = obj.get("schema_version").and_then(Value::as_str) {
+            bail!(
+                "line {line_no}: unsupported ATIF schema_version '{version}'. Recall import supports {ATIF_SCHEMA_VERSION} only."
+            );
+        }
         bail!("line {line_no}: ATIF meta record must contain a 'meta' object");
     };
     let Some(schema_version) = meta_obj.get("schema_version").and_then(Value::as_str) else {
@@ -151,10 +166,10 @@ fn parse_atif_meta_header(line_no: usize, line: &str) -> Result<MetaRecord> {
     Ok(meta)
 }
 
-struct ParsedAtifDocument {
-    sessions: HashMap<String, SessionRecord>,
-    trajectories: Vec<ParsedTrajectory>,
-    trajectory_index: HashMap<String, usize>,
+pub(super) struct ParsedAtifDocument {
+    pub(super) sessions: HashMap<String, SessionRecord>,
+    pub(super) trajectories: Vec<ParsedTrajectory>,
+    pub(super) trajectory_index: HashMap<String, usize>,
 }
 
 fn parse_atif_stream<R: BufRead>(first_line_no: usize, reader: R) -> Result<ParsedAtifDocument> {

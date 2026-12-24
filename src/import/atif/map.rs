@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow};
 
@@ -8,8 +8,10 @@ use crate::atif::{
 };
 use crate::types::{Message, ParentLink, Role, Session, SessionTopology, ThreadRole};
 
-use super::ParsedTrajectory;
-use super::steps::{StepMapContext, map_steps_and_metrics, non_empty, parse_opt_ts};
+use super::steps::{
+    InheritedUsageFilter, StepMapContext, map_steps_and_metrics, non_empty, parse_opt_ts,
+};
+use super::{ParsedAtifDocument, ParsedTrajectory};
 use crate::import::DecodedSession;
 
 pub(super) struct ResolvedIdentity {
@@ -83,7 +85,7 @@ pub(super) fn map_trajectory(
     parsed: &ParsedTrajectory,
     identity: &ResolvedIdentity,
     traj_count_for_session: usize,
-    trajectory_index: &HashMap<String, usize>,
+    doc: &ParsedAtifDocument,
     all_identities: &[ResolvedIdentity],
 ) -> Result<DecodedSession> {
     let traj = &parsed.record.trajectory;
@@ -101,6 +103,7 @@ pub(super) fn map_trajectory(
     let session_uuid = uuid::Uuid::new_v4().to_string();
     let started_at = resolve_started_at(meta, parent_session, parsed)?;
     let updated_at = resolve_updated_at(parent_session, parsed)?;
+    let inherited_usage = build_inherited_usage_filter(parsed, doc);
 
     let (messages, usage_events, events) = map_steps_and_metrics(&StepMapContext {
         session_uuid: &session_uuid,
@@ -113,6 +116,7 @@ pub(super) fn map_trajectory(
         steps: &parsed.steps,
         started_at,
         updated_at,
+        inherited_usage: &inherited_usage,
     })?;
 
     let title = derive_title(
@@ -131,7 +135,7 @@ pub(super) fn map_trajectory(
         session_ext.as_ref(),
         traj_ext.as_ref(),
         traj_count_for_session,
-        trajectory_index,
+        &doc.trajectory_index,
         all_identities,
     );
 
@@ -172,6 +176,65 @@ pub(super) fn map_trajectory(
     };
 
     Ok(DecodedSession { session, messages, usage_events, events, topology })
+}
+
+fn build_inherited_usage_filter(
+    parsed: &ParsedTrajectory,
+    doc: &ParsedAtifDocument,
+) -> InheritedUsageFilter {
+    let traj = &parsed.record.trajectory;
+    let in_file_trajectories: HashSet<String> = doc.trajectory_index.keys().cloned().collect();
+    let is_delta = traj.parent_steps_excluded == Some(true);
+    let in_file_parent = traj
+        .parent_trajectory_id
+        .as_deref()
+        .filter(|pid| *pid != parsed.record.trajectory_id.as_str())
+        .and_then(|pid| doc.trajectory_index.get(pid).copied());
+
+    let Some(parent_idx) = in_file_parent.filter(|_| !is_delta) else {
+        return InheritedUsageFilter {
+            is_full_mode_child: false,
+            skip_step_id_through: None,
+            parent_response_ids: HashSet::new(),
+            in_file_trajectories,
+        };
+    };
+
+    let skip_step_id_through = traj.parent_step_id;
+    let mut parent_response_ids = HashSet::new();
+    if skip_step_id_through.is_none() {
+        let mut visited = HashSet::from([parsed.record.trajectory_id.as_str()]);
+        let mut cursor = Some(parent_idx);
+        while let Some(idx) = cursor {
+            let ancestor = &doc.trajectories[idx];
+            if !visited.insert(ancestor.record.trajectory_id.as_str()) {
+                break;
+            }
+            for step_record in &ancestor.steps {
+                if let Some(response_id) = step_record
+                    .step
+                    .metrics
+                    .as_ref()
+                    .and_then(|m| non_empty(m.response_id.as_deref()))
+                {
+                    parent_response_ids.insert(response_id);
+                }
+            }
+            cursor = ancestor
+                .record
+                .trajectory
+                .parent_trajectory_id
+                .as_deref()
+                .and_then(|pid| doc.trajectory_index.get(pid).copied());
+        }
+    }
+
+    InheritedUsageFilter {
+        is_full_mode_child: true,
+        skip_step_id_through,
+        parent_response_ids,
+        in_file_trajectories,
+    }
 }
 
 fn resolve_started_at(
