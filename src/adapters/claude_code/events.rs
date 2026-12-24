@@ -12,6 +12,10 @@ pub(super) struct ClaudeContentEventContext<'a> {
     pub(super) visibility: Option<EvidenceVisibility>,
 }
 
+pub(super) fn trimmed_json_str(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
 pub(super) fn collect_claude_content_events(
     content: Option<&Value>,
     context: &ClaudeContentEventContext<'_>,
@@ -116,21 +120,93 @@ pub(super) fn claude_content_has_visible_text(content: Option<&Value>) -> bool {
     }
 }
 
+pub(super) fn collect_claude_compact_boundary(
+    row: &Value,
+    timestamp: Option<i64>,
+    source_path: &str,
+    line_index: usize,
+    events_out: &mut Vec<RawSessionEvent>,
+) {
+    let meta = row.get("compactMetadata");
+    let trigger = meta
+        .and_then(|m| trimmed_json_str(m.get("trigger")))
+        .map(|t| if t == "auto" { "limit" } else { t });
+    let before = meta.and_then(|m| {
+        ["preTokens", "tokensBefore", "tokens_before"]
+            .into_iter()
+            .find_map(|k| m.get(k).and_then(Value::as_u64))
+    });
+    let after = meta.and_then(|m| {
+        ["postTokens", "tokensAfter", "tokens_after"]
+            .into_iter()
+            .find_map(|k| m.get(k).and_then(Value::as_u64))
+    });
+    let dur = meta
+        .and_then(|m| m.get("durationMs").or_else(|| m.get("duration_ms")).and_then(Value::as_i64))
+        .filter(|&d| d >= 0);
+    let mut attrs = serde_json::Map::from_iter([("boundary".into(), Value::from("replace"))]);
+    if let Some(t) = trigger {
+        attrs.insert("trigger".into(), Value::from(t));
+    }
+    if let Some(b) = before {
+        attrs.insert("tokens_before".into(), Value::from(b));
+    }
+    if let Some(a) = after {
+        attrs.insert("tokens_after".into(), Value::from(a));
+    }
+    let mut event = session_events::EventContext {
+        event_seq: crate::adapters::sequence(events_out.len()),
+        timestamp,
+        source_path: Some(source_path.to_string()),
+        source_event_id: Some(line_index.to_string()),
+        message_seq: None,
+        parser_version: EVENT_PARSER_VERSION,
+    }
+    .event("compaction", "system");
+    event.name = Some("compact_boundary".into());
+    event.summary = trimmed_json_str(row.get("content"))
+        .map(|s| session_events::bounded_summary(s.to_string()));
+    event.is_meta = Some(true);
+    event.started_at = match (timestamp, dur) {
+        (Some(end), Some(d)) => Some(end.saturating_sub(d)),
+        (ts, _) => ts,
+    };
+    event.ended_at = dur.and(timestamp);
+    event.attrs_json = Some(Value::Object(attrs).to_string());
+    events_out.push(event);
+}
+
 pub(super) fn collect_claude_meta_event(
     content: Option<&Value>,
     role: &Role,
     timestamp: Option<i64>,
     source_path: &str,
     line_index: usize,
+    is_compact_summary: bool,
     events_out: &mut Vec<RawSessionEvent>,
 ) {
     let summary = claude_visible_content(content);
     if summary.is_empty() {
         return;
     }
+    let bounded = session_events::bounded_summary(summary);
+    if is_compact_summary
+        && let Some(prev) = events_out
+            .last_mut()
+            .filter(|e| e.kind == "compaction" && e.name.as_deref() == Some("compact_boundary"))
+    {
+        prev.summary = Some(bounded);
+        if let Some(ts) = timestamp
+            && prev.started_at.or(prev.timestamp).is_none_or(|s| ts >= s)
+        {
+            prev.ended_at = Some(prev.ended_at.map_or(ts, |c| c.max(ts)));
+        }
+        return;
+    }
     events_out.push(RawSessionEvent {
-        summary: Some(session_events::bounded_summary(summary)),
+        summary: Some(bounded),
         is_meta: Some(true),
+        attrs_json: is_compact_summary.then(|| r#"{"boundary":"replace"}"#.to_string()),
         ..session_events::EventContext {
             event_seq: crate::adapters::sequence(events_out.len()),
             timestamp,
@@ -139,7 +215,7 @@ pub(super) fn collect_claude_meta_event(
             message_seq: None,
             parser_version: EVENT_PARSER_VERSION,
         }
-        .event("message", role.as_str())
+        .event(if is_compact_summary { "compaction" } else { "message" }, role.as_str())
     });
 }
 

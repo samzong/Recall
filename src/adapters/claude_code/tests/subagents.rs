@@ -64,7 +64,7 @@ fn standalone_subagent_transcript_keeps_messages_events_and_meta_json() {
             relation: ParentRelation::Spawn,
             source: "claude-code".to_string(),
             source_id: "agent-parent123".to_string(),
-            parent_action_id: None
+            parent_action_id: Some("toolu_parent_call".to_string())
         }]
     );
     assert_eq!(raw.custom_title.as_deref(), Some("Analyze auth engine"));
@@ -328,6 +328,94 @@ fn extracts_per_turn_and_row_effort_and_preserves_across_duplicate_rows() {
     assert_eq!(parsed.usage_events[0].effort.as_deref(), Some("xhigh"));
     assert_eq!(parsed.usage_events[1].effort.as_deref(), Some("medium"));
     assert_eq!(parsed.usage_events[2].effort, None);
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn claude_code_lineage_turn_provenance_and_compaction_export_valid_atif_v2() {
+    let root = temp_claude_root("atif-v44-lineage");
+    let proj = root.join("projects").join("-tmp-repo");
+    let subs = proj.join("parent-cc-v44").join("subagents");
+    fs::create_dir_all(&subs).unwrap();
+    fs::write(
+        proj.join("parent-cc-v44.jsonl"),
+        [
+            r#"{"type":"user","sessionId":"parent-cc-v44","cwd":"/tmp/repo","timestamp":"2026-06-01T10:00:00Z","message":{"role":"user","content":"Delegate check"}}"#,
+            r#"{"type":"assistant","sessionId":"parent-cc-v44","requestId":"req-p1","timestamp":"2026-06-01T10:00:01Z","message":{"id":"msg_p1","model":"claude-opus-4-6","role":"assistant","content":[{"type":"text","text":"Spawning."},{"type":"tool_use","id":"toolu_spawn_1","name":"Agent","input":{"prompt":"Run tests"}}],"usage":{"input_tokens":50,"output_tokens":15}}}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    fs::write(
+        subs.join("agent-child-v44.meta.json"),
+        r#"{"agentType":"general","description":"Run tests","toolUseId":"toolu_spawn_1"}"#,
+    )
+    .unwrap();
+    fs::write(
+        subs.join("agent-child-v44.jsonl"),
+        [
+            r#"{"type":"user","isSidechain":true,"sessionId":"parent-cc-v44","cwd":"/tmp/repo","timestamp":"2026-06-01T10:00:02Z","message":{"role":"user","content":"Run cargo test"}}"#,
+            r#"{"type":"assistant","isSidechain":true,"sessionId":"parent-cc-v44","requestId":"req-c1","timestamp":"2026-06-01T10:00:03Z","message":{"id":"msg_c1","model":"claude-sonnet-4-6","role":"assistant","content":[{"type":"text","text":"Running tests."}],"usage":{"input_tokens":80,"output_tokens":25}}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","isSidechain":true,"sessionId":"parent-cc-v44","timestamp":"2026-06-01T10:00:10Z","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":120000,"postTokens":7500,"durationMs":1200}}"#,
+            r#"{"type":"user","isSidechain":true,"isCompactSummary":true,"sessionId":"parent-cc-v44","timestamp":"2026-06-01T10:00:11Z","message":{"role":"user","content":"Compacted prior diagnostics."}}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+
+    let mut store = setup_store();
+    for raw in scan_roots(&[SessionRoot::ConfigDir(root.clone())], "claude-code").unwrap() {
+        store =
+            crate::sync::persist_raw_session_for_conformance(store, "claude-code", raw).unwrap();
+    }
+    let mut buf = Vec::new();
+    crate::export::run_cli_with_format(
+        &store,
+        &mut buf,
+        crate::export::ExportFormat::AtifV2,
+        Some("claude-code"),
+        None,
+        Some("all"),
+        None,
+        0,
+        None,
+        crate::export::MessageMode::All,
+        false,
+        false,
+        crate::export::ExportTransform::default(),
+    )
+    .unwrap();
+    let ndjson = String::from_utf8(buf).unwrap();
+    let out_file = root.join("out.atif.jsonl");
+    fs::write(&out_file, &ndjson).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/contract_atif_v2.py");
+    let py = if cfg!(windows) { "python" } else { "python3" };
+    let status = std::process::Command::new(py).arg(&script).arg(&out_file).status().unwrap();
+    assert!(status.success());
+
+    let records: Vec<Value> = ndjson.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let child_traj = records
+        .iter()
+        .find(|r| {
+            r["type"] == "trajectory"
+                && r["trajectory"]["extensions"]["io.github.recall-org.recall"]["source_id"]
+                    == "agent-child-v44"
+        })
+        .unwrap();
+    assert_eq!(child_traj["trajectory"]["parent_action_id"], "toolu_spawn_1");
+    let tid = child_traj["trajectory_id"].as_str().unwrap();
+    let steps: Vec<&Value> =
+        records.iter().filter(|r| r["type"] == "step" && r["trajectory_id"] == tid).collect();
+    let agent = steps.iter().find(|s| s["step"]["source"] == "agent").unwrap();
+    assert_eq!(agent["step"]["model"]["name"], "claude-sonnet-4-6");
+    assert_eq!(agent["step"]["metrics"]["response_id"], "msg_c1");
+    let compact = steps.iter().find(|s| s["step"].get("compaction").is_some()).unwrap();
+    assert_eq!(compact["step"]["compaction"]["trigger"], "limit");
+    assert_eq!(compact["step"]["compaction"]["boundary"], "replace");
+    assert_eq!(compact["step"]["compaction"]["tokens_before"], 120_000);
+    assert_eq!(compact["step"]["compaction"]["tokens_after"], 7_500);
+    assert_eq!(compact["step"]["compaction"]["summary"], "Compacted prior diagnostics.");
 
     fs::remove_dir_all(&root).unwrap();
 }
