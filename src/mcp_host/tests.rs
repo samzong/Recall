@@ -1,10 +1,10 @@
 use super::{
-    Host, HostAction, HostOutput, SERVER_ARG, SERVER_NAME, add_args, looks_like_not_found,
-    read_cursor_config, remove_args, remove_cursor_config, resolve_bin, resolve_hosts,
-    run_host_command, write_cursor_config, write_cursor_config_file,
+    Host, HostAction, HostOutput, SERVER_ARG, SERVER_NAME, add_args, host_config_path_with,
+    looks_like_not_found, read_cursor_config, remove_args, remove_mcp_config, resolve_bin,
+    resolve_hosts, run_host_command, write_cursor_config_file, write_mcp_config,
 };
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn install_preserves_user_owned_server_fields() {
@@ -25,7 +25,7 @@ fn install_preserves_user_owned_server_fields() {
     )
     .unwrap();
 
-    write_cursor_config(&path, "/usr/local/bin/recall").unwrap();
+    write_mcp_config(Host::Cursor, &path, "/usr/local/bin/recall").unwrap();
 
     let parsed = read_cursor_config(&path).unwrap();
     assert_eq!(parsed["mcpServers"][SERVER_NAME]["command"], "/usr/local/bin/recall");
@@ -53,9 +53,9 @@ fn remote_server_is_never_mutated() {
     .unwrap();
     let before = fs::read_to_string(&path).unwrap();
 
-    assert!(write_cursor_config(&path, "/usr/local/bin/recall").is_err());
+    assert!(write_mcp_config(Host::Cursor, &path, "/usr/local/bin/recall").is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
-    assert!(remove_cursor_config(&path).is_err());
+    assert!(remove_mcp_config(Host::Cursor, &path).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
 }
 
@@ -81,26 +81,32 @@ fn failed_install_keeps_existing_registration() {
     let mut registered = true;
     let args = add_args(Host::Claude, "recall").unwrap();
     let action = HostAction::Install { bin: "recall".into() };
-    let error = run_host_command(Host::Claude, &args, false, &action, &mut |_, args| match args[1]
-        .as_str()
-    {
-        "add" if registered => Ok(HostOutput {
-            success: false,
-            stdout: String::new(),
-            stderr: "MCP server recall already exists".into(),
-        }),
-        "add" => Ok(HostOutput {
-            success: false,
-            stdout: String::new(),
-            stderr: "simulated transient add failure".into(),
-        }),
-        "remove" => {
-            registered = false;
-            Ok(HostOutput { success: true, stdout: String::new(), stderr: String::new() })
-        }
-        action => panic!("unexpected host action: {action}"),
-    })
-    .unwrap_err();
+    let error =
+        run_host_command(
+            Host::Claude,
+            "claude",
+            &args,
+            false,
+            &action,
+            &mut |_, args| match args[1].as_str() {
+                "add" if registered => Ok(HostOutput {
+                    success: false,
+                    stdout: String::new(),
+                    stderr: "MCP server recall already exists".into(),
+                }),
+                "add" => Ok(HostOutput {
+                    success: false,
+                    stdout: String::new(),
+                    stderr: "simulated transient add failure".into(),
+                }),
+                "remove" => {
+                    registered = false;
+                    Ok(HostOutput { success: true, stdout: String::new(), stderr: String::new() })
+                }
+                action => panic!("unexpected host action: {action}"),
+            },
+        )
+        .unwrap_err();
 
     assert!(registered, "existing registration was removed: {error}");
 }
@@ -115,7 +121,7 @@ fn resolve_bin_rejects_missing_absolute_file() {
 fn cursor_config_read_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mcp.json");
-    assert_eq!(read_cursor_config(&path).unwrap()["mcpServers"], serde_json::json!({}));
+    assert_eq!(read_cursor_config(&path).unwrap(), serde_json::json!({}));
 
     write_cursor_config_file(
         &path,
@@ -181,14 +187,20 @@ fn uninstall_propagates_unrelated_host_errors() {
         "codex: command not found",
         "Error: subcommand 'mcp' not found",
     ] {
-        let error =
-            run_host_command(Host::Codex, &args, false, &HostAction::Uninstall, &mut |_, _| {
+        let error = run_host_command(
+            Host::Codex,
+            "codex",
+            &args,
+            false,
+            &HostAction::Uninstall,
+            &mut |_, _| {
                 Ok(HostOutput { success: false, stdout: String::new(), stderr: message.into() })
-            })
-            .unwrap_err();
+            },
+        )
+        .unwrap_err();
         assert!(error.to_string().contains(message));
     }
-    run_host_command(Host::Codex, &args, false, &HostAction::Uninstall, &mut |_, _| {
+    run_host_command(Host::Codex, "codex", &args, false, &HostAction::Uninstall, &mut |_, _| {
         Ok(HostOutput {
             success: false,
             stdout: String::new(),
@@ -204,7 +216,24 @@ fn remove_args_match_host_clis() {
     assert_eq!(remove_args(Host::Codex).unwrap(), ["mcp", "remove", "recall"]);
     assert_eq!(remove_args(Host::Antigravity).unwrap(), ["mcp", "remove", "recall"]);
     assert_eq!(remove_args(Host::Grok).unwrap(), ["mcp", "remove", "--scope", "user", "recall"]);
+    assert_eq!(
+        add_args(Host::Copilot, "recall").unwrap(),
+        ["mcp", "add", "recall", "--", "recall", "mcp"]
+    );
+    assert_eq!(
+        add_args(Host::Devin, "recall").unwrap(),
+        ["mcp", "add", "--scope", "user", "recall", "--", "recall", "mcp"]
+    );
+    assert_eq!(
+        add_args(Host::Hermes, "recall").unwrap(),
+        ["mcp", "add", "recall", "--", "recall", "mcp"]
+    );
+    assert_eq!(remove_args(Host::Copilot).unwrap(), ["mcp", "remove", "recall"]);
+    assert_eq!(remove_args(Host::Devin).unwrap(), ["mcp", "remove", "--scope", "user", "recall"]);
+    assert_eq!(remove_args(Host::Hermes).unwrap(), ["mcp", "remove", "recall"]);
     assert!(remove_args(Host::Cursor).is_none());
+    assert!(remove_args(Host::OpenCode).is_none());
+    assert!(remove_args(Host::GeminiCli).is_none());
 }
 
 #[test]
@@ -238,6 +267,109 @@ fn resolve_hosts_defaults_to_all() {
 
 #[test]
 fn resolve_hosts_rejects_unknown() {
-    let error = resolve_hosts(&["pi".into()]).unwrap_err().to_string();
-    assert!(error.contains("unknown MCP host 'pi'"));
+    let error = resolve_hosts(&["unknown-host".into()]).unwrap_err().to_string();
+    assert!(error.contains("unknown MCP host 'unknown-host'"));
+}
+
+#[test]
+fn opencode_config_uses_local_schema_and_guards_remote() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.json");
+    write_cursor_config_file(
+        &path,
+        &serde_json::json!({
+            "mcp": {
+                "other": { "type": "local", "command": ["other"] },
+                SERVER_NAME: { "environment": { "RECALL_DB": "/tmp/db" } }
+            }
+        }),
+    )
+    .unwrap();
+
+    write_mcp_config(Host::OpenCode, &path, "/usr/local/bin/recall").unwrap();
+    let parsed = read_cursor_config(&path).unwrap();
+    assert_eq!(parsed["mcp"][SERVER_NAME]["type"], "local");
+    assert_eq!(
+        parsed["mcp"][SERVER_NAME]["command"],
+        serde_json::json!(["/usr/local/bin/recall", SERVER_ARG])
+    );
+    assert_eq!(parsed["mcp"][SERVER_NAME]["enabled"], true);
+    assert_eq!(parsed["mcp"][SERVER_NAME]["environment"]["RECALL_DB"], "/tmp/db");
+    assert_eq!(parsed["mcp"]["other"]["command"], serde_json::json!(["other"]));
+
+    remove_mcp_config(Host::OpenCode, &path).unwrap();
+    assert!(read_cursor_config(&path).unwrap()["mcp"].get(SERVER_NAME).is_none());
+
+    write_cursor_config_file(
+        &path,
+        &serde_json::json!({ "mcp": { SERVER_NAME: { "type": "remote", "url": "https://example.com/mcp" } } }),
+    )
+    .unwrap();
+    assert!(write_mcp_config(Host::OpenCode, &path, "/usr/local/bin/recall").is_err());
+    assert!(remove_mcp_config(Host::OpenCode, &path).is_err());
+}
+
+#[test]
+fn expanded_hosts_resolve_aliases_and_env_config_paths() {
+    let inputs: Vec<String> = [
+        "github-copilot",
+        "devin",
+        "hermes-agent",
+        "opencode",
+        "gemini",
+        "gemini-cli",
+        "kimi-code",
+        "qwen-code",
+        "kiro-cli",
+        "factory-droid",
+        "qoder-cli",
+        "pi",
+        "rx-agent",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let expected = [
+        Host::Copilot,
+        Host::Devin,
+        Host::Hermes,
+        Host::OpenCode,
+        Host::GeminiCli,
+        Host::Kimi,
+        Host::Qwen,
+        Host::Kiro,
+        Host::Droid,
+        Host::Qoder,
+        Host::Pi,
+        Host::Rx,
+    ];
+    assert_eq!(resolve_hosts(&inputs).unwrap(), expected);
+
+    let home = Path::new("/home/tester");
+    let cases = [
+        (
+            Host::OpenCode,
+            Some(("XDG_CONFIG_HOME", "/xdg")),
+            PathBuf::from("/xdg/opencode/opencode.json"),
+        ),
+        (
+            Host::GeminiCli,
+            Some(("GEMINI_CLI_HOME", "~/gem")),
+            home.join("gem/.gemini/settings.json"),
+        ),
+        (Host::Qwen, Some(("QWEN_HOME", "~/q")), home.join("q/settings.json")),
+        (Host::Kimi, None, home.join(".kimi/mcp.json")),
+        (Host::Kiro, None, home.join(".kiro/settings/mcp.json")),
+        (Host::Droid, None, home.join(".factory/mcp.json")),
+        (Host::Qoder, None, home.join(".qoder/settings.json")),
+        (Host::Pi, None, home.join(".pi/agent/mcp.json")),
+        (Host::Rx, None, home.join(".rx/mcp.json")),
+    ];
+    for (host, override_env, expected_path) in cases {
+        let actual = host_config_path_with(host, home, |key| {
+            override_env.and_then(|(k, v)| (k == key).then(|| v.to_string()))
+        })
+        .unwrap();
+        assert_eq!(actual, expected_path);
+    }
 }

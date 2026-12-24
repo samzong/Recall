@@ -174,7 +174,7 @@ enum ShareCommands {
     },
 }
 
-const MCP_AGENT_HELP: &str = "Target host: claude, codex, cursor-agent, agy, or grok. Repeat for multiple hosts. Use '*' for all.";
+const MCP_AGENT_HELP: &str = "Target host: claude, codex, cursor-agent, agy, grok, copilot, devin, hermes, opencode, gemini-cli, kimi, qwen, kiro, droid, qoder, pi, or rx. Repeat for multiple hosts. Use '*' for all.";
 
 #[derive(Subcommand)]
 enum McpCommands {

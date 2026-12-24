@@ -89,7 +89,7 @@ recall mcp install --agent codex
 
 > 用 Recall 在所有项目里找一下我们关于上传重试的讨论。引用当时决定关掉重试的原话，并注明是哪段会话。
 
-MCP 安装命令支持 `claude`、`codex`、`cursor-agent`、`agy` 和 `grok`。
+MCP 安装命令支持 `claude`、`codex`、`cursor-agent`、`agy`、`grok`、`copilot`、`devin`、`hermes`、`opencode`、`gemini-cli`、`kimi`、`qwen`、`kiro`、`droid`、`qoder`、`pi` 和 `rx`。
 还可以运行 `recall skill install`，给 Agent 安装 [Recall 使用说明](skills/recall/SKILL.md)。这一步可选，单独安装 Skill 不会注册 MCP 服务。
 
 ### 核对原始记录
