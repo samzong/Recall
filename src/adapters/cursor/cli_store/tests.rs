@@ -379,3 +379,18 @@ fn chats_dir_resolution_honors_cursor_config_override_and_xdg_fallback() {
         Some(home_chats.join("ws").join(&id_home).join("store.db"))
     );
 }
+
+#[test]
+fn cursor_env_dir_preserves_non_blank_whitespace_and_ignores_blank() {
+    assert_eq!(paths::cursor_env_dir_from(None), None);
+    assert_eq!(paths::cursor_env_dir_from(Some("".into())), None);
+    assert_eq!(paths::cursor_env_dir_from(Some(" \t\n ".into())), None);
+    assert_eq!(
+        paths::cursor_env_dir_from(Some("/tmp/cursor-dir ".into())),
+        Some(PathBuf::from("/tmp/cursor-dir "))
+    );
+    assert_eq!(
+        paths::cursor_env_dir_from(Some(" /tmp/xdg".into())),
+        Some(PathBuf::from(" /tmp/xdg"))
+    );
+}

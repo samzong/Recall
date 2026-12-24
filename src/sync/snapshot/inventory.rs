@@ -23,8 +23,13 @@ pub(super) fn inventory_stamp(path: &Path) -> std::io::Result<Option<Stamp>> {
     Ok(meta)
 }
 fn normalize_inventory_path(path: &Path) -> Option<PathBuf> {
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
     let mut missing = Vec::new();
-    let mut current = path;
+    let mut current = candidate.as_path();
     while !current.exists() {
         missing.push(current.file_name()?.to_os_string());
         current = current.parent()?;
@@ -448,6 +453,12 @@ mod tests {
         assert_eq!(
             normalize_inventory_path(&missing),
             Some(canonical.join("missing").join("chats"))
+        );
+        let cwd = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let relative = Path::new("nonexistent-cursor-dir").join("chats");
+        assert_eq!(
+            normalize_inventory_path(&relative),
+            Some(cwd.join("nonexistent-cursor-dir").join("chats"))
         );
     }
 }

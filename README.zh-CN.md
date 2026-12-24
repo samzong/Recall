@@ -122,7 +122,7 @@ Recall 可以索引、搜索和导出以下 46 个来源的会话。后续同步
 - Antigravity 桌面版（`antigravity`）的会话目录是 `~/.gemini/antigravity/brain/`。Antigravity CLI（`antigravity-cli`）使用 `~/.gemini/antigravity-cli/` 和 `~/.gemini/antigravity-acp/`。没有工作区路径的会话只能在全局搜索中找到。
 - Cherry Studio（`cherry-studio`）把 Claude Agent 会话保存在数据目录下的 `Data/Agents/.claude/projects`。Recall 跳过普通聊天和其他运行时的会话。便携安装可设置 `CHERRY_STUDIO_DATA_DIR`。默认数据目录在 macOS 上是 `~/Library/Application Support/CherryStudio`，Linux 上是 `${XDG_CONFIG_HOME:-~/.config}/CherryStudio`，Windows 上是 `%APPDATA%\CherryStudio`。
 - CodeWhale 的会话来自 `~/.codewhale/sessions` 和旧版 DeepSeek-TUI 的 `~/.deepseek/sessions`。有重复时优先用 CodeWhale 的副本。将 `CODEWHALE_HOME` 设为绝对路径后，Recall 不再查找旧目录。
-- Cursor CLI 对话默认读取 `~/.cursor/chats`，设置 `XDG_CONFIG_HOME` 时也会读取 `$XDG_CONFIG_HOME/cursor/chats`。设置 `CURSOR_CONFIG_DIR` 时只读取该目录下的 `chats`，目录不存在则产出空扫描结果。
+- Cursor CLI 对话默认读取 `~/.cursor/chats`，设置 `XDG_CONFIG_HOME` 时也会读取 `$XDG_CONFIG_HOME/cursor/chats`；同一会话在两处重复时优先用 `XDG_CONFIG_HOME` 里的副本。设置 `CURSOR_CONFIG_DIR` 时只读取 `$CURSOR_CONFIG_DIR/chats`，目录不存在则产出空扫描结果。
 - Recall 跳过 Grok 的 `subagent` 和 `subagent_resume` 会话。
 - Hermes Agent（`hermes-agent`）从 `$HERMES_HOME`（Unix 默认 `~/.hermes`，Windows 默认 `%LOCALAPPDATA%\hermes`，并拼接 `HERMES_DATA_DIR_SUFFIX`）下的 `state.db` 以及 `profiles/<name>/state.db` 中每个未删除的命名 profile 读取会话。Recall 跳过 `source = 'tool'` 会话。命名 profile 续聊使用 `hermes -p <name> --resume <id>`。
 - Mistral Vibe 使用 `$VIBE_HOME/logs/session`，默认是 `~/.vibe/logs/session`。Recall 同时读取旧版目录和统一存储。

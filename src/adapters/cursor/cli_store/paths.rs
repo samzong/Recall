@@ -1,17 +1,28 @@
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
 use tracing::debug;
 
-use crate::adapters::paths::env_path_dir;
-
 pub(crate) fn chats_dir_candidates() -> anyhow::Result<Vec<PathBuf>> {
     resolve_chats_dir_candidates_from(
-        env_path_dir("CURSOR_CONFIG_DIR"),
-        env_path_dir("XDG_CONFIG_HOME"),
+        cursor_env_dir("CURSOR_CONFIG_DIR"),
+        cursor_env_dir("XDG_CONFIG_HOME"),
         crate::dirs::home_dir(),
     )
+}
+
+fn cursor_env_dir(name: &str) -> Option<PathBuf> {
+    cursor_env_dir_from(std::env::var_os(name))
+}
+
+pub(super) fn cursor_env_dir_from(raw: Option<OsString>) -> Option<PathBuf> {
+    let raw = raw?;
+    if raw.to_string_lossy().trim().is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(raw))
 }
 
 pub(super) fn resolve_chats_dir_candidates_from(
