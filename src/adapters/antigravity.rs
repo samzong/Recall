@@ -148,7 +148,7 @@ pub(super) fn scan_for_sync_data(
                         .get(&entry.session_id)
                         .is_some_and(|old| old.directory.as_ref() != Some(directory)),
                     None if last_workspaces.contains_key(&entry.session_id)
-                        && (!context.is_usage_only() || include_events || db_path.is_some()) =>
+                        && (!context.is_usage_only() || include_events) =>
                     {
                         context
                             .session_meta()

@@ -1266,54 +1266,50 @@ fn last_conversations_recovers_missing_workspace_and_respects_precedence_and_amb
     assert_eq!(dir_of(cid_ambiguous), None);
     assert_eq!(dir_of(cid_alias), canonical_alias.to_str());
 
-    let snap_mtime = antigravity_snapshot(
-        collect_antigravity_scan_data(&root)
+    let scan_existing = |db_path: Option<&Path>, directory: Option<&str>, usage_only: bool| {
+        let entry = collect_antigravity_scan_data(&root)
             .entries
-            .iter()
+            .into_iter()
             .find(|entry| entry.session_id == cid_fallback)
-            .unwrap(),
-        None,
-    )
-    .unwrap()
-    .effective_mtime_ms();
-
-    let mut existing = existing_session("antigravity-cli", cid_fallback, snap_mtime, 1);
-    existing.directory = None;
-    store.insert_session(&existing).unwrap();
-    seed_empty_usage_state(
-        &store,
-        "antigravity-cli",
-        cid_fallback,
-        usage::USAGE_PARSER_VERSION,
-        Some(snap_mtime),
-    );
-
-    let usage_without_db = scan_for_sync_impl(
-        &root,
-        AntigravityAdapter::Cli,
-        &AdapterSyncContext::from_store_for_test(&store, "antigravity-cli")
+            .unwrap();
+        let mtime = antigravity_snapshot(&entry, db_path).unwrap().effective_mtime_ms();
+        let seeded = setup_store();
+        let mut existing = existing_session("antigravity-cli", cid_fallback, mtime, 1);
+        existing.directory = directory.map(str::to_string);
+        seeded.insert_session(&existing).unwrap();
+        seed_empty_usage_state(
+            &seeded,
+            "antigravity-cli",
+            cid_fallback,
+            usage::USAGE_PARSER_VERSION,
+            Some(mtime),
+        );
+        let ctx = AdapterSyncContext::from_store_for_test(&seeded, "antigravity-cli")
             .unwrap()
-            .with_usage_only(true)
-            .restricted_to(cid_fallback),
-        None,
-        false,
-    )
-    .unwrap();
+            .with_usage_only(usage_only)
+            .restricted_to(cid_fallback);
+        scan_for_sync_impl(&root, AntigravityAdapter::Cli, &ctx, None, false).unwrap()
+    };
+
+    let usage_without_db = scan_existing(None, None, true);
     assert!(usage_without_db.sessions.is_empty());
     assert_eq!(usage_without_db.stats.skipped_sessions, 1);
 
-    let backfilled = scan_for_sync_impl(
-        &root,
-        AntigravityAdapter::Cli,
-        &AdapterSyncContext::from_store_for_test(&store, "antigravity-cli")
-            .unwrap()
-            .restricted_to(cid_fallback),
-        None,
-        false,
-    )
-    .unwrap();
+    let corrupt_db = root.join("conversations").join(format!("{cid_fallback}.db"));
+    fs::create_dir_all(corrupt_db.parent().unwrap()).unwrap();
+    fs::write(&corrupt_db, b"not sqlite").unwrap();
+    let usage_with_corrupt_db = scan_existing(Some(&corrupt_db), None, true);
+    assert!(usage_with_corrupt_db.sessions.is_empty());
+    assert_eq!(usage_with_corrupt_db.stats.skipped_sessions, 1);
+    fs::remove_file(&corrupt_db).unwrap();
+
+    let backfilled = scan_existing(None, None, false);
     assert_eq!(backfilled.sessions.len(), 1);
     assert_eq!(backfilled.sessions[0].directory.as_deref(), Some("/work/from-cache"));
+
+    let stable = scan_existing(None, Some("/work/from-db"), false);
+    assert!(stable.sessions.is_empty());
+    assert_eq!(stable.stats.skipped_sessions, 1);
 
     #[cfg(not(windows))]
     {
@@ -1332,29 +1328,6 @@ fn last_conversations_recovers_missing_workspace_and_respects_precedence_and_amb
             !load_last_conversations_workspace_map(&unix_backslash).unwrap().contains_key(cid_bs)
         );
     }
-
-    let store_with_dir = setup_store();
-    existing.directory = Some("/work/from-db".to_string());
-    store_with_dir.insert_session(&existing).unwrap();
-    seed_empty_usage_state(
-        &store_with_dir,
-        "antigravity-cli",
-        cid_fallback,
-        usage::USAGE_PARSER_VERSION,
-        Some(snap_mtime),
-    );
-    let stable = scan_for_sync_impl(
-        &root,
-        AntigravityAdapter::Cli,
-        &AdapterSyncContext::from_store_for_test(&store_with_dir, "antigravity-cli")
-            .unwrap()
-            .restricted_to(cid_fallback),
-        None,
-        false,
-    )
-    .unwrap();
-    assert!(stable.sessions.is_empty());
-    assert_eq!(stable.stats.skipped_sessions, 1);
 
     fs::remove_dir_all(&root).unwrap();
 }
