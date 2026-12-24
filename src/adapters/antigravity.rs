@@ -359,7 +359,9 @@ pub(super) fn load_history_workspace_map(path: &Path) -> anyhow::Result<HashMap<
 }
 
 fn normalize_workspace_key(dir: &str) -> PathBuf {
-    if let Ok(canonical) = fs::canonicalize(dir) {
+    if Path::new(dir).is_absolute()
+        && let Ok(canonical) = fs::canonicalize(dir)
+    {
         return canonical;
     }
     #[cfg(windows)]
@@ -389,7 +391,6 @@ pub(super) fn load_last_conversations_workspace_map(
     };
     let mut resolved: HashMap<String, Option<(String, PathBuf)>> = HashMap::new();
     for (dir, id_value) in entries {
-        let dir = dir.trim();
         let Some(conversation_id) = id_value.as_str().map(str::trim) else {
             continue;
         };
@@ -399,19 +400,19 @@ pub(super) fn load_last_conversations_workspace_map(
         let norm = normalize_workspace_key(dir);
         match resolved.get_mut(conversation_id) {
             None => {
-                resolved.insert(conversation_id.to_string(), Some((dir.to_string(), norm)));
+                resolved.insert(conversation_id.to_string(), Some((dir.clone(), norm)));
             }
             Some(slot) => {
                 let clear = if let Some((existing_dir, existing_norm)) = slot.as_ref() {
                     if *existing_norm == norm {
                         let norm_str = norm.to_string_lossy();
-                        let prefer_new = (dir == norm_str.as_ref()
+                        let prefer_new = (dir.as_str() == norm_str.as_ref()
                             && existing_dir.as_str() != norm_str.as_ref())
-                            || (dir != norm_str.as_ref()
+                            || (dir.as_str() != norm_str.as_ref()
                                 && existing_dir.as_str() != norm_str.as_ref()
-                                && dir < existing_dir.as_str());
+                                && dir.as_str() < existing_dir.as_str());
                         if prefer_new {
-                            *slot = Some((dir.to_string(), norm));
+                            *slot = Some((dir.clone(), norm));
                         }
                         false
                     } else {

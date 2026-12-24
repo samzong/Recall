@@ -1311,6 +1311,23 @@ fn last_conversations_recovers_missing_workspace_and_respects_precedence_and_amb
     assert!(stable.sessions.is_empty());
     assert_eq!(stable.stats.skipped_sessions, 1);
 
+    let raw_keys = root.join("cache").join("raw_keys.json");
+    let cid_space = "55555555-5555-4555-8555-555555555555";
+    let cid_ambig_space = "77777777-7777-4777-8777-777777777777";
+    fs::write(
+        &raw_keys,
+        serde_json::json!({
+            "/nonexistent/proj ": cid_space,
+            "/nonexistent/dup": cid_ambig_space,
+            "/nonexistent/dup ": cid_ambig_space,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let raw_map = load_last_conversations_workspace_map(&raw_keys).unwrap();
+    assert_eq!(raw_map.get(cid_space).map(String::as_str), Some("/nonexistent/proj "));
+    assert!(!raw_map.contains_key(cid_ambig_space));
+
     #[cfg(not(windows))]
     {
         let unix_backslash = root.join("cache").join("unix_backslash.json");
