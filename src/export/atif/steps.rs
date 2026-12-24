@@ -229,6 +229,7 @@ fn uses_pre_push_event_anchor(source: &str) -> bool {
             | "antigravity"
             | "antigravity-cli"
             | "copilot-chat"
+            | "kiro-cli"
     )
 }
 
