@@ -23,15 +23,17 @@ mod sync;
 #[path = "opencode_v2.rs"]
 mod v2;
 
+use atif_meta as am;
+
 #[cfg(test)]
 use sync::scan_for_sync_conn_with_options;
 pub(crate) use sync::{scan_for_sync_conn, scan_for_sync_output_with_options};
 
 const MAX_SQL_VARS_PER_BATCH: usize = 900;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 2;
-event_version!(8, pub(crate));
-pub(crate) const METADATA_PARSER_VERSION: u32 = 2;
-const NATIVE_METADATA_PARSER_VERSION: u32 = 3;
+event_version!(9, pub(crate));
+pub(crate) const METADATA_PARSER_VERSION: u32 = 3;
+const NATIVE_METADATA_PARSER_VERSION: u32 = 4;
 const PARSED_PART_FILTER_SQL: &str = "
     json_valid(m.data)
     AND json_valid(p.data)
@@ -69,7 +71,7 @@ impl ScanOptions {
 
     fn metadata_parser_version(self, native_v2: bool) -> u32 {
         if self.native_topology && native_v2 {
-            4
+            NATIVE_METADATA_PARSER_VERSION + 1
         } else if self.native_topology {
             NATIVE_METADATA_PARSER_VERSION
         } else {
@@ -310,6 +312,55 @@ fn normalize_opencode_ts(value: i64) -> i64 {
     }
 }
 
+const START_TS: &[&str] =
+    &["/time/start", "/time/ran", "/time/created", "/startedAt", "/startTime"];
+const END_TS: &[&str] = &["/time/end", "/time/completed", "/endedAt", "/endTime"];
+const SPAWN_PTRS: &str = "/state/metadata/sessionID /state/metadata/sessionId /state/metadata/session_id /state/metadata/childSessionID /state/metadata/childSessionId /metadata/sessionID /metadata/sessionId /result/sessionID /result/sessionId";
+
+pub(super) fn opencode_json_ts(v: &Value) -> Option<i64> {
+    let f = |n: f64| format!("{:.0}", n.trunc()).parse().ok().map(normalize_opencode_ts);
+    v.as_i64()
+        .map(normalize_opencode_ts)
+        .or_else(|| v.as_f64().and_then(f))
+        .or_else(|| v.as_str().and_then(parse_opencode_text_millis))
+}
+
+fn raw_value_len(value: &Value) -> usize {
+    value.as_str().map_or_else(|| value.to_string().len(), str::len)
+}
+
+pub(super) fn find_spawn_call_id(part: &Value, child_id: &str) -> Option<String> {
+    let linked = SPAWN_PTRS.split(' ').find_map(|p| am::non_empty(part.pointer(p)));
+    (linked.as_deref() == Some(child_id))
+        .then(|| am::first_str(&[Some(part)], &["/callID", "/toolCallId", "/id"]))
+        .flatten()
+}
+
+fn lookup_legacy_parent_action(conn: &Connection, parent: &str, child: &str) -> Option<String> {
+    let sql = "SELECT p.data FROM message m JOIN part p ON p.message_id = m.id
+        WHERE m.session_id = ?1 AND json_valid(p.data)
+          AND json_extract(p.data, '$.type') IN ('tool', 'tool-invocation', 'tool-result')
+        ORDER BY m.time_created, p.id";
+    let mut stmt = conn.prepare(sql).ok()?;
+    let rows = stmt.query_map([parent], |r| r.get::<_, String>(0)).ok()?;
+    rows.flatten().find_map(|raw| {
+        serde_json::from_str::<Value>(&raw).ok().and_then(|p| find_spawn_call_id(&p, child))
+    })
+}
+
+fn apply_result_meta(
+    ev: &mut RawSessionEvent,
+    srcs: &[Option<&Value>],
+    out: Option<&Value>,
+    fail: bool,
+) {
+    let all = [srcs, &[out]].concat();
+    ev.exit_code = am::extract_exit_code(&all, ev.summary.as_deref());
+    let fb = ev.summary.clone();
+    am::apply_error(ev, srcs, fail, fb.as_deref());
+    am::apply_truncation(ev, &all, out.map(raw_value_len));
+}
+
 fn scan_session_messages(
     conn: &Connection,
     sessions: Vec<SessionRow>,
@@ -330,12 +381,13 @@ fn scan_session_messages(
     let mut session_messages: HashMap<String, Vec<RawMessage>> = HashMap::new();
     let mut session_usage_events: HashMap<String, Vec<RawUsageEvent>> = HashMap::new();
     let mut session_events: HashMap<String, Vec<RawSessionEvent>> = HashMap::new();
+    let mut message_seqs: HashMap<(String, String), u32> = HashMap::new();
 
     for chunk in session_ids.chunks(MAX_SQL_VARS_PER_BATCH) {
-        load_message_chunk(conn, chunk, &mut session_messages, options)?;
-        load_usage_chunk(conn, chunk, &mut session_usage_events, options)?;
+        load_message_chunk(conn, chunk, &mut session_messages, &mut message_seqs, options)?;
+        load_usage_chunk(conn, chunk, &mut session_usage_events, &message_seqs, options)?;
         if include_events {
-            load_event_chunk(conn, chunk, &mut session_events, options)?;
+            load_event_chunk(conn, chunk, &mut session_events, &message_seqs, options)?;
         }
     }
     for chunk in v2_ids.chunks(MAX_SQL_VARS_PER_BATCH) {
@@ -350,6 +402,7 @@ fn scan_session_messages(
             session_events.entry(sid).or_default().extend(items);
         }
     }
+    let has_legacy = crate::adapters::sqlite_has_table(conn, "part")?;
 
     let mut raw_sessions = Vec::new();
     for session in sessions {
@@ -394,13 +447,13 @@ fn scan_session_messages(
         raw.custom_title =
             session.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
         if let Some(id) = parent {
+            let parent_action_id =
+                has_legacy.then(|| lookup_legacy_parent_action(conn, id, &raw.source_id)).flatten();
             raw.thread_role = Some(ThreadRole::Subagent);
-            raw.parent_links.push(ParentLink {
-                relation: ParentRelation::Spawn,
-                source: "opencode".into(),
-                source_id: id.into(),
-                parent_action_id: None,
-            });
+            raw.parent_links.push(
+                ParentLink::new(ParentRelation::Spawn, "opencode", id)
+                    .with_parent_action_id(parent_action_id),
+            );
         }
         raw.metadata_parser_version = Some(options.metadata_parser_version(session.v2));
         raw.refresh_session_on_metadata_backfill = true;
@@ -418,6 +471,7 @@ fn load_event_chunk(
     conn: &Connection,
     session_ids: &[String],
     session_events: &mut HashMap<String, Vec<RawSessionEvent>>,
+    message_seqs: &HashMap<(String, String), u32>,
     options: ScanOptions,
 ) -> anyhow::Result<()> {
     let placeholders = std::iter::repeat_n("?", session_ids.len()).collect::<Vec<_>>().join(", ");
@@ -428,8 +482,10 @@ fn load_event_chunk(
          WHERE m.session_id IN ({placeholders})
            AND json_valid(m.data)
            AND json_valid(p.data)
-           AND json_extract(m.data, '$.role') = 'assistant'
-           AND json_extract(p.data, '$.type') IN ('tool-invocation', 'tool-result', 'tool', 'patch')
+           AND ((json_extract(m.data, '$.role') = 'assistant'
+                 AND json_extract(p.data, '$.type') IN ('tool-invocation', 'tool-result', 'tool', 'patch', 'compaction'))
+             OR (json_extract(m.data, '$.role') = 'user'
+                 AND json_extract(p.data, '$.type') = 'compaction'))
          ORDER BY m.time_created, p.id"
     );
 
@@ -454,13 +510,14 @@ fn load_event_chunk(
             .pointer("/path/cwd")
             .and_then(Value::as_str)
             .filter(|cwd| !cwd.trim().is_empty());
+        let message_seq = message_seqs.get(&(session_id.clone(), message_id.clone())).copied();
         let events = session_events.entry(session_id).or_default();
         let Ok(part) = serde_json::from_str::<Value>(&part_data) else {
             continue;
         };
         let part_events = parse_part_events(
             (&part_id, &part),
-            timestamp,
+            (timestamp, message_seq),
             u32::try_from(events.len())?,
             conn.path().filter(|path| !path.is_empty()),
             &message_id,
@@ -475,7 +532,7 @@ fn load_event_chunk(
 
 fn parse_part_events(
     (part_id, part): (&str, &Value),
-    timestamp: Option<i64>,
+    (timestamp, message_seq): (Option<i64>, Option<u32>),
     event_seq: u32,
     source_path: Option<&str>,
     message_id: &str,
@@ -487,23 +544,39 @@ fn parse_part_events(
         timestamp,
         source_path: source_path.map(str::to_string),
         source_event_id: Some(source_event_id),
-        message_seq: None,
+        message_seq,
         parser_version: EVENT_PARSER_VERSION,
     };
     let kind = part["type"].as_str();
     let mut parsed = match kind {
         Some("tool-invocation") => {
             let name = part.get("toolName").and_then(Value::as_str).unwrap_or("tool").to_string();
-            vec![events::tool_call_event(
+            let mut event = events::tool_call_event(
                 context(event_seq, part_id.to_string()),
                 name,
                 part.get("input"),
-            )]
+            );
+            event.started_at =
+                am::first_ts(&[Some(part)], START_TS, opencode_json_ts).or(timestamp);
+            vec![event]
         }
         Some("tool-result") => {
             let name = part.get("toolName").and_then(Value::as_str).map(String::from);
-            let summary = part.get("result").map(events::value_summary);
-            vec![events::tool_result_event(context(event_seq, part_id.to_string()), name, summary)]
+            let result = part.get("result");
+            let mut event = events::tool_result_event(
+                context(event_seq, part_id.to_string()),
+                name,
+                result.map(events::value_summary),
+            );
+            let failed = part.get("isError").and_then(Value::as_bool).unwrap_or(false)
+                || part.get("error").is_some();
+            if failed {
+                event.status = Some("error".into());
+            }
+            event.started_at = am::first_ts(&[Some(part)], START_TS, opencode_json_ts);
+            event.ended_at = am::first_ts(&[Some(part)], END_TS, opencode_json_ts).or(timestamp);
+            apply_result_meta(&mut event, &[Some(part)], result, failed);
+            vec![event]
         }
         Some("tool") => {
             let name = opencode_tool_name(part);
@@ -515,13 +588,18 @@ fn parse_part_events(
                 Some("error") => Some("error"),
                 _ => None,
             };
+            let srcs = [Some(state), Some(part)];
+            let started_at = am::first_ts(&srcs, START_TS, opencode_json_ts).or(timestamp);
+            let ended_at = am::first_ts(&srcs, END_TS, opencode_json_ts);
             let mut part_events = Vec::new();
             if let Some(input) = state.get("input") {
-                part_events.push(events::tool_call_event(
+                let mut call = events::tool_call_event(
                     context(event_seq, format!("{part_id}:input")),
                     name.clone(),
                     Some(input),
-                ));
+                );
+                (call.started_at, call.ended_at) = (started_at, ended_at);
+                part_events.push(call);
             }
             let output = state.get("output").or_else(|| state.get("error"));
             if output.is_some() || status.is_some() {
@@ -533,10 +611,17 @@ fn parse_part_events(
                     Some(name),
                     output.map(events::value_summary),
                 );
-                event.status = status.map(str::to_string);
+                (event.status, event.started_at, event.ended_at) =
+                    (status.map(str::to_string), started_at, ended_at);
+                apply_result_meta(&mut event, &srcs, output, status == Some("error"));
                 part_events.push(event);
             }
             part_events
+        }
+        Some("compaction") => {
+            let mut ctx = context(event_seq, part_id.to_string());
+            ctx.message_seq = None;
+            vec![am::build_compaction(part, ctx, None, opencode_json_ts)]
         }
         Some("patch") => {
             let files = patch_files(part)
@@ -565,12 +650,14 @@ fn parse_part_events(
     }
     .and_then(Value::as_str)
     .filter(|id| !id.trim().is_empty());
-    let mut attrs = Some(
-        serde_json::json!({"part_id":part_id,"message_id":message_id,"part":part}).to_string(),
-    );
+    let mut attrs = (kind != Some("compaction")).then(|| {
+        serde_json::json!({"part_id":part_id,"message_id":message_id,"part":part}).to_string()
+    });
     let len = parsed.len();
     for (i, event) in parsed.iter_mut().enumerate() {
-        event.attrs_json = if i + 1 == len { attrs.take() } else { attrs.clone() };
+        if attrs.is_some() {
+            event.attrs_json = if i + 1 == len { attrs.take() } else { attrs.clone() };
+        }
         event.tool_call_id = call_id.map(str::to_string);
         match event.actor.as_str() {
             "tool" if options.zcode_tools => observe_zcode_file(event, part),
@@ -653,12 +740,13 @@ fn load_message_chunk(
     conn: &Connection,
     session_ids: &[String],
     session_messages: &mut HashMap<String, Vec<RawMessage>>,
+    message_seqs: &mut HashMap<(String, String), u32>,
     options: ScanOptions,
 ) -> anyhow::Result<()> {
     let placeholders = std::iter::repeat_n("?", session_ids.len()).collect::<Vec<_>>().join(", ");
     let transcript_sql = options.transcript_sql();
     let sql = format!(
-        "SELECT m.session_id, json_extract(m.data, '$.role') AS role, p.data, m.time_created
+        "SELECT m.session_id, CAST(m.id AS TEXT), m.data, p.data, m.time_created
          FROM message m
          JOIN part p ON p.message_id = m.id
          WHERE m.session_id IN ({placeholders})
@@ -669,30 +757,44 @@ fn load_message_chunk(
 
     let mut stmt = conn.prepare(&sql)?;
     let msg_rows = stmt.query_map(params_from_iter(session_ids.iter()), |row| {
-        let session_id: String = row.get(0)?;
-        let role: Option<String> = row.get(1)?;
-        let part_data: String = row.get(2)?;
-        let timestamp = sqlite_millis(row, 3)?;
-        Ok((session_id, role, part_data, timestamp))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            sqlite_millis(row, 4)?,
+        ))
     })?;
     let mut msg_rows = msg_rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    msg_rows.sort_by_key(|row| row.3);
+    msg_rows.sort_by_key(|row| row.4);
 
     for row in msg_rows {
-        let (session_id, role_str, part_data, timestamp) = row;
-        let Some(role) = parse_role(role_str.as_deref()) else {
+        let (session_id, message_id, message_data, part_data, timestamp) = row;
+        let Ok(msg_json) = serde_json::from_str::<Value>(&message_data) else {
             continue;
         };
-        let Some(content) = parse_part_content(&part_data) else {
+        let Some(role) = parse_role(msg_json.get("role").and_then(Value::as_str)) else {
             continue;
         };
-
-        session_messages.entry(session_id).or_default().push(RawMessage {
-            role,
-            content,
-            timestamp,
-            ..Default::default()
-        });
+        let Ok(part_json) = serde_json::from_str::<Value>(&part_data) else {
+            continue;
+        };
+        let Some(content) = parse_part_value(&part_json) else {
+            continue;
+        };
+        let srcs = [Some(&msg_json), Some(&part_json)];
+        let response_id = am::first_str(&srcs, &["/responseId", "/responseID", "/id"])
+            .or_else(|| (!message_id.trim().is_empty()).then(|| message_id.trim().to_string()));
+        let model = am::first_str(&srcs, &["/modelID", "/model/id", "/model"]);
+        let flag = |v: &Value, k| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let cmp = flag(&msg_json, "summary")
+            || flag(&msg_json, "isCompaction")
+            || flag(&part_json, "isCompaction");
+        let mut raw = RawMessage { role, content, timestamp, ..Default::default() };
+        am::apply_msg_meta(&mut raw, &srcs, response_id, model, cmp);
+        let msgs = session_messages.entry(session_id.clone()).or_default();
+        message_seqs.insert((session_id, message_id), u32::try_from(msgs.len())?);
+        msgs.push(raw);
     }
 
     Ok(())
@@ -702,6 +804,7 @@ fn load_usage_chunk(
     conn: &Connection,
     session_ids: &[String],
     session_usage_events: &mut HashMap<String, Vec<RawUsageEvent>>,
+    message_seqs: &HashMap<(String, String), u32>,
     options: ScanOptions,
 ) -> anyhow::Result<()> {
     let placeholders = std::iter::repeat_n("?", session_ids.len()).collect::<Vec<_>>().join(", ");
@@ -731,10 +834,12 @@ fn load_usage_chunk(
 
     for row in rows {
         let (message_id, session_id, data, timestamp) = row;
+        let msg_seq = message_seqs.get(&(session_id.clone(), message_id.clone())).copied();
         let events = session_usage_events.entry(session_id).or_default();
-        if let Some(event) =
+        if let Some(mut event) =
             parse_usage_event(&message_id, &data, timestamp, u32::try_from(events.len())?)
         {
+            event.message_seq = msg_seq;
             events.push(event);
         }
     }
@@ -836,8 +941,7 @@ fn parse_role(role: Option<&str>) -> Option<Role> {
     }
 }
 
-fn parse_part_content(part_data: &str) -> Option<String> {
-    let part: Value = serde_json::from_str(part_data).ok()?;
+fn parse_part_value(part: &Value) -> Option<String> {
     let part_type = part.get("type").and_then(|t| t.as_str()).unwrap_or("");
 
     match part_type {
@@ -1255,7 +1359,7 @@ mod tests {
         insert_session_with_message(&conn, "s", 200, 100, "old body");
         let mut old =
             scan_with_options(&conn, true, ScanOptions::OPENCODE_NATIVE).unwrap().pop().unwrap();
-        old.metadata_parser_version = Some(3);
+        old.metadata_parser_version = Some(NATIVE_METADATA_PARSER_VERSION);
         let store =
             crate::sync::persist_raw_session_for_conformance(setup_store(), "opencode", old)
                 .unwrap();
@@ -1271,7 +1375,7 @@ mod tests {
         .unwrap();
         assert_eq!(result.sessions.len(), 1);
         let raw = result.sessions.pop().unwrap();
-        assert_eq!(raw.metadata_parser_version, Some(4));
+        assert_eq!(raw.metadata_parser_version, Some(NATIVE_METADATA_PARSER_VERSION + 1));
         assert_eq!(
             raw.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
             vec!["old body", "new body"]
@@ -1419,7 +1523,7 @@ mod tests {
             assert_eq!(sessions.len(), 6);
             for raw in sessions {
                 assert_eq!(raw.messages[0].content, raw.source_id);
-                assert_eq!(raw.metadata_parser_version, Some(3));
+                assert_eq!(raw.metadata_parser_version, Some(NATIVE_METADATA_PARSER_VERSION));
                 let parent = match raw.source_id.as_str() {
                     "child" => Some("root"),
                     "orphan" => Some("not-indexed"),
@@ -1451,7 +1555,7 @@ mod tests {
         insert_session_with_message(&conn, "child", 200, 100, "unchanged body");
         conn.execute("UPDATE session SET parent_id='not-indexed' WHERE id='child'", []).unwrap();
         let old = scan(&conn, true).unwrap().pop().unwrap();
-        assert_eq!(old.metadata_parser_version, Some(2));
+        assert_eq!(old.metadata_parser_version, Some(METADATA_PARSER_VERSION));
         let store =
             crate::sync::persist_raw_session_for_conformance(setup_store(), "opencode", old)
                 .unwrap();
@@ -1467,7 +1571,7 @@ mod tests {
         assert_eq!(result.sessions.len(), 1);
         let fresh = result.sessions.pop().unwrap();
         assert!(fresh.refresh_session_on_metadata_backfill);
-        assert_eq!(fresh.metadata_parser_version, Some(3));
+        assert_eq!(fresh.metadata_parser_version, Some(NATIVE_METADATA_PARSER_VERSION));
         assert_eq!(fresh.parent_links[0].source_id, "not-indexed");
         let store =
             crate::sync::persist_raw_session_for_conformance(store, "opencode", fresh).unwrap();
@@ -1509,7 +1613,7 @@ mod tests {
             for raw in full.iter().chain(first.sessions.iter()) {
                 assert_eq!(raw.source_id, "same-native-id");
                 assert_eq!(raw.messages[0].content, "same body");
-                assert_eq!(raw.metadata_parser_version, Some(2));
+                assert_eq!(raw.metadata_parser_version, Some(METADATA_PARSER_VERSION));
                 assert_eq!(raw.thread_role, None);
                 assert!(raw.parent_links.is_empty());
             }
@@ -2116,7 +2220,7 @@ mod tests {
         let shell = serde_json::json!({"type":"tool","tool":"bash","callID":"shell-1","state":{"status":"running","input":{"command":"git restore -- src/lib.rs","workdir":"nested"}}});
         let parsed = parse_part_events(
             ("shell-part", &shell),
-            None,
+            (None, None),
             0,
             conn.path(),
             "message",
@@ -2132,5 +2236,68 @@ mod tests {
         assert_eq!(observation.source_event_id.as_deref(), Some(part_ids[4].as_str()));
         drop(conn);
         drop(std::fs::remove_file(path));
+    }
+
+    #[test]
+    fn opencode_legacy_v44_atif_v2_conformance() {
+        use crate::export::{ExportFormat, ExportTransform, MessageMode, run_cli_with_format};
+        use crate::sync::persist_raw_session_for_conformance as persist;
+
+        let conn = Connection::open_in_memory().unwrap();
+        let (big, err600) = ("O".repeat(5000), "E".repeat(600));
+        conn.execute_batch(&format!(
+            "CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, directory TEXT, parent_id TEXT, time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT, time_created INTEGER);
+             CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, data TEXT);
+             INSERT INTO session VALUES ('oc-p','P','/repo',NULL,1760400000000,1760400010000),('oc-c','C','/repo','oc-p',1760400002000,1760400020000);
+             INSERT INTO message VALUES ('mp1','oc-p','{{\"role\":\"assistant\",\"modelID\":\"claude-sonnet-4\"}}',1760400001000),
+               ('mc1','oc-c','{{\"role\":\"assistant\",\"id\":\"oc-r1\",\"modelID\":\"claude-sonnet-4\"}}',1760400003000),
+               ('mc2','oc-c','{{\"role\":\"user\"}}',1760400009000),
+               ('mc3','oc-c','{{\"role\":\"assistant\",\"parentID\":\"mc2\",\"summary\":true,\"modelID\":\"claude-sonnet-4\"}}',1760400010000);
+             INSERT INTO part VALUES ('pp1','mp1','{{\"type\":\"text\",\"text\":\"spawning\"}}'),
+               ('pp2','mp1','{{\"type\":\"tool\",\"callID\":\"oc-spawn-1\",\"tool\":\"task\",\"state\":{{\"status\":\"completed\",\"input\":{{\"prompt\":\"check\"}},\"metadata\":{{\"sessionID\":\"oc-c\"}},\"output\":\"ok\"}}}}'),
+               ('pc1','mc1','{{\"type\":\"text\",\"text\":\"testing\"}}'),
+               ('pc2','mc1','{{\"type\":\"tool\",\"callID\":\"oc-sh-1\",\"tool\":\"bash\",\"state\":{{\"status\":\"error\",\"input\":{{\"command\":\"cargo test\"}},\"output\":\"{big}\",\"error\":\"test failed\",\"metadata\":{{\"exit\":2}},\"time\":{{\"start\":1760400004000,\"end\":1760400006000}}}}}}'),
+               ('pc3','mc1','{{\"type\":\"tool\",\"callID\":\"oc-rd-1\",\"tool\":\"read\",\"state\":{{\"status\":\"error\",\"input\":{{\"filePath\":\"src/a.rs\"}},\"error\":\"{err600}\",\"time\":{{\"start\":1760400007000,\"end\":1760400008000}}}}}}'),
+               ('pc4','mc2','{{\"type\":\"compaction\",\"auto\":true,\"tokensBefore\":50000,\"tokensAfter\":4000}}'),
+               ('pc5','mc3','{{\"type\":\"text\",\"text\":\"Compacted history\"}}');"
+        ))
+        .unwrap();
+        let mut s = Store::open_in_memory().unwrap();
+        for raw in scan_with_options(&conn, true, ScanOptions::OPENCODE_NATIVE).unwrap() {
+            assert!(raw.source_id != "oc-c" || raw.events[0].message_seq == Some(0));
+            s = persist(s, "opencode", raw).unwrap();
+        }
+        let (mut buf, f, m) = (Vec::new(), ExportFormat::AtifV2, MessageMode::All);
+        let (src, a, b, d, g) = (Some("opencode"), None, None, None, ExportTransform::default());
+        run_cli_with_format(&s, &mut buf, f, src, a, Some("all"), b, 0, d, m, false, false, g)
+            .unwrap();
+        let (dir, ndjson) = (tempfile::tempdir().unwrap(), String::from_utf8(buf).unwrap());
+        let out_f = dir.path().join("out.jsonl");
+        std::fs::write(&out_f, &ndjson).unwrap();
+        let py = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/contract_atif_v2.py");
+        let bins = if cfg!(windows) { ["python", "python3"] } else { ["python3", "python"] };
+        let run =
+            |b| std::process::Command::new(b).args([py.as_os_str(), out_f.as_os_str()]).output();
+        assert!(bins.into_iter().find_map(|b| run(b).ok()).unwrap().status.success());
+        let recs: Vec<Value> = ndjson.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let ext = "/trajectory/extensions/io.github.recall-org.recall/source_id";
+        let t = recs.iter().find(|r| r.pointer(ext) == Some(&Value::from("oc-c"))).unwrap();
+        let steps: Vec<_> =
+            recs.iter().filter(|r| r["trajectory_id"] == t["trajectory_id"]).collect();
+        let ag = steps.iter().find(|s| s["step"]["metrics"]["response_id"] == "oc-r1").unwrap();
+        let (sh, rd) = (&ag["step"]["actions"][0], &ag["step"]["actions"][1]);
+        assert_eq!(t["trajectory"]["parent_reason"], "subagent");
+        assert_eq!(t["trajectory"]["parent_action_id"], "oc-spawn-1");
+        assert_eq!(ag["step"]["model"]["name"], "claude-sonnet-4");
+        assert_eq!(sh["canonical"]["shell_command"]["exit_code"], 2);
+        assert_eq!(sh["error"]["message"], "test failed");
+        assert!(sh["start_time"].is_string() && sh["end_time"].is_string());
+        let ob = sh.pointer("/modified_fields/output/truncation/original_bytes");
+        assert!(ob.and_then(Value::as_u64).unwrap() > 4096);
+        assert!(rd["error"]["message"].as_str().unwrap().ends_with('…'));
+        assert!(rd.pointer("/modified_fields/output/truncation").is_none());
+        assert!(steps.iter().any(|s| s["step"]["compaction"]["trigger"] == "limit"));
+        assert!(steps.iter().any(|s| s["step"]["compaction"]["summary"] == "Compacted history"));
     }
 }
