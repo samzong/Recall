@@ -111,7 +111,7 @@ jobs:
 
   linux:
     needs: plan
-    if: needs.plan.outputs.mode != 'fast'
+    if: needs.plan.outputs.mode == 'queue' || needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env: &strict
@@ -243,7 +243,13 @@ jobs:
                 and ([.clippy, .linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
               elif .plan.outputs.mode == "pr" then
                 $input_ref == ""
-                and ($event == "pull_request" or $event == "merge_group")
+                and $event == "pull_request"
+                and .plan.outputs.rehearsal == "false"
+                and .clippy.result == "success"
+                and ([.linux, .macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
+              elif .plan.outputs.mode == "queue" then
+                $input_ref == ""
+                and $event == "merge_group"
                 and .plan.outputs.rehearsal == "false"
                 and ([.clippy, .linux] | all(.result == "success"))
                 and ([.macos, .windows, .msrv, .rehearsal] | all(.result == "skipped"))
