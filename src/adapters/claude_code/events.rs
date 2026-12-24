@@ -1,5 +1,8 @@
 use super::*;
 
+const SUMMARY_MAX_BYTES: usize = 4096;
+const ERROR_MAX_BYTES: usize = 1024;
+
 pub(super) struct ClaudeContentEventContext<'a> {
     pub(super) role: Role,
     pub(super) timestamp: Option<i64>,
@@ -10,10 +13,26 @@ pub(super) struct ClaudeContentEventContext<'a> {
     pub(super) is_meta: Option<bool>,
     pub(super) cwd: Option<&'a str>,
     pub(super) visibility: Option<EvidenceVisibility>,
+    pub(super) tool_use_result: Option<&'a Value>,
 }
 
 pub(super) fn trimmed_json_str(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub(super) fn truncation_meta(values: &[&Value]) -> (bool, Option<u64>) {
+    let bytes = values.iter().find_map(|v| {
+        ["persistedOutputSize", "originalBytes", "original_bytes"]
+            .into_iter()
+            .find_map(|k| v.get(k).and_then(Value::as_u64))
+    });
+    let truncated = bytes.is_some()
+        || values.iter().any(|v| {
+            ["truncated", "isTruncated"]
+                .into_iter()
+                .any(|k| v.get(k).and_then(Value::as_bool) == Some(true))
+        });
+    (truncated, bytes)
 }
 
 pub(super) fn collect_claude_content_events(
@@ -24,6 +43,13 @@ pub(super) fn collect_claude_content_events(
     let Some(Value::Array(arr)) = content else {
         return;
     };
+    let single_meta = (arr
+        .iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("tool_result"))
+        .count()
+        == 1)
+        .then_some(context.tool_use_result)
+        .flatten();
     let mut message_seq = context.prior_message_seq;
     for (item_index, item) in arr.iter().enumerate() {
         match item.get("type").and_then(|t| t.as_str()) {
@@ -70,6 +96,11 @@ pub(super) fn collect_claude_content_events(
                     event.files = files;
                     event.command_evidence_status = Some(status);
                 }
+                event.started_at = context.timestamp;
+                let native_trunc = item
+                    .get("input")
+                    .map_or_else(|| truncation_meta(&[item]), |i| truncation_meta(&[item, i]));
+                apply_truncation(&mut event, None, native_trunc);
                 event.attrs_json = Some(item.to_string());
                 event.tool_call_id = claude_tool_call_id(item.get("id"));
                 event.is_meta = context.is_meta;
@@ -78,6 +109,32 @@ pub(super) fn collect_claude_content_events(
             }
             Some("tool_result") => {
                 let summary = item.get("content").map(session_events::value_summary);
+                let raw_len = summary.as_ref().map(String::len);
+                let explicit_err = item.get("is_error").and_then(Value::as_bool);
+                let exit_code = claude_exit_code(
+                    item,
+                    single_meta,
+                    (explicit_err == Some(true)).then_some(summary.as_deref()).flatten(),
+                );
+                let errored = explicit_err == Some(true)
+                    || exit_code.is_some_and(|c| c != 0)
+                    || single_meta.is_some_and(|m| {
+                        m.get("is_error").and_then(Value::as_bool) == Some(true)
+                            || m.get("interrupted").and_then(Value::as_bool) == Some(true)
+                            || m.get("timedOutAfterMs").and_then(Value::as_i64).is_some()
+                            || trimmed_json_str(m.get("error")).is_some()
+                    });
+                let error_message = errored
+                    .then(|| claude_error_message(item, single_meta, summary.as_deref()))
+                    .flatten();
+                let native_trunc = single_meta
+                    .map_or_else(|| truncation_meta(&[item]), |m| truncation_meta(&[item, m]));
+                let dur = single_meta.and_then(|m| {
+                    ["durationMs", "duration_ms", "totalDurationMs"]
+                        .into_iter()
+                        .find_map(|k| m.get(k).and_then(Value::as_i64))
+                        .filter(|&d| d >= 0)
+                });
                 let mut event = session_events::tool_result_event(
                     session_events::EventContext {
                         event_seq: crate::adapters::sequence(events_out.len()),
@@ -90,10 +147,18 @@ pub(super) fn collect_claude_content_events(
                     item.get("name").and_then(Value::as_str).map(String::from),
                     summary,
                 );
-                event.status = item
-                    .get("is_error")
-                    .and_then(Value::as_bool)
-                    .map(|is_error| if is_error { "error" } else { "success" }.to_string());
+                event.status = if errored {
+                    Some("error".to_string())
+                } else if explicit_err == Some(false) || exit_code == Some(0) {
+                    Some("success".to_string())
+                } else {
+                    None
+                };
+                event.exit_code = exit_code;
+                event.ended_at = context.timestamp;
+                event.started_at = context.timestamp.zip(dur).map(|(end, d)| end.saturating_sub(d));
+                event.error_message = error_message;
+                apply_truncation(&mut event, raw_len, native_trunc);
                 event.attrs_json = Some(item.to_string());
                 event.tool_call_id = claude_tool_call_id(item.get("tool_use_id"));
                 event.is_meta = context.is_meta;
@@ -118,6 +183,86 @@ pub(super) fn claude_content_has_visible_text(content: Option<&Value>) -> bool {
         }),
         _ => false,
     }
+}
+
+fn apply_truncation(
+    event: &mut RawSessionEvent,
+    raw_len: Option<usize>,
+    native: (bool, Option<u64>),
+) {
+    let summary_bytes = raw_len.filter(|&len| len > SUMMARY_MAX_BYTES).map(|len| len as u64);
+    if summary_bytes.is_some() || native.0 {
+        event.truncated = true;
+        event.original_bytes = summary_bytes.into_iter().chain(native.1).max();
+    }
+}
+
+fn claude_exit_code(item: &Value, meta: Option<&Value>, text: Option<&str>) -> Option<i64> {
+    let structured = [
+        item.get("exit_code"),
+        item.get("exitCode"),
+        meta.and_then(|m| m.get("exit_code")),
+        meta.and_then(|m| m.get("exitCode")),
+        meta.and_then(|m| m.pointer("/metadata/exit_code")),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(Value::as_i64);
+    structured.or_else(|| text.and_then(parse_exit_code_text))
+}
+
+fn parse_exit_code_text(text: &str) -> Option<i64> {
+    for line in text.trim_start().lines().take(4) {
+        let line = line.trim();
+        for prefix in [
+            "Exit code:",
+            "Exit code ",
+            "Process exited with code ",
+            "Command exited with code ",
+            "Command exited with status ",
+        ] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                let tok = rest
+                    .trim_start()
+                    .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+                    .next()
+                    .unwrap_or("");
+                if let Ok(code) = tok.parse::<i64>() {
+                    return Some(code);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn claude_error_message(item: &Value, meta: Option<&Value>, raw: Option<&str>) -> Option<String> {
+    let msg = trimmed_json_str(item.get("error"))
+        .or_else(|| {
+            meta.and_then(|m| {
+                trimmed_json_str(m.get("error"))
+                    .or_else(|| trimmed_json_str(m.get("stderr")))
+                    .or_else(|| trimmed_json_str(Some(m)))
+            })
+        })
+        .or_else(|| raw.map(str::trim).filter(|s| !s.is_empty()))
+        .or_else(|| meta.and_then(|m| trimmed_json_str(m.get("returnCodeInterpretation"))));
+    if let Some(text) = msg {
+        let mut end = ERROR_MAX_BYTES.min(text.len());
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return Some(if text.len() <= ERROR_MAX_BYTES {
+            text.to_string()
+        } else {
+            format!("{}…", text[..end].trim_end())
+        });
+    }
+    if let Some(ms) = meta.and_then(|m| m.get("timedOutAfterMs").and_then(Value::as_i64)) {
+        return Some(format!("Timed out after {ms} ms"));
+    }
+    (meta.and_then(|m| m.get("interrupted").and_then(Value::as_bool)) == Some(true))
+        .then(|| "Interrupted".to_string())
 }
 
 pub(super) fn collect_claude_compact_boundary(
@@ -154,6 +299,8 @@ pub(super) fn collect_claude_compact_boundary(
     if let Some(a) = after {
         attrs.insert("tokens_after".into(), Value::from(a));
     }
+    let raw = trimmed_json_str(row.get("content")).map(str::to_string);
+    let raw_len = raw.as_ref().map(String::len);
     let mut event = session_events::EventContext {
         event_seq: crate::adapters::sequence(events_out.len()),
         timestamp,
@@ -164,14 +311,14 @@ pub(super) fn collect_claude_compact_boundary(
     }
     .event("compaction", "system");
     event.name = Some("compact_boundary".into());
-    event.summary = trimmed_json_str(row.get("content"))
-        .map(|s| session_events::bounded_summary(s.to_string()));
+    event.summary = raw.map(session_events::bounded_summary);
     event.is_meta = Some(true);
     event.started_at = match (timestamp, dur) {
         (Some(end), Some(d)) => Some(end.saturating_sub(d)),
         (ts, _) => ts,
     };
     event.ended_at = dur.and(timestamp);
+    apply_truncation(&mut event, raw_len, (false, None));
     event.attrs_json = Some(Value::Object(attrs).to_string());
     events_out.push(event);
 }
@@ -189,6 +336,7 @@ pub(super) fn collect_claude_meta_event(
     if summary.is_empty() {
         return;
     }
+    let raw_len = summary.len();
     let bounded = session_events::bounded_summary(summary);
     if is_compact_summary
         && let Some(prev) = events_out
@@ -196,6 +344,7 @@ pub(super) fn collect_claude_meta_event(
             .filter(|e| e.kind == "compaction" && e.name.as_deref() == Some("compact_boundary"))
     {
         prev.summary = Some(bounded);
+        apply_truncation(prev, Some(raw_len), (prev.truncated, prev.original_bytes));
         if let Some(ts) = timestamp
             && prev.started_at.or(prev.timestamp).is_none_or(|s| ts >= s)
         {
@@ -203,7 +352,7 @@ pub(super) fn collect_claude_meta_event(
         }
         return;
     }
-    events_out.push(RawSessionEvent {
+    let mut event = RawSessionEvent {
         summary: Some(bounded),
         is_meta: Some(true),
         attrs_json: is_compact_summary.then(|| r#"{"boundary":"replace"}"#.to_string()),
@@ -216,7 +365,9 @@ pub(super) fn collect_claude_meta_event(
             parser_version: EVENT_PARSER_VERSION,
         }
         .event(if is_compact_summary { "compaction" } else { "message" }, role.as_str())
-    });
+    };
+    apply_truncation(&mut event, Some(raw_len), (false, None));
+    events_out.push(event);
 }
 
 pub(super) fn claude_visible_content(content: Option<&Value>) -> String {
