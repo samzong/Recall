@@ -5,7 +5,8 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::adapters::{RawMessage, RawSession, claude_code, codex, cursor, gemini};
+use crate::adapters::file_scan::FileScanEntry;
+use crate::adapters::{RawMessage, RawSession, claude_code, codex, cursor, gemini, rx_agent};
 use crate::db::store::Store;
 use crate::export::{ExportFormat, ExportTransform, MessageMode, run_cli_with_format};
 use crate::sync::persist_raw_session_for_conformance;
@@ -78,6 +79,33 @@ pub(super) fn parse_ndjson(ndjson: &str) -> Vec<Value> {
     ndjson.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
+fn claude_assistant_line(
+    req_id: &str,
+    msg_id: &str,
+    ts: &str,
+    block: &Value,
+    tokens: (u64, u64, u64, u64),
+) -> Value {
+    let (input, output, cache_read, cache_write) = tokens;
+    json!({
+        "type": "assistant",
+        "sessionId": "parent-claude",
+        "requestId": req_id,
+        "timestamp": ts,
+        "message": {
+            "id": msg_id,
+            "model": "claude-sonnet-4-5",
+            "content": [block],
+            "usage": {
+                "input_tokens": input,
+                "output_tokens": output,
+                "cache_read_input_tokens": cache_read,
+                "cache_creation_input_tokens": cache_write
+            }
+        }
+    })
+}
+
 pub(super) fn seed_claude_fixture(store: Store) -> Store {
     let root = tempfile::tempdir().unwrap();
     let transcript_dir =
@@ -87,14 +115,8 @@ pub(super) fn seed_claude_fixture(store: Store) -> Store {
     write_jsonl(
         &path,
         &[
-            json!({
-                "type": "custom-title",
-                "customTitle": "Claude ATIF export check"
-            }),
-            json!({
-                "type": "summary",
-                "summary": "Read store and inspect tokens"
-            }),
+            json!({"type": "custom-title", "customTitle": "Claude ATIF export check"}),
+            json!({"type": "summary", "summary": "Read store and inspect tokens"}),
             json!({
                 "type": "user",
                 "sessionId": "parent-claude",
@@ -102,187 +124,71 @@ pub(super) fn seed_claude_fixture(store: Store) -> Store {
                 "timestamp": "2026-04-13T10:00:00Z",
                 "message": {"content": "Inspect the session store"}
             }),
-            json!({
-                "type": "assistant",
-                "sessionId": "parent-claude",
-                "requestId": "req-atif-1",
-                "timestamp": "2026-04-13T10:00:01Z",
-                "message": {
-                    "id": "msg-atif-1",
-                    "model": "claude-sonnet-4-5",
-                    "content": [{"type": "text", "text": "Reading the store."}],
-                    "usage": {
-                        "input_tokens": 100,
-                        "output_tokens": 20,
-                        "cache_read_input_tokens": 40,
-                        "cache_creation_input_tokens": 5
-                    }
-                }
-            }),
-            json!({
-                "type": "assistant",
-                "sessionId": "parent-claude",
-                "requestId": "req-atif-1",
-                "timestamp": "2026-04-13T10:00:02Z",
-                "message": {
-                    "id": "msg-atif-1",
-                    "model": "claude-sonnet-4-5",
-                    "content": [{
-                        "type": "tool_use",
-                        "id": "tool-claude-1",
-                        "name": "Read",
-                        "input": {"file_path": "src/db/session_store.rs"}
-                    }],
-                    "usage": {
-                        "input_tokens": 100,
-                        "output_tokens": 20,
-                        "cache_read_input_tokens": 40,
-                        "cache_creation_input_tokens": 5
-                    }
-                }
-            }),
+            claude_assistant_line(
+                "req-atif-1",
+                "msg-atif-1",
+                "2026-04-13T10:00:01Z",
+                &json!({"type": "text", "text": "Reading the store."}),
+                (100, 20, 40, 5),
+            ),
+            claude_assistant_line(
+                "req-atif-1",
+                "msg-atif-1",
+                "2026-04-13T10:00:02Z",
+                &json!({"type": "tool_use", "id": "tool-claude-1", "name": "Read", "input": {"file_path": "src/db/session_store.rs"}}),
+                (100, 20, 40, 5),
+            ),
             json!({
                 "type": "user",
                 "sessionId": "parent-claude",
                 "timestamp": "2026-04-13T10:00:03Z",
-                "message": {
-                    "content": [{
-                        "type": "tool_result",
-                        "tool_use_id": "tool-claude-1",
-                        "is_error": false,
-                        "content": "fn persist() {}"
-                    }]
-                }
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "tool-claude-1", "is_error": false, "content": "fn persist() {}"}]}
             }),
-            json!({
-                "type": "assistant",
-                "sessionId": "parent-claude",
-                "requestId": "req-atif-2",
-                "timestamp": "2026-04-13T10:00:05Z",
-                "message": {
-                    "id": "msg-atif-2",
-                    "model": "claude-sonnet-4-5",
-                    "content": [{
-                        "type": "tool_use",
-                        "id": "tool-claude-2a",
-                        "name": "Bash",
-                        "input": {"command": "cargo check"}
-                    }],
-                    "usage": {
-                        "input_tokens": 50,
-                        "output_tokens": 10,
-                        "cache_read_input_tokens": 10,
-                        "cache_creation_input_tokens": 0
-                    }
-                }
-            }),
-            json!({
-                "type": "assistant",
-                "sessionId": "parent-claude",
-                "requestId": "req-atif-2",
-                "timestamp": "2026-04-13T10:00:06Z",
-                "message": {
-                    "id": "msg-atif-2",
-                    "model": "claude-sonnet-4-5",
-                    "content": [{
-                        "type": "tool_use",
-                        "id": "tool-claude-2b",
-                        "name": "Read",
-                        "input": {"file_path": "src/export.rs"}
-                    }],
-                    "usage": {
-                        "input_tokens": 50,
-                        "output_tokens": 10,
-                        "cache_read_input_tokens": 10,
-                        "cache_creation_input_tokens": 0
-                    }
-                }
-            }),
+            claude_assistant_line(
+                "req-atif-2",
+                "msg-atif-2",
+                "2026-04-13T10:00:05Z",
+                &json!({"type": "tool_use", "id": "tool-claude-2a", "name": "Bash", "input": {"command": "cargo check"}}),
+                (50, 10, 10, 0),
+            ),
+            claude_assistant_line(
+                "req-atif-2",
+                "msg-atif-2",
+                "2026-04-13T10:00:06Z",
+                &json!({"type": "tool_use", "id": "tool-claude-2b", "name": "Read", "input": {"file_path": "src/export.rs"}}),
+                (50, 10, 10, 0),
+            ),
             json!({
                 "type": "user",
                 "sessionId": "parent-claude",
                 "timestamp": "2026-04-13T10:00:07Z",
-                "message": {
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": "tool-claude-2a",
-                            "is_error": true,
-                            "content": "Exit code 1"
-                        },
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": "tool-claude-2b",
-                            "is_error": false,
-                            "content": "mod atif;"
-                        }
-                    ]
-                }
+                "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "tool-claude-2a", "is_error": true, "content": "Exit code 1"},
+                    {"type": "tool_result", "tool_use_id": "tool-claude-2b", "is_error": false, "content": "mod atif;"}
+                ]}
             }),
-            json!({
-                "type": "assistant",
-                "sessionId": "parent-claude",
-                "requestId": "req-atif-3",
-                "timestamp": "2026-04-13T10:00:09Z",
-                "message": {
-                    "id": "msg-atif-3",
-                    "model": "claude-sonnet-4-5",
-                    "content": [{
-                        "type": "tool_use",
-                        "id": "tool-claude-3a",
-                        "name": "Read",
-                        "input": {"file_path": "src/lib.rs"}
-                    }],
-                    "usage": {
-                        "input_tokens": 30,
-                        "output_tokens": 5,
-                        "cache_read_input_tokens": 5,
-                        "cache_creation_input_tokens": 0
-                    }
-                }
-            }),
-            json!({
-                "type": "assistant",
-                "sessionId": "parent-claude",
-                "requestId": "req-atif-3",
-                "timestamp": "2026-04-13T10:00:10Z",
-                "message": {
-                    "id": "msg-atif-3",
-                    "model": "claude-sonnet-4-5",
-                    "content": [{
-                        "type": "tool_use",
-                        "id": "tool-claude-3b",
-                        "name": "Bash",
-                        "input": {"command": "cargo test"}
-                    }],
-                    "usage": {
-                        "input_tokens": 30,
-                        "output_tokens": 5,
-                        "cache_read_input_tokens": 5,
-                        "cache_creation_input_tokens": 0
-                    }
-                }
-            }),
+            claude_assistant_line(
+                "req-atif-3",
+                "msg-atif-3",
+                "2026-04-13T10:00:09Z",
+                &json!({"type": "tool_use", "id": "tool-claude-3a", "name": "Read", "input": {"file_path": "src/lib.rs"}}),
+                (30, 5, 5, 0),
+            ),
+            claude_assistant_line(
+                "req-atif-3",
+                "msg-atif-3",
+                "2026-04-13T10:00:10Z",
+                &json!({"type": "tool_use", "id": "tool-claude-3b", "name": "Bash", "input": {"command": "cargo test"}}),
+                (30, 5, 5, 0),
+            ),
             json!({
                 "type": "user",
                 "sessionId": "parent-claude",
                 "timestamp": "2026-04-13T10:00:11Z",
-                "message": {
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": "tool-claude-3a",
-                            "is_error": false,
-                            "content": "pub mod export;"
-                        },
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": "tool-claude-3b",
-                            "is_error": false,
-                            "content": "test result: ok"
-                        }
-                    ]
-                }
+                "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "tool-claude-3a", "is_error": false, "content": "pub mod export;"},
+                    {"type": "tool_result", "tool_use_id": "tool-claude-3b", "is_error": false, "content": "test result: ok"}
+                ]}
             }),
         ],
     );
@@ -467,6 +373,31 @@ pub(super) fn seed_gemini_fixture(store: Store) -> Store {
     });
     let raw = gemini::parse_gemini_session(&payload.to_string(), "gemini-atif-1").unwrap().unwrap();
     persist_raw_session_for_conformance(store, "gemini-cli", raw).unwrap()
+}
+
+pub(super) fn seed_pi_fixture(store: Store) -> Store {
+    let root = tempfile::tempdir().unwrap();
+    let session_id = "019a0000-0000-7000-8000-000000000042";
+    let path = root.path().join(format!("{session_id}.jsonl"));
+    write_jsonl(
+        &path,
+        &[
+            json!({"v":1,"type":"session","id":session_id,"cwd":"/fixture/pi","createdAt":"2026-04-13T12:00:00.000Z"}),
+            json!({"type":"message","at":"2026-04-13T12:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Inspect two files"}],"timestamp":1776081601000_i64}}),
+            json!({"type":"message","at":"2026-04-13T12:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Step one."},{"type":"toolCall","id":"pi-call-1","name":"read","arguments":{"path":"Cargo.toml"}}],"provider":"openai","model":"gpt-5","usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0},"timestamp":1776081602000_i64}}),
+            json!({"type":"message","at":"2026-04-13T12:00:03.000Z","message":{"role":"toolResult","toolCallId":"pi-call-1","toolName":"read","content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":1776081603000_i64}}),
+            json!({"type":"message","at":"2026-04-13T12:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Step two."},{"type":"toolCall","id":"pi-call-2","name":"read","arguments":{"path":"src/lib.rs"}}],"provider":"openai","model":"gpt-5","usage":{"input":120,"output":25,"cacheRead":0,"cacheWrite":0},"timestamp":1776081604000_i64}}),
+            json!({"type":"message","at":"2026-04-13T12:00:05.000Z","message":{"role":"toolResult","toolCallId":"pi-call-2","toolName":"read","content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":1776081605000_i64}}),
+            json!({"type":"message","at":"2026-04-13T12:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"All done."}],"provider":"openai","model":"gpt-5","usage":{"input":80,"output":10,"cacheRead":0,"cacheWrite":0},"timestamp":1776081606000_i64}}),
+        ],
+    );
+    let entry = FileScanEntry {
+        session_id: session_id.to_owned(),
+        stat_target: path,
+        directory: Some("/fixture/pi".to_owned()),
+    };
+    let raw = rx_agent::parse_session(&entry, 1_776_081_606_000, true).unwrap().unwrap();
+    persist_raw_session_for_conformance(store, "pi", raw).unwrap()
 }
 
 pub(super) fn seed_text_only_fixture(store: Store) -> Store {

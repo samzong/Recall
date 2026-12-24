@@ -95,7 +95,7 @@ pub(super) fn build_steps(
         }
     }
 
-    let walk_assistant_anchors = session.source == "gemini-cli";
+    let walk_assistant_anchors = uses_pre_push_event_anchor(&session.source);
     for event in primary_events {
         if let Some(seq) = event.message_seq
             && let Some(&idx) = msg_index.get(&seq)
@@ -208,6 +208,28 @@ pub(super) fn build_steps(
     }
 
     Ok(BuiltSteps { records, total_tokens, total_llm_calls, primary_model })
+}
+
+fn uses_pre_push_event_anchor(source: &str) -> bool {
+    matches!(
+        source,
+        "gemini-cli"
+            | "qwen-code"
+            | "amp"
+            | "pi"
+            | "omp"
+            | "prime-agent"
+            | "gjc"
+            | "kimchi"
+            | "senpi"
+            | "stepcode"
+            | "rx-agent"
+            | "droid"
+            | "deepseek-harness"
+            | "antigravity"
+            | "antigravity-cli"
+            | "copilot-chat"
+    )
 }
 
 fn matching_intervening_usage(
