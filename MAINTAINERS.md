@@ -8,7 +8,7 @@ All maintainers follow `CODE_OF_CONDUCT.md` and the security process in `SECURIT
 
 | Name | GitHub ID | Affiliation | Focus |
 | --- | --- | --- | --- |
-| Sam Zong | `@samzong` | Independent | Project founder, core architecture, contracts, releases, security |
+| Samzong | `@samzong` | Independent | Project founder, core architecture, contracts, releases, security |
 
 ## Module and extension maintainers
 
