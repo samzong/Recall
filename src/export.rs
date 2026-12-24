@@ -13,11 +13,13 @@ use crate::types::{
     Message, Session, SessionEventRecord, SessionTopology, SessionUsageEventRecord,
 };
 
+mod atif;
 mod changes;
 mod stream;
 mod transform;
 pub(crate) mod wait;
 
+pub(crate) use atif::write_atif_v2;
 pub(crate) use changes::{ChangeFields, write_changes};
 use stream::write_streamed_session;
 pub(crate) use transform::{ExportTransform, Shaper, parse_since_cursor};
@@ -39,12 +41,56 @@ impl ExportIncludes {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum ExportFormat {
+    #[default]
+    #[value(name = "recall-v7")]
+    RecallV7,
+    #[value(name = "atif-v2")]
+    AtifV2,
+}
+
 #[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]
 pub(crate) enum MessageMode {
     #[default]
     All,
     None,
     Preview,
+}
+
+pub(crate) fn validate_format_flags(
+    format: ExportFormat,
+    changes: bool,
+    since_cursor: Option<i64>,
+    messages: MessageMode,
+    with_scope: bool,
+    include: Option<&str>,
+) -> Result<()> {
+    if format != ExportFormat::AtifV2 {
+        return Ok(());
+    }
+    if changes {
+        return Err(anyhow!("--format atif-v2 does not support --changes"));
+    }
+    if since_cursor.is_some() {
+        return Err(anyhow!("--format atif-v2 does not support --since-cursor"));
+    }
+    match messages {
+        MessageMode::All => {}
+        MessageMode::None => {
+            return Err(anyhow!("--format atif-v2 does not support --messages none"));
+        }
+        MessageMode::Preview => {
+            return Err(anyhow!("--format atif-v2 does not support --messages preview"));
+        }
+    }
+    if with_scope {
+        return Err(anyhow!("--format atif-v2 does not support --with-scope"));
+    }
+    if include.is_some() {
+        return Err(anyhow!("--format atif-v2 does not support --include"));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -64,10 +110,44 @@ impl ExportOptions {
     }
 }
 
+#[cfg(test)]
 #[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
 pub(crate) fn run_cli(
     store: &Store,
+    writer: impl Write,
+    source_filter: Option<&str>,
+    time_filter: Option<&str>,
+    project_filter: Option<&str>,
+    thread_role: Option<ThreadRoleFilter>,
+    limit: usize,
+    include_filter: Option<&str>,
+    messages: MessageMode,
+    with_scope: bool,
+    reject_secrets: bool,
+    transform: ExportTransform,
+) -> Result<()> {
+    run_cli_with_format(
+        store,
+        writer,
+        ExportFormat::RecallV7,
+        source_filter,
+        time_filter,
+        project_filter,
+        thread_role,
+        limit,
+        include_filter,
+        messages,
+        with_scope,
+        reject_secrets,
+        transform,
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "Keep the existing command arguments together")]
+pub(crate) fn run_cli_with_format(
+    store: &Store,
     mut writer: impl Write,
+    format: ExportFormat,
     source_filter: Option<&str>,
     time_filter: Option<&str>,
     project_filter: Option<&str>,
@@ -79,6 +159,29 @@ pub(crate) fn run_cli(
     reject_secrets: bool,
     mut transform: ExportTransform,
 ) -> Result<()> {
+    validate_format_flags(
+        format,
+        false,
+        transform.since_cursor,
+        messages,
+        with_scope,
+        include_filter,
+    )?;
+    if format == ExportFormat::AtifV2 {
+        let time_range = parse_time_range(time_filter)?;
+        let sources = adapters::source_labels();
+        let scope = store.resolve_exact_scope(project_filter)?.announce();
+        let options = ExportOptions {
+            session_ids: Vec::new(),
+            sources: resolve_source_filter(source_filter, &sources)?,
+            time_range,
+            scope,
+            thread_role,
+            limit: if limit == 0 { None } else { Some(limit) },
+            includes: ExportIncludes::full(),
+        };
+        return write_atif_v2(store, &options, &mut writer, reject_secrets, transform);
+    }
     transform.message_previews = matches!(messages, MessageMode::Preview);
     let include_owned = include_filter.map(|include| {
         let mut kept = Vec::new();

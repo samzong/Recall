@@ -12,6 +12,31 @@ Run `recall export --help` to find `--changes <CURSOR>`.
 Plain `export` still writes schema 7 sessions. The older `--since-cursor` skips retractions and sends no deletions.
 Do not reuse its numeric cursor or send change records to `recall import`.
 
+## Export ATIF v2.0 trajectories
+
+Pass `--format atif-v2` to `recall export` to write an ATIF v2.0 `trajectories` NDJSON document to stdout.
+When you omit `--format` or pass `--format recall-v7`, Recall writes the unchanged schema 7 JSON Lines format.
+Each ATIF v2.0 export begins with a line-1 `meta` record, followed by `session`, `trajectory`, and 1-based `step` records for each selected session.
+When zero sessions match your filter, Recall still writes the line-1 `meta` record.
+
+```sh
+recall export --format atif-v2 --project github.com/acme/widget --redact-secrets --strip-host-paths > trajectories.atif.jsonl
+```
+
+Recall stores disjoint token buckets in `recall.db` and converts them to inclusive ATIF v2.0 token counts during export.
+In ATIF v2.0 output, `input_tokens` includes `cache_read_tokens` and `cache_write_tokens`, and `output_tokens` includes `reasoning_tokens`.
+Recall folds matching `tool_result` events into their call `action` by `tool_call_id` to populate `output`, `errored`, and `end_time`.
+Recall preserves source-specific metadata under `extensions["io.github.recall-org.recall"]` on `meta`, `session`, `trajectory`, `step`, and `action` records.
+
+You can combine `--format atif-v2` with standard filters and privacy flags:
+
+- Filter flags: `--source`, `--time`, `--project`, `--thread-role`, and `--limit`.
+- Privacy flags: `--reject-secrets`, `--redact-secrets`, `--strip-host-paths`, and `--filter-event-files-to-project`.
+- Redaction tracking: `--redact-secrets`, `--strip-host-paths`, and `--filter-event-files-to-project` populate `modified_fields` on affected trajectory, content part, and action records.
+
+Do not combine `--format atif-v2` with `--changes`, `--since-cursor`, `--messages none`, `--messages preview`, `--with-scope`, or `--include`.
+Those flags belong to schema 7 or the change feed, so Recall exits with an error and writes nothing to stdout.
+
 ## Try two indexes and a retry
 
 Use Python 3.9 or later on macOS or Linux. Run [consume.py](../examples/consume.py) from the repository root.

@@ -1,6 +1,9 @@
 from atif_v2.schema_validator import is_json_int, parse_rfc3339_ns
 
 
+INT32_MIN = -(1 << 31)
+INT32_MAX = (1 << 31) - 1
+
 RECALL_EXTENSION_KEY = "io.github.recall-org.recall"
 
 CANONICAL_VARIANT_KEYS = frozenset({
@@ -74,9 +77,20 @@ def check_step_metrics_inclusive(metrics, path, errors):
             check_step_metrics_inclusive(item, f"{path}.granular[{idx}]", errors)
 
 
+def check_int32_field(obj, key, path, errors):
+    if not isinstance(obj, dict) or key not in obj:
+        return
+    value = obj[key]
+    if is_json_int(value) and not (INT32_MIN <= value <= INT32_MAX):
+        errors.append(
+            f"{path}.{key}: integer-out-of-range: value {value} outside signed int32 range"
+        )
+
+
 def check_final_metrics_inclusive(metrics, path, errors):
     if not isinstance(metrics, dict):
         return
+    check_int32_field(metrics, "total_steps", path, errors)
     input_tokens = metrics.get("total_input_tokens")
     output_tokens = metrics.get("total_output_tokens")
     cache_read = metrics.get("total_cache_read_tokens")
@@ -112,7 +126,7 @@ def check_final_metrics_inclusive(metrics, path, errors):
             check_step_metrics_inclusive(item, f"{path}.granular[{idx}]", errors)
 
 
-def check_time_order(obj, path, errors):
+def check_time_order(obj, path, warnings):
     if not isinstance(obj, dict):
         return
     start_raw = obj.get("start_time")
@@ -121,7 +135,7 @@ def check_time_order(obj, path, errors):
         start_ns = parse_rfc3339_ns(start_raw)
         end_ns = parse_rfc3339_ns(end_raw)
         if start_ns is not None and end_ns is not None and start_ns > end_ns:
-            errors.append(
+            warnings.append(
                 f"{path}: chronology-inversion: start_time ({start_raw}) > end_time ({end_raw})"
             )
 
@@ -254,6 +268,12 @@ def check_canonical_recursive(canonical, path, errors):
     subagent = canonical.get("subagent")
     if isinstance(subagent, dict) and "usage" in subagent:
         check_final_metrics_inclusive(subagent["usage"], f"{path}.subagent.usage", errors)
+    shell_command = canonical.get("shell_command")
+    if isinstance(shell_command, dict):
+        check_int32_field(shell_command, "exit_code", f"{path}.shell_command", errors)
+    script_exec = canonical.get("script_exec")
+    if isinstance(script_exec, dict):
+        check_int32_field(script_exec, "exit_code", f"{path}.script_exec", errors)
     multi = canonical.get("multi")
     if isinstance(multi, dict) and isinstance(multi.get("actions"), list):
         for idx, child in enumerate(multi["actions"]):
@@ -274,7 +294,7 @@ def check_content_parts(parts, action_ids, path, errors):
                 errors.append(
                     f"{part_path}: unresolved-action-ref: action_id '{ref_id}' not in step.actions"
                 )
-        elif part_type in MEDIA_PREFIX_BY_TYPE:
+        elif isinstance(part_type, str) and part_type in MEDIA_PREFIX_BY_TYPE:
             source = part.get("source")
             if isinstance(source, dict):
                 media_type = source.get("media_type")

@@ -25,6 +25,13 @@ enum ExportCommand {
 pub(super) struct ExportArgs {
     #[command(subcommand)]
     command: Option<ExportCommand>,
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = crate::export::ExportFormat::RecallV7,
+        help = "Output format: recall-v7 (default) or atif-v2"
+    )]
+    format: crate::export::ExportFormat,
     #[arg(long, help = "Filter by comma-separated source ids or labels")]
     source: Option<String>,
     #[arg(long, value_parser = crate::query::parse_time_range_arg, help = "Filter by time range")]
@@ -81,6 +88,14 @@ impl ExportArgs {
                 std::time::Duration::from_millis(timeout_ms),
             );
         }
+        crate::export::validate_format_flags(
+            self.format,
+            self.changes.is_some(),
+            self.since_cursor,
+            self.messages,
+            self.with_scope,
+            self.include.as_deref(),
+        )?;
         let store = crate::db::store::Store::open()?;
         if let Some(cursor) = self.changes {
             crate::export::write_changes(
@@ -96,9 +111,10 @@ impl ExportArgs {
                 )?,
             )?;
         } else {
-            crate::export::run_cli(
+            crate::export::run_cli_with_format(
                 &store,
                 std::io::stdout().lock(),
+                self.format,
                 self.source.as_deref(),
                 self.time.as_deref(),
                 self.project.as_deref(),
