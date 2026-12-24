@@ -8,7 +8,7 @@ use tracing::{debug, warn};
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
-use crate::adapters::opencode;
+use crate::adapters::opencode::{self, atif_meta as am};
 use crate::adapters::{
     InventoryIssue, RawMessage, RawSession, ReconcilePlan, ResumeCommand, ScanSettings,
     SourceAdapter, SyncScanOutput, SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
@@ -20,8 +20,8 @@ use crate::types::{
 
 const SOURCE: &str = "goose";
 const USAGE_PARSER_VERSION: u32 = 1;
-event_version!(2);
-const METADATA_PARSER_VERSION: u32 = 2;
+event_version!(3);
+const METADATA_PARSER_VERSION: u32 = 3;
 const MS_THRESHOLD: i64 = 10_000_000_000;
 
 pub(crate) struct GooseAdapter;
@@ -32,6 +32,7 @@ struct SessionRow {
     name: String,
     session_type: String,
     parent_session_id: Option<String>,
+    extension_data: Option<String>,
     provider_name: Option<String>,
     model_config_json: Option<String>,
     created_at: Option<i64>,
@@ -249,12 +250,13 @@ fn include_session_type(session_type: &str) -> bool {
 fn load_session_rows(conn: &Connection, target: Option<&str>) -> anyhow::Result<Vec<SessionRow>> {
     let columns = table_columns(conn, "sessions")?;
     let sql = format!(
-        "SELECT id, working_dir, created_at, updated_at, {}, {}, {}, {}, {},
+        "SELECT id, working_dir, created_at, updated_at, {}, {}, {}, {}, {}, {},
                 (SELECT MAX(created_timestamp) FROM messages WHERE session_id = sessions.id)
          FROM sessions WHERE (?1 IS NULL OR id = ?1)",
         col_or_lit(&columns, "name", "''"),
         col_or_lit(&columns, "session_type", "'user'"),
         col_or_null(&columns, "parent_session_id"),
+        col_or_null(&columns, "extension_data"),
         col_or_null(&columns, "provider_name"),
         col_or_null(&columns, "model_config_json"),
     );
@@ -268,9 +270,10 @@ fn load_session_rows(conn: &Connection, target: Option<&str>) -> anyhow::Result<
             name: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
             session_type: row.get::<_, Option<String>>(5)?.unwrap_or_else(|| "user".to_string()),
             parent_session_id: row.get(6)?,
-            provider_name: row.get(7)?,
-            model_config_json: row.get(8)?,
-            message_updated_at: sql_timestamp(row, 9),
+            extension_data: row.get(7)?,
+            provider_name: row.get(8)?,
+            model_config_json: row.get(9)?,
+            message_updated_at: sql_timestamp(row, 10),
         })
     })?;
     let mut sessions = Vec::new();
@@ -312,11 +315,15 @@ fn scan_session(
     include_events: bool,
 ) -> anyhow::Result<Option<RawSession>> {
     let message_rows = load_message_rows(conn, &session.id)?;
+    let usage_events = load_usage_events(conn, session, db_path)?;
+    let fallback_model = model_from_config(session.model_config_json.as_deref())
+        .or_else(|| usage_events.iter().find(|u| u.model != "unknown").map(|u| u.model.clone()));
     let mut messages = Vec::new();
     let mut events = Vec::new();
 
-    for row in message_rows {
-        let visible = is_user_visible(row.metadata_json.as_deref());
+    for row in &message_rows {
+        let meta = row.metadata_json.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok());
+        let visible = meta.as_ref().and_then(|v| v["userVisible"].as_bool()).unwrap_or(true);
         let parts = match serde_json::from_str::<Vec<Value>>(&row.content_json) {
             Ok(parts) => parts,
             Err(err) => {
@@ -325,11 +332,34 @@ fn scan_session(
             }
         };
         let timestamp = row.created_timestamp;
+        let is_cmp = meta.as_ref().is_some_and(|m| {
+            m["compactionSummary"] == true
+                || m["isCompaction"] == true
+                || m["compaction"] == true
+                || matches!(m["kind"].as_str(), Some("compaction" | "summarization"))
+        });
         if visible
             && let Some(role) = parse_role(&row.role)
             && let Some(content) = extract_text(&parts)
         {
-            messages.push(RawMessage { role, content, timestamp, ..Default::default() });
+            let (mut raw, mv) = (RawMessage::new(role, content, timestamp), [meta.as_ref()]);
+            let resp_id = am::first_str(&mv, &["/response_id", "/responseId"])
+                .or_else(|| non_empty_str(row.message_id.as_deref()));
+            let u_model = timestamp.and_then(|ts| {
+                usage_events.iter().find(|u| u.timestamp == ts && u.model != "unknown")
+            });
+            let mp = [
+                "/inference/resolvedModel",
+                "/inference/requestedModel",
+                "/model",
+                "/model_name",
+                "/modelName",
+            ];
+            let model = am::first_str(&mv, &mp)
+                .or_else(|| u_model.map(|u| u.model.clone()))
+                .or_else(|| fallback_model.clone());
+            am::apply_msg_meta(&mut raw, &mv, resp_id, model, is_cmp);
+            messages.push(raw);
         }
         if include_events {
             for (part_index, part) in parts.iter().enumerate() {
@@ -362,10 +392,23 @@ fn scan_session(
                     events.push(event);
                 }
             }
+            if is_cmp && !visible {
+                let ctx = events::EventContext {
+                    event_seq: crate::adapters::sequence(events.len()),
+                    timestamp,
+                    source_path: db_path.to_str().map(str::to_string),
+                    source_event_id: Some(format!("messages:{}:compaction", row.record_id)),
+                    message_seq: None,
+                    parser_version: EVENT_PARSER_VERSION,
+                };
+                let v = meta.as_ref().unwrap_or(&Value::Null);
+                let mut ev = am::build_compaction(v, ctx, extract_text(&parts), goose_json_ts);
+                ev.visibility = Some(crate::types::EvidenceVisibility::Hidden);
+                events.push(ev);
+            }
         }
     }
 
-    let usage_events = load_usage_events(conn, session, db_path)?;
     if messages.is_empty() && usage_events.is_empty() && events.is_empty() {
         return Ok(None);
     }
@@ -387,17 +430,15 @@ fn scan_session(
     .with_usage(usage_events, USAGE_PARSER_VERSION);
     raw.custom_title = Some(session.name.trim().to_string()).filter(|title| !title.is_empty());
     raw.metadata_parser_version = Some(METADATA_PARSER_VERSION);
+    raw.refresh_session_on_metadata_backfill = true;
     raw.source_file_path = db_path.to_str().map(str::to_string);
-    if let Some(parent) =
-        session.parent_session_id.as_deref().map(str::trim).filter(|value| !value.is_empty())
+    if let Some(p) =
+        non_empty_str(session.parent_session_id.as_deref()).filter(|v| v != &session.id)
     {
+        let aid = goose_parent_action_id(conn, session, &p);
         raw.thread_role = Some(ThreadRole::Subagent);
-        raw.parent_links = vec![ParentLink {
-            relation: ParentRelation::Spawn,
-            source: SOURCE.to_string(),
-            source_id: parent.to_string(),
-            parent_action_id: None,
-        }];
+        raw.parent_links =
+            vec![ParentLink::new(ParentRelation::Spawn, SOURCE, p).with_parent_action_id(aid)];
     }
     Ok(Some(if include_events { raw.with_events(events, EVENT_PARSER_VERSION) } else { raw }))
 }
@@ -567,6 +608,13 @@ fn parse_tool_event(
             event.name = name.map(str::to_string);
             event.status = (call.get("status").and_then(Value::as_str) == Some("error"))
                 .then(|| "error".to_string());
+            let sp = ["/startedAt", "/started_at", "/startTime"];
+            event.started_at =
+                am::first_ts(&[Some(part), Some(call)], &sp, goose_json_ts).or(event.timestamp);
+            if event.status.as_deref() == Some("error") {
+                am::apply_error(&mut event, &[Some(call), Some(part)], true, None);
+            }
+            am::apply_truncation(&mut event, &[Some(part), Some(call), value], None);
             event.kind = "tool_call".to_string();
             event.target = None;
             if let Some(args) = args {
@@ -624,7 +672,8 @@ fn parse_tool_event(
                     .and_then(Value::as_str)
                     .map(str::to_string)
             });
-            let mut event = events::tool_result_event(context, None, summary);
+            let raw_len = summary.as_ref().map(String::len);
+            let mut event = events::tool_result_event(context, None, summary.clone());
             event.status =
                 match result.and_then(|result| result.get("status")).and_then(Value::as_str) {
                     Some("error") => Some("error"),
@@ -640,6 +689,17 @@ fn parse_tool_event(
                     _ => None,
                 }
                 .map(str::to_string);
+            let vals = [Some(part), result, value];
+            event.exit_code =
+                am::extract_exit_code(&[value, result, Some(part)], summary.as_deref());
+            let ep = ["/endedAt", "/ended_at", "/endTime", "/completedAt"];
+            event.ended_at = am::first_ts(&vals, &ep, goose_json_ts).or(event.timestamp);
+            event.started_at =
+                am::first_ts(&vals, &["/startedAt", "/started_at", "/startTime"], goose_json_ts);
+            if event.status.as_deref() == Some("error") {
+                am::apply_error(&mut event, &[result, value, Some(part)], true, summary.as_deref());
+            }
+            am::apply_truncation(&mut event, &vals, raw_len);
             event
         }
         _ => return None,
@@ -649,25 +709,60 @@ fn parse_tool_event(
     Some(event)
 }
 
-fn is_user_visible(metadata_json: Option<&str>) -> bool {
-    let Some(raw) = metadata_json.map(str::trim).filter(|value| !value.is_empty()) else {
-        return true;
-    };
-    let Ok(value) = serde_json::from_str::<Value>(raw) else {
-        return true;
-    };
-    value.get("userVisible").and_then(Value::as_bool).unwrap_or(true)
+fn non_empty_str(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+fn goose_json_ts(value: &Value) -> Option<i64> {
+    super::json_util::json_i64(Some(value))
+        .map(normalize_ts)
+        .or_else(|| value.as_str().and_then(parse_session_timestamp))
+}
+
+fn json_matches_id(v: &Value, id: &str) -> bool {
+    let id_b = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+    match v {
+        Value::String(s) => {
+            s == id
+                || (!id.is_empty()
+                    && s.match_indices(id).any(|(i, _)| {
+                        !s.as_bytes().get(i.wrapping_sub(1)).is_some_and(|&b| id_b(b))
+                            && !s.as_bytes().get(i + id.len()).is_some_and(|&b| id_b(b))
+                    }))
+        }
+        Value::Array(a) => a.iter().any(|x| json_matches_id(x, id)),
+        Value::Object(m) => m.values().any(|x| json_matches_id(x, id)),
+        _ => false,
+    }
+}
+
+fn goose_parent_action_id(conn: &Connection, session: &SessionRow, parent: &str) -> Option<String> {
+    let ext = session.extension_data.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let ptrs = ["/parent_tool_call_id", "/parentToolCallId", "/subagent/tool_call_id"];
+    am::first_str(&[ext.as_ref()], &ptrs).or_else(|| {
+        let q = "SELECT content_json FROM messages WHERE session_id = ?1 AND instr(content_json, ?2) > 0 ORDER BY created_timestamp, rowid";
+        let mut stmt = conn.prepare(q).ok()?;
+        let rows = stmt
+            .query_map(rusqlite::params![parent, &session.id], |r| r.get::<_, String>(0))
+            .ok()?;
+        rows.flatten()
+            .flat_map(|r| serde_json::from_str::<Vec<Value>>(&r).unwrap_or_default())
+            .find_map(|p| {
+                let ok = matches!(p["type"].as_str(), Some("toolRequest" | "toolResponse"))
+                    && p.as_object().is_some_and(|m| {
+                        m.iter().any(|(k, x)| {
+                            k != "id" && k != "type" && json_matches_id(x, &session.id)
+                        })
+                    });
+                ok.then(|| am::non_empty(p.get("id"))).flatten()
+            })
+    })
 }
 
 fn model_from_config(model_config_json: Option<&str>) -> Option<String> {
     let raw = model_config_json.map(str::trim).filter(|value| !value.is_empty())?;
     let value = serde_json::from_str::<Value>(raw).ok()?;
-    value
-        .get("model_name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+    am::first_str(&[Some(&value)], &["/model_name", "/modelName", "/model"])
 }
 
 fn sql_timestamp(row: &Row<'_>, idx: usize) -> Option<i64> {
@@ -1544,5 +1639,103 @@ mod tests {
         );
         assert_eq!(parse_session_timestamp("2023-02-29 00:00:00"), None);
         assert_eq!(parse_session_timestamp("1741615822"), Some(1_741_615_822_000));
+    }
+
+    #[test]
+    fn goose_v44_atif_v2_conformance() {
+        use crate::export::{ExportFormat, ExportTransform, MessageMode, run_cli_with_format};
+        use crate::sync::persist_raw_session_for_conformance as persist;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sessions.db");
+        let conn = setup_goose_db(&db);
+        conn.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN extension_data TEXT;
+             INSERT INTO sessions VALUES ('gs-p','Parent','user','/repo',1760400000,1760400010,'anthropic','{\"model_name\":\"claude-sonnet-4\"}',NULL,NULL);
+             INSERT INTO sessions VALUES ('gs-c','Child','sub_agent','/repo',1760400002,1760400020,'anthropic','{\"model_name\":\"claude-sonnet-4\"}','gs-p',NULL);",
+        )
+        .unwrap();
+        let p_msg = r#"[{"type":"text","text":"delegating"},{"type":"toolRequest","id":"gs-spawn-2","toolCall":{"status":"success","value":{"name":"subagent","arguments":{"prompt":"decoy"}}}},{"type":"toolResponse","id":"gs-spawn-2","toolResult":{"status":"success","value":{"content":[{"type":"text","text":"done"}],"_meta":{"subagent_session_id":"gs-c-2"}}}},{"type":"toolRequest","id":"gs-spawn-1","toolCall":{"status":"success","value":{"name":"subagent","arguments":{"prompt":"run"}}}},{"type":"toolResponse","id":"gs-spawn-1","toolResult":{"status":"success","value":{"content":[{"type":"text","text":"done"}],"_meta":{"subagent_session_id":"gs-c"}}}}]"#;
+        insert_message(&conn, "gs-p", "assistant", p_msg, 1_760_400_001, None);
+        let um = Some(r#"{"truncated":true,"originalBytes":9000}"#);
+        insert_message(
+            &conn,
+            "gs-c",
+            "user",
+            r#"[{"type":"text","text":"check"}]"#,
+            1_760_400_003,
+            um,
+        );
+        let c_msg = format!(
+            r#"[{{"type":"text","text":"running"}},{{"type":"toolRequest","id":"gs-sh-1","startedAt":1760400004000,"toolCall":{{"status":"success","value":{{"name":"developer__shell","arguments":{{"command":"cargo test"}}}}}}}},{{"type":"toolResponse","id":"gs-sh-1","endedAt":1760400006000,"toolResult":{{"status":"error","error":"shell failed","exitCode":7,"value":{{"content":[{{"type":"text","text":"{}"}}]}}}}}},{{"type":"toolRequest","id":"gs-rd-1","startedAt":1760400007000,"toolCall":{{"status":"success","value":{{"name":"developer__text_editor","arguments":{{"path":"/repo/a.rs","command":"view"}}}}}}}},{{"type":"toolResponse","id":"gs-rd-1","endedAt":1760400008000,"toolResult":{{"status":"error","error":"{}"}}}}]"#,
+            "G".repeat(5000),
+            "E".repeat(600),
+        );
+        let am_json = r#"{"inference":{"provider":"openai","requestedModel":"gpt-5","resolvedModel":"gpt-5-2026-08-07"}}"#;
+        conn.execute(
+            "INSERT INTO messages (session_id,role,content_json,created_timestamp,message_id,metadata_json) VALUES ('gs-c','assistant',?1,1760400004,'gr-1',?2)",
+            rusqlite::params![c_msg, am_json],
+        )
+        .unwrap();
+        let cm = Some(r#"{"userVisible":false,"agentVisible":true,"compactionSummary":true}"#);
+        insert_message(
+            &conn,
+            "gs-c",
+            "assistant",
+            r#"[{"type":"text","text":"Goose compacted"}]"#,
+            1_760_400_009,
+            cm,
+        );
+        let raw = scan_db(Some((conn, db)), None, None, true, true).unwrap().scan.sessions;
+        assert!(raw.iter().all(|s| s.refresh_session_on_metadata_backfill));
+        let mut s = crate::db::store::Store::open_in_memory().unwrap();
+        for r in raw {
+            s = persist(s, SOURCE, r).unwrap();
+        }
+        let (mut buf, f, m) = (Vec::new(), ExportFormat::AtifV2, MessageMode::All);
+        let (src, a, b, d, g) = (Some(SOURCE), None, None, None, ExportTransform::default());
+        run_cli_with_format(&s, &mut buf, f, src, a, Some("all"), b, 0, d, m, false, false, g)
+            .unwrap();
+        let (ndjson, out_f) = (String::from_utf8(buf).unwrap(), dir.path().join("out.jsonl"));
+        std::fs::write(&out_f, &ndjson).unwrap();
+        let py =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/contract_atif_v2.py");
+        let bins = if cfg!(windows) { ["python", "python3"] } else { ["python3", "python"] };
+        let run =
+            |b| std::process::Command::new(b).args([py.as_os_str(), out_f.as_os_str()]).output();
+        assert!(bins.into_iter().find_map(|b| run(b).ok()).unwrap().status.success());
+        let recs: Vec<Value> = ndjson.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let ext = "/trajectory/extensions/io.github.recall-org.recall/source_id";
+        let t = recs.iter().find(|r| r.pointer(ext) == Some(&Value::from("gs-c"))).unwrap();
+        let steps: Vec<_> =
+            recs.iter().filter(|r| r["trajectory_id"] == t["trajectory_id"]).collect();
+        let u0 = steps.iter().find(|s| s["step"]["source"] == "user").unwrap();
+        let ag = steps.iter().find(|s| s["step"]["metrics"]["response_id"] == "gr-1").unwrap();
+        let (sh, rd) = (&ag["step"]["actions"][0], &ag["step"]["actions"][1]);
+        assert_eq!(t["trajectory"]["parent_reason"], "subagent");
+        assert_eq!(t["trajectory"]["parent_action_id"], "gs-spawn-1");
+        assert_eq!(t["trajectory"]["agent"]["model"]["name"], "gpt-5-2026-08-07");
+        assert_eq!(
+            u0.pointer("/step/content/0/modified_fields/text/truncation/original_bytes"),
+            Some(&Value::from(9000))
+        );
+        assert_eq!(ag["step"]["model"]["name"], "gpt-5-2026-08-07");
+        assert_eq!(sh["canonical"]["shell_command"]["exit_code"], 7);
+        assert_eq!(
+            (&sh["errored"], &sh["error"]["message"]),
+            (&Value::Bool(true), &Value::from("shell failed"))
+        );
+        assert!(sh["start_time"].is_string() && sh["end_time"].is_string());
+        assert!(
+            sh.pointer("/modified_fields/output/truncation/original_bytes")
+                .and_then(Value::as_u64)
+                .unwrap()
+                > 4096
+        );
+        assert_eq!(rd["errored"], true);
+        assert!(rd["error"]["message"].as_str().unwrap().ends_with('…'));
+        assert!(rd.pointer("/modified_fields/output/truncation").is_none());
+        assert!(steps.iter().any(|s| s["step"]["source"] == "system"
+            && s["step"]["compaction"]["summary"] == "Goose compacted"));
     }
 }
