@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod atif_tests;
 mod cli_store;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -13,21 +15,23 @@ use walkdir::WalkDir;
 
 use crate::adapters::AdapterSyncContext;
 use crate::adapters::events;
-use crate::adapters::json_util::{json_i64, usage_json_count, usage_json_i64};
+use crate::adapters::json_util::{json_i64, rfc3339_ms, usage_json_count, usage_json_i64};
+use crate::adapters::opencode::atif_meta;
 use crate::adapters::paths::resolve_home_dir;
 use crate::adapters::{
     RawMessage, RawSession, ResumeCommand, ScanSettings, SourceAdapter, SyncScanOutput,
     SyncScanResult, SyncScanStats, first_timestamp, last_timestamp,
 };
 use crate::types::{
-    FileEvidence, FileEvidenceKind, FileOperation, RawSessionEvent, RawUsageEvent, Role,
+    FileEvidence, FileEvidenceKind, FileOperation, ParentLink, ParentRelation, RawSessionEvent,
+    RawUsageEvent, Role, ThreadRole,
 };
 
 pub(crate) struct CursorAdapter;
 
-const METADATA_PARSER_VERSION: u32 = 4;
+const METADATA_PARSER_VERSION: u32 = 5;
 const USAGE_PARSER_VERSION: u32 = 4;
-event_version!(6);
+event_version!(7);
 
 #[derive(Debug, Clone, Default)]
 struct ComposerMeta {
@@ -376,34 +380,61 @@ fn parse_composer_session(
     for (index, header) in headers.iter().enumerate() {
         let bubble_id = header.get("bubbleId").and_then(|value| value.as_str());
         let header_type = header.get("type").and_then(serde_json::Value::as_i64);
-        let role = bubble_role(header_type);
-        let Some(role) = role else {
-            continue;
-        };
-
         let stored_bubble =
             bubble_id.and_then(|bubble_id| load_bubble(conn, composer_id, bubble_id));
         let bubble = stored_bubble
             .as_ref()
             .or_else(|| conversation_map.and_then(|map| bubble_id.and_then(|id| map.get(id))));
-        has_tool_records |=
-            bubble.and_then(|bubble| bubble.get("toolFormerData")).is_some_and(Value::is_object);
-        let content = bubble.map_or_default(|bubble| render_bubble_content(bubble, &role));
-
-        let timestamp = bubble.and_then(|value| json_i64(value.get("createdAt"))).or_else(|| {
+        let timestamp = bubble.and_then(|v| v.get("createdAt").and_then(cursor_ts)).or_else(|| {
             conversation_map
                 .and_then(|map| bubble_id.and_then(|id| map.get(id)))
-                .and_then(|value| json_i64(value.get("createdAt")))
+                .and_then(|v| v.get("createdAt").and_then(cursor_ts))
         });
-
-        if !content.is_empty() {
-            messages.push(RawMessage {
-                role: role.clone(),
-                content,
+        let is_compaction = bubble.is_some_and(cursor_is_compaction);
+        let role = bubble_role(header_type);
+        let current_message_seq = if let Some(role) = &role {
+            has_tool_records |= bubble
+                .and_then(|bubble| bubble.get("toolFormerData"))
+                .is_some_and(Value::is_object);
+            let content = bubble.map_or_default(|bubble| render_bubble_content(bubble, role));
+            if content.is_empty() {
+                None
+            } else {
+                let seq = u32::try_from(messages.len()).ok();
+                let mut raw = RawMessage::new(role.clone(), content, timestamp);
+                let resp =
+                    atif_meta::first_str(&[bubble], &["/responseId", "/requestId", "/bubbleId"])
+                        .or_else(|| cursor_native_id(bubble_id));
+                let mkeys = [
+                    "/modelInfo/modelName",
+                    "/modelType",
+                    "/modelName",
+                    "/model",
+                    "/modelConfig/modelName",
+                ];
+                let model = atif_meta::first_str(&[bubble, Some(&data)], &mkeys);
+                atif_meta::apply_msg_meta(&mut raw, &[bubble], resp, model, is_compaction);
+                messages.push(raw);
+                seq
+            }
+        } else {
+            None
+        };
+        if include_events
+            && is_compaction
+            && let Some(b) = bubble
+        {
+            let ctx = events::EventContext {
+                event_seq: u32::try_from(session_events.len()).unwrap_or(u32::MAX),
                 timestamp,
-                ..Default::default()
-            });
+                source_path: Some(source_path.clone()),
+                source_event_id: cursor_native_id(bubble_id).map(|id| format!("{id}:compaction")),
+                message_seq: current_message_seq,
+                parser_version: EVENT_PARSER_VERSION,
+            };
+            session_events.push(atif_meta::build_compaction(b, ctx, None, cursor_ts));
         }
+        let Some(role) = role else { continue };
         let message_seq = messages.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
 
         if include_events
@@ -486,6 +517,27 @@ fn parse_composer_session(
     .with_usage(usage_events, USAGE_PARSER_VERSION);
     if include_events {
         session = session.with_events(session_events, EVENT_PARSER_VERSION);
+    }
+    let spawn = atif_meta::first_str(
+        &[Some(&data)],
+        &["/subagentInfo/parentComposerId", "/subagentInfo/parentAgentId", "/parentComposerId"],
+    );
+    let fork = atif_meta::non_empty(data.get("forkedFromComposerId"));
+    if let Some((rel, parent)) = spawn
+        .map(|id| (ParentRelation::Spawn, id))
+        .or_else(|| fork.map(|id| (ParentRelation::Fork, id)))
+        .filter(|(_, id)| id != composer_id)
+    {
+        if rel == ParentRelation::Spawn {
+            session.thread_role = Some(ThreadRole::Subagent);
+        }
+        let act = atif_meta::first_str(
+            &[Some(&data)],
+            &["/subagentInfo/parentToolCallId", "/subagentInfo/toolCallId", "/parentToolCallId"],
+        );
+        session
+            .parent_links
+            .push(ParentLink::new(rel, "cursor", parent).with_parent_action_id(act));
     }
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
@@ -716,7 +768,8 @@ fn cursor_tool_call(
     } else {
         events::tool_call_event(context, name.to_owned(), args)
     };
-    if matches!(name, "Shell" | "run_terminal_command_v2") {
+    if matches!(name, "Shell" | "run_terminal_command" | "run_terminal_command_v2") {
+        event.kind = "command".into();
         let cwd_key = if name == "Shell" { "working_directory" } else { "cwd" };
         let native_cwd = args.and_then(|args| args.get(cwd_key));
         let cwd = native_cwd
@@ -724,7 +777,10 @@ fn cursor_tool_call(
             .filter(|path| crate::utils::recorded_absolute(path) && !path.contains(['$', '`']));
         let (files, mut status) =
             match args.and_then(|args| args.get("command")).and_then(Value::as_str) {
-                Some(command) => events::shell_file_evidence(command, cwd),
+                Some(command) => {
+                    event.target = Some(command.to_string());
+                    events::shell_file_evidence(command, cwd)
+                }
                 None => (Vec::new(), crate::types::CommandEvidenceStatus::Unsupported),
             };
         if native_cwd.is_some()
@@ -782,9 +838,25 @@ fn cursor_tool_result(
     let decoded =
         result.and_then(Value::as_str).and_then(|text| serde_json::from_str::<Value>(text).ok());
     let result = decoded.as_ref().or(result);
-    let mut event = events::tool_result_event(context, name, result.and_then(render_json_fragment));
+    let raw = result.and_then(render_json_fragment);
+    let raw_len = raw.as_ref().map(String::len);
+    let mut event = events::tool_result_event(context, name, raw);
     event.attrs_json = result.map(Value::to_string);
+    atif_meta::apply_truncation(&mut event, &[result], raw_len);
     event
+}
+
+fn cursor_ts(value: &Value) -> Option<i64> {
+    json_i64(Some(value)).or_else(|| rfc3339_ms(Some(value)))
+}
+
+fn cursor_is_compaction(value: &Value) -> bool {
+    value.get("isCompaction").and_then(Value::as_bool).unwrap_or(false)
+        || value.get("isSummary").and_then(Value::as_bool).unwrap_or(false)
+        || matches!(
+            value.get("bubbleType").or_else(|| value.get("type")).and_then(Value::as_str),
+            Some("compaction" | "summarization" | "summary" | "contextSummary")
+        )
 }
 
 fn collect_bubble_tool_events(
@@ -808,14 +880,22 @@ fn collect_bubble_tool_events(
         message_seq,
         parser_version: EVENT_PARSER_VERSION,
     };
+    let srcs = [Some(tool_data), Some(bubble)];
+    let sk = ["/startedAt", "/startTime", "/timingInfo/clientStartTime"];
+    let ek = ["/endedAt", "/endTime", "/completedAt", "/timingInfo/clientEndTime"];
+    let started_at = atif_meta::first_ts(&srcs, &sk, cursor_ts).or(timestamp);
+    let ended_at = atif_meta::first_ts(&srcs, &ek, cursor_ts);
     let mut call = cursor_tool_call(
         context(u32::try_from(events_out.len()).unwrap_or(u32::MAX)),
         &name,
         tool_data.get("params").or_else(|| tool_data.get("rawArgs")),
     );
     call.tool_call_id.clone_from(&native_id);
+    call.started_at = started_at;
     events_out.push(call);
     if let Some(result) = tool_data.get("result") {
+        let decoded = result.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok());
+        let decoded_ref = decoded.as_ref().unwrap_or(result);
         let mut event = cursor_tool_result(
             context(u32::try_from(events_out.len()).unwrap_or(u32::MAX)),
             Some(name),
@@ -823,6 +903,15 @@ fn collect_bubble_tool_events(
         );
         event.tool_call_id = native_id;
         event.status = tool_data.get("status").and_then(Value::as_str).map(str::to_string);
+        (event.started_at, event.ended_at) = (started_at, ended_at);
+        let txt = decoded_ref.get("output").and_then(Value::as_str).or(event.summary.as_deref());
+        event.exit_code = atif_meta::extract_exit_code(&[Some(decoded_ref), Some(tool_data)], txt);
+        let fb = event.summary.clone();
+        let failed =
+            matches!(event.status.as_deref(), Some("error" | "failed" | "denied" | "timeout"));
+        let err_srcs = [Some(tool_data), Some(decoded_ref)];
+        atif_meta::apply_error(&mut event, &err_srcs, failed, fb.as_deref());
+        atif_meta::apply_truncation(&mut event, &[Some(tool_data)], None);
         events_out.push(event);
     }
 }
