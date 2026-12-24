@@ -52,9 +52,9 @@ pub(super) struct State {
     pub(super) pending_compaction: Option<PendingCompactionUsage>,
     pub(super) compacted_since_record: bool,
     #[serde(default)]
-    pub(super) current_turn_id: Option<String>,
+    pub(super) agent_path: Option<String>,
     #[serde(default)]
-    pub(super) parent_action_ids: Vec<Option<String>>,
+    pub(super) pending_assistant_seq: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,13 +148,7 @@ impl Prefix {
                     previous: Some((saved.events, input.blob.clone())),
                     next: None,
                 });
-                let mut state = saved.state;
-                for (link, action_id) in
-                    state.topology.1.iter_mut().zip(state.parent_action_ids.drain(..))
-                {
-                    link.parent_action_id = action_id;
-                }
-                return Ok((file, state));
+                return Ok((file, saved.state));
             }
             file.rewind()?;
             *self = Self { enabled: true, ..Self::default() };
@@ -176,7 +170,7 @@ impl Prefix {
         cache: &RolloutCache,
         lines: usize,
         events: usize,
-        mut state: State,
+        state: State,
     ) -> State {
         if !self.enabled
             || !self.complete
@@ -198,8 +192,6 @@ impl Prefix {
         let Ok(digest) = self.hash.finish().as_ref().try_into() else {
             return state;
         };
-        state.parent_action_ids =
-            state.topology.1.iter().map(|link| link.parent_action_id.clone()).collect();
         let saved = Checkpoint {
             signature: super::scan_parser_signature(),
             path: path.to_owned(),
