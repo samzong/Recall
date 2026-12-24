@@ -31,9 +31,10 @@ pub(crate) use sync::{scan_for_sync_conn, scan_for_sync_output_with_options};
 
 const MAX_SQL_VARS_PER_BATCH: usize = 900;
 pub(crate) const USAGE_PARSER_VERSION: u32 = 2;
-event_version!(9, pub(crate));
+event_version!(10, pub(crate));
 pub(crate) const METADATA_PARSER_VERSION: u32 = 3;
 const NATIVE_METADATA_PARSER_VERSION: u32 = 4;
+const NATIVE_V2_METADATA_PARSER_VERSION: u32 = 6;
 const PARSED_PART_FILTER_SQL: &str = "
     json_valid(m.data)
     AND json_valid(p.data)
@@ -71,7 +72,7 @@ impl ScanOptions {
 
     fn metadata_parser_version(self, native_v2: bool) -> u32 {
         if self.native_topology && native_v2 {
-            NATIVE_METADATA_PARSER_VERSION + 1
+            NATIVE_V2_METADATA_PARSER_VERSION
         } else if self.native_topology {
             NATIVE_METADATA_PARSER_VERSION
         } else {
@@ -390,8 +391,12 @@ fn scan_session_messages(
             load_event_chunk(conn, chunk, &mut session_events, &message_seqs, options)?;
         }
     }
+    let base_counts: HashMap<String, u32> = session_messages
+        .iter()
+        .map(|(sid, msgs)| Ok((sid.clone(), u32::try_from(msgs.len())?)))
+        .collect::<anyhow::Result<_>>()?;
     for chunk in v2_ids.chunks(MAX_SQL_VARS_PER_BATCH) {
-        let data = v2::load_chunk(conn, chunk, include_events, &v2_sessions)?;
+        let data = v2::load_chunk(conn, chunk, include_events, &v2_sessions, &base_counts)?;
         for (sid, items) in data.messages {
             session_messages.entry(sid).or_default().extend(items);
         }
@@ -403,6 +408,8 @@ fn scan_session_messages(
         }
     }
     let has_legacy = crate::adapters::sqlite_has_table(conn, "part")?;
+    let has_v2 =
+        options.native_topology && crate::adapters::sqlite_has_table(conn, "session_message")?;
 
     let mut raw_sessions = Vec::new();
     for session in sessions {
@@ -447,8 +454,12 @@ fn scan_session_messages(
         raw.custom_title =
             session.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
         if let Some(id) = parent {
-            let parent_action_id =
-                has_legacy.then(|| lookup_legacy_parent_action(conn, id, &raw.source_id)).flatten();
+            let parent_action_id = has_legacy
+                .then(|| lookup_legacy_parent_action(conn, id, &raw.source_id))
+                .flatten()
+                .or_else(|| {
+                    has_v2.then(|| v2::lookup_parent_action(conn, id, &raw.source_id)).flatten()
+                });
             raw.thread_role = Some(ThreadRole::Subagent);
             raw.parent_links.push(
                 ParentLink::new(ParentRelation::Spawn, "opencode", id)
@@ -713,7 +724,9 @@ fn apply_tool_input(event: &mut RawSessionEvent, input: &Value, cwd: Option<&str
             }
             return;
         }
-        Some(name) if name == "bash" || (zcode && name == "Bash") => {
+        Some(name)
+            if name == "bash" || (!zcode && name == "shell") || (zcode && name == "Bash") =>
+        {
             event.kind = "command".into();
             event.target = input["command"].as_str().map(str::to_string);
             if let Some(command) = event.target.as_deref() {
@@ -1375,7 +1388,7 @@ mod tests {
         .unwrap();
         assert_eq!(result.sessions.len(), 1);
         let raw = result.sessions.pop().unwrap();
-        assert_eq!(raw.metadata_parser_version, Some(NATIVE_METADATA_PARSER_VERSION + 1));
+        assert_eq!(raw.metadata_parser_version, Some(NATIVE_V2_METADATA_PARSER_VERSION));
         assert_eq!(
             raw.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
             vec!["old body", "new body"]
