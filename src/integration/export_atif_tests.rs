@@ -59,15 +59,20 @@ fn atif_v2_exports_five_sources_and_passes_upstream_validator() {
     assert_eq!(goose_sess["session"]["final_metrics"]["total_cache_write_tokens"], 20);
     assert_eq!(goose_sess["session"]["final_metrics"]["total_output_tokens"], 65);
     assert_eq!(goose_sess["session"]["final_metrics"]["total_reasoning_tokens"], 15);
-    let goose_agent_step = goose_records
-        .iter()
-        .find(|r| r["type"] == "step" && r["step"]["source"] == "agent")
-        .unwrap();
+    let goose_steps: Vec<&Value> = goose_records.iter().filter(|r| r["type"] == "step").collect();
+    assert_eq!(goose_steps.len(), 3);
+    let goose_agent_step = goose_steps[1];
+    assert_eq!(goose_agent_step["step"]["source"], "agent");
     assert_eq!(goose_agent_step["step"]["metrics"]["input_tokens"], 300);
     assert_eq!(goose_agent_step["step"]["metrics"]["output_tokens"], 65);
     assert_eq!(goose_agent_step["step"]["model"]["name"], "gpt-5");
     assert_eq!(goose_agent_step["step"]["model"]["provider"], "openai");
+    assert_eq!(goose_agent_step["step"]["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(goose_agent_step["step"]["actions"][0]["action_id"], "goose-call-1");
     assert_eq!(goose_agent_step["step"]["actions"][0]["canonical"]["type"], "shell_command");
+    assert_eq!(goose_steps[2]["step"]["source"], "agent");
+    assert_eq!(goose_steps[2]["step"]["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(goose_steps[2]["step"]["actions"][0]["action_id"], "goose-call-2");
 
     let claude_out = export_to_string(
         &store,

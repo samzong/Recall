@@ -95,6 +95,7 @@ pub(super) fn build_steps(
         }
     }
 
+    let walk_assistant_anchors = session.source == "gemini-cli";
     for event in primary_events {
         if let Some(seq) = event.message_seq
             && let Some(&idx) = msg_index.get(&seq)
@@ -102,40 +103,50 @@ pub(super) fn build_steps(
             if event.actor.eq_ignore_ascii_case("user") {
                 attached_events[idx].push(event);
             } else {
-                let mut target_idx = idx;
-                if let Some(ev_ts) = event.timestamp {
-                    while let Some(next_msg) = messages.get(target_idx + 1) {
-                        if next_msg.role != Role::Assistant {
-                            break;
+                if walk_assistant_anchors {
+                    let mut target_idx = idx;
+                    if let Some(ev_ts) = event.timestamp {
+                        while let Some(next_msg) = messages.get(target_idx + 1) {
+                            if next_msg.role != Role::Assistant {
+                                break;
+                            }
+                            if next_msg.timestamp.is_some_and(|next_ts| next_ts <= ev_ts) {
+                                target_idx += 1;
+                            } else {
+                                break;
+                            }
                         }
-                        if next_msg.timestamp.is_some_and(|next_ts| next_ts <= ev_ts) {
-                            target_idx += 1;
+                    } else if messages[idx].role == Role::User
+                        && messages.get(idx + 1).is_some_and(|msg| msg.role == Role::Assistant)
+                    {
+                        target_idx = idx + 1;
+                    }
+
+                    if target_idx > idx {
+                        if let Some(ev_ts) = event.timestamp
+                            && let Some(anchor_ts) = messages[target_idx].timestamp
+                            && let Some(u_idx) = unattached_usage
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, usage)| {
+                                    usage.timestamp > anchor_ts && usage.timestamp <= ev_ts
+                                })
+                                .max_by_key(|(_, usage)| (usage.timestamp, usage.event_seq))
+                                .map(|(u_idx, _)| u_idx)
+                        {
+                            usage_attached_events[u_idx].push(event);
                         } else {
-                            break;
+                            attached_events[target_idx].push(event);
                         }
+                        continue;
                     }
                 } else if messages[idx].role == Role::User
-                    && messages.get(idx + 1).is_some_and(|msg| msg.role == Role::Assistant)
+                    && messages.get(idx + 1).is_some_and(|msg| {
+                        msg.role == Role::Assistant
+                            && msg.timestamp.zip(event.timestamp).is_none_or(|(a, e)| a <= e)
+                    })
                 {
-                    target_idx = idx + 1;
-                }
-
-                if target_idx > idx {
-                    if let Some(ev_ts) = event.timestamp
-                        && let Some(anchor_ts) = messages[target_idx].timestamp
-                        && let Some(u_idx) = unattached_usage
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, usage)| {
-                                usage.timestamp > anchor_ts && usage.timestamp <= ev_ts
-                            })
-                            .max_by_key(|(_, usage)| (usage.timestamp, usage.event_seq))
-                            .map(|(u_idx, _)| u_idx)
-                    {
-                        usage_attached_events[u_idx].push(event);
-                    } else {
-                        attached_events[target_idx].push(event);
-                    }
+                    attached_events[idx + 1].push(event);
                     continue;
                 }
 

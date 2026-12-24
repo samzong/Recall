@@ -349,6 +349,11 @@ pub(super) fn seed_goose_fixture(store: Store) -> Store {
             },
             RawMessage {
                 role: Role::Assistant,
+                content: "Running cargo test.".into(),
+                timestamp: Some(1_760_000_004_000),
+            },
+            RawMessage {
+                role: Role::Assistant,
                 content: "Tests finished cleanly.".into(),
                 timestamp: Some(1_760_000_004_000),
             },
@@ -376,21 +381,38 @@ pub(super) fn seed_goose_fixture(store: Store) -> Store {
         1,
     )
     .with_events(
-        vec![RawSessionEvent {
-            event_seq: 0,
-            timestamp: Some(1_760_000_002_000),
-            kind: "command".into(),
-            actor: "assistant".into(),
-            name: Some("shell".into()),
-            status: Some("ok".into()),
-            target: Some("cargo test".into()),
-            message_seq: Some(1),
-            summary: Some("[shell] cargo test".into()),
-            tool_call_id: Some("goose-call-1".into()),
-            attrs_json: Some(r#"{"command":"cargo test","exit_code":0}"#.into()),
-            parser_version: 2,
-            ..Default::default()
-        }],
+        vec![
+            RawSessionEvent {
+                event_seq: 0,
+                timestamp: Some(1_760_000_004_000),
+                kind: "command".into(),
+                actor: "assistant".into(),
+                name: Some("shell".into()),
+                status: Some("ok".into()),
+                target: Some("cargo test".into()),
+                message_seq: Some(1),
+                summary: Some("[shell] cargo test".into()),
+                tool_call_id: Some("goose-call-1".into()),
+                attrs_json: Some(r#"{"command":"cargo test","exit_code":0}"#.into()),
+                parser_version: 2,
+                ..Default::default()
+            },
+            RawSessionEvent {
+                event_seq: 1,
+                timestamp: Some(1_760_000_004_000),
+                kind: "tool_call".into(),
+                actor: "assistant".into(),
+                name: Some("read_file".into()),
+                status: Some("ok".into()),
+                target: Some("README.md".into()),
+                message_seq: Some(2),
+                summary: Some("[read_file] README.md".into()),
+                tool_call_id: Some("goose-call-2".into()),
+                attrs_json: Some(r#"{"path":"README.md"}"#.into()),
+                parser_version: 2,
+                ..Default::default()
+            },
+        ],
         2,
     );
     raw.summary = Some("Ran cargo test".into());
@@ -400,98 +422,47 @@ pub(super) fn seed_goose_fixture(store: Store) -> Store {
     persist_raw_session_for_conformance(store, "goose", raw).unwrap()
 }
 
+fn gemini_tool_turn(
+    id: &str,
+    ts: &str,
+    content: &str,
+    tokens: (u64, u64, u64, u64),
+    call: Option<(&str, &str, &str, &str)>,
+) -> Value {
+    let (input, output, cached, thoughts) = tokens;
+    let mut obj = json!({
+        "id": id,
+        "type": "gemini",
+        "timestamp": ts,
+        "model": "gemini-2.5-pro",
+        "content": content,
+        "tokens": {"input": input, "output": output, "cached": cached, "thoughts": thoughts}
+    });
+    if let Some((call_id, call_ts, file_path, result)) = call {
+        obj["toolCalls"] = json!([{
+            "id": call_id,
+            "name": "read_file",
+            "timestamp": call_ts,
+            "status": "success",
+            "args": {"file_path": file_path},
+            "result": result
+        }]);
+    }
+    obj
+}
+
 pub(super) fn seed_gemini_fixture(store: Store) -> Store {
     let payload = json!({
         "sessionId": "gemini-atif-1",
         "startTime": "2026-04-13T11:00:00Z",
         "lastUpdated": "2026-04-13T11:00:09Z",
         "messages": [
-            {
-                "id": "u1",
-                "type": "user",
-                "timestamp": "2026-04-13T11:00:00Z",
-                "content": "Read the config"
-            },
-            {
-                "id": "g1",
-                "type": "gemini",
-                "timestamp": "2026-04-13T11:00:01Z",
-                "model": "gemini-2.5-pro",
-                "content": "Reading Cargo.toml.",
-                "tokens": {"input": 100, "output": 10, "cached": 20, "thoughts": 5},
-                "toolCalls": [
-                    {
-                        "id": "gem-call-1",
-                        "name": "read_file",
-                        "timestamp": "2026-04-13T11:00:02Z",
-                        "status": "success",
-                        "args": {"file_path": "Cargo.toml"},
-                        "result": "version = \"1.3.0-rc.1\""
-                    }
-                ]
-            },
-            {
-                "id": "g2",
-                "type": "gemini",
-                "timestamp": "2026-04-13T11:00:03Z",
-                "model": "gemini-2.5-pro",
-                "content": "Now reading lib.rs.",
-                "tokens": {"input": 150, "output": 12, "cached": 0, "thoughts": 0},
-                "toolCalls": [
-                    {
-                        "id": "gem-call-2",
-                        "name": "read_file",
-                        "timestamp": "2026-04-13T11:00:04Z",
-                        "status": "success",
-                        "args": {"file_path": "src/lib.rs"},
-                        "result": "pub mod export;"
-                    }
-                ]
-            },
-            {
-                "id": "g3",
-                "type": "gemini",
-                "timestamp": "2026-04-13T11:00:05Z",
-                "model": "gemini-2.5-pro",
-                "content": "",
-                "tokens": {"input": 200, "output": 20, "cached": 0, "thoughts": 0},
-                "toolCalls": [
-                    {
-                        "id": "gem-call-3",
-                        "name": "read_file",
-                        "timestamp": "2026-04-13T11:00:06Z",
-                        "status": "success",
-                        "args": {"file_path": "src/export.rs"},
-                        "result": "mod atif;"
-                    }
-                ]
-            },
-            {
-                "id": "g4",
-                "type": "gemini",
-                "timestamp": "2026-04-13T11:00:07Z",
-                "model": "gemini-2.5-pro",
-                "content": "Checking main.rs.",
-                "tokens": {"input": 250, "output": 18, "cached": 0, "thoughts": 0},
-                "toolCalls": [
-                    {
-                        "id": "gem-call-4",
-                        "name": "read_file",
-                        "timestamp": "2026-04-13T11:00:08Z",
-                        "status": "success",
-                        "args": {"file_path": "src/main.rs"},
-                        "result": "fn main() {}"
-                    }
-                ]
-            },
-            {
-                "id": "g5",
-                "type": "gemini",
-                "timestamp": "2026-04-13T11:00:09Z",
-                "model": "gemini-2.5-pro",
-                "content": "Done.",
-                "tokens": {"input": 300, "output": 15, "cached": 0, "thoughts": 0}
-            }
+            {"id": "u1", "type": "user", "timestamp": "2026-04-13T11:00:00Z", "content": "Read the config"},
+            gemini_tool_turn("g1", "2026-04-13T11:00:01Z", "Reading Cargo.toml.", (100, 10, 20, 5), Some(("gem-call-1", "2026-04-13T11:00:02Z", "Cargo.toml", "version = \"1.3.0-rc.1\""))),
+            gemini_tool_turn("g2", "2026-04-13T11:00:03Z", "Now reading lib.rs.", (150, 12, 0, 0), Some(("gem-call-2", "2026-04-13T11:00:04Z", "src/lib.rs", "pub mod export;"))),
+            gemini_tool_turn("g3", "2026-04-13T11:00:05Z", "", (200, 20, 0, 0), Some(("gem-call-3", "2026-04-13T11:00:06Z", "src/export.rs", "mod atif;"))),
+            gemini_tool_turn("g4", "2026-04-13T11:00:07Z", "Checking main.rs.", (250, 18, 0, 0), Some(("gem-call-4", "2026-04-13T11:00:08Z", "src/main.rs", "fn main() {}"))),
+            gemini_tool_turn("g5", "2026-04-13T11:00:09Z", "Done.", (300, 15, 0, 0), None)
         ]
     });
     let raw = gemini::parse_gemini_session(&payload.to_string(), "gemini-atif-1").unwrap().unwrap();
