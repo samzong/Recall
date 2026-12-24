@@ -29,9 +29,9 @@ use crate::types::{
 
 pub(crate) struct CursorAdapter;
 
-const METADATA_PARSER_VERSION: u32 = 5;
+const METADATA_PARSER_VERSION: u32 = 6;
 const USAGE_PARSER_VERSION: u32 = 4;
-event_version!(7);
+event_version!(8);
 
 #[derive(Debug, Clone, Default)]
 struct ComposerMeta {
@@ -322,6 +322,7 @@ fn load_transcript(
         }
     }
     raw.source_id = session_id.into();
+    raw.parent_links.retain(|link| link.source_id != session_id);
     raw.directory = meta.and_then(|meta| meta.directory.clone()).or(raw.directory).or(directory);
     raw.entrypoint = meta.and_then(|meta| meta.unified_mode.clone()).or(raw.entrypoint);
     raw.started_at = stat_birth_ms(path).unwrap_or(mtime_ms);
@@ -1071,6 +1072,8 @@ fn parse_agent_transcript(path: &Path, include_events: bool) -> anyhow::Result<O
     let mut has_tool_records = false;
     let mut session_events = Vec::new();
     let mut last_visible_message_seq: Option<u32> = None;
+    let mut parent_id: Option<String> = None;
+    let mut parent_action_id: Option<String> = None;
     let source_path = path.display().to_string();
 
     for (line_index, line) in reader.lines().enumerate() {
@@ -1083,7 +1086,35 @@ fn parse_agent_transcript(path: &Path, include_events: bool) -> anyhow::Result<O
             Ok(v) => v,
             Err(_) => continue,
         };
-        let role = match v.get("role").and_then(|r| r.as_str()) {
+        let sv = [Some(&v)];
+        let pkeys = ["/subagentInfo/parentAgentId", "/parentAgentId", "/parentSessionId"];
+        let akeys = ["/subagentInfo/parentToolCallId", "/parentToolCallId", "/parentActionId"];
+        parent_id = parent_id.or_else(|| atif_meta::first_str(&sv, &pkeys));
+        parent_action_id = parent_action_id.or_else(|| atif_meta::first_str(&sv, &akeys));
+        let tkeys = ["/timestamp", "/createdAt", "/message/timestamp"];
+        let record_ts = atif_meta::first_ts(&sv, &tkeys, cursor_ts);
+        let role_str = v.get("role").and_then(Value::as_str);
+        let is_compaction = cursor_is_compaction(&v);
+        let push_cmp = |events_out: &mut Vec<RawSessionEvent>, mseq| {
+            let ctx = events::EventContext {
+                event_seq: u32::try_from(events_out.len()).unwrap_or(u32::MAX),
+                timestamp: record_ts,
+                source_path: Some(source_path.clone()),
+                source_event_id: Some(format!("{line_index}:compaction")),
+                message_seq: mseq,
+                parser_version: EVENT_PARSER_VERSION,
+            };
+            events_out.push(atif_meta::build_compaction(&v, ctx, None, cursor_ts));
+        };
+        if matches!(role_str, Some("compaction" | "summarization" | "summary"))
+            || (is_compaction && role_str.is_none())
+        {
+            if include_events {
+                push_cmp(&mut session_events, None);
+            }
+            continue;
+        }
+        let role = match role_str {
             Some("user") => Role::User,
             Some("assistant") => Role::Assistant,
             _ => continue,
@@ -1104,21 +1135,30 @@ fn parse_agent_transcript(path: &Path, include_events: bool) -> anyhow::Result<O
         let current_message_seq =
             if content.is_empty() { None } else { u32::try_from(messages.len()).ok() };
         if include_events {
-            collect_transcript_content_events(
+            collect_transcript_content_events_at(
                 items,
                 &source_path,
                 &line_index.to_string(),
+                record_ts,
                 last_visible_message_seq,
                 current_message_seq,
                 &mut session_events,
             );
         }
-        if content.is_empty() {
-            continue;
+        if !content.is_empty() {
+            let mut raw = RawMessage::new(role, content, record_ts);
+            let rkeys = ["/responseId", "/id", "/message/responseId", "/message/id"];
+            let resp = atif_meta::first_str(&sv, &rkeys);
+            let model = atif_meta::first_str(&sv, &["/model", "/modelName", "/message/model"]);
+            let meta_srcs = [Some(&v), v.get("message")];
+            atif_meta::apply_msg_meta(&mut raw, &meta_srcs, resp, model, is_compaction);
+            messages.push(raw);
+            if transcript_content_has_visible_text(items) {
+                last_visible_message_seq = current_message_seq;
+            }
         }
-        messages.push(RawMessage { role, content, timestamp: None, ..Default::default() });
-        if transcript_content_has_visible_text(items) {
-            last_visible_message_seq = current_message_seq;
+        if include_events && is_compaction {
+            push_cmp(&mut session_events, current_message_seq);
         }
     }
 
@@ -1130,6 +1170,17 @@ fn parse_agent_transcript(path: &Path, include_events: bool) -> anyhow::Result<O
         RawSession::search_only(String::new(), None, 0, None, Some("agent".to_string()), messages)
             .with_usage(Vec::new(), USAGE_PARSER_VERSION);
     session.source_file_path = Some(source_path);
+    let stem = path.file_stem().and_then(|s| s.to_str());
+    if let Some(parent) = parent_id
+        .or_else(|| transcript_subagent_parent(path))
+        .filter(|id| stem != Some(id.as_str()))
+    {
+        session.thread_role = Some(ThreadRole::Subagent);
+        session.parent_links.push(
+            ParentLink::new(ParentRelation::Spawn, "cursor", parent)
+                .with_parent_action_id(parent_action_id),
+        );
+    }
     session.metadata_parser_version = Some(METADATA_PARSER_VERSION);
     session.refresh_session_on_metadata_backfill = true;
     if include_events {
@@ -1158,17 +1209,38 @@ fn collect_transcript_content_events(
     current_message_seq: Option<u32>,
     events_out: &mut Vec<RawSessionEvent>,
 ) {
+    let args = (items, source_path, record_id, None, prior_message_seq, current_message_seq);
+    collect_transcript_content_events_at(
+        args.0, args.1, args.2, args.3, args.4, args.5, events_out,
+    );
+}
+
+fn collect_transcript_content_events_at(
+    items: &[Value],
+    source_path: &str,
+    record_id: &str,
+    record_ts: Option<i64>,
+    prior_message_seq: Option<u32>,
+    current_message_seq: Option<u32>,
+    events_out: &mut Vec<RawSessionEvent>,
+) {
     let mut message_seq = prior_message_seq;
     for (item_index, item) in items.iter().enumerate() {
+        let item_ts = item.get("timestamp").and_then(cursor_ts).or(record_ts);
         let context = events::EventContext {
             event_seq: u32::try_from(events_out.len()).unwrap_or(u32::MAX),
-            timestamp: None,
+            timestamp: item_ts,
             source_path: Some(source_path.into()),
             source_event_id: Some(format!("{record_id}:{item_index}")),
             message_seq,
             parser_version: EVENT_PARSER_VERSION,
         };
         let mut event = match item.get("type").and_then(Value::as_str) {
+            Some("compaction" | "summarization" | "context_summary") => {
+                let ctx = events::EventContext { message_seq: None, ..context };
+                events_out.push(atif_meta::build_compaction(item, ctx, None, cursor_ts));
+                continue;
+            }
             Some("text") => {
                 if item
                     .get("text")
@@ -1190,13 +1262,21 @@ fn collect_transcript_content_events(
                 event.tool_call_id = cursor_native_id(
                     item.get("id").or_else(|| item.get("toolCallId")).and_then(Value::as_str),
                 );
+                event.started_at =
+                    atif_meta::first_ts(&[Some(item)], &["/startedAt", "/startTime"], cursor_ts)
+                        .or(item_ts);
                 event
             }
             Some("tool_result" | "tool-result") => {
+                let payload = item.get("content").or_else(|| item.get("result"));
+                let dec = payload
+                    .and_then(Value::as_str)
+                    .and_then(|t| serde_json::from_str::<Value>(t).ok());
+                let p_ref = dec.as_ref().or(payload);
                 let mut event = cursor_tool_result(
                     context,
                     item.get("toolName").and_then(Value::as_str).map(str::to_string),
-                    item.get("content").or_else(|| item.get("result")),
+                    payload,
                 );
                 event.tool_call_id = cursor_native_id(
                     item.get("tool_use_id")
@@ -1206,7 +1286,23 @@ fn collect_transcript_content_events(
                 event.status = item
                     .get("is_error")
                     .and_then(Value::as_bool)
-                    .map(|failed| if failed { "error" } else { "success" }.into());
+                    .map(|failed| if failed { "error" } else { "success" }.into())
+                    .or_else(|| atif_meta::non_empty(item.get("status")));
+                let ek = ["/endedAt", "/endTime", "/completedAt"];
+                let pair = [Some(item), p_ref];
+                event.ended_at = atif_meta::first_ts(&pair, &ek, cursor_ts).or(item_ts);
+                let txt = p_ref
+                    .and_then(|v| v.get("output"))
+                    .and_then(Value::as_str)
+                    .or(event.summary.as_deref());
+                event.exit_code = atif_meta::extract_exit_code(&pair, txt);
+                let fb = txt.map(str::to_string).or_else(|| event.summary.clone());
+                let failed = matches!(
+                    event.status.as_deref(),
+                    Some("error" | "failed" | "denied" | "timeout")
+                );
+                atif_meta::apply_error(&mut event, &pair, failed, fb.as_deref());
+                atif_meta::apply_truncation(&mut event, &[Some(item)], None);
                 event
             }
             _ => continue,
@@ -1260,6 +1356,17 @@ fn collect_agent_transcript_paths() -> HashMap<String, AgentTranscriptPath> {
         .collect()
 }
 
+fn transcript_subagent_parent(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    if path.parent()?.file_name()?.to_str()? != "subagents" {
+        return None;
+    }
+    let parent = path.ancestors().nth(2)?.file_name()?.to_str()?;
+    let root = path.ancestors().nth(3)?.file_name()?.to_str()?;
+    (root == "agent-transcripts" && parent != stem && uuid::Uuid::try_parse(parent).is_ok())
+        .then(|| parent.to_string())
+}
+
 fn collect_agent_transcript_paths_from_dir(projects_dir: &Path) -> Vec<AgentTranscriptPath> {
     let mut entries = Vec::new();
     let mut directories = HashMap::new();
@@ -1277,38 +1384,32 @@ fn collect_agent_transcript_paths_from_dir(projects_dir: &Path) -> Vec<AgentTran
         if uuid::Uuid::try_parse(stem).is_err() {
             continue;
         }
-        let parent_name = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str());
-        if parent_name != Some(stem) {
-            continue;
-        }
-        let grandparent_name = path
-            .parent()
-            .and_then(|p| p.parent())
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str());
-        if grandparent_name != Some("agent-transcripts") {
-            continue;
-        }
+        let project_dir = if transcript_subagent_parent(path).is_some() {
+            path.ancestors().nth(4)
+        } else {
+            let parent_name = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str());
+            let grandparent =
+                path.ancestors().nth(2).and_then(|p| p.file_name()).and_then(|n| n.to_str());
+            if parent_name != Some(stem) || grandparent != Some("agent-transcripts") {
+                continue;
+            }
+            path.ancestors().nth(3)
+        };
         entries.push(AgentTranscriptPath {
             session_id: stem.to_string(),
             path: path.to_path_buf(),
             directory: directories
-                .entry(path.ancestors().nth(3).map(Path::to_path_buf))
-                .or_insert_with(|| agent_transcript_directory_from_path(path))
+                .entry(project_dir.map(Path::to_path_buf))
+                .or_insert_with(|| {
+                    project_dir
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .and_then(cursor_project_key_to_existing_path)
+                })
                 .clone(),
         });
     }
     entries
-}
-
-fn agent_transcript_directory_from_path(path: &Path) -> Option<String> {
-    let project_key = path
-        .parent()
-        .and_then(|p| p.parent())
-        .and_then(|p| p.parent())
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())?;
-    cursor_project_key_to_existing_path(project_key)
 }
 
 fn cursor_project_key_to_existing_path(key: &str) -> Option<String> {
