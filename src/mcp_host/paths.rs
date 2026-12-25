@@ -17,6 +17,14 @@ pub(super) fn host_config_path_with(
     home: &Path,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<PathBuf> {
+    if host == Host::OpenCode {
+        if let Some(explicit_file) = env_dir(env("OPENCODE_CONFIG").as_deref(), home) {
+            return Ok(explicit_file);
+        }
+        if let Some(explicit_dir) = env_dir(env("OPENCODE_CONFIG_DIR").as_deref(), home) {
+            return Ok(explicit_dir.join("opencode.json"));
+        }
+    }
     let Some(spec) = host.config_spec() else {
         bail!("{} does not use an MCP configuration file", host.id());
     };
@@ -42,7 +50,25 @@ pub(super) fn env_dir(value: Option<&str>, home: &Path) -> Option<PathBuf> {
 }
 
 pub(super) fn guard_opencode_jsonc(host: Host, path: &Path, action: &str) -> Result<()> {
-    if host == Host::OpenCode {
+    guard_opencode_jsonc_with(host, path, action, |key| std::env::var(key).ok())
+}
+
+pub(super) fn guard_opencode_jsonc_with(
+    host: Host,
+    path: &Path,
+    action: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<()> {
+    if host != Host::OpenCode {
+        return Ok(());
+    }
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc")) {
+        bail!(
+            "cannot {action} opencode: {} is a JSONC file; edit JSONC configuration manually",
+            path.display()
+        );
+    }
+    if env("OPENCODE_CONFIG").is_none_or(|value| value.trim().is_empty()) {
         let jsonc = path.with_extension("jsonc");
         match fs::symlink_metadata(&jsonc) {
             Ok(_) => bail!(
@@ -59,23 +85,44 @@ pub(super) fn guard_opencode_jsonc(host: Host, path: &Path, action: &str) -> Res
     Ok(())
 }
 
-pub(super) fn cli_host_config_path_with(
+pub(super) fn cli_host_config_paths_with(
     host: Host,
+    is_windows: bool,
     home: &Path,
     env: impl Fn(&str) -> Option<String>,
-) -> Option<PathBuf> {
+) -> Result<Vec<PathBuf>> {
     match host {
         Host::Copilot => {
             let root = env_dir(env("COPILOT_HOME").as_deref(), home)
                 .unwrap_or_else(|| home.join(".copilot"));
-            Some(root.join("mcp-config.json"))
+            Ok(vec![root.join("mcp-config.json")])
         }
         Host::Devin => {
-            let root = env_dir(env("XDG_CONFIG_HOME").as_deref(), home)
+            let mut paths = Vec::new();
+            if is_windows {
+                if let Some(raw) = env("APPDATA")
+                    && !raw.trim().is_empty()
+                {
+                    let appdata = env_dir(Some(&raw), home).context("invalid APPDATA")?;
+                    if !appdata.is_absolute() {
+                        bail!("APPDATA must be an absolute path: {}", appdata.display());
+                    }
+                    paths.push(appdata.join("devin/mcp_config.json"));
+                }
+                let roaming = home.join("AppData").join("Roaming").join("devin/mcp_config.json");
+                if !paths.contains(&roaming) {
+                    paths.push(roaming);
+                }
+            }
+            let xdg_root = env_dir(env("XDG_CONFIG_HOME").as_deref(), home)
                 .unwrap_or_else(|| home.join(".config"));
-            Some(root.join("devin/mcp_config.json"))
+            let xdg_path = xdg_root.join("devin/mcp_config.json");
+            if !paths.contains(&xdg_path) {
+                paths.push(xdg_path);
+            }
+            Ok(paths)
         }
-        _ => None,
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -86,19 +133,34 @@ pub(super) fn guard_cli_host_non_stdio(host: Host, action: &str) -> Result<()> {
         }
         return Ok(());
     };
-    guard_cli_host_non_stdio_in(host, action, &home, |key| std::env::var(key).ok())
+    guard_cli_host_non_stdio_with(host, action, cfg!(windows), &home, |key| std::env::var(key).ok())
 }
 
+#[cfg(test)]
 pub(super) fn guard_cli_host_non_stdio_in(
     host: Host,
     action: &str,
     home: &Path,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<()> {
-    let Some(path) = cli_host_config_path_with(host, home, env) else {
-        return Ok(());
-    };
-    let raw = match fs::read_to_string(&path) {
+    guard_cli_host_non_stdio_with(host, action, false, home, env)
+}
+
+pub(super) fn guard_cli_host_non_stdio_with(
+    host: Host,
+    action: &str,
+    is_windows: bool,
+    home: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<()> {
+    for path in cli_host_config_paths_with(host, is_windows, home, env)? {
+        check_cli_host_config_file(host, action, &path)?;
+    }
+    Ok(())
+}
+
+fn check_cli_host_config_file(host: Host, action: &str, path: &Path) -> Result<()> {
+    let raw = match fs::read_to_string(path) {
         Ok(raw) if raw.trim().is_empty() => return Ok(()),
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

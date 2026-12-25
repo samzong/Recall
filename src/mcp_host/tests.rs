@@ -415,4 +415,86 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
     );
     assert!(guard_cli_host_non_stdio_in(Host::Devin, "install", tmp.path(), env_lookup).is_err());
     assert!(guard_cli_host_non_stdio_in(Host::Devin, "uninstall", tmp.path(), env_lookup).is_err());
+
+    let win_home = tempfile::tempdir().unwrap();
+    let appdata = win_home.path().join("custom-appdata");
+    fs::create_dir_all(appdata.join("devin")).unwrap();
+    fs::write(
+        appdata.join("devin/mcp_config.json"),
+        r#"{"mcpServers":{"recall":{"transport":"http","url":"https://example.invalid/mcp"}}}"#,
+    )
+    .unwrap();
+    let win_env = |key: &str| (key == "APPDATA").then(|| appdata.to_string_lossy().into_owned());
+    assert!(
+        super::paths::guard_cli_host_non_stdio_with(
+            Host::Devin,
+            "install",
+            true,
+            win_home.path(),
+            win_env,
+        )
+        .is_err()
+    );
+    assert!(
+        super::paths::guard_cli_host_non_stdio_with(
+            Host::Devin,
+            "uninstall",
+            true,
+            win_home.path(),
+            win_env,
+        )
+        .is_err()
+    );
+
+    let roaming_home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(roaming_home.path().join("AppData/Roaming/devin")).unwrap();
+    fs::write(
+        roaming_home.path().join("AppData/Roaming/devin/mcp_config.json"),
+        r#"{"mcpServers":{"recall":{"transport":"http","url":"https://example.invalid/mcp"}}}"#,
+    )
+    .unwrap();
+    assert!(
+        super::paths::guard_cli_host_non_stdio_with(
+            Host::Devin,
+            "uninstall",
+            true,
+            roaming_home.path(),
+            |_| None,
+        )
+        .is_err()
+    );
+    assert!(
+        super::paths::guard_cli_host_non_stdio_with(
+            Host::Devin,
+            "install",
+            true,
+            roaming_home.path(),
+            |key| (key == "APPDATA").then(|| "relative/appdata".to_string()),
+        )
+        .is_err()
+    );
+
+    assert_eq!(
+        host_config_path_with(Host::OpenCode, home, |key| {
+            (key == "OPENCODE_CONFIG").then(|| "/custom/oc.json".to_string())
+        })
+        .unwrap(),
+        PathBuf::from("/custom/oc.json")
+    );
+    assert_eq!(
+        host_config_path_with(Host::OpenCode, home, |key| {
+            (key == "OPENCODE_CONFIG_DIR").then(|| "/custom/dir".to_string())
+        })
+        .unwrap(),
+        PathBuf::from("/custom/dir/opencode.json")
+    );
+    assert!(
+        super::paths::guard_opencode_jsonc_with(
+            Host::OpenCode,
+            Path::new("/custom/oc.jsonc"),
+            "install",
+            |key| (key == "OPENCODE_CONFIG").then(|| "/custom/oc.jsonc".to_string()),
+        )
+        .is_err()
+    );
 }
