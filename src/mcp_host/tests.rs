@@ -463,16 +463,37 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         )
         .is_err()
     );
-    assert!(
-        super::paths::guard_cli_host_non_stdio_with(
-            Host::Devin,
-            "install",
-            true,
-            roaming_home.path(),
-            |key| (key == "APPDATA").then(|| "relative/appdata".to_string()),
-        )
-        .is_err()
-    );
+    let empty_home = tempfile::tempdir().unwrap();
+    let appdata_err = super::paths::guard_cli_host_non_stdio_with(
+        Host::Devin,
+        "install",
+        true,
+        empty_home.path(),
+        |key| (key == "APPDATA").then(|| "relative/appdata".to_string()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(appdata_err.contains("APPDATA must be an absolute path"));
+    let tilde_devin_err = super::paths::guard_cli_host_non_stdio_with(
+        Host::Devin,
+        "install",
+        false,
+        empty_home.path(),
+        |key| (key == "XDG_CONFIG_HOME").then(|| "~/xdg-alt".to_string()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(tilde_devin_err.contains("XDG_CONFIG_HOME must be an absolute path"));
+    let tilde_copilot_err = super::paths::guard_cli_host_non_stdio_with(
+        Host::Copilot,
+        "uninstall",
+        false,
+        empty_home.path(),
+        |key| (key == "COPILOT_HOME").then(|| "~/copilot-alt".to_string()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(tilde_copilot_err.contains("COPILOT_HOME must be an absolute path"));
 
     assert!(
         super::paths::guard_opencode_jsonc_with(

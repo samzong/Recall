@@ -75,6 +75,17 @@ pub(super) fn guard_opencode_jsonc_with(
     }
 }
 
+fn cli_env_dir(key: &str, value: Option<&str>) -> Result<Option<PathBuf>> {
+    let Some(raw) = value.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        bail!("{key} must be an absolute path: {raw}");
+    }
+    Ok(Some(path))
+}
+
 pub(super) fn cli_host_config_paths_with(
     host: Host,
     is_windows: bool,
@@ -83,20 +94,14 @@ pub(super) fn cli_host_config_paths_with(
 ) -> Result<Vec<PathBuf>> {
     match host {
         Host::Copilot => {
-            let root = env_dir(env("COPILOT_HOME").as_deref(), home)
+            let root = cli_env_dir("COPILOT_HOME", env("COPILOT_HOME").as_deref())?
                 .unwrap_or_else(|| home.join(".copilot"));
             Ok(vec![root.join("mcp-config.json")])
         }
         Host::Devin => {
             let mut paths = Vec::new();
             if is_windows {
-                if let Some(raw) = env("APPDATA")
-                    && !raw.trim().is_empty()
-                {
-                    let appdata = env_dir(Some(&raw), home).context("invalid APPDATA")?;
-                    if !appdata.is_absolute() {
-                        bail!("APPDATA must be an absolute path: {}", appdata.display());
-                    }
+                if let Some(appdata) = cli_env_dir("APPDATA", env("APPDATA").as_deref())? {
                     paths.push(appdata.join("devin/mcp_config.json"));
                 }
                 let roaming = home.join("AppData").join("Roaming").join("devin/mcp_config.json");
@@ -104,7 +109,7 @@ pub(super) fn cli_host_config_paths_with(
                     paths.push(roaming);
                 }
             }
-            let xdg_root = env_dir(env("XDG_CONFIG_HOME").as_deref(), home)
+            let xdg_root = cli_env_dir("XDG_CONFIG_HOME", env("XDG_CONFIG_HOME").as_deref())?
                 .unwrap_or_else(|| home.join(".config"));
             let xdg_path = xdg_root.join("devin/mcp_config.json");
             if !paths.contains(&xdg_path) {
