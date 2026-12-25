@@ -94,7 +94,7 @@ Start a new Codex session and ask a question like this one.
 
 > Use Recall to find our discussion of upload retries across projects. Quote the reason we disabled them and identify the session.
 
-The MCP installer supports `claude`, `codex`, `cursor-agent`, `agy`, and `grok`.
+The MCP installer supports `claude`, `codex`, `cursor-agent`, `agy`, `grok`, `copilot`, `devin`, `opencode`, `gemini-cli`, `kimi`, `qwen`, `kiro`, `droid`, `qoder`, `pi`, and `rx`.
 To give your agent [instructions for using Recall](skills/recall/SKILL.md), run `recall skill install`. This optional step is separate from MCP registration.
 
 ### Find the original evidence

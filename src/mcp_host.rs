@@ -1,3 +1,5 @@
+mod paths;
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -7,6 +9,11 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
 use crate::utils::binary_on_path;
+#[cfg(test)]
+use paths::host_config_path_with;
+use paths::{
+    guard_opencode_jsonc, host_config_path, insert_server_fields, uses_non_stdio_transport,
+};
 
 const SERVER_NAME: &str = "recall";
 const DEFAULT_BIN: &str = "recall";
@@ -19,10 +26,45 @@ enum Host {
     Cursor,
     Antigravity,
     Grok,
+    Copilot,
+    Devin,
+    OpenCode,
+    GeminiCli,
+    Kimi,
+    Qwen,
+    Kiro,
+    Droid,
+    Qoder,
+    Pi,
+    Rx,
+}
+
+#[derive(Clone, Copy)]
+struct ConfigSpec {
+    env_var: Option<&'static str>,
+    default_dir: &'static str,
+    file: &'static str,
 }
 
 impl Host {
-    const ALL: [Self; 5] = [Self::Claude, Self::Codex, Self::Cursor, Self::Antigravity, Self::Grok];
+    const ALL: [Self; 16] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Cursor,
+        Self::Antigravity,
+        Self::Grok,
+        Self::Copilot,
+        Self::Devin,
+        Self::OpenCode,
+        Self::GeminiCli,
+        Self::Kimi,
+        Self::Qwen,
+        Self::Kiro,
+        Self::Droid,
+        Self::Qoder,
+        Self::Pi,
+        Self::Rx,
+    ];
 
     fn id(self) -> &'static str {
         match self {
@@ -31,7 +73,62 @@ impl Host {
             Self::Cursor => "cursor-agent",
             Self::Antigravity => "agy",
             Self::Grok => "grok",
+            Self::Copilot => "copilot",
+            Self::Devin => "devin",
+            Self::OpenCode => "opencode",
+            Self::GeminiCli => "gemini-cli",
+            Self::Kimi => "kimi",
+            Self::Qwen => "qwen",
+            Self::Kiro => "kiro",
+            Self::Droid => "droid",
+            Self::Qoder => "qoder",
+            Self::Pi => "pi",
+            Self::Rx => "rx",
         }
+    }
+
+    fn binary_candidates(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::GeminiCli => Some(&["gemini"]),
+            Self::Kiro => Some(&["kiro-cli", "kiro"]),
+            Self::Qoder => Some(&["qoder", "qodercli"]),
+            Self::Rx => Some(&["rx", "rxa"]),
+            _ => None,
+        }
+    }
+
+    fn find_program(self) -> Option<&'static str> {
+        match self.binary_candidates() {
+            Some(candidates) => candidates.iter().copied().find(|bin| binary_on_path(bin)),
+            None => binary_on_path(self.id()).then(|| self.id()),
+        }
+    }
+
+    fn primary_binary(self) -> &'static str {
+        self.binary_candidates().and_then(|c| c.first().copied()).unwrap_or_else(|| self.id())
+    }
+
+    fn config_spec(self) -> Option<ConfigSpec> {
+        let cfg = |env_var, default_dir, file| Some(ConfigSpec { env_var, default_dir, file });
+        match self {
+            Self::Cursor => cfg(None, ".cursor", "mcp.json"),
+            Self::Copilot => cfg(Some("COPILOT_HOME"), ".copilot", "mcp-config.json"),
+            Self::Devin => cfg(Some("XDG_CONFIG_HOME"), ".config", "devin/mcp_config.json"),
+            Self::OpenCode => cfg(Some("XDG_CONFIG_HOME"), ".config", "opencode/opencode.json"),
+            Self::GeminiCli => cfg(Some("GEMINI_CLI_HOME"), "", ".gemini/settings.json"),
+            Self::Kimi => cfg(Some("KIMI_CODE_HOME"), ".kimi-code", "mcp.json"),
+            Self::Qwen => cfg(Some("QWEN_HOME"), ".qwen", "settings.json"),
+            Self::Kiro => cfg(None, ".kiro/settings", "mcp.json"),
+            Self::Droid => cfg(None, ".factory", "mcp.json"),
+            Self::Qoder => cfg(Some("QODER_CONFIG_DIR"), ".qoder", "settings.json"),
+            Self::Pi => cfg(Some("PI_CODING_AGENT_DIR"), ".pi/agent", "mcp.json"),
+            Self::Rx => cfg(Some("RX_HOME"), ".rx", "mcp.json"),
+            _ => None,
+        }
+    }
+
+    fn server_key(self) -> &'static str {
+        if self == Self::OpenCode { "mcp" } else { "mcpServers" }
     }
 
     fn parse(raw: &str) -> Result<Self> {
@@ -41,13 +138,24 @@ impl Host {
             "cursor" | "cursor-agent" => Ok(Self::Cursor),
             "agy" | "antigravity" | "antigravity-cli" => Ok(Self::Antigravity),
             "grok" => Ok(Self::Grok),
-            other => {
-                bail!(
-                    "unknown MCP host '{other}'; supported hosts: claude, codex, cursor-agent, agy, grok"
-                )
-            }
+            "copilot" | "copilot-cli" | "github-copilot" => Ok(Self::Copilot),
+            "devin" => Ok(Self::Devin),
+            "opencode" => Ok(Self::OpenCode),
+            "gemini" | "gemini-cli" => Ok(Self::GeminiCli),
+            "kimi" | "kimi-code" | "kimi-cli" => Ok(Self::Kimi),
+            "qwen" | "qwen-code" => Ok(Self::Qwen),
+            "kiro" | "kiro-cli" => Ok(Self::Kiro),
+            "droid" | "factory-droid" => Ok(Self::Droid),
+            "qoder" | "qoder-cli" => Ok(Self::Qoder),
+            "pi" => Ok(Self::Pi),
+            "rx" | "rx-agent" | "rxa" => Ok(Self::Rx),
+            other => bail!("unknown MCP host '{other}'; supported hosts: {}", supported_host_ids()),
         }
     }
+}
+
+fn supported_host_ids() -> String {
+    Host::ALL.iter().map(|host| host.id()).collect::<Vec<_>>().join(", ")
 }
 
 enum HostAction {
@@ -58,11 +166,11 @@ enum HostAction {
 pub(crate) fn install(agents: &[String], dry_run: bool, bin: Option<PathBuf>) -> Result<()> {
     let hosts = resolve_hosts(agents)?;
     let bin = resolve_bin(bin)?;
-    run_hosts(&hosts, dry_run, &HostAction::Install { bin })
+    run_hosts(&hosts, agents, dry_run, &HostAction::Install { bin })
 }
 
 pub(crate) fn uninstall(agents: &[String], dry_run: bool) -> Result<()> {
-    run_hosts(&resolve_hosts(agents)?, dry_run, &HostAction::Uninstall)
+    run_hosts(&resolve_hosts(agents)?, agents, dry_run, &HostAction::Uninstall)
 }
 
 fn resolve_hosts(agents: &[String]) -> Result<Vec<Host>> {
@@ -115,7 +223,7 @@ fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
             &["mcp", "add", "--scope", "user", SERVER_NAME, "--", bin, SERVER_ARG]
         }
         Host::Codex | Host::Antigravity => &["mcp", "add", SERVER_NAME, "--", bin, SERVER_ARG],
-        Host::Cursor => return None,
+        _ => return None,
     };
     Some(args.iter().map(|arg| (*arg).to_owned()).collect())
 }
@@ -125,18 +233,20 @@ fn remove_args(host: Host) -> Option<Vec<String>> {
         Host::Claude => &["mcp", "remove", SERVER_NAME, "-s", "user"],
         Host::Codex | Host::Antigravity => &["mcp", "remove", SERVER_NAME],
         Host::Grok => &["mcp", "remove", "--scope", "user", SERVER_NAME],
-        Host::Cursor => return None,
+        _ => return None,
     };
     Some(args.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
-fn run_hosts(hosts: &[Host], dry_run: bool, action: &HostAction) -> Result<()> {
+fn run_hosts(hosts: &[Host], agents: &[String], dry_run: bool, action: &HostAction) -> Result<()> {
+    let discover = agents.is_empty() || agents.iter().any(|agent| agent.trim() == "*");
     let mut changed = 0usize;
     let mut errors = Vec::new();
 
     for &host in hosts {
-        if !binary_on_path(host.id()) {
-            eprintln!("skipped {}: `{}` is not on PATH", host.id(), host.id());
+        let program = host.find_program();
+        if program.is_none() && (discover || host.config_spec().is_none()) {
+            eprintln!("skipped {}: `{}` is not on PATH", host.id(), host.primary_binary());
             continue;
         }
         match apply_host(host, dry_run, action) {
@@ -146,7 +256,7 @@ fn run_hosts(hosts: &[Host], dry_run: bool, action: &HostAction) -> Result<()> {
     }
 
     if changed == 0 && errors.is_empty() {
-        bail!("no supported MCP hosts found on PATH (claude, codex, cursor-agent, agy, grok)");
+        bail!("no supported MCP hosts found on PATH ({})", supported_host_ids());
     }
     if !errors.is_empty() {
         let detail = errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
@@ -164,12 +274,12 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
             if let Some(args) = add_args(host, bin) {
                 run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
-                let path = cursor_config_path()?;
+                let path = host_config_path(host)?;
                 if dry_run {
                     println!("write {} ({})", path.display(), SERVER_NAME);
                     return Ok(());
                 }
-                write_cursor_config(&path, bin)?;
+                write_mcp_config(host, &path, bin)?;
                 println!("installed {}", host.id());
                 Ok(())
             }
@@ -178,22 +288,17 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
             if let Some(args) = remove_args(host) {
                 run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
-                let path = cursor_config_path()?;
+                let path = host_config_path(host)?;
                 if dry_run {
                     println!("remove {} ({})", path.display(), SERVER_NAME);
                     return Ok(());
                 }
-                remove_cursor_config(&path)?;
+                remove_mcp_config(host, &path)?;
                 println!("uninstalled {}", host.id());
                 Ok(())
             }
         }
     }
-}
-
-fn cursor_config_path() -> Result<PathBuf> {
-    let home = crate::dirs::home_dir().context("cannot determine home directory")?;
-    Ok(home.join(".cursor").join("mcp.json"))
 }
 
 fn update_cursor_config(path: &Path, mutate: impl FnOnce(&mut Value) -> Result<()>) -> Result<()> {
@@ -202,53 +307,87 @@ fn update_cursor_config(path: &Path, mutate: impl FnOnce(&mut Value) -> Result<(
     write_cursor_config_file(path, &config)
 }
 
-fn uses_non_stdio_transport(entry: &Map<String, Value>) -> bool {
-    entry.contains_key("url") || entry.get("type").is_some_and(|transport| transport != "stdio")
-}
-
-fn write_cursor_config(path: &Path, bin: &str) -> Result<()> {
+fn write_mcp_config(host: Host, path: &Path, bin: &str) -> Result<()> {
+    guard_opencode_jsonc(host, path, "install")?;
+    let key = host.server_key();
     update_cursor_config(path, |config| {
         let servers = config
             .as_object_mut()
             .and_then(|root| {
-                root.entry("mcpServers")
-                    .or_insert_with(|| Value::Object(Map::new()))
-                    .as_object_mut()
+                root.entry(key).or_insert_with(|| Value::Object(Map::new())).as_object_mut()
             })
-            .context("invalid ~/.cursor/mcp.json: mcpServers must be an object")?;
+            .with_context(|| format!("invalid {}: {key} must be an object", path.display()))?;
+        let (target_key, servers) = if host == Host::OpenCode && servers.contains_key("servers") {
+            let nested =
+                servers.get_mut("servers").and_then(Value::as_object_mut).with_context(|| {
+                    format!("invalid {}: mcp.servers must be an object", path.display())
+                })?;
+            ("mcp.servers", nested)
+        } else {
+            (key, servers)
+        };
         let entry = servers
             .entry(SERVER_NAME)
             .or_insert_with(|| Value::Object(Map::new()))
             .as_object_mut()
-            .context("invalid ~/.cursor/mcp.json: mcpServers.recall must be an object")?;
-        if uses_non_stdio_transport(entry) {
+            .with_context(|| {
+                format!("invalid {}: {target_key}.{SERVER_NAME} must be an object", path.display())
+            })?;
+        if uses_non_stdio_transport(host, entry) {
             bail!(
-                "cannot install cursor-agent: ~/.cursor/mcp.json mcpServers.recall uses a non-stdio transport"
+                "cannot install {}: {} {target_key}.{SERVER_NAME} uses a non-stdio transport",
+                host.id(),
+                path.display()
             );
         }
-        entry.insert("type".to_string(), Value::String("stdio".to_string()));
-        entry.insert("command".to_string(), Value::String(bin.to_string()));
-        entry.insert("args".to_string(), serde_json::json!([SERVER_ARG]));
+        insert_server_fields(host, entry, bin);
         Ok(())
     })
 }
 
-fn remove_cursor_config(path: &Path) -> Result<()> {
-    if !path.is_file() {
-        return Ok(());
+fn remove_server_entry(
+    host: Host,
+    path: &Path,
+    target_key: &str,
+    servers: &mut Map<String, Value>,
+) -> Result<()> {
+    if servers
+        .get(SERVER_NAME)
+        .and_then(Value::as_object)
+        .is_some_and(|entry| uses_non_stdio_transport(host, entry))
+    {
+        bail!(
+            "cannot uninstall {}: {} {target_key}.{SERVER_NAME} uses a non-stdio transport",
+            host.id(),
+            path.display()
+        );
     }
+    servers.remove(SERVER_NAME);
+    Ok(())
+}
+
+fn remove_mcp_config(host: Host, path: &Path) -> Result<()> {
+    guard_opencode_jsonc(host, path, "uninstall")?;
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to inspect {}", path.display()));
+        }
+    }
+    let key = host.server_key();
     update_cursor_config(path, |config| {
-        if let Some(servers) = config.get_mut("mcpServers").and_then(Value::as_object_mut) {
-            if servers
-                .get(SERVER_NAME)
-                .and_then(Value::as_object)
-                .is_some_and(uses_non_stdio_transport)
+        if let Some(servers) = config.get_mut(key).and_then(Value::as_object_mut) {
+            remove_server_entry(host, path, key, servers)?;
+            if host == Host::OpenCode
+                && let Some(nested) = servers.get_mut("servers")
             {
-                bail!(
-                    "cannot uninstall cursor-agent: ~/.cursor/mcp.json mcpServers.recall uses a non-stdio transport"
-                );
+                let nested = nested.as_object_mut().with_context(|| {
+                    format!("invalid {}: mcp.servers must be an object", path.display())
+                })?;
+                remove_server_entry(host, path, "mcp.servers", nested)?;
             }
-            servers.remove(SERVER_NAME);
         }
         Ok(())
     })
@@ -256,11 +395,10 @@ fn remove_cursor_config(path: &Path) -> Result<()> {
 
 fn read_cursor_config(path: &Path) -> Result<Value> {
     match fs::read_to_string(path) {
+        Ok(raw) if raw.trim().is_empty() => Ok(serde_json::json!({})),
         Ok(raw) => serde_json::from_str(&raw)
             .with_context(|| format!("failed to parse {}", path.display())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Ok(serde_json::json!({ "mcpServers": {} }))
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({})),
         Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
     }
 }
@@ -284,7 +422,7 @@ fn write_cursor_config_file(path: &Path, config: &Value) -> Result<()> {
     let path = resolved_path.as_deref().unwrap_or(path);
     let parent = path
         .parent()
-        .ok_or_else(|| anyhow::anyhow!("cursor config path has no parent: {}", path.display()))?;
+        .ok_or_else(|| anyhow::anyhow!("MCP config path has no parent: {}", path.display()))?;
     fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
 
     let body = format!("{}\n", serde_json::to_string_pretty(config)?);
