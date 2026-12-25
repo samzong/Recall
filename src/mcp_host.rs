@@ -1,19 +1,21 @@
+mod confirm;
 mod paths;
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
+use self::confirm::{
+    apply_plan, confirm_install, display_command, hermes_install_succeeded, plan_host,
+    spawn_host_output,
+};
 use crate::utils::binary_on_path;
 #[cfg(test)]
 use paths::host_config_path_with;
-use paths::{
-    guard_opencode_jsonc, host_config_path, insert_server_fields, uses_non_stdio_transport,
-};
+use paths::{guard_opencode_jsonc, insert_server_fields, uses_non_stdio_transport};
 
 const SERVER_NAME: &str = "recall";
 const DEFAULT_BIN: &str = "recall";
@@ -28,6 +30,7 @@ enum Host {
     Grok,
     Copilot,
     Devin,
+    Hermes,
     OpenCode,
     GeminiCli,
     Kimi,
@@ -37,6 +40,10 @@ enum Host {
     Qoder,
     Pi,
     Rx,
+    Amp,
+    Crush,
+    CodeBuddy,
+    Junie,
 }
 
 #[derive(Clone, Copy)]
@@ -47,7 +54,7 @@ struct ConfigSpec {
 }
 
 impl Host {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 21] = [
         Self::Claude,
         Self::Codex,
         Self::Cursor,
@@ -55,6 +62,7 @@ impl Host {
         Self::Grok,
         Self::Copilot,
         Self::Devin,
+        Self::Hermes,
         Self::OpenCode,
         Self::GeminiCli,
         Self::Kimi,
@@ -64,6 +72,10 @@ impl Host {
         Self::Qoder,
         Self::Pi,
         Self::Rx,
+        Self::Amp,
+        Self::Crush,
+        Self::CodeBuddy,
+        Self::Junie,
     ];
 
     fn id(self) -> &'static str {
@@ -75,6 +87,7 @@ impl Host {
             Self::Grok => "grok",
             Self::Copilot => "copilot",
             Self::Devin => "devin",
+            Self::Hermes => "hermes",
             Self::OpenCode => "opencode",
             Self::GeminiCli => "gemini-cli",
             Self::Kimi => "kimi",
@@ -84,11 +97,16 @@ impl Host {
             Self::Qoder => "qoder",
             Self::Pi => "pi",
             Self::Rx => "rx",
+            Self::Amp => "amp",
+            Self::Crush => "crush",
+            Self::CodeBuddy => "codebuddy",
+            Self::Junie => "junie",
         }
     }
 
     fn binary_candidates(self) -> Option<&'static [&'static str]> {
         match self {
+            Self::Cursor => Some(&["cursor-agent", "cursor"]),
             Self::GeminiCli => Some(&["gemini"]),
             Self::Kiro => Some(&["kiro-cli", "kiro"]),
             Self::Qoder => Some(&["qoder", "qodercli"]),
@@ -112,6 +130,7 @@ impl Host {
         let cfg = |env_var, default_dir, file| Some(ConfigSpec { env_var, default_dir, file });
         match self {
             Self::Cursor => cfg(None, ".cursor", "mcp.json"),
+            Self::Antigravity => cfg(None, ".gemini/config", "mcp_config.json"),
             Self::Copilot => cfg(Some("COPILOT_HOME"), ".copilot", "mcp-config.json"),
             Self::Devin => cfg(Some("XDG_CONFIG_HOME"), ".config", "devin/mcp_config.json"),
             Self::OpenCode => cfg(Some("XDG_CONFIG_HOME"), ".config", "opencode/opencode.json"),
@@ -123,12 +142,20 @@ impl Host {
             Self::Qoder => cfg(Some("QODER_CONFIG_DIR"), ".qoder", "settings.json"),
             Self::Pi => cfg(Some("PI_CODING_AGENT_DIR"), ".pi/agent", "mcp.json"),
             Self::Rx => cfg(Some("RX_HOME"), ".rx", "mcp.json"),
+            Self::Amp => cfg(Some("XDG_CONFIG_HOME"), ".config", "amp/settings.json"),
+            Self::Crush => cfg(Some("XDG_CONFIG_HOME"), ".config", "crush/crush.json"),
+            Self::CodeBuddy => cfg(Some("CODEBUDDY_CONFIG_DIR"), ".codebuddy", ".mcp.json"),
+            Self::Junie => cfg(Some("JUNIE_HOME"), ".junie", "mcp/mcp.json"),
             _ => None,
         }
     }
 
     fn server_key(self) -> &'static str {
-        if self == Self::OpenCode { "mcp" } else { "mcpServers" }
+        match self {
+            Self::OpenCode | Self::Crush => "mcp",
+            Self::Amp => "amp.mcpServers",
+            _ => "mcpServers",
+        }
     }
 
     fn parse(raw: &str) -> Result<Self> {
@@ -140,15 +167,20 @@ impl Host {
             "grok" => Ok(Self::Grok),
             "copilot" | "copilot-cli" | "github-copilot" => Ok(Self::Copilot),
             "devin" => Ok(Self::Devin),
+            "hermes" | "hermes-agent" => Ok(Self::Hermes),
             "opencode" => Ok(Self::OpenCode),
             "gemini" | "gemini-cli" => Ok(Self::GeminiCli),
             "kimi" | "kimi-code" | "kimi-cli" => Ok(Self::Kimi),
             "qwen" | "qwen-code" => Ok(Self::Qwen),
             "kiro" | "kiro-cli" => Ok(Self::Kiro),
             "droid" | "factory-droid" => Ok(Self::Droid),
-            "qoder" | "qoder-cli" => Ok(Self::Qoder),
+            "qoder" | "qoder-cli" | "qodercli" => Ok(Self::Qoder),
             "pi" => Ok(Self::Pi),
             "rx" | "rx-agent" | "rxa" => Ok(Self::Rx),
+            "amp" => Ok(Self::Amp),
+            "crush" => Ok(Self::Crush),
+            "codebuddy" => Ok(Self::CodeBuddy),
+            "junie" => Ok(Self::Junie),
             other => bail!("unknown MCP host '{other}'; supported hosts: {}", supported_host_ids()),
         }
     }
@@ -166,11 +198,12 @@ enum HostAction {
 pub(crate) fn install(agents: &[String], dry_run: bool, bin: Option<PathBuf>) -> Result<()> {
     let hosts = resolve_hosts(agents)?;
     let bin = resolve_bin(bin)?;
-    run_hosts(&hosts, agents, dry_run, &HostAction::Install { bin })
+    let confirm = !dry_run && io::stdin().is_terminal() && io::stdout().is_terminal();
+    run_hosts(&hosts, agents, dry_run, confirm, &HostAction::Install { bin })
 }
 
 pub(crate) fn uninstall(agents: &[String], dry_run: bool) -> Result<()> {
-    run_hosts(&resolve_hosts(agents)?, agents, dry_run, &HostAction::Uninstall)
+    run_hosts(&resolve_hosts(agents)?, agents, dry_run, false, &HostAction::Uninstall)
 }
 
 fn resolve_hosts(agents: &[String]) -> Result<Vec<Host>> {
@@ -222,7 +255,9 @@ fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
         Host::Claude | Host::Grok => {
             &["mcp", "add", "--scope", "user", SERVER_NAME, "--", bin, SERVER_ARG]
         }
-        Host::Codex | Host::Antigravity => &["mcp", "add", SERVER_NAME, "--", bin, SERVER_ARG],
+        Host::Codex | Host::Antigravity | Host::Hermes => {
+            &["mcp", "add", SERVER_NAME, "--", bin, SERVER_ARG]
+        }
         _ => return None,
     };
     Some(args.iter().map(|arg| (*arg).to_owned()).collect())
@@ -231,33 +266,54 @@ fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
 fn remove_args(host: Host) -> Option<Vec<String>> {
     let args: &[&str] = match host {
         Host::Claude => &["mcp", "remove", SERVER_NAME, "-s", "user"],
-        Host::Codex | Host::Antigravity => &["mcp", "remove", SERVER_NAME],
+        Host::Codex | Host::Antigravity | Host::Hermes => &["mcp", "remove", SERVER_NAME],
         Host::Grok => &["mcp", "remove", "--scope", "user", SERVER_NAME],
         _ => return None,
     };
     Some(args.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
-fn run_hosts(hosts: &[Host], agents: &[String], dry_run: bool, action: &HostAction) -> Result<()> {
+fn run_hosts(
+    hosts: &[Host],
+    agents: &[String],
+    dry_run: bool,
+    confirm: bool,
+    action: &HostAction,
+) -> Result<()> {
     let discover = agents.is_empty() || agents.iter().any(|agent| agent.trim() == "*");
-    let mut changed = 0usize;
+    let home = crate::dirs::home_dir().context("cannot determine home directory")?;
+    let mut plans = Vec::new();
     let mut errors = Vec::new();
 
     for &host in hosts {
-        let program = host.find_program();
-        if program.is_none() && (discover || host.config_spec().is_none()) {
-            eprintln!("skipped {}: `{}` is not on PATH", host.id(), host.primary_binary());
-            continue;
+        match plan_host(host, discover, &home, action) {
+            Ok(Some(plan)) => plans.push(plan),
+            Ok(None) => {
+                eprintln!("skipped {}: `{}` is not on PATH", host.id(), host.primary_binary());
+            }
+            Err(error) => errors.push(error),
         }
-        match apply_host(host, dry_run, action) {
+    }
+
+    if plans.is_empty() && errors.is_empty() {
+        bail!("no supported MCP hosts found on PATH ({})", supported_host_ids());
+    }
+    if confirm
+        && matches!(action, HostAction::Install { .. })
+        && !plans.is_empty()
+        && !confirm_install(&plans, &home, &mut io::stdin().lock(), &mut io::stdout().lock())?
+    {
+        return Ok(());
+    }
+
+    let mut changed = 0usize;
+    for plan in &plans {
+        match apply_plan(plan, dry_run, action) {
             Ok(()) => changed += 1,
             Err(error) => errors.push(error),
         }
     }
 
-    if changed == 0 && errors.is_empty() {
-        bail!("no supported MCP hosts found on PATH ({})", supported_host_ids());
-    }
     if !errors.is_empty() {
         let detail = errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
         if changed == 0 {
@@ -266,39 +322,6 @@ fn run_hosts(hosts: &[Host], agents: &[String], dry_run: bool, action: &HostActi
         bail!("updated some hosts, but failed: {detail}");
     }
     Ok(())
-}
-
-fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
-    match action {
-        HostAction::Install { bin } => {
-            if let Some(args) = add_args(host, bin) {
-                run_host_command(host, &args, dry_run, action, &mut run_host)
-            } else {
-                let path = host_config_path(host)?;
-                if dry_run {
-                    println!("write {} ({})", path.display(), SERVER_NAME);
-                    return Ok(());
-                }
-                write_mcp_config(host, &path, bin)?;
-                println!("installed {}", host.id());
-                Ok(())
-            }
-        }
-        HostAction::Uninstall => {
-            if let Some(args) = remove_args(host) {
-                run_host_command(host, &args, dry_run, action, &mut run_host)
-            } else {
-                let path = host_config_path(host)?;
-                if dry_run {
-                    println!("remove {} ({})", path.display(), SERVER_NAME);
-                    return Ok(());
-                }
-                remove_mcp_config(host, &path)?;
-                println!("uninstalled {}", host.id());
-                Ok(())
-            }
-        }
-    }
 }
 
 fn update_cursor_config(path: &Path, mutate: impl FnOnce(&mut Value) -> Result<()>) -> Result<()> {
@@ -452,7 +475,12 @@ fn run_host_command(
     }
     let removing = matches!(action, HostAction::Uninstall);
     let output = run(host.id(), args)?;
-    if output.success
+    let success = if host == Host::Hermes && !removing {
+        hermes_install_succeeded(&output)
+    } else {
+        output.success
+    };
+    if success
         || (removing && looks_like_not_found(&format!("{}\n{}", output.stdout, output.stderr)))
     {
         println!("{} {}", if removing { "uninstalled" } else { "installed" }, host.id());
@@ -478,11 +506,8 @@ impl HostOutput {
     }
 }
 
-fn run_host(program: &str, args: &[String]) -> Result<HostOutput> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .with_context(|| format!("failed to run {program}"))?;
+fn run_host(host: Host, action: &HostAction, program: &str, args: &[String]) -> Result<HostOutput> {
+    let output = spawn_host_output(host, action, program, args)?;
     let result = HostOutput {
         success: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -531,22 +556,6 @@ fn looks_like_not_found(text: &str) -> bool {
                     .iter()
                     .any(|error| lower.contains(error)))
     })
-}
-
-fn display_command(program: &str, args: &[String]) -> String {
-    std::iter::once(program)
-        .chain(args.iter().map(String::as_str))
-        .map(quote_arg)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn quote_arg(arg: &str) -> String {
-    if arg.bytes().any(|b| b.is_ascii_whitespace() || b == b'\'') {
-        format!("'{}'", arg.replace('\'', "'\\''"))
-    } else {
-        arg.to_string()
-    }
 }
 
 #[cfg(test)]

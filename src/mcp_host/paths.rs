@@ -165,6 +165,42 @@ pub(super) fn uses_non_stdio_transport(host: Host, entry: &Map<String, Value>) -
         })
 }
 
+pub(super) fn has_desktop_state(host: Host, home: &Path) -> bool {
+    has_desktop_state_os(host, cfg!(windows), home, &|key| std::env::var_os(key))
+}
+
+pub(super) fn has_desktop_state_os(
+    host: Host,
+    is_windows: bool,
+    home: &Path,
+    env: &impl Fn(&str) -> Option<OsString>,
+) -> bool {
+    match host {
+        Host::Antigravity => [
+            ".gemini/antigravity",
+            ".gemini/antigravity-ide",
+            ".gemini/config/config.json",
+            ".gemini/config/mcp_config.json",
+        ]
+        .iter()
+        .any(|rel| home.join(rel).exists()),
+        Host::GeminiCli => env_dir_os(env("GEMINI_CLI_HOME").as_deref(), home)
+            .is_some_and(|dir| dir.is_absolute() && dir.is_dir()),
+        Host::OpenCode => host_config_path_os(host, is_windows, home, env).is_ok_and(|path| {
+            path.parent().is_some_and(Path::is_dir)
+                && guard_opencode_jsonc_os(host, &path, "install", env).is_ok()
+        }),
+        Host::Kiro | Host::Junie => host_config_path_os(host, is_windows, home, env)
+            .ok()
+            .and_then(|path| path.parent()?.parent().map(Path::is_dir))
+            .unwrap_or(false),
+        _ => host_config_path_os(host, is_windows, home, env)
+            .ok()
+            .and_then(|path| path.parent().map(Path::is_dir))
+            .unwrap_or(false),
+    }
+}
+
 pub(super) fn insert_server_fields(host: Host, entry: &mut Map<String, Value>, bin: &str) {
     match host {
         Host::OpenCode => {
@@ -183,10 +219,66 @@ pub(super) fn insert_server_fields(host: Host, entry: &mut Map<String, Value>, b
             entry.insert("command".to_string(), Value::String(bin.to_string()));
             entry.insert("args".to_string(), serde_json::json!([SERVER_ARG]));
         }
+        Host::Amp | Host::Junie => {
+            entry.insert("command".to_string(), Value::String(bin.to_string()));
+            entry.insert("args".to_string(), serde_json::json!([SERVER_ARG]));
+        }
         _ => {
             entry.insert("type".to_string(), Value::String("stdio".to_string()));
             entry.insert("command".to_string(), Value::String(bin.to_string()));
             entry.insert("args".to_string(), serde_json::json!([SERVER_ARG]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp_host::{SERVER_NAME, read_cursor_config, remove_mcp_config, write_mcp_config};
+
+    #[test]
+    fn tier2_hosts_resolve_paths_schemas_and_desktop_detection() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        fs::create_dir_all(home.join(".config/amp")).unwrap();
+        fs::create_dir_all(home.join(".config/crush")).unwrap();
+        fs::create_dir_all(home.join(".codebuddy")).unwrap();
+        fs::create_dir_all(home.join(".junie")).unwrap();
+
+        assert!(has_desktop_state_os(Host::Antigravity, false, &home, &|_| None));
+        assert!(!has_desktop_state_os(Host::GeminiCli, false, &home, &|_| None));
+        assert!(has_desktop_state_os(Host::Amp, false, &home, &|_| None));
+        assert!(has_desktop_state_os(Host::Crush, false, &home, &|_| None));
+        assert!(has_desktop_state_os(Host::CodeBuddy, false, &home, &|_| None));
+        assert!(has_desktop_state_os(Host::Junie, false, &home, &|_| None));
+
+        let gcli = tmp.path().join("gcli");
+        fs::create_dir_all(&gcli).unwrap();
+        assert!(has_desktop_state_os(Host::GeminiCli, false, &home, &|k| {
+            (k == "GEMINI_CLI_HOME").then(|| gcli.clone().into_os_string())
+        }));
+
+        let cases = [
+            (Host::Amp, home.join(".config/amp/settings.json"), "amp.mcpServers", false),
+            (Host::Crush, home.join(".config/crush/crush.json"), "mcp", true),
+            (Host::CodeBuddy, home.join(".codebuddy/.mcp.json"), "mcpServers", true),
+            (Host::Junie, home.join(".junie/mcp/mcp.json"), "mcpServers", false),
+            (Host::Antigravity, home.join(".gemini/config/mcp_config.json"), "mcpServers", true),
+        ];
+        for (host, path, key, has_type) in cases {
+            assert_eq!(host_config_path_with(host, &home, |_| None).unwrap(), path);
+            write_mcp_config(host, &path, "/usr/local/bin/recall").unwrap();
+            let parsed = read_cursor_config(&path).unwrap();
+            assert_eq!(parsed[key][SERVER_NAME]["command"], "/usr/local/bin/recall");
+            assert_eq!(parsed[key][SERVER_NAME]["args"], serde_json::json!([SERVER_ARG]));
+            if has_type {
+                assert_eq!(parsed[key][SERVER_NAME]["type"], "stdio");
+            } else {
+                assert!(parsed[key][SERVER_NAME].get("type").is_none());
+            }
+            remove_mcp_config(host, &path).unwrap();
+            assert!(read_cursor_config(&path).unwrap()[key].get(SERVER_NAME).is_none());
         }
     }
 }
