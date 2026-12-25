@@ -224,13 +224,8 @@ fn remove_args_match_host_clis() {
         add_args(Host::Devin, "recall").unwrap(),
         ["mcp", "add", "--scope", "user", "recall", "--", "recall", "mcp"]
     );
-    assert_eq!(
-        add_args(Host::Hermes, "recall").unwrap(),
-        ["mcp", "add", "recall", "--", "recall", "mcp"]
-    );
     assert_eq!(remove_args(Host::Copilot).unwrap(), ["mcp", "remove", "recall"]);
     assert_eq!(remove_args(Host::Devin).unwrap(), ["mcp", "remove", "--scope", "user", "recall"]);
-    assert_eq!(remove_args(Host::Hermes).unwrap(), ["mcp", "remove", "recall"]);
     assert!(remove_args(Host::Cursor).is_none());
     assert!(remove_args(Host::OpenCode).is_none());
     assert!(remove_args(Host::GeminiCli).is_none());
@@ -314,7 +309,6 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
     let inputs: Vec<String> = [
         "github-copilot",
         "devin",
-        "hermes-agent",
         "opencode",
         "gemini",
         "gemini-cli",
@@ -332,7 +326,6 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
     let expected = [
         Host::Copilot,
         Host::Devin,
-        Host::Hermes,
         Host::OpenCode,
         Host::GeminiCli,
         Host::Kimi,

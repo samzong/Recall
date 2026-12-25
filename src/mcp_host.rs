@@ -21,7 +21,6 @@ enum Host {
     Grok,
     Copilot,
     Devin,
-    Hermes,
     OpenCode,
     GeminiCli,
     Kimi,
@@ -41,7 +40,7 @@ struct ConfigSpec {
 }
 
 impl Host {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 16] = [
         Self::Claude,
         Self::Codex,
         Self::Cursor,
@@ -49,7 +48,6 @@ impl Host {
         Self::Grok,
         Self::Copilot,
         Self::Devin,
-        Self::Hermes,
         Self::OpenCode,
         Self::GeminiCli,
         Self::Kimi,
@@ -70,7 +68,6 @@ impl Host {
             Self::Grok => "grok",
             Self::Copilot => "copilot",
             Self::Devin => "devin",
-            Self::Hermes => "hermes",
             Self::OpenCode => "opencode",
             Self::GeminiCli => "gemini-cli",
             Self::Kimi => "kimi",
@@ -134,7 +131,6 @@ impl Host {
             "grok" => Ok(Self::Grok),
             "copilot" | "copilot-cli" | "github-copilot" => Ok(Self::Copilot),
             "devin" => Ok(Self::Devin),
-            "hermes" | "hermes-agent" => Ok(Self::Hermes),
             "opencode" => Ok(Self::OpenCode),
             "gemini" | "gemini-cli" => Ok(Self::GeminiCli),
             "kimi" | "kimi-code" | "kimi-cli" => Ok(Self::Kimi),
@@ -217,7 +213,7 @@ fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
         Host::Claude | Host::Grok | Host::Devin => {
             &["mcp", "add", "--scope", "user", SERVER_NAME, "--", bin, SERVER_ARG]
         }
-        Host::Codex | Host::Antigravity | Host::Copilot | Host::Hermes => {
+        Host::Codex | Host::Antigravity | Host::Copilot => {
             &["mcp", "add", SERVER_NAME, "--", bin, SERVER_ARG]
         }
         _ => return None,
@@ -228,9 +224,7 @@ fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
 fn remove_args(host: Host) -> Option<Vec<String>> {
     let args: &[&str] = match host {
         Host::Claude => &["mcp", "remove", SERVER_NAME, "-s", "user"],
-        Host::Codex | Host::Antigravity | Host::Copilot | Host::Hermes => {
-            &["mcp", "remove", SERVER_NAME]
-        }
+        Host::Codex | Host::Antigravity | Host::Copilot => &["mcp", "remove", SERVER_NAME],
         Host::Grok | Host::Devin => &["mcp", "remove", "--scope", "user", SERVER_NAME],
         _ => return None,
     };
