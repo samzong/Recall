@@ -121,6 +121,7 @@ pub(super) fn scan_for_sync_data(
 ) -> anyhow::Result<SyncScanResult> {
     let db_paths = &scan_data.db_paths;
     let live_cascade_ids = &scan_data.live_cascade_ids;
+    let last_workspaces = &scan_data.last_conversation_workspaces;
     let source_path_changed = |entry: &FileScanEntry| -> bool {
         !context.is_usage_only()
             && context
@@ -141,29 +142,42 @@ pub(super) fn scan_for_sync_data(
         |entry| {
             let db_path = db_paths.get(&entry.session_id).map(PathBuf::as_path);
             antigravity_snapshot(entry, db_path).map(|snapshot| {
-                let directory_changed = entry.directory.as_ref().is_some_and(|directory| {
-                    context
+                let directory_changed = match entry.directory.as_ref() {
+                    Some(directory) => context
                         .session_meta()
                         .get(&entry.session_id)
-                        .is_some_and(|old| old.directory.as_ref() != Some(directory))
-                });
+                        .is_some_and(|old| old.directory.as_ref() != Some(directory)),
+                    None if last_workspaces.contains_key(&entry.session_id)
+                        && (!context.is_usage_only() || include_events) =>
+                    {
+                        context
+                            .session_meta()
+                            .get(&entry.session_id)
+                            .is_some_and(|old| old.directory.is_none())
+                    }
+                    None => false,
+                };
                 snapshot.requiring_parse(directory_changed || source_path_changed(entry))
             })
         },
         |entry, mtime| {
             let db_path = db_paths.get(&entry.session_id).map(PathBuf::as_path);
+            let cached_workspace = last_workspaces.get(&entry.session_id).map(String::as_str);
             let path_changed = source_path_changed(&entry);
             let shell_meta = (context.is_usage_only() && !include_events)
                 .then(|| context.session_meta().get(&entry.session_id))
                 .flatten();
             let mut parsed = parse_antigravity_session_for_entry(
                 entry,
-                db_path,
-                live_cascade_ids,
-                mtime,
-                include_events,
-                shell_meta,
-                adapter.id(),
+                AntigravityEntryContext {
+                    db_path,
+                    live_cascade_ids,
+                    cached_workspace,
+                    mtime_ms: mtime,
+                    include_events,
+                    shell_meta,
+                    adapter_id: adapter.id(),
+                },
             )?;
             if path_changed && let Some(raw) = parsed.as_mut() {
                 raw.refresh_session_metadata = true;
@@ -243,6 +257,18 @@ pub(super) struct AntigravityScanData {
     pub(super) entries: Vec<FileScanEntry>,
     pub(super) db_paths: HashMap<String, PathBuf>,
     pub(super) live_cascade_ids: HashSet<String>,
+    pub(super) last_conversation_workspaces: HashMap<String, String>,
+}
+
+#[derive(Clone, Copy)]
+struct AntigravityEntryContext<'a> {
+    db_path: Option<&'a Path>,
+    live_cascade_ids: &'a HashSet<String>,
+    cached_workspace: Option<&'a str>,
+    mtime_ms: i64,
+    include_events: bool,
+    shell_meta: Option<&'a IndexedSessionMeta>,
+    adapter_id: &'a str,
 }
 
 #[cfg(test)]
@@ -332,15 +358,107 @@ pub(super) fn load_history_workspace_map(path: &Path) -> anyhow::Result<HashMap<
     Ok(map)
 }
 
+fn normalize_workspace_key(dir: &str) -> PathBuf {
+    if Path::new(dir).is_absolute()
+        && let Ok(canonical) = fs::canonicalize(dir)
+    {
+        return canonical;
+    }
+    #[cfg(windows)]
+    let trimmed = dir.trim_end_matches(['/', '\\']);
+    #[cfg(not(windows))]
+    let trimmed = dir.trim_end_matches('/');
+    if trimmed.is_empty() {
+        PathBuf::from(dir)
+    } else if cfg!(windows) && trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+        PathBuf::from(format!("{trimmed}\\"))
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+pub(super) fn load_last_conversations_workspace_map(
+    path: &Path,
+) -> anyhow::Result<HashMap<String, String>> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(err) => return Err(err.into()),
+    };
+    let value: Value = serde_json::from_str(&content)?;
+    let Some(entries) = value.as_object() else {
+        anyhow::bail!("expected JSON object in {}", path.display());
+    };
+    let mut resolved: HashMap<String, Option<(String, PathBuf)>> = HashMap::new();
+    for (dir, id_value) in entries {
+        let Some(conversation_id) = id_value.as_str().map(str::trim) else {
+            continue;
+        };
+        if dir.is_empty() || uuid::Uuid::try_parse(conversation_id).is_err() {
+            continue;
+        }
+        let norm = normalize_workspace_key(dir);
+        match resolved.get_mut(conversation_id) {
+            None => {
+                resolved.insert(conversation_id.to_string(), Some((dir.clone(), norm)));
+            }
+            Some(slot) => {
+                let clear = if let Some((existing_dir, existing_norm)) = slot.as_ref() {
+                    if *existing_norm == norm {
+                        let norm_str = norm.to_string_lossy();
+                        let prefer_new = (dir.as_str() == norm_str.as_ref()
+                            && existing_dir.as_str() != norm_str.as_ref())
+                            || (dir.as_str() != norm_str.as_ref()
+                                && existing_dir.as_str() != norm_str.as_ref()
+                                && dir.as_str() < existing_dir.as_str());
+                        if prefer_new {
+                            *slot = Some((dir.clone(), norm));
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                } else {
+                    false
+                };
+                if clear {
+                    *slot = None;
+                }
+            }
+        }
+    }
+    Ok(resolved.into_iter().filter_map(|(id, choice)| choice.map(|(dir, _)| (id, dir))).collect())
+}
+
+pub(crate) fn last_conversation_ids(path: &Path) -> Vec<String> {
+    let Ok(content) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(Value::Object(entries)) = serde_json::from_str::<Value>(&content) else {
+        return Vec::new();
+    };
+    entries
+        .values()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|id| uuid::Uuid::try_parse(id).is_ok())
+        .map(str::to_string)
+        .collect()
+}
+
 fn parse_antigravity_session_for_entry(
     entry: FileScanEntry,
-    db_path: Option<&Path>,
-    live_cascade_ids: &HashSet<String>,
-    mtime_ms: i64,
-    include_events: bool,
-    shell_meta: Option<&IndexedSessionMeta>,
-    adapter_id: &str,
+    ctx: AntigravityEntryContext<'_>,
 ) -> anyhow::Result<Option<RawSession>> {
+    let AntigravityEntryContext {
+        db_path,
+        live_cascade_ids,
+        cached_workspace,
+        mtime_ms,
+        include_events,
+        shell_meta,
+        adapter_id,
+    } = ctx;
     let source_file_path = entry.stat_target.to_str().map(str::to_string);
 
     let parsed_db = db_path.and_then(|path| {
@@ -365,7 +483,10 @@ fn parse_antigravity_session_for_entry(
         };
         let mut raw = RawSession::search_only(
             entry.session_id,
-            entry.directory.or(parsed.workspace_dir),
+            entry
+                .directory
+                .or(parsed.workspace_dir)
+                .or_else(|| cached_workspace.map(str::to_string)),
             meta.started_at,
             Some(mtime_ms),
             None,
@@ -380,7 +501,8 @@ fn parse_antigravity_session_for_entry(
         Some(parsed) => (parsed.usage_events, parsed.created_at_ms, parsed.workspace_dir),
         None => (Vec::new(), None, None),
     };
-    let effective_directory = entry.directory.or(db_workspace);
+    let effective_directory =
+        entry.directory.or(db_workspace).or_else(|| cached_workspace.map(str::to_string));
 
     let raw_transcript = match parse_antigravity_transcript(
         &entry.stat_target,

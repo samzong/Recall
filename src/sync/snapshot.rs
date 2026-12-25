@@ -347,6 +347,10 @@ impl Snapshot {
                         {
                             context.changed_ids.insert(id.to_string());
                         }
+                    } else if name == "last_conversations.json" {
+                        context
+                            .changed_ids
+                            .extend(adapters::antigravity::last_conversation_ids(path));
                     } else if let Some((id, _)) = name.split_once('.') {
                         context.changed_ids.insert(id.to_string());
                     }

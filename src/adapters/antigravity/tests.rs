@@ -892,12 +892,15 @@ fn empty_wal_is_ignored_and_broken_db_preserves_transcript() {
     fs::write(&db_path, b"not a valid sqlite database").unwrap();
     let broken = parse_antigravity_session_for_entry(
         scan_data.entries[0].clone(),
-        Some(&db_path),
-        &scan_data.live_cascade_ids,
-        mtime,
-        false,
-        None,
-        "antigravity-cli",
+        AntigravityEntryContext {
+            db_path: Some(&db_path),
+            live_cascade_ids: &scan_data.live_cascade_ids,
+            cached_workspace: None,
+            mtime_ms: mtime,
+            include_events: false,
+            shell_meta: None,
+            adapter_id: "antigravity-cli",
+        },
     )
     .unwrap();
     let broken = broken.unwrap();
@@ -1045,12 +1048,15 @@ fn antigravity_usage_db_availability_preserves_transcript_and_shell_state() {
             let available = available && db_path.is_some();
             let raw = parse_antigravity_session_for_entry(
                 entry.clone(),
-                db_path,
-                &HashSet::new(),
-                1,
-                false,
-                None,
-                "antigravity-cli",
+                AntigravityEntryContext {
+                    db_path,
+                    live_cascade_ids: &HashSet::new(),
+                    cached_workspace: None,
+                    mtime_ms: 1,
+                    include_events: false,
+                    shell_meta: None,
+                    adapter_id: "antigravity-cli",
+                },
             )
             .unwrap()
             .unwrap();
@@ -1063,12 +1069,15 @@ fn antigravity_usage_db_availability_preserves_transcript_and_shell_state() {
             assert!(raw.usage_events.is_empty(), "{case}");
             let shell = parse_antigravity_session_for_entry(
                 entry.clone(),
-                db_path,
-                &HashSet::new(),
-                1,
-                false,
-                Some(meta),
-                "antigravity-cli",
+                AntigravityEntryContext {
+                    db_path,
+                    live_cascade_ids: &HashSet::new(),
+                    cached_workspace: None,
+                    mtime_ms: 1,
+                    include_events: false,
+                    shell_meta: Some(meta),
+                    adapter_id: "antigravity-cli",
+                },
             )
             .unwrap();
             if let Some(shell) = shell {
@@ -1188,4 +1197,154 @@ fn parse_antigravity_transcript_handles_extreme_step_index_without_underflow() {
     .unwrap()
     .unwrap();
     assert_eq!(session.events.len(), 2);
+}
+
+#[test]
+fn last_conversations_recovers_missing_workspace_and_respects_precedence_and_ambiguity() {
+    let root = temp_antigravity_root("last-conversations");
+    let cid_fallback = "11111111-1111-4111-8111-111111111111";
+    let cid_history = "22222222-2222-4222-8222-222222222222";
+    let cid_ambiguous = "33333333-3333-4333-8333-333333333333";
+    let cid_alias = "44444444-4444-4444-8444-444444444444";
+
+    for cid in [cid_fallback, cid_history, cid_ambiguous, cid_alias] {
+        write_transcript(
+            &root,
+            cid,
+            r#"{"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-20T08:00:00Z","content":"hello"}"#,
+        );
+    }
+
+    fs::write(
+        root.join("history.jsonl"),
+        format!(
+            r#"{{"display":"hi","workspace":"/work/from-history","conversationId":"{cid_history}"}}"#
+        ),
+    )
+    .unwrap();
+
+    let real_alias = root.join("real-proj");
+    fs::create_dir_all(&real_alias).unwrap();
+    let canonical_alias = fs::canonicalize(&real_alias).unwrap();
+    let alias_with_slash = format!("{}/", real_alias.display());
+
+    let cache_dir = root.join("cache");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::write(
+        cache_dir.join("last_conversations.json"),
+        serde_json::json!({
+            "/work/from-cache": cid_fallback,
+            "/work/stale-cache": cid_history,
+            "/work/dir-a": cid_ambiguous,
+            "/work/dir-b": cid_ambiguous,
+            alias_with_slash: cid_alias,
+            canonical_alias.to_string_lossy().to_string(): cid_alias,
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let store = setup_store();
+    let initial = scan_for_sync_impl(
+        &root,
+        AntigravityAdapter::Cli,
+        &AdapterSyncContext::from_store_for_test(&store, "antigravity-cli").unwrap(),
+        None,
+        false,
+    )
+    .unwrap();
+
+    let dir_of = |id: &str| {
+        initial
+            .sessions
+            .iter()
+            .find(|session| session.source_id == id)
+            .and_then(|session| session.directory.as_deref())
+    };
+    assert_eq!(dir_of(cid_fallback), Some("/work/from-cache"));
+    assert_eq!(dir_of(cid_history), Some("/work/from-history"));
+    assert_eq!(dir_of(cid_ambiguous), None);
+    assert_eq!(dir_of(cid_alias), canonical_alias.to_str());
+
+    let scan_existing = |db_path: Option<&Path>, directory: Option<&str>, usage_only: bool| {
+        let entry = collect_antigravity_scan_data(&root)
+            .entries
+            .into_iter()
+            .find(|entry| entry.session_id == cid_fallback)
+            .unwrap();
+        let mtime = antigravity_snapshot(&entry, db_path).unwrap().effective_mtime_ms();
+        let seeded = setup_store();
+        let mut existing = existing_session("antigravity-cli", cid_fallback, mtime, 1);
+        existing.directory = directory.map(str::to_string);
+        seeded.insert_session(&existing).unwrap();
+        seed_empty_usage_state(
+            &seeded,
+            "antigravity-cli",
+            cid_fallback,
+            usage::USAGE_PARSER_VERSION,
+            Some(mtime),
+        );
+        let ctx = AdapterSyncContext::from_store_for_test(&seeded, "antigravity-cli")
+            .unwrap()
+            .with_usage_only(usage_only)
+            .restricted_to(cid_fallback);
+        scan_for_sync_impl(&root, AntigravityAdapter::Cli, &ctx, None, false).unwrap()
+    };
+
+    let usage_without_db = scan_existing(None, None, true);
+    assert!(usage_without_db.sessions.is_empty());
+    assert_eq!(usage_without_db.stats.skipped_sessions, 1);
+
+    let corrupt_db = root.join("conversations").join(format!("{cid_fallback}.db"));
+    fs::create_dir_all(corrupt_db.parent().unwrap()).unwrap();
+    fs::write(&corrupt_db, b"not sqlite").unwrap();
+    let usage_with_corrupt_db = scan_existing(Some(&corrupt_db), None, true);
+    assert!(usage_with_corrupt_db.sessions.is_empty());
+    assert_eq!(usage_with_corrupt_db.stats.skipped_sessions, 1);
+    fs::remove_file(&corrupt_db).unwrap();
+
+    let backfilled = scan_existing(None, None, false);
+    assert_eq!(backfilled.sessions.len(), 1);
+    assert_eq!(backfilled.sessions[0].directory.as_deref(), Some("/work/from-cache"));
+
+    let stable = scan_existing(None, Some("/work/from-db"), false);
+    assert!(stable.sessions.is_empty());
+    assert_eq!(stable.stats.skipped_sessions, 1);
+
+    let raw_keys = root.join("cache").join("raw_keys.json");
+    let cid_space = "55555555-5555-4555-8555-555555555555";
+    let cid_ambig_space = "77777777-7777-4777-8777-777777777777";
+    fs::write(
+        &raw_keys,
+        serde_json::json!({
+            "/nonexistent/proj ": cid_space,
+            "/nonexistent/dup": cid_ambig_space,
+            "/nonexistent/dup ": cid_ambig_space,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let raw_map = load_last_conversations_workspace_map(&raw_keys).unwrap();
+    assert_eq!(raw_map.get(cid_space).map(String::as_str), Some("/nonexistent/proj "));
+    assert!(!raw_map.contains_key(cid_ambig_space));
+
+    #[cfg(not(windows))]
+    {
+        let unix_backslash = root.join("cache").join("unix_backslash.json");
+        let cid_bs = "66666666-6666-4666-8666-666666666666";
+        fs::write(
+            &unix_backslash,
+            serde_json::json!({
+                "/nonexistent/proj": cid_bs,
+                "/nonexistent/proj\\": cid_bs,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            !load_last_conversations_workspace_map(&unix_backslash).unwrap().contains_key(cid_bs)
+        );
+    }
+
+    fs::remove_dir_all(&root).unwrap();
 }
