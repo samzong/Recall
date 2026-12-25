@@ -242,7 +242,7 @@ fn run_hosts(hosts: &[Host], agents: &[String], dry_run: bool, action: &HostActi
             eprintln!("skipped {}: `{}` is not on PATH", host.id(), host.primary_binary());
             continue;
         }
-        match apply_host(host, program, dry_run, action) {
+        match apply_host(host, dry_run, action) {
             Ok(()) => changed += 1,
             Err(error) => errors.push(error),
         }
@@ -261,18 +261,11 @@ fn run_hosts(hosts: &[Host], agents: &[String], dry_run: bool, action: &HostActi
     Ok(())
 }
 
-fn apply_host(host: Host, program: Option<&str>, dry_run: bool, action: &HostAction) -> Result<()> {
+fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
     match action {
         HostAction::Install { bin } => {
             if let Some(args) = add_args(host, bin) {
-                run_host_command(
-                    host,
-                    program.unwrap_or_else(|| host.id()),
-                    &args,
-                    dry_run,
-                    action,
-                    &mut run_host,
-                )
+                run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
                 let path = host_config_path(host)?;
                 if dry_run {
@@ -286,14 +279,7 @@ fn apply_host(host: Host, program: Option<&str>, dry_run: bool, action: &HostAct
         }
         HostAction::Uninstall => {
             if let Some(args) = remove_args(host) {
-                run_host_command(
-                    host,
-                    program.unwrap_or_else(|| host.id()),
-                    &args,
-                    dry_run,
-                    action,
-                    &mut run_host,
-                )
+                run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
                 let path = host_config_path(host)?;
                 if dry_run {
@@ -367,16 +353,25 @@ fn write_mcp_config(host: Host, path: &Path, bin: &str) -> Result<()> {
                 root.entry(key).or_insert_with(|| Value::Object(Map::new())).as_object_mut()
             })
             .with_context(|| format!("invalid {}: {key} must be an object", path.display()))?;
+        let (target_key, servers) = if host == Host::OpenCode && servers.contains_key("servers") {
+            let nested =
+                servers.get_mut("servers").and_then(Value::as_object_mut).with_context(|| {
+                    format!("invalid {}: mcp.servers must be an object", path.display())
+                })?;
+            ("mcp.servers", nested)
+        } else {
+            (key, servers)
+        };
         let entry = servers
             .entry(SERVER_NAME)
             .or_insert_with(|| Value::Object(Map::new()))
             .as_object_mut()
             .with_context(|| {
-                format!("invalid {}: {key}.{SERVER_NAME} must be an object", path.display())
+                format!("invalid {}: {target_key}.{SERVER_NAME} must be an object", path.display())
             })?;
         if uses_non_stdio_transport(host, entry) {
             bail!(
-                "cannot install {}: {} {key}.{SERVER_NAME} uses a non-stdio transport",
+                "cannot install {}: {} {target_key}.{SERVER_NAME} uses a non-stdio transport",
                 host.id(),
                 path.display()
             );
@@ -394,6 +389,27 @@ fn write_mcp_config(host: Host, path: &Path, bin: &str) -> Result<()> {
     })
 }
 
+fn remove_server_entry(
+    host: Host,
+    path: &Path,
+    target_key: &str,
+    servers: &mut Map<String, Value>,
+) -> Result<()> {
+    if servers
+        .get(SERVER_NAME)
+        .and_then(Value::as_object)
+        .is_some_and(|entry| uses_non_stdio_transport(host, entry))
+    {
+        bail!(
+            "cannot uninstall {}: {} {target_key}.{SERVER_NAME} uses a non-stdio transport",
+            host.id(),
+            path.display()
+        );
+    }
+    servers.remove(SERVER_NAME);
+    Ok(())
+}
+
 fn remove_mcp_config(host: Host, path: &Path) -> Result<()> {
     if !path.is_file() {
         return Ok(());
@@ -401,18 +417,15 @@ fn remove_mcp_config(host: Host, path: &Path) -> Result<()> {
     let key = host.server_key();
     update_cursor_config(path, |config| {
         if let Some(servers) = config.get_mut(key).and_then(Value::as_object_mut) {
-            if servers
-                .get(SERVER_NAME)
-                .and_then(Value::as_object)
-                .is_some_and(|entry| uses_non_stdio_transport(host, entry))
+            remove_server_entry(host, path, key, servers)?;
+            if host == Host::OpenCode
+                && let Some(nested) = servers.get_mut("servers")
             {
-                bail!(
-                    "cannot uninstall {}: {} {key}.{SERVER_NAME} uses a non-stdio transport",
-                    host.id(),
-                    path.display()
-                );
+                let nested = nested.as_object_mut().with_context(|| {
+                    format!("invalid {}: mcp.servers must be an object", path.display())
+                })?;
+                remove_server_entry(host, path, "mcp.servers", nested)?;
             }
-            servers.remove(SERVER_NAME);
         }
         Ok(())
     })
@@ -466,25 +479,24 @@ fn write_cursor_config_file(path: &Path, config: &Value) -> Result<()> {
 
 fn run_host_command(
     host: Host,
-    program: &str,
     args: &[String],
     dry_run: bool,
     action: &HostAction,
     run: &mut impl FnMut(&str, &[String]) -> Result<HostOutput>,
 ) -> Result<()> {
     if dry_run {
-        println!("{}", display_command(program, args));
+        println!("{}", display_command(host.id(), args));
         return Ok(());
     }
     let removing = matches!(action, HostAction::Uninstall);
-    let output = run(program, args)?;
+    let output = run(host.id(), args)?;
     if output.success
         || (removing && looks_like_not_found(&format!("{}\n{}", output.stdout, output.stderr)))
     {
         println!("{} {}", if removing { "uninstalled" } else { "installed" }, host.id());
         return Ok(());
     }
-    bail!("{}: {}", display_command(program, args), output.summary())
+    bail!("{}: {}", display_command(host.id(), args), output.summary())
 }
 
 struct HostOutput {

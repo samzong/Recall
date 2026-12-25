@@ -81,32 +81,26 @@ fn failed_install_keeps_existing_registration() {
     let mut registered = true;
     let args = add_args(Host::Claude, "recall").unwrap();
     let action = HostAction::Install { bin: "recall".into() };
-    let error =
-        run_host_command(
-            Host::Claude,
-            "claude",
-            &args,
-            false,
-            &action,
-            &mut |_, args| match args[1].as_str() {
-                "add" if registered => Ok(HostOutput {
-                    success: false,
-                    stdout: String::new(),
-                    stderr: "MCP server recall already exists".into(),
-                }),
-                "add" => Ok(HostOutput {
-                    success: false,
-                    stdout: String::new(),
-                    stderr: "simulated transient add failure".into(),
-                }),
-                "remove" => {
-                    registered = false;
-                    Ok(HostOutput { success: true, stdout: String::new(), stderr: String::new() })
-                }
-                action => panic!("unexpected host action: {action}"),
-            },
-        )
-        .unwrap_err();
+    let error = run_host_command(Host::Claude, &args, false, &action, &mut |_, args| match args[1]
+        .as_str()
+    {
+        "add" if registered => Ok(HostOutput {
+            success: false,
+            stdout: String::new(),
+            stderr: "MCP server recall already exists".into(),
+        }),
+        "add" => Ok(HostOutput {
+            success: false,
+            stdout: String::new(),
+            stderr: "simulated transient add failure".into(),
+        }),
+        "remove" => {
+            registered = false;
+            Ok(HostOutput { success: true, stdout: String::new(), stderr: String::new() })
+        }
+        action => panic!("unexpected host action: {action}"),
+    })
+    .unwrap_err();
 
     assert!(registered, "existing registration was removed: {error}");
 }
@@ -187,20 +181,14 @@ fn uninstall_propagates_unrelated_host_errors() {
         "codex: command not found",
         "Error: subcommand 'mcp' not found",
     ] {
-        let error = run_host_command(
-            Host::Codex,
-            "codex",
-            &args,
-            false,
-            &HostAction::Uninstall,
-            &mut |_, _| {
+        let error =
+            run_host_command(Host::Codex, &args, false, &HostAction::Uninstall, &mut |_, _| {
                 Ok(HostOutput { success: false, stdout: String::new(), stderr: message.into() })
-            },
-        )
-        .unwrap_err();
+            })
+            .unwrap_err();
         assert!(error.to_string().contains(message));
     }
-    run_host_command(Host::Codex, "codex", &args, false, &HostAction::Uninstall, &mut |_, _| {
+    run_host_command(Host::Codex, &args, false, &HostAction::Uninstall, &mut |_, _| {
         Ok(HostOutput {
             success: false,
             stdout: String::new(),
@@ -294,6 +282,16 @@ fn opencode_config_uses_local_schema_and_guards_remote() {
 
     remove_mcp_config(Host::OpenCode, &path).unwrap();
     assert!(read_cursor_config(&path).unwrap()["mcp"].get(SERVER_NAME).is_none());
+
+    write_cursor_config_file(
+        &path,
+        &serde_json::json!({ "mcp": { "servers": { SERVER_NAME: { "type": "local", "command": ["old"] } } } }),
+    )
+    .unwrap();
+    write_mcp_config(Host::OpenCode, &path, "/usr/local/bin/recall").unwrap();
+    assert_eq!(read_cursor_config(&path).unwrap()["mcp"]["servers"][SERVER_NAME]["enabled"], true);
+    remove_mcp_config(Host::OpenCode, &path).unwrap();
+    assert!(read_cursor_config(&path).unwrap()["mcp"]["servers"].get(SERVER_NAME).is_none());
 
     write_cursor_config_file(
         &path,
