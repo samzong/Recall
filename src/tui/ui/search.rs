@@ -224,8 +224,16 @@ pub(super) fn render_result_list(
             let selected_text_style =
                 Style::default().fg(THEME.border_focus).add_modifier(Modifier::BOLD);
 
-            let age_text = format!("  {age}");
+            let age_text = format!("  {age:>3}");
             let age_w = UnicodeWidthStr::width(age_text.as_str());
+            let subagent_badge = app
+                .subagent_counts
+                .get(&s.id)
+                .copied()
+                .filter(|&n| n > 0)
+                .map(|n| format!("  ↳{n}"));
+            let badge_w = subagent_badge.as_deref().map_or(0, UnicodeWidthStr::width);
+            let right_w = badge_w + age_w;
             let muted_style = if passive_selected {
                 selected_text_style
             } else {
@@ -240,10 +248,10 @@ pub(super) fn render_result_list(
                 muted_style,
             );
 
-            let line = if inner_width <= age_w + check_w {
+            let line = if inner_width <= right_w + check_w {
                 Line::from(Span::styled(truncate_to_width(&age, inner_width), muted_style))
             } else {
-                let budget = inner_width - age_w - check_w;
+                let budget = inner_width - right_w - check_w;
                 let source_color = match app.icon_mode {
                     IconMode::Off => THEME.source,
                     IconMode::Fallback | IconMode::Graphics(_) => source_brand_color(&s.source),
@@ -258,7 +266,7 @@ pub(super) fn render_result_list(
                 } else {
                     Style::default().fg(THEME.text)
                 };
-                let mut spans = Vec::with_capacity(6);
+                let mut spans = Vec::with_capacity(8);
                 if let Some(span) = check_span {
                     spans.push(span);
                 }
@@ -275,7 +283,9 @@ pub(super) fn render_result_list(
                     let gap = if budget > source_w + 1 { 1 } else { 2 };
                     highlight_x = row.x + super::terminal_size(source_w) + gap;
                 }
-                spans.push(Span::styled(truncate_to_width(&source.text, budget), source_style));
+                let source_text = truncate_to_width(&source.text, budget);
+                let mut used_left = UnicodeWidthStr::width(source_text.as_str());
+                spans.push(Span::styled(source_text, source_style));
 
                 if source_w + 1 < budget {
                     let host_label = truncate_to_width(&crate::host::label(&s.locations), 18);
@@ -284,25 +294,39 @@ pub(super) fn render_result_list(
                     } else {
                         format!("[{host_label}] ")
                     };
-                    let rem_after_source = budget - (source_w + 1);
+                    let rem = budget - (source_w + 1);
                     let loc_w = UnicodeWidthStr::width(location_raw.as_str());
-                    let (location_text, title_text) = if loc_w >= rem_after_source {
-                        (truncate_to_width(&location_raw, rem_after_source), String::new())
-                    } else {
-                        let title_budget = rem_after_source - loc_w;
-                        (
-                            location_raw,
-                            truncate_to_width(
-                                &crate::utils::normalize_single_line_title(&s.title),
-                                title_budget,
-                            ),
-                        )
-                    };
                     spans.push(Span::raw(" "));
-                    spans.push(Span::styled(location_text, muted_style));
-                    if !title_text.is_empty() {
-                        spans.push(Span::styled(title_text, title_style));
+                    used_left += 1;
+                    if loc_w >= rem {
+                        let trunc = truncate_to_width(&location_raw, rem);
+                        used_left += UnicodeWidthStr::width(trunc.as_str());
+                        spans.push(Span::styled(trunc, muted_style));
+                    } else {
+                        used_left += loc_w;
+                        spans.push(Span::styled(location_raw, muted_style));
+                        let title_budget = rem - loc_w;
+                        let title_text = truncate_to_width(
+                            &crate::utils::normalize_single_line_title(&s.title),
+                            title_budget,
+                        );
+                        if !title_text.is_empty() {
+                            used_left += UnicodeWidthStr::width(title_text.as_str());
+                            spans.push(Span::styled(title_text, title_style));
+                        }
                     }
+                }
+                let pad = budget.saturating_sub(used_left);
+                if pad > 0 {
+                    spans.push(Span::raw(" ".repeat(pad)));
+                }
+                if let Some(badge) = subagent_badge {
+                    let badge_style = if passive_selected {
+                        selected_text_style
+                    } else {
+                        Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD)
+                    };
+                    spans.push(Span::styled(badge, badge_style));
                 }
                 spans.push(Span::styled(age_text, muted_style));
                 Line::from(spans)
