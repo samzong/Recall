@@ -107,7 +107,7 @@ impl Host {
             Self::Cursor => cfg(None, ".cursor", "mcp.json"),
             Self::OpenCode => cfg(Some("XDG_CONFIG_HOME"), ".config", "opencode/opencode.json"),
             Self::GeminiCli => cfg(Some("GEMINI_CLI_HOME"), "", ".gemini/settings.json"),
-            Self::Kimi => cfg(Some("KIMI_CODE_HOME"), ".kimi", "mcp.json"),
+            Self::Kimi => cfg(Some("KIMI_CODE_HOME"), ".kimi-code", "mcp.json"),
             Self::Qwen => cfg(Some("QWEN_HOME"), ".qwen", "settings.json"),
             Self::Kiro => cfg(None, ".kiro/settings", "mcp.json"),
             Self::Droid => cfg(None, ".factory", "mcp.json"),
