@@ -90,7 +90,7 @@ fn require_absolute_env_dir(key: &str, host: Host, raw: &OsStr) -> Result<PathBu
     Ok(path)
 }
 
-fn env_dir_os(value: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
+pub(super) fn env_dir_os(value: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
     let raw = value?;
     if raw.is_empty() {
         return None;
