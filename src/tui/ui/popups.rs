@@ -261,7 +261,14 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         Style::default().fg(THEME.text_muted),
     );
 
-    let line = if app.sync_requested || app.sync_in_flight {
+    let line = if let Some(count) = app.trash_in_flight_count() {
+        let label = if count == 1 {
+            " Trashing 1 session...".to_string()
+        } else {
+            format!(" Trashing {count} sessions...")
+        };
+        Line::from(vec![Span::styled(label, Style::default().fg(THEME.info)), stats_span])
+    } else if app.sync_requested || app.sync_in_flight {
         if let Some(ref msg) = app.status_message {
             Line::from(vec![
                 Span::styled(format!(" Syncing... {msg}"), Style::default().fg(THEME.info)),
@@ -392,6 +399,7 @@ mod bounds_tests {
                 sync_id: None,
             }],
             origin: ForgetOrigin::Search,
+            can_trash_native: false,
         });
         let renderers: [fn(&mut Frame, &App, &mut Vec<IconSlot>); 6] = [
             render_export_input,

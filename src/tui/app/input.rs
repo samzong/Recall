@@ -44,7 +44,11 @@ impl App {
         }
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
-            self.sync_requested = true;
+            if self.trash_task.is_some() {
+                self.status_message = Some("Trash in progress; please wait".to_string());
+            } else {
+                self.sync_requested = true;
+            }
             return;
         }
 

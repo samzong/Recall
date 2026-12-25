@@ -104,18 +104,36 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App, icon_slots: &mut V
         ]));
     }
 
-    let confirm_label = if count <= 1 {
+    let native_count = pending.items.iter().filter(|item| item.native_ignored).count();
+    let confirm_label = if pending.can_trash_native {
+        if count <= 1 { "forget index  ".to_string() } else { format!("forget {count}  ") }
+    } else if count <= 1 {
         "forget from index  ".to_string()
     } else {
         format!("forget {count} sessions  ")
     };
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
+    let mut action_spans = vec![
         Span::styled("  [Y] ", Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD)),
         Span::styled(confirm_label, Style::default().fg(THEME.text)),
-        Span::styled("[N] ", Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD)),
-        Span::styled("cancel", Style::default().fg(THEME.text)),
-    ]));
+    ];
+    if pending.can_trash_native {
+        let trash_label = if native_count <= 1 {
+            "trash native  ".to_string()
+        } else {
+            format!("trash {native_count} native  ")
+        };
+        action_spans.push(Span::styled(
+            "[T] ",
+            Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD),
+        ));
+        action_spans.push(Span::styled(trash_label, Style::default().fg(THEME.text)));
+    }
+    action_spans
+        .push(Span::styled("[N] ", Style::default().fg(THEME.accent).add_modifier(Modifier::BOLD)));
+    action_spans.push(Span::styled("cancel", Style::default().fg(THEME.text)));
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(action_spans));
 
     let visual_rows: usize = lines
         .iter()

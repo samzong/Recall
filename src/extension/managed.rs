@@ -1,6 +1,6 @@
 use std::ffi::OsString;
-use std::path::Path;
-use std::process::{Command, ExitStatus};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Output, Stdio};
 
 use anyhow::{Context, Result};
 
@@ -8,6 +8,13 @@ use super::{
     extension_root, installed_binary_path, is_executable_file, load_installed_state,
     validate_extension_name,
 };
+
+pub(crate) fn has_managed_extension(ext_name: &str) -> bool {
+    extension_root()
+        .ok()
+        .and_then(|root| resolve_managed_binary(ext_name, &root).ok().flatten())
+        .is_some()
+}
 
 pub(crate) fn run_managed_subcommand(
     ext_name: &str,
@@ -18,12 +25,16 @@ pub(crate) fn run_managed_subcommand(
     run_managed_subcommand_with_root(ext_name, subcommand, args, &root)
 }
 
-fn run_managed_subcommand_with_root(
+pub(crate) fn run_managed_subcommand_output(
     ext_name: &str,
     subcommand: &str,
     args: &[OsString],
-    root: &Path,
-) -> Result<Option<ExitStatus>> {
+) -> Result<Option<Output>> {
+    let root = extension_root()?;
+    run_managed_subcommand_output_with_root(ext_name, subcommand, args, &root)
+}
+
+fn resolve_managed_binary(ext_name: &str, root: &Path) -> Result<Option<PathBuf>> {
     validate_extension_name(ext_name)?;
     let state = load_installed_state(root)?;
     let Some(recorded) = state.extensions.get(ext_name) else {
@@ -33,12 +44,44 @@ fn run_managed_subcommand_with_root(
     if !is_executable_file(&path) {
         return Ok(None);
     }
-    let mut command = Command::new(&path);
+    Ok(Some(path))
+}
+
+fn build_managed_command(path: &Path, subcommand: &str, args: &[OsString]) -> Result<Command> {
+    let mut command = Command::new(path);
     command.env_remove("RECALL_SERVICE_VERSION").env_remove("RECALL_SERVICE_DIR");
     command.arg(subcommand).args(args);
     command.env("RECALL_BIN", std::env::current_exe()?);
+    Ok(command)
+}
+
+fn run_managed_subcommand_with_root(
+    ext_name: &str,
+    subcommand: &str,
+    args: &[OsString],
+    root: &Path,
+) -> Result<Option<ExitStatus>> {
+    let Some(path) = resolve_managed_binary(ext_name, root)? else {
+        return Ok(None);
+    };
+    let mut command = build_managed_command(&path, subcommand, args)?;
     let status = command.status().with_context(|| format!("failed to run {}", path.display()))?;
     Ok(Some(status))
+}
+
+fn run_managed_subcommand_output_with_root(
+    ext_name: &str,
+    subcommand: &str,
+    args: &[OsString],
+    root: &Path,
+) -> Result<Option<Output>> {
+    let Some(path) = resolve_managed_binary(ext_name, root)? else {
+        return Ok(None);
+    };
+    let mut command = build_managed_command(&path, subcommand, args)?;
+    command.stdin(Stdio::null());
+    let output = command.output().with_context(|| format!("failed to run {}", path.display()))?;
+    Ok(Some(output))
 }
 
 #[cfg(test)]
