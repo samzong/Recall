@@ -430,6 +430,7 @@ pub(super) fn load_last_conversations_workspace_map(
     Ok(resolved.into_iter().filter_map(|(id, choice)| choice.map(|(dir, _)| (id, dir))).collect())
 }
 
+#[cfg(unix)]
 pub(crate) fn last_conversation_ids(path: &Path) -> Vec<String> {
     let Ok(content) = fs::read_to_string(path) else {
         return Vec::new();
