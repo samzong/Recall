@@ -85,25 +85,25 @@ impl Host {
         }
     }
 
+    fn binary_candidates(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::GeminiCli => Some(&["gemini"]),
+            Self::Kiro => Some(&["kiro-cli", "kiro"]),
+            Self::Qoder => Some(&["qoder", "qodercli"]),
+            Self::Rx => Some(&["rx", "rxa"]),
+            _ => None,
+        }
+    }
+
     fn find_program(self) -> Option<&'static str> {
-        let candidates: &[&str] = match self {
-            Self::GeminiCli => &["gemini"],
-            Self::Kiro => &["kiro-cli", "kiro"],
-            Self::Qoder => &["qoder", "qodercli"],
-            Self::Rx => &["rx", "rxa"],
-            _ => return binary_on_path(self.id()).then(|| self.id()),
-        };
-        candidates.iter().copied().find(|bin| binary_on_path(bin))
+        match self.binary_candidates() {
+            Some(candidates) => candidates.iter().copied().find(|bin| binary_on_path(bin)),
+            None => binary_on_path(self.id()).then(|| self.id()),
+        }
     }
 
     fn primary_binary(self) -> &'static str {
-        match self {
-            Self::GeminiCli => "gemini",
-            Self::Kiro => "kiro-cli",
-            Self::Qoder => "qoder",
-            Self::Rx => "rx",
-            _ => self.id(),
-        }
+        self.binary_candidates().and_then(|c| c.first().copied()).unwrap_or_else(|| self.id())
     }
 
     fn config_spec(self) -> Option<ConfigSpec> {
@@ -380,8 +380,13 @@ fn remove_server_entry(
 
 fn remove_mcp_config(host: Host, path: &Path) -> Result<()> {
     guard_opencode_jsonc(host, path, "uninstall")?;
-    if !path.is_file() {
-        return Ok(());
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to inspect {}", path.display()));
+        }
     }
     let key = host.server_key();
     update_cursor_config(path, |config| {

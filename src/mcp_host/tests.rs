@@ -310,7 +310,7 @@ fn opencode_config_uses_local_schema_and_guards_remote() {
 
 #[test]
 fn expanded_hosts_resolve_aliases_and_env_config_paths() {
-    let inputs: Vec<String> = [
+    let inputs = [
         "github-copilot",
         "devin",
         "opencode",
@@ -324,23 +324,23 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         "pi",
         "rx-agent",
     ]
-    .into_iter()
-    .map(String::from)
-    .collect();
-    let expected = [
-        Host::Copilot,
-        Host::Devin,
-        Host::OpenCode,
-        Host::GeminiCli,
-        Host::Kimi,
-        Host::Qwen,
-        Host::Kiro,
-        Host::Droid,
-        Host::Qoder,
-        Host::Pi,
-        Host::Rx,
-    ];
-    assert_eq!(resolve_hosts(&inputs).unwrap(), expected);
+    .map(String::from);
+    assert_eq!(
+        resolve_hosts(&inputs).unwrap(),
+        [
+            Host::Copilot,
+            Host::Devin,
+            Host::OpenCode,
+            Host::GeminiCli,
+            Host::Kimi,
+            Host::Qwen,
+            Host::Kiro,
+            Host::Droid,
+            Host::Qoder,
+            Host::Pi,
+            Host::Rx,
+        ]
+    );
 
     let home = Path::new("/home/tester");
     let cases = [
