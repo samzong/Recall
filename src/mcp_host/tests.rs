@@ -373,12 +373,14 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         assert_eq!(actual, expected_path);
     }
 
+    let tmp = tempfile::tempdir().unwrap();
+    let win_appdata = tmp.path().join("appdata");
     assert_eq!(
         super::paths::host_config_path_for_os(Host::Devin, true, home, |key| {
-            (key == "APPDATA").then(|| "/appdata".to_string())
+            (key == "APPDATA").then(|| win_appdata.to_string_lossy().into_owned())
         })
         .unwrap(),
-        PathBuf::from("/appdata/devin/mcp_config.json")
+        win_appdata.join("devin/mcp_config.json")
     );
     assert_eq!(
         super::paths::host_config_path_for_os(Host::Devin, true, home, |_| None).unwrap(),
@@ -391,7 +393,6 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
     .to_string();
     assert!(appdata_err.contains("APPDATA must be an absolute path"));
 
-    let tmp = tempfile::tempdir().unwrap();
     let copilot_path = tmp.path().join("mcp-config.json");
     write_mcp_config(Host::Copilot, &copilot_path, "/usr/local/bin/recall").unwrap();
     let copilot_cfg = read_cursor_config(&copilot_path).unwrap();
