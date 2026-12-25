@@ -1,3 +1,5 @@
+mod paths;
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -7,6 +9,9 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
 use crate::utils::binary_on_path;
+#[cfg(test)]
+use paths::host_config_path_with;
+use paths::{guard_opencode_jsonc, host_config_path};
 
 const SERVER_NAME: &str = "recall";
 const DEFAULT_BIN: &str = "recall";
@@ -294,44 +299,6 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
     }
 }
 
-fn host_config_path(host: Host) -> Result<PathBuf> {
-    let home = crate::dirs::home_dir().context("cannot determine home directory")?;
-    host_config_path_with(host, &home, |key| std::env::var(key).ok())
-}
-
-fn host_config_path_with(
-    host: Host,
-    home: &Path,
-    env: impl Fn(&str) -> Option<String>,
-) -> Result<PathBuf> {
-    let Some(spec) = host.config_spec() else {
-        bail!("{} does not use an MCP configuration file", host.id());
-    };
-    let root =
-        spec.env_var.and_then(|key| env_dir(env(key).as_deref(), home)).unwrap_or_else(|| {
-            if spec.default_dir.is_empty() {
-                home.to_path_buf()
-            } else {
-                home.join(spec.default_dir)
-            }
-        });
-    Ok(root.join(spec.file))
-}
-
-fn env_dir(value: Option<&str>, home: &Path) -> Option<PathBuf> {
-    let trimmed = value?.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed == "~" {
-        return Some(home.to_path_buf());
-    }
-    if let Some(relative) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
-        return Some(home.join(relative));
-    }
-    Some(PathBuf::from(trimmed))
-}
-
 fn update_cursor_config(path: &Path, mutate: impl FnOnce(&mut Value) -> Result<()>) -> Result<()> {
     let mut config = read_cursor_config(path)?;
     mutate(&mut config)?;
@@ -345,6 +312,7 @@ fn uses_non_stdio_transport(host: Host, entry: &Map<String, Value>) -> bool {
 }
 
 fn write_mcp_config(host: Host, path: &Path, bin: &str) -> Result<()> {
+    guard_opencode_jsonc(host, path, "install")?;
     let key = host.server_key();
     update_cursor_config(path, |config| {
         let servers = config
@@ -411,6 +379,7 @@ fn remove_server_entry(
 }
 
 fn remove_mcp_config(host: Host, path: &Path) -> Result<()> {
+    guard_opencode_jsonc(host, path, "uninstall")?;
     if !path.is_file() {
         return Ok(());
     }

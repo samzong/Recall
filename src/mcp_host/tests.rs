@@ -300,6 +300,12 @@ fn opencode_config_uses_local_schema_and_guards_remote() {
     .unwrap();
     assert!(write_mcp_config(Host::OpenCode, &path, "/usr/local/bin/recall").is_err());
     assert!(remove_mcp_config(Host::OpenCode, &path).is_err());
+
+    let jsonc_dir = tempfile::tempdir().unwrap();
+    let jsonc_path = jsonc_dir.path().join("opencode.json");
+    fs::write(jsonc_dir.path().join("opencode.jsonc"), "{}\n").unwrap();
+    assert!(write_mcp_config(Host::OpenCode, &jsonc_path, "/usr/local/bin/recall").is_err());
+    assert!(remove_mcp_config(Host::OpenCode, &jsonc_path).is_err());
 }
 
 #[test]
