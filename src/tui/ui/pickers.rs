@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
@@ -84,7 +84,7 @@ pub(super) fn render_subagents_picker(f: &mut Frame, app: &App) {
     ]));
 
     let widget = Paragraph::new(lines).block(block);
-    f.render_widget(Clear, rect);
+    super::clear_popup_area(f, rect);
     f.render_widget(widget, rect);
 }
 
@@ -144,7 +144,7 @@ pub(super) fn render_handoff_target_picker(
     ]));
 
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
-    f.render_widget(Clear, rect);
+    super::clear_popup_area(f, rect);
     f.render_widget(widget, rect);
 }
 
@@ -270,7 +270,7 @@ pub(super) fn render_filter_picker(
         Span::styled("Ctrl+U", Style::default().fg(THEME.accent)),
         Span::styled(" clear input", muted_style),
     ]));
-    f.render_widget(Clear, popup);
+    super::clear_popup_area(f, popup);
     f.render_widget(Paragraph::new(lines).block(block), popup);
     if picker.typing && popup.width > 2 && popup.height > 2 {
         let cursor_offset = super::terminal_size(
@@ -373,7 +373,7 @@ pub(super) fn render_share_picker(f: &mut Frame, app: &App) {
     ]));
 
     let widget = Paragraph::new(lines).block(block);
-    f.render_widget(Clear, rect);
+    super::clear_popup_area(f, rect);
     f.render_widget(widget, rect);
 }
 

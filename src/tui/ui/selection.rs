@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 use crate::share::MAX_BUNDLE_SESSIONS;
@@ -188,6 +188,6 @@ pub(super) fn render_selected_sessions_popup(
     }
 
     let widget = Paragraph::new(lines).block(block);
-    f.render_widget(Clear, popup);
+    super::clear_popup_area(f, popup);
     f.render_widget(widget, popup);
 }

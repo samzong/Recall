@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use crate::tui::app::App;
 use crate::tui::icon_graphics::{IconSlot, clip_icon_slots};
@@ -29,7 +29,7 @@ pub(super) fn render_export_input(f: &mut Frame, app: &App, icon_slots: &mut Vec
         .style(Style::default().fg(THEME.text).bg(THEME.popup_bg))
         .block(block);
 
-    f.render_widget(Clear, popup_area);
+    super::clear_popup_area(f, popup_area);
     f.render_widget(input, popup_area);
 
     if popup_area.width > 2 && popup_area.height > 2 {
@@ -94,7 +94,7 @@ pub(super) fn render_settings(f: &mut Frame, app: &App, icon_slots: &mut Vec<Ico
     }
 
     let widget = Paragraph::new(lines).block(block).scroll((scroll, 0));
-    f.render_widget(Clear, popup);
+    super::clear_popup_area(f, popup);
     f.render_widget(widget, popup);
 }
 
@@ -163,7 +163,7 @@ pub(super) fn render_share_result(f: &mut Frame, app: &App, icon_slots: &mut Vec
     }
 
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
-    f.render_widget(Clear, rect);
+    super::clear_popup_area(f, rect);
     f.render_widget(widget, rect);
 }
 
@@ -251,7 +251,7 @@ pub(super) fn render_confirm_resume(f: &mut Frame, app: &App, icon_slots: &mut V
     ];
 
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
-    f.render_widget(Clear, popup);
+    super::clear_popup_area(f, popup);
     f.render_widget(widget, popup);
 }
 
