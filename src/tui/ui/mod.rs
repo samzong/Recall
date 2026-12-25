@@ -15,7 +15,7 @@ use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::scrollbar;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
+use ratatui::widgets::{Clear, Scrollbar, ScrollbarOrientation, ScrollbarState};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::tui::app::App;
@@ -82,6 +82,38 @@ pub(super) fn line_with_background(mut line: Line<'static>, bg: Color) -> Line<'
         }
     }
     line
+}
+
+pub(super) fn clear_popup_area(f: &mut Frame, area: Rect) {
+    let buf = f.buffer_mut();
+    let visible = area.intersection(buf.area);
+    if visible.is_empty() {
+        return;
+    }
+
+    if visible.x > buf.area.x {
+        let left_x = visible.x - 1;
+        for y in visible.y..visible.bottom() {
+            if let Some(cell) = buf.cell_mut((left_x, y))
+                && UnicodeWidthStr::width(cell.symbol()) > 1
+            {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+
+    let right_x = visible.right();
+    if right_x < buf.area.right() {
+        for y in visible.y..visible.bottom() {
+            if let Some(cell) = buf.cell_mut((right_x, y))
+                && cell.symbol().is_empty()
+            {
+                cell.reset();
+            }
+        }
+    }
+
+    f.render_widget(Clear, visible);
 }
 
 pub(super) fn render_vertical_scrollbar(

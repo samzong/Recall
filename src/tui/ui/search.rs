@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
@@ -160,7 +160,7 @@ pub(super) fn render_filter_overview(f: &mut Frame, app: &App, icon_slots: &mut 
     ]));
 
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
-    f.render_widget(Clear, popup);
+    super::clear_popup_area(f, popup);
     f.render_widget(widget, popup);
 }
 

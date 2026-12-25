@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::tui::app::App;
@@ -147,6 +147,6 @@ pub(super) fn render_confirm_forget(f: &mut Frame, app: &App, icon_slots: &mut V
         .style(Style::default().bg(THEME.popup_bg));
     let widget = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
 
-    f.render_widget(Clear, popup);
+    super::clear_popup_area(f, popup);
     f.render_widget(widget, popup);
 }
