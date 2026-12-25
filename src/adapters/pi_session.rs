@@ -34,7 +34,7 @@ pub(super) use paths::push_existing_unique_dir;
 #[cfg(test)]
 use crate::types::EvidenceVisibility;
 
-pub(super) const METADATA_PARSER_VERSION: u32 = 2;
+pub(super) const METADATA_PARSER_VERSION: u32 = 3;
 pub(super) const USAGE_PARSER_VERSION: u32 = 5;
 event_version!(1, pub(super));
 
@@ -329,7 +329,7 @@ fn parse_session(
                     custom_title = non_empty_str(entry.get("title")).map(str::to_string);
                 }
             }
-            "session_info" if format == Format::StepCode => {
+            "session_info" if matches!(format, Format::Pi | Format::StepCode) => {
                 custom_title = non_empty_str(entry.get("name")).map(|name| name.trim().to_string());
             }
             "session" => {
