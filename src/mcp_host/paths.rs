@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,26 +10,42 @@ use super::{Host, SERVER_NAME};
 
 pub(super) fn host_config_path(host: Host) -> Result<PathBuf> {
     let home = crate::dirs::home_dir().context("cannot determine home directory")?;
-    host_config_path_with(host, &home, |key| std::env::var(key).ok())
+    host_config_path_os(host, &home, |key| std::env::var_os(key))
 }
 
+#[cfg(test)]
 pub(super) fn host_config_path_with(
     host: Host,
     home: &Path,
     env: impl Fn(&str) -> Option<String>,
+) -> Result<PathBuf> {
+    host_config_path_os(host, home, |key| env(key).map(OsString::from))
+}
+
+pub(super) fn host_config_path_os(
+    host: Host,
+    home: &Path,
+    env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<PathBuf> {
     let Some(spec) = host.config_spec() else {
         bail!("{} does not use an MCP configuration file", host.id());
     };
     let root = spec
         .env_var
-        .and_then(|key| env_dir(env(key).as_deref(), home))
+        .and_then(|key| env_dir_os(env(key).as_deref(), home))
         .unwrap_or_else(|| home.join(spec.default_dir));
     Ok(root.join(spec.file))
 }
 
-pub(super) fn env_dir(value: Option<&str>, home: &Path) -> Option<PathBuf> {
-    let trimmed = value?.trim();
+fn env_dir_os(value: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
+    let raw = value?;
+    if raw.is_empty() {
+        return None;
+    }
+    let Some(text) = raw.to_str() else {
+        return Some(PathBuf::from(raw));
+    };
+    let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -42,25 +59,35 @@ pub(super) fn env_dir(value: Option<&str>, home: &Path) -> Option<PathBuf> {
 }
 
 pub(super) fn guard_opencode_jsonc(host: Host, path: &Path, action: &str) -> Result<()> {
-    guard_opencode_jsonc_with(host, path, action, |key| std::env::var(key).ok())
+    guard_opencode_jsonc_os(host, path, action, |key| std::env::var_os(key))
 }
 
+#[cfg(test)]
 pub(super) fn guard_opencode_jsonc_with(
     host: Host,
     path: &Path,
     action: &str,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<()> {
+    guard_opencode_jsonc_os(host, path, action, |key| env(key).map(OsString::from))
+}
+
+fn guard_opencode_jsonc_os(
+    host: Host,
+    path: &Path,
+    action: &str,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Result<()> {
     if host != Host::OpenCode {
         return Ok(());
     }
     for key in ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"] {
         if let Some(raw) = env(key)
-            && !raw.trim().is_empty()
+            && raw.to_str().map_or(!raw.is_empty(), |text| !text.trim().is_empty())
         {
             bail!(
                 "cannot {action} opencode: {key} is set ({}); edit layered OpenCode configuration manually",
-                raw.trim()
+                Path::new(&raw).display()
             );
         }
     }
@@ -75,22 +102,22 @@ pub(super) fn guard_opencode_jsonc_with(
     }
 }
 
-fn cli_env_dir(key: &str, value: Option<&str>) -> Result<Option<PathBuf>> {
+fn cli_env_dir(key: &str, value: Option<&OsStr>) -> Result<Option<PathBuf>> {
     let Some(raw) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
     let path = PathBuf::from(raw);
     if !path.is_absolute() {
-        bail!("{key} must be an absolute path: {raw}");
+        bail!("{key} must be an absolute path: {}", path.display());
     }
     Ok(Some(path))
 }
 
-pub(super) fn cli_host_config_paths_with(
+pub(super) fn cli_host_config_paths_os(
     host: Host,
     is_windows: bool,
     home: &Path,
-    env: impl Fn(&str) -> Option<String>,
+    env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<Vec<PathBuf>> {
     match host {
         Host::Copilot => {
@@ -128,7 +155,7 @@ pub(super) fn guard_cli_host_non_stdio(host: Host, action: &str) -> Result<()> {
         }
         return Ok(());
     };
-    guard_cli_host_non_stdio_with(host, action, cfg!(windows), &home, |key| std::env::var(key).ok())
+    guard_cli_host_non_stdio_os(host, action, cfg!(windows), &home, |key| std::env::var_os(key))
 }
 
 #[cfg(test)]
@@ -141,6 +168,7 @@ pub(super) fn guard_cli_host_non_stdio_in(
     guard_cli_host_non_stdio_with(host, action, false, home, env)
 }
 
+#[cfg(test)]
 pub(super) fn guard_cli_host_non_stdio_with(
     host: Host,
     action: &str,
@@ -148,7 +176,17 @@ pub(super) fn guard_cli_host_non_stdio_with(
     home: &Path,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<()> {
-    for path in cli_host_config_paths_with(host, is_windows, home, env)? {
+    guard_cli_host_non_stdio_os(host, action, is_windows, home, |key| env(key).map(OsString::from))
+}
+
+fn guard_cli_host_non_stdio_os(
+    host: Host,
+    action: &str,
+    is_windows: bool,
+    home: &Path,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Result<()> {
+    for path in cli_host_config_paths_os(host, is_windows, home, env)? {
         check_cli_host_config_file(host, action, &path)?;
     }
     Ok(())
