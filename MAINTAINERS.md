@@ -8,7 +8,20 @@ All maintainers follow `CODE_OF_CONDUCT.md` and the security process in `SECURIT
 
 | Name | GitHub ID | Affiliation | Focus |
 | --- | --- | --- | --- |
-| Sam Zong | `@samzong` | Independent | Project founder, core architecture, contracts, releases, security |
+| Samzong | `@samzong` | Independent | Project founder, core architecture, contracts, releases, security |
+
+## Module and extension maintainers
+
+Module and extension maintainers own specific `Recall` subsystems or official `recall-org` extension repositories.
+They review pull requests, triage issues, and maintain releases in their assigned repositories.
+Core release signing, `1.x` contract governance, and security disclosure stay with the active maintainers above.
+
+| Name | GitHub ID | Affiliation | Focus |
+| --- | --- | --- | --- |
+| Frank Yang | `@frankekn` | Omnidrome | OpenCode incremental sync, atomic refresh, TUI navigation |
+| Guanpeng Long | `@zhexulong` | ShanghaiTech University | `recall-reflect` extension |
+| Kina | `@delete-cloud` | Independent | `recall-opendal` extension, OpenCode adapter, semantic search options |
+| www | `@nonlog` | Independent | `recall-delete` extension, TUI graphics and icons |
 
 ## Responsibilities
 
