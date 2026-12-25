@@ -1,8 +1,7 @@
 use super::{
-    Host, HostAction, HostOutput, SERVER_ARG, SERVER_NAME, add_args, guard_cli_host_non_stdio_in,
-    host_config_path_with, looks_like_not_found, read_cursor_config, remove_args,
-    remove_mcp_config, resolve_bin, resolve_hosts, run_host_command, write_cursor_config_file,
-    write_mcp_config,
+    Host, HostAction, HostOutput, SERVER_ARG, SERVER_NAME, add_args, host_config_path_with,
+    looks_like_not_found, read_cursor_config, remove_args, remove_mcp_config, resolve_bin,
+    resolve_hosts, run_host_command, write_cursor_config_file, write_mcp_config,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -205,16 +204,10 @@ fn remove_args_match_host_clis() {
     assert_eq!(remove_args(Host::Codex).unwrap(), ["mcp", "remove", "recall"]);
     assert_eq!(remove_args(Host::Antigravity).unwrap(), ["mcp", "remove", "recall"]);
     assert_eq!(remove_args(Host::Grok).unwrap(), ["mcp", "remove", "--scope", "user", "recall"]);
-    assert_eq!(
-        add_args(Host::Copilot, "recall").unwrap(),
-        ["mcp", "add", "recall", "--", "recall", "mcp"]
-    );
-    assert_eq!(
-        add_args(Host::Devin, "recall").unwrap(),
-        ["mcp", "add", "--scope", "user", "recall", "--", "recall", "mcp"]
-    );
-    assert_eq!(remove_args(Host::Copilot).unwrap(), ["mcp", "remove", "recall"]);
-    assert_eq!(remove_args(Host::Devin).unwrap(), ["mcp", "remove", "--scope", "user", "recall"]);
+    assert!(add_args(Host::Copilot, "recall").is_none());
+    assert!(add_args(Host::Devin, "recall").is_none());
+    assert!(remove_args(Host::Copilot).is_none());
+    assert!(remove_args(Host::Devin).is_none());
     assert!(remove_args(Host::Cursor).is_none());
     assert!(remove_args(Host::OpenCode).is_none());
     assert!(remove_args(Host::GeminiCli).is_none());
@@ -345,6 +338,14 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
 
     let home = Path::new("/home/tester");
     let cases = [
+        (Host::Copilot, None, home.join(".copilot/mcp-config.json")),
+        (Host::Copilot, Some(("COPILOT_HOME", "/cop")), PathBuf::from("/cop/mcp-config.json")),
+        (Host::Devin, None, home.join(".config/devin/mcp_config.json")),
+        (
+            Host::Devin,
+            Some(("XDG_CONFIG_HOME", "/xdg")),
+            PathBuf::from("/xdg/devin/mcp_config.json"),
+        ),
         (
             Host::OpenCode,
             Some(("XDG_CONFIG_HOME", "/xdg")),
@@ -372,128 +373,70 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         assert_eq!(actual, expected_path);
     }
 
-    let tmp = tempfile::tempdir().unwrap();
-    let copilot_home = tmp.path().join("copilot-home");
-    let xdg_home = tmp.path().join("xdg");
-    fs::create_dir_all(&copilot_home).unwrap();
-    fs::create_dir_all(xdg_home.join("devin")).unwrap();
-    let env_lookup = |key: &str| match key {
-        "COPILOT_HOME" => Some(copilot_home.to_string_lossy().into_owned()),
-        "XDG_CONFIG_HOME" => Some(xdg_home.to_string_lossy().into_owned()),
-        _ => None,
-    };
-    assert!(
-        guard_cli_host_non_stdio_in(Host::Copilot, "uninstall", tmp.path(), env_lookup).is_ok()
+    assert_eq!(
+        super::paths::host_config_path_for_os(Host::Devin, true, home, |key| {
+            (key == "APPDATA").then(|| "/appdata".to_string())
+        })
+        .unwrap(),
+        PathBuf::from("/appdata/devin/mcp_config.json")
     );
-    assert!(guard_cli_host_non_stdio_in(Host::Devin, "uninstall", tmp.path(), env_lookup).is_ok());
-
-    fs::write(
-        copilot_home.join("mcp-config.json"),
-        r#"{"mcpServers":{"recall":{"type":"local","command":"recall","args":["mcp"]}}}"#,
-    )
-    .unwrap();
-    fs::write(
-        xdg_home.join("devin/mcp_config.json"),
-        r#"{"mcpServers":{"recall":{"transport":"stdio","command":"recall","args":["mcp"]}}}"#,
-    )
-    .unwrap();
-    assert!(guard_cli_host_non_stdio_in(Host::Copilot, "install", tmp.path(), env_lookup).is_ok());
-    assert!(guard_cli_host_non_stdio_in(Host::Devin, "install", tmp.path(), env_lookup).is_ok());
-
-    fs::write(
-        copilot_home.join("mcp-config.json"),
-        r#"{"mcpServers":{"recall":{"type":"http","url":"https://example.invalid/mcp"}}}"#,
-    )
-    .unwrap();
-    fs::write(
-        xdg_home.join("devin/mcp_config.json"),
-        r#"{"mcpServers":{"recall":{"transport":"http","url":"https://example.invalid/mcp"}}}"#,
-    )
-    .unwrap();
-    assert!(
-        guard_cli_host_non_stdio_in(Host::Copilot, "uninstall", tmp.path(), env_lookup).is_err()
+    assert_eq!(
+        super::paths::host_config_path_for_os(Host::Devin, true, home, |_| None).unwrap(),
+        home.join("AppData/Roaming/devin/mcp_config.json")
     );
-    assert!(guard_cli_host_non_stdio_in(Host::Devin, "install", tmp.path(), env_lookup).is_err());
-    assert!(guard_cli_host_non_stdio_in(Host::Devin, "uninstall", tmp.path(), env_lookup).is_err());
-
-    let win_home = tempfile::tempdir().unwrap();
-    let appdata = win_home.path().join("custom-appdata");
-    fs::create_dir_all(appdata.join("devin")).unwrap();
-    fs::write(
-        appdata.join("devin/mcp_config.json"),
-        r#"{"mcpServers":{"recall":{"transport":"http","url":"https://example.invalid/mcp"}}}"#,
-    )
-    .unwrap();
-    let win_env = |key: &str| (key == "APPDATA").then(|| appdata.to_string_lossy().into_owned());
-    assert!(
-        super::paths::guard_cli_host_non_stdio_with(
-            Host::Devin,
-            "install",
-            true,
-            win_home.path(),
-            win_env,
-        )
-        .is_err()
-    );
-    assert!(
-        super::paths::guard_cli_host_non_stdio_with(
-            Host::Devin,
-            "uninstall",
-            true,
-            win_home.path(),
-            win_env,
-        )
-        .is_err()
-    );
-
-    let roaming_home = tempfile::tempdir().unwrap();
-    fs::create_dir_all(roaming_home.path().join("AppData/Roaming/devin")).unwrap();
-    fs::write(
-        roaming_home.path().join("AppData/Roaming/devin/mcp_config.json"),
-        r#"{"mcpServers":{"recall":{"transport":"http","url":"https://example.invalid/mcp"}}}"#,
-    )
-    .unwrap();
-    assert!(
-        super::paths::guard_cli_host_non_stdio_with(
-            Host::Devin,
-            "uninstall",
-            true,
-            roaming_home.path(),
-            |_| None,
-        )
-        .is_err()
-    );
-    let empty_home = tempfile::tempdir().unwrap();
-    let appdata_err = super::paths::guard_cli_host_non_stdio_with(
-        Host::Devin,
-        "install",
-        true,
-        empty_home.path(),
-        |key| (key == "APPDATA").then(|| "relative/appdata".to_string()),
-    )
+    let appdata_err = super::paths::host_config_path_for_os(Host::Devin, true, home, |key| {
+        (key == "APPDATA").then(|| "relative/appdata".to_string())
+    })
     .unwrap_err()
     .to_string();
     assert!(appdata_err.contains("APPDATA must be an absolute path"));
-    let tilde_devin_err = super::paths::guard_cli_host_non_stdio_with(
-        Host::Devin,
-        "install",
-        false,
-        empty_home.path(),
-        |key| (key == "XDG_CONFIG_HOME").then(|| "~/xdg-alt".to_string()),
+
+    let tmp = tempfile::tempdir().unwrap();
+    let copilot_path = tmp.path().join("mcp-config.json");
+    write_mcp_config(Host::Copilot, &copilot_path, "/usr/local/bin/recall").unwrap();
+    let copilot_cfg = read_cursor_config(&copilot_path).unwrap();
+    assert_eq!(copilot_cfg["mcpServers"][SERVER_NAME]["type"], "local");
+    assert_eq!(copilot_cfg["mcpServers"][SERVER_NAME]["tools"], serde_json::json!(["*"]));
+    assert_eq!(copilot_cfg["mcpServers"][SERVER_NAME]["command"], "/usr/local/bin/recall");
+    assert_eq!(copilot_cfg["mcpServers"][SERVER_NAME]["args"], serde_json::json!([SERVER_ARG]));
+    write_cursor_config_file(
+        &copilot_path,
+        &serde_json::json!({
+            "mcpServers": { SERVER_NAME: { "type": "local", "tools": ["search"], "command": "old" } }
+        }),
     )
-    .unwrap_err()
-    .to_string();
-    assert!(tilde_devin_err.contains("XDG_CONFIG_HOME must be an absolute path"));
-    let tilde_copilot_err = super::paths::guard_cli_host_non_stdio_with(
-        Host::Copilot,
-        "uninstall",
-        false,
-        empty_home.path(),
-        |key| (key == "COPILOT_HOME").then(|| "~/copilot-alt".to_string()),
+    .unwrap();
+    write_mcp_config(Host::Copilot, &copilot_path, "/usr/local/bin/recall").unwrap();
+    assert_eq!(
+        read_cursor_config(&copilot_path).unwrap()["mcpServers"][SERVER_NAME]["tools"],
+        serde_json::json!(["search"])
+    );
+    remove_mcp_config(Host::Copilot, &copilot_path).unwrap();
+    assert!(read_cursor_config(&copilot_path).unwrap()["mcpServers"].get(SERVER_NAME).is_none());
+
+    let devin_path = tmp.path().join("mcp_config.json");
+    write_mcp_config(Host::Devin, &devin_path, "/usr/local/bin/recall").unwrap();
+    let devin_cfg = read_cursor_config(&devin_path).unwrap();
+    assert_eq!(devin_cfg["mcpServers"][SERVER_NAME]["transport"], "stdio");
+    assert_eq!(devin_cfg["mcpServers"][SERVER_NAME]["command"], "/usr/local/bin/recall");
+    assert_eq!(devin_cfg["mcpServers"][SERVER_NAME]["args"], serde_json::json!([SERVER_ARG]));
+    remove_mcp_config(Host::Devin, &devin_path).unwrap();
+    assert!(read_cursor_config(&devin_path).unwrap()["mcpServers"].get(SERVER_NAME).is_none());
+
+    write_cursor_config_file(
+        &copilot_path,
+        &serde_json::json!({ "mcpServers": { SERVER_NAME: { "type": "http", "url": "https://example.invalid/mcp" } } }),
     )
-    .unwrap_err()
-    .to_string();
-    assert!(tilde_copilot_err.contains("COPILOT_HOME must be an absolute path"));
+    .unwrap();
+    write_cursor_config_file(
+        &devin_path,
+        &serde_json::json!({ "mcpServers": { SERVER_NAME: { "transport": "http", "url": "https://example.invalid/mcp" } } }),
+    )
+    .unwrap();
+    assert!(write_mcp_config(Host::Copilot, &copilot_path, "/usr/local/bin/recall").is_err());
+    assert!(remove_mcp_config(Host::Copilot, &copilot_path).is_err());
+    assert!(write_mcp_config(Host::Devin, &devin_path, "/usr/local/bin/recall").is_err());
+    assert!(remove_mcp_config(Host::Devin, &devin_path).is_err());
 
     assert!(
         super::paths::guard_opencode_jsonc_with(

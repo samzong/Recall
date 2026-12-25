@@ -9,9 +9,11 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
 use crate::utils::binary_on_path;
-use paths::{guard_cli_host_non_stdio, guard_opencode_jsonc, host_config_path};
 #[cfg(test)]
-use paths::{guard_cli_host_non_stdio_in, host_config_path_with};
+use paths::host_config_path_with;
+use paths::{
+    guard_opencode_jsonc, host_config_path, insert_server_fields, uses_non_stdio_transport,
+};
 
 const SERVER_NAME: &str = "recall";
 const DEFAULT_BIN: &str = "recall";
@@ -110,6 +112,8 @@ impl Host {
         let cfg = |env_var, default_dir, file| Some(ConfigSpec { env_var, default_dir, file });
         match self {
             Self::Cursor => cfg(None, ".cursor", "mcp.json"),
+            Self::Copilot => cfg(Some("COPILOT_HOME"), ".copilot", "mcp-config.json"),
+            Self::Devin => cfg(Some("XDG_CONFIG_HOME"), ".config", "devin/mcp_config.json"),
             Self::OpenCode => cfg(Some("XDG_CONFIG_HOME"), ".config", "opencode/opencode.json"),
             Self::GeminiCli => cfg(Some("GEMINI_CLI_HOME"), "", ".gemini/settings.json"),
             Self::Kimi => cfg(Some("KIMI_CODE_HOME"), ".kimi-code", "mcp.json"),
@@ -215,12 +219,10 @@ fn ensure_bin_file(path: &Path) -> Result<()> {
 
 fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
     let args: &[&str] = match host {
-        Host::Claude | Host::Grok | Host::Devin => {
+        Host::Claude | Host::Grok => {
             &["mcp", "add", "--scope", "user", SERVER_NAME, "--", bin, SERVER_ARG]
         }
-        Host::Codex | Host::Antigravity | Host::Copilot => {
-            &["mcp", "add", SERVER_NAME, "--", bin, SERVER_ARG]
-        }
+        Host::Codex | Host::Antigravity => &["mcp", "add", SERVER_NAME, "--", bin, SERVER_ARG],
         _ => return None,
     };
     Some(args.iter().map(|arg| (*arg).to_owned()).collect())
@@ -229,8 +231,8 @@ fn add_args(host: Host, bin: &str) -> Option<Vec<String>> {
 fn remove_args(host: Host) -> Option<Vec<String>> {
     let args: &[&str] = match host {
         Host::Claude => &["mcp", "remove", SERVER_NAME, "-s", "user"],
-        Host::Codex | Host::Antigravity | Host::Copilot => &["mcp", "remove", SERVER_NAME],
-        Host::Grok | Host::Devin => &["mcp", "remove", "--scope", "user", SERVER_NAME],
+        Host::Codex | Host::Antigravity => &["mcp", "remove", SERVER_NAME],
+        Host::Grok => &["mcp", "remove", "--scope", "user", SERVER_NAME],
         _ => return None,
     };
     Some(args.iter().map(|arg| (*arg).to_owned()).collect())
@@ -270,9 +272,6 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
     match action {
         HostAction::Install { bin } => {
             if let Some(args) = add_args(host, bin) {
-                if !dry_run {
-                    guard_cli_host_non_stdio(host, "install")?;
-                }
                 run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
                 let path = host_config_path(host)?;
@@ -287,9 +286,6 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
         }
         HostAction::Uninstall => {
             if let Some(args) = remove_args(host) {
-                if !dry_run {
-                    guard_cli_host_non_stdio(host, "uninstall")?;
-                }
                 run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
                 let path = host_config_path(host)?;
@@ -309,12 +305,6 @@ fn update_cursor_config(path: &Path, mutate: impl FnOnce(&mut Value) -> Result<(
     let mut config = read_cursor_config(path)?;
     mutate(&mut config)?;
     write_cursor_config_file(path, &config)
-}
-
-fn uses_non_stdio_transport(host: Host, entry: &Map<String, Value>) -> bool {
-    let expected = if host == Host::OpenCode { "local" } else { "stdio" };
-    ["url", "httpUrl", "serverUrl", "qoder_url"].iter().any(|key| entry.contains_key(*key))
-        || entry.get("type").is_some_and(|transport| transport != expected)
 }
 
 fn write_mcp_config(host: Host, path: &Path, bin: &str) -> Result<()> {
@@ -350,15 +340,7 @@ fn write_mcp_config(host: Host, path: &Path, bin: &str) -> Result<()> {
                 path.display()
             );
         }
-        if host == Host::OpenCode {
-            entry.insert("type".to_string(), Value::String("local".to_string()));
-            entry.insert("command".to_string(), serde_json::json!([bin, SERVER_ARG]));
-            entry.insert("enabled".to_string(), Value::Bool(true));
-        } else {
-            entry.insert("type".to_string(), Value::String("stdio".to_string()));
-            entry.insert("command".to_string(), Value::String(bin.to_string()));
-            entry.insert("args".to_string(), serde_json::json!([SERVER_ARG]));
-        }
+        insert_server_fields(host, entry, bin);
         Ok(())
     })
 }
