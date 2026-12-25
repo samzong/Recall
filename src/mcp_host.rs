@@ -1,4 +1,5 @@
 mod confirm;
+mod detect;
 mod paths;
 
 use std::fs;
@@ -22,7 +23,7 @@ const DEFAULT_BIN: &str = "recall";
 const SERVER_ARG: &str = "mcp";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Host {
+pub(crate) enum Host {
     Claude,
     Codex,
     Cursor,
@@ -78,7 +79,7 @@ impl Host {
         Self::Junie,
     ];
 
-    fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -301,7 +302,13 @@ fn run_hosts(
     if confirm
         && matches!(action, HostAction::Install { .. })
         && !plans.is_empty()
-        && !confirm_install(&plans, &home, &mut io::stdin().lock(), &mut io::stdout().lock())?
+        && !confirm_install(
+            &plans,
+            &home,
+            &|key| std::env::var_os(key),
+            &mut io::stdin().lock(),
+            &mut io::stdout().lock(),
+        )?
     {
         return Ok(());
     }

@@ -1,9 +1,11 @@
+use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use anyhow::{Context, Result};
 
+use super::detect::host_has_recall_mcp;
 use super::paths::{has_desktop_state, host_config_path};
 use super::{
     Host, HostAction, HostOutput, SERVER_NAME, add_args, remove_args, remove_mcp_config,
@@ -108,12 +110,18 @@ pub(super) fn spawn_host_output(
 pub(super) fn confirm_install<R: BufRead, W: Write>(
     plans: &[PlannedHost],
     home: &Path,
+    env: &impl Fn(&str) -> Option<OsString>,
     input: &mut R,
     output: &mut W,
 ) -> Result<bool> {
     writeln!(output, "Detected MCP hosts on this computer:")?;
     for plan in plans {
-        writeln!(output, "  - {} ({})", plan.host.id(), plan.describe(home))?;
+        let suffix = if host_has_recall_mcp(plan.host, cfg!(windows), home, env) == Some(true) {
+            " [already configured]"
+        } else {
+            ""
+        };
+        writeln!(output, "  - {} ({}){suffix}", plan.host.id(), plan.describe(home))?;
     }
     if plans.len() == 1 {
         write!(output, "Install Recall MCP for this host? [y/N] ")?;
@@ -179,7 +187,8 @@ mod tests {
         for (input, expected) in [("", false), ("n\n", false), ("y\n", true), ("YES\n", true)] {
             let mut out = Vec::new();
             let accepted =
-                confirm_install(&plans, home, &mut Cursor::new(input), &mut out).unwrap();
+                confirm_install(&plans, home, &|_| None, &mut Cursor::new(input), &mut out)
+                    .unwrap();
             let text = String::from_utf8(out).unwrap();
             assert_eq!(accepted, expected, "{input:?}");
             assert!(text.contains("Detected MCP hosts on this computer:"), "{text}");
