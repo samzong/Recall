@@ -3,8 +3,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
 
-use super::Host;
+use super::{Host, SERVER_NAME};
 
 pub(super) fn host_config_path(host: Host) -> Result<PathBuf> {
     let home = crate::dirs::home_dir().context("cannot determine home directory")?;
@@ -54,6 +55,85 @@ pub(super) fn guard_opencode_jsonc(host: Host, path: &Path, action: &str) -> Res
                     .with_context(|| format!("failed to inspect {}", jsonc.display()));
             }
         }
+    }
+    Ok(())
+}
+
+pub(super) fn cli_host_config_path_with(
+    host: Host,
+    home: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    match host {
+        Host::Copilot => {
+            let root = env_dir(env("COPILOT_HOME").as_deref(), home)
+                .unwrap_or_else(|| home.join(".copilot"));
+            Some(root.join("mcp-config.json"))
+        }
+        Host::Devin => {
+            let root = env_dir(env("XDG_CONFIG_HOME").as_deref(), home)
+                .unwrap_or_else(|| home.join(".config"));
+            Some(root.join("devin/mcp_config.json"))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn guard_cli_host_non_stdio(host: Host, action: &str) -> Result<()> {
+    let Some(home) = crate::dirs::home_dir() else {
+        if matches!(host, Host::Copilot | Host::Devin) {
+            bail!("cannot determine home directory");
+        }
+        return Ok(());
+    };
+    guard_cli_host_non_stdio_in(host, action, &home, |key| std::env::var(key).ok())
+}
+
+pub(super) fn guard_cli_host_non_stdio_in(
+    host: Host,
+    action: &str,
+    home: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<()> {
+    let Some(path) = cli_host_config_path_with(host, home, env) else {
+        return Ok(());
+    };
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) if raw.trim().is_empty() => return Ok(()),
+        Ok(raw) => raw,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let value: Value = serde_json::from_str(&raw)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    let root = value
+        .as_object()
+        .with_context(|| format!("invalid {}: root must be an object", path.display()))?;
+    let Some(servers_val) = root.get("mcpServers") else {
+        return Ok(());
+    };
+    let servers = servers_val
+        .as_object()
+        .with_context(|| format!("invalid {}: mcpServers must be an object", path.display()))?;
+    let Some(entry_val) = servers.get(SERVER_NAME) else {
+        return Ok(());
+    };
+    let entry = entry_val.as_object().with_context(|| {
+        format!("invalid {}: mcpServers.{SERVER_NAME} must be an object", path.display())
+    })?;
+    let is_non_stdio = ["url", "httpUrl", "serverUrl"].iter().any(|k| entry.contains_key(*k))
+        || entry.get("transport").is_some_and(|v| v != "stdio")
+        || entry.get("type").is_some_and(|v| {
+            if host == Host::Copilot { v != "local" && v != "stdio" } else { v != "stdio" }
+        });
+    if is_non_stdio {
+        bail!(
+            "cannot {action} {}: {} mcpServers.{SERVER_NAME} uses a non-stdio transport",
+            host.id(),
+            path.display()
+        );
     }
     Ok(())
 }

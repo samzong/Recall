@@ -1,7 +1,8 @@
 use super::{
-    Host, HostAction, HostOutput, SERVER_ARG, SERVER_NAME, add_args, host_config_path_with,
-    looks_like_not_found, read_cursor_config, remove_args, remove_mcp_config, resolve_bin,
-    resolve_hosts, run_host_command, write_cursor_config_file, write_mcp_config,
+    Host, HostAction, HostOutput, SERVER_ARG, SERVER_NAME, add_args, guard_cli_host_non_stdio_in,
+    host_config_path_with, looks_like_not_found, read_cursor_config, remove_args,
+    remove_mcp_config, resolve_bin, resolve_hosts, run_host_command, write_cursor_config_file,
+    write_mcp_config,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -370,4 +371,48 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         .unwrap();
         assert_eq!(actual, expected_path);
     }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let copilot_home = tmp.path().join("copilot-home");
+    let xdg_home = tmp.path().join("xdg");
+    fs::create_dir_all(&copilot_home).unwrap();
+    fs::create_dir_all(xdg_home.join("devin")).unwrap();
+    let env_lookup = |key: &str| match key {
+        "COPILOT_HOME" => Some(copilot_home.to_string_lossy().into_owned()),
+        "XDG_CONFIG_HOME" => Some(xdg_home.to_string_lossy().into_owned()),
+        _ => None,
+    };
+    assert!(
+        guard_cli_host_non_stdio_in(Host::Copilot, "uninstall", tmp.path(), env_lookup).is_ok()
+    );
+    assert!(guard_cli_host_non_stdio_in(Host::Devin, "uninstall", tmp.path(), env_lookup).is_ok());
+
+    fs::write(
+        copilot_home.join("mcp-config.json"),
+        r#"{"mcpServers":{"recall":{"type":"local","command":"recall","args":["mcp"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        xdg_home.join("devin/mcp_config.json"),
+        r#"{"mcpServers":{"recall":{"transport":"stdio","command":"recall","args":["mcp"]}}}"#,
+    )
+    .unwrap();
+    assert!(guard_cli_host_non_stdio_in(Host::Copilot, "install", tmp.path(), env_lookup).is_ok());
+    assert!(guard_cli_host_non_stdio_in(Host::Devin, "install", tmp.path(), env_lookup).is_ok());
+
+    fs::write(
+        copilot_home.join("mcp-config.json"),
+        r#"{"mcpServers":{"recall":{"type":"http","url":"https://example.invalid/mcp"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        xdg_home.join("devin/mcp_config.json"),
+        r#"{"mcpServers":{"recall":{"transport":"http","url":"https://example.invalid/mcp"}}}"#,
+    )
+    .unwrap();
+    assert!(
+        guard_cli_host_non_stdio_in(Host::Copilot, "uninstall", tmp.path(), env_lookup).is_err()
+    );
+    assert!(guard_cli_host_non_stdio_in(Host::Devin, "install", tmp.path(), env_lookup).is_err());
+    assert!(guard_cli_host_non_stdio_in(Host::Devin, "uninstall", tmp.path(), env_lookup).is_err());
 }

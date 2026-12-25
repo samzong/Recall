@@ -9,9 +9,9 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
 use crate::utils::binary_on_path;
+use paths::{guard_cli_host_non_stdio, guard_opencode_jsonc, host_config_path};
 #[cfg(test)]
-use paths::host_config_path_with;
-use paths::{guard_opencode_jsonc, host_config_path};
+use paths::{guard_cli_host_non_stdio_in, host_config_path_with};
 
 const SERVER_NAME: &str = "recall";
 const DEFAULT_BIN: &str = "recall";
@@ -270,6 +270,9 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
     match action {
         HostAction::Install { bin } => {
             if let Some(args) = add_args(host, bin) {
+                if !dry_run {
+                    guard_cli_host_non_stdio(host, "install")?;
+                }
                 run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
                 let path = host_config_path(host)?;
@@ -284,6 +287,9 @@ fn apply_host(host: Host, dry_run: bool, action: &HostAction) -> Result<()> {
         }
         HostAction::Uninstall => {
             if let Some(args) = remove_args(host) {
+                if !dry_run {
+                    guard_cli_host_non_stdio(host, "uninstall")?;
+                }
                 run_host_command(host, &args, dry_run, action, &mut run_host)
             } else {
                 let path = host_config_path(host)?;
