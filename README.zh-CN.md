@@ -91,6 +91,7 @@ recall mcp install --agent codex
 
 MCP 安装命令支持 `claude`、`codex`、`cursor-agent`、`agy`、`grok`、`copilot`、`devin`、`hermes`、`opencode`、`gemini-cli`、`kimi`、`qwen`、`kiro`、`droid`、`qoder`、`pi`、`rx`、`amp`、`crush`、`codebuddy` 和 `junie`。
 还可以运行 `recall skill install`，给 Agent 安装 [Recall 使用说明](skills/recall/SKILL.md)。这一步可选，单独安装 Skill 不会注册 MCP 服务。
+首次交互式启动 `recall` 时，会自动检测本地 Agent 中缺失的 Skill 和 MCP 配置，并先询问确认后再安装（默认 `n`）。
 
 ### 核对原始记录
 

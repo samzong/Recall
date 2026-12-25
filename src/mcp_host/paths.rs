@@ -125,7 +125,7 @@ pub(super) fn guard_opencode_jsonc_with(
     guard_opencode_jsonc_os(host, path, action, |key| env(key).map(OsString::from))
 }
 
-fn guard_opencode_jsonc_os(
+pub(super) fn guard_opencode_jsonc_os(
     host: Host,
     path: &Path,
     action: &str,

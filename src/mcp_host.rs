@@ -6,6 +6,8 @@ use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
+pub(crate) use detect::detect_unregistered_hosts_status;
+
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
@@ -23,7 +25,7 @@ const DEFAULT_BIN: &str = "recall";
 const SERVER_ARG: &str = "mcp";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Host {
+pub(super) enum Host {
     Claude,
     Codex,
     Cursor,
@@ -79,7 +81,7 @@ impl Host {
         Self::Junie,
     ];
 
-    pub(crate) fn id(self) -> &'static str {
+    pub(super) fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
@@ -117,9 +119,16 @@ impl Host {
     }
 
     fn find_program(self) -> Option<&'static str> {
+        self.find_program_with(&binary_on_path)
+    }
+
+    pub(super) fn find_program_with(
+        self,
+        has_binary: &impl Fn(&str) -> bool,
+    ) -> Option<&'static str> {
         match self.binary_candidates() {
-            Some(candidates) => candidates.iter().copied().find(|bin| binary_on_path(bin)),
-            None => binary_on_path(self.id()).then(|| self.id()),
+            Some(candidates) => candidates.iter().copied().find(|bin| has_binary(bin)),
+            None => has_binary(self.id()).then(|| self.id()),
         }
     }
 
@@ -196,10 +205,16 @@ enum HostAction {
     Uninstall,
 }
 
-pub(crate) fn install(agents: &[String], dry_run: bool, bin: Option<PathBuf>) -> Result<()> {
+pub(crate) fn install(
+    agents: &[String],
+    dry_run: bool,
+    prompt_confirm: bool,
+    bin: Option<PathBuf>,
+) -> Result<()> {
     let hosts = resolve_hosts(agents)?;
     let bin = resolve_bin(bin)?;
-    let confirm = !dry_run && io::stdin().is_terminal() && io::stdout().is_terminal();
+    let confirm =
+        prompt_confirm && !dry_run && io::stdin().is_terminal() && io::stdout().is_terminal();
     run_hosts(&hosts, agents, dry_run, confirm, &HostAction::Install { bin })
 }
 

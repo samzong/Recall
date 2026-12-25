@@ -9,6 +9,13 @@ use crate::tui::usage_worker::UsageWorker;
 use crate::usage::UsageStart;
 
 pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
+    run_with_status(usage_start, None)
+}
+
+pub(crate) fn run_with_status(
+    usage_start: Option<UsageStart>,
+    initial_status: Option<String>,
+) -> Result<()> {
     use std::io;
     use std::time::Duration;
 
@@ -97,6 +104,9 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
             "Debug builds skip automatic startup sync; press Ctrl+S or run cargo run -- sync"
                 .into(),
         );
+    }
+    if let Some(status) = initial_status {
+        app.status_message = Some(status);
     }
     let search_worker = SearchWorker::spawn();
     let sync_worker = SyncWorker::spawn();

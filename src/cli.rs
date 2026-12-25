@@ -347,7 +347,7 @@ pub(crate) fn run() -> Result<()> {
         Some(Commands::Mcp {
             command: Some(McpCommands::Install { agents, dry_run, bin }),
             ..
-        }) => crate::mcp_host::install(&agents, dry_run, bin)?,
+        }) => crate::mcp_host::install(&agents, dry_run, true, bin)?,
         Some(Commands::Mcp {
             command: Some(McpCommands::Uninstall { agents, dry_run }), ..
         }) => crate::mcp_host::uninstall(&agents, dry_run)?,
@@ -357,7 +357,10 @@ pub(crate) fn run() -> Result<()> {
                 std::process::exit(status.code().unwrap_or(1));
             }
         }
-        None => crate::tui::runner::run(None)?,
+        None => {
+            let status = crate::onboarding::maybe_run_first_launch_setup();
+            crate::tui::runner::run_with_status(None, status)?;
+        }
     }
 
     Ok(())
@@ -429,7 +432,7 @@ fn run_skill_install(
     Ok(())
 }
 
-fn recall_skill_bundle() -> kitup::SkillBundle {
+pub(crate) fn recall_skill_bundle() -> kitup::SkillBundle {
     kitup::files_bundle(vec![
         kitup::SkillFile {
             path: "SKILL.md".to_string(),

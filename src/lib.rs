@@ -18,6 +18,7 @@ pub(crate) mod import;
 pub(crate) mod info;
 pub(crate) mod mcp;
 pub(crate) mod mcp_host;
+pub(crate) mod onboarding;
 pub(crate) mod project_scope;
 pub(crate) mod query;
 pub(crate) mod remote;
