@@ -22,6 +22,25 @@ pub(super) fn inventory_stamp(path: &Path) -> std::io::Result<Option<Stamp>> {
     }
     Ok(meta)
 }
+fn normalize_inventory_path(path: &Path) -> Option<PathBuf> {
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut missing = Vec::new();
+    let mut current = candidate.as_path();
+    while !current.exists() {
+        missing.push(current.file_name()?.to_os_string());
+        current = current.parent()?;
+    }
+    let mut resolved = fs::canonicalize(current).ok()?;
+    for component in missing.into_iter().rev() {
+        resolved.push(component);
+    }
+    (resolved.is_absolute() && !resolved.is_symlink()).then_some(resolved)
+}
+
 pub(super) fn inputs(source: &str) -> Option<Vec<Input>> {
     use Input::*;
     let home = crate::dirs::home_dir()?;
@@ -62,8 +81,14 @@ pub(super) fn inputs(source: &str) -> Option<Vec<Input>> {
             inputs.extend([
                 Tree(base.join("workspaceStorage"), 2),
                 Tree(home.join(".cursor/projects"), usize::MAX),
-                Tree(home.join(".cursor/chats"), 3),
             ]);
+            let mut seen_chats = HashSet::new();
+            for dir in adapters::cursor::chats_dir_candidates().ok()? {
+                let normalized = normalize_inventory_path(&dir)?;
+                if seen_chats.insert(normalized.clone()) {
+                    inputs.push(Tree(normalized, 3));
+                }
+            }
         }
         "pi" => {
             let (roots, missing) = adapters::pi::resolve_pi_session_dirs_for_sync().ok()?;
@@ -414,5 +439,27 @@ impl Inventory {
             Ok(())
         })?;
         Ok(changes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_inventory_path_resolves_ancestors_for_missing_children() {
+        let root = tempfile::tempdir().unwrap();
+        let canonical = fs::canonicalize(root.path()).unwrap();
+        let missing = root.path().join("missing").join("chats");
+        assert_eq!(
+            normalize_inventory_path(&missing),
+            Some(canonical.join("missing").join("chats"))
+        );
+        let cwd = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let relative = Path::new("nonexistent-cursor-dir").join("chats");
+        assert_eq!(
+            normalize_inventory_path(&relative),
+            Some(cwd.join("nonexistent-cursor-dir").join("chats"))
+        );
     }
 }
