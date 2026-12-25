@@ -4,8 +4,51 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::paths::{env_dir_os, host_config_path_os};
-use super::{Host, SERVER_NAME};
+use super::paths::{
+    env_dir_os, guard_opencode_jsonc_os, has_desktop_state_os, host_config_path_os,
+};
+use super::{Host, SERVER_NAME, add_args};
+
+pub(crate) fn detect_unregistered_hosts_status() -> (Vec<String>, bool) {
+    let Some(home) = crate::dirs::home_dir() else {
+        return (Vec::new(), false);
+    };
+    detect_unregistered_hosts_in(
+        &home,
+        cfg!(windows),
+        &|key| std::env::var_os(key),
+        &crate::utils::binary_on_path,
+    )
+}
+
+fn detect_unregistered_hosts_in(
+    home: &Path,
+    is_windows: bool,
+    env: &impl Fn(&str) -> Option<OsString>,
+    has_binary: &impl Fn(&str) -> bool,
+) -> (Vec<String>, bool) {
+    let mut missing = Vec::new();
+    let mut any_detected = false;
+    for host in Host::ALL {
+        let has_prog = host.find_program_with(has_binary).is_some();
+        if !has_prog && !has_desktop_state_os(host, is_windows, home, env) {
+            continue;
+        }
+        any_detected = true;
+        if !has_prog || add_args(host, "recall").is_none() {
+            let Ok(path) = host_config_path_os(host, is_windows, home, env) else {
+                continue;
+            };
+            if guard_opencode_jsonc_os(host, &path, "install", env).is_err() {
+                continue;
+            }
+        }
+        if host_has_recall_mcp(host, is_windows, home, env) == Some(false) {
+            missing.push(host.id().to_string());
+        }
+    }
+    (missing, any_detected)
+}
 
 pub(super) fn host_has_recall_mcp(
     host: Host,
@@ -218,6 +261,40 @@ fn yaml_file_has_hermes_recall(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::mcp_host::write_mcp_config;
+
+    #[test]
+    fn mixed_and_stale_hosts_return_only_detected_unregistered_hosts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".cursor")).unwrap();
+        fs::create_dir_all(home.join(".config/opencode")).unwrap();
+        write_mcp_config(Host::OpenCode, &home.join(".config/opencode/opencode.json"), "recall")
+            .unwrap();
+        let (missing, any_detected) =
+            detect_unregistered_hosts_in(&home, false, &|_| None, &|_| false);
+        assert!(any_detected);
+        assert_eq!(missing, ["cursor-agent"]);
+
+        let stale = tmp.path().join("stale");
+        fs::create_dir_all(stale.join(".codex")).unwrap();
+        fs::write(stale.join(".codex/config.toml"), "[mcp_servers.recall]\ncommand = \"recall\"\n")
+            .unwrap();
+        let (stale_missing, _) =
+            detect_unregistered_hosts_in(&stale, false, &|_| None, &|bin| bin == "opencode");
+        assert_eq!(stale_missing, ["opencode"]);
+
+        fs::write(stale.join(".codex/config.toml"), "mcp_servers = {").unwrap();
+        let (unknown, detected) =
+            detect_unregistered_hosts_in(&stale, false, &|_| None, &|bin| bin == "codex");
+        assert!(detected && unknown.is_empty());
+
+        let jsonc_home = tmp.path().join("jsonc");
+        fs::create_dir_all(jsonc_home.join(".config/opencode")).unwrap();
+        fs::write(jsonc_home.join(".config/opencode/opencode.jsonc"), "{}\n").unwrap();
+        let (jsonc_missing, jsonc_any) =
+            detect_unregistered_hosts_in(&jsonc_home, false, &|_| None, &|bin| bin == "opencode");
+        assert!(jsonc_any && jsonc_missing.is_empty());
+    }
 
     #[test]
     fn codex_toml_handles_custom_home_comments_and_dotted_keys() {

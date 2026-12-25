@@ -96,6 +96,7 @@ Start a new Codex session and ask a question like this one.
 
 The MCP installer supports `claude`, `codex`, `cursor-agent`, `agy`, `grok`, `copilot`, `devin`, `hermes`, `opencode`, `gemini-cli`, `kimi`, `qwen`, `kiro`, `droid`, `qoder`, `pi`, `rx`, `amp`, `crush`, `codebuddy`, and `junie`.
 To give your agent [instructions for using Recall](skills/recall/SKILL.md), run `recall skill install`. This optional step is separate from MCP registration.
+On the first interactive launch, `recall` checks detected agents and asks before it installs missing Skill and MCP entries (default: `n`).
 
 ### Find the original evidence
 
