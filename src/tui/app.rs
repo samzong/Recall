@@ -94,6 +94,7 @@ pub(crate) struct App {
     pub(crate) search_initialized: bool,
     pub(crate) usage: UsageState,
     pub(crate) icon_mode: crate::tui::source_brand::IconMode,
+    pub(crate) subagent_counts: std::collections::HashMap<String, usize>,
 }
 
 mod actions;
@@ -209,6 +210,7 @@ impl App {
             search_initialized: true,
             usage: UsageState::default(),
             icon_mode: crate::tui::source_brand::IconMode::Fallback,
+            subagent_counts: std::collections::HashMap::new(),
         }
     }
 }

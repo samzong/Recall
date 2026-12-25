@@ -138,6 +138,38 @@ impl Store {
     pub(crate) fn child_subagents(&self, parent_id: &str) -> Result<Vec<Session>> {
         Ok(self.child_subagent_links(parent_id)?.into_iter().map(|(_, session)| session).collect())
     }
+
+    pub(crate) fn child_subagent_counts(
+        &self,
+        sessions: &[&Session],
+    ) -> Result<std::collections::HashMap<String, usize>> {
+        let mut counts = std::collections::HashMap::new();
+        if sessions.is_empty() {
+            return Ok(counts);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT l.parent_source, l.parent_source_id
+             FROM session_parent_links l
+             JOIN sessions s ON s.id = l.session_id
+             WHERE l.relation = 'spawn' OR (l.relation = 'fork' AND s.thread_role = 'subagent')
+             GROUP BY l.parent_source, l.parent_source_id",
+        )?;
+        let candidate_parents: std::collections::HashSet<(String, String)> = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        if candidate_parents.is_empty() {
+            return Ok(counts);
+        }
+        for session in sessions {
+            if candidate_parents.contains(&(session.source.clone(), session.source_id.clone())) {
+                let n = self.child_subagents(&session.id)?.len();
+                if n > 0 {
+                    counts.insert(session.id.clone(), n);
+                }
+            }
+        }
+        Ok(counts)
+    }
 }
 
 pub(super) fn replace_parent_links_tx(
