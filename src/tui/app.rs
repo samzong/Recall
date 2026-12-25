@@ -94,6 +94,7 @@ pub(crate) struct App {
     pub(crate) search_initialized: bool,
     pub(crate) usage: UsageState,
     pub(crate) icon_mode: crate::tui::source_brand::IconMode,
+    trash_task: Option<forget::TrashTask>,
 }
 
 mod actions;
@@ -209,7 +210,12 @@ impl App {
             search_initialized: true,
             usage: UsageState::default(),
             icon_mode: crate::tui::source_brand::IconMode::Fallback,
+            trash_task: None,
         }
+    }
+
+    pub(crate) fn trash_in_flight_count(&self) -> Option<usize> {
+        self.trash_task.as_ref().map(|task| task.count)
     }
 }
 

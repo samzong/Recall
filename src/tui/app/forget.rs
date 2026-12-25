@@ -1,9 +1,23 @@
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::Path;
+use std::process::Output;
+use std::sync::mpsc;
 
 use super::*;
 use crate::db::session_store::ForgetTarget;
 use crate::types::Session;
+
+pub(super) struct TrashTask {
+    pub(super) count: usize,
+    rx: mpsc::Receiver<TrashOutcome>,
+}
+
+struct TrashOutcome {
+    target_ids: Vec<String>,
+    origin: ForgetOrigin,
+    result: anyhow::Result<Option<Output>>,
+}
 
 impl App {
     pub(super) fn start_search_forget(&mut self, store: &Store) {
@@ -65,7 +79,10 @@ impl App {
             self.status_message = Some("Team remote sessions cannot be forgotten locally".into());
             return;
         }
-        self.pending_forget = Some(PendingForget { items, origin });
+        let can_trash_native = is_default_db_store(store)
+            && items.iter().any(|item| item.native_ignored)
+            && crate::extension::has_managed_extension("delete");
+        self.pending_forget = Some(PendingForget { items, origin, can_trash_native });
         self.mode = AppMode::ConfirmForget;
     }
 
@@ -73,6 +90,11 @@ impl App {
         match key.code {
             KeyCode::Char('y' | 'Y') => {
                 self.confirm_forget(store);
+            }
+            KeyCode::Char('t' | 'T')
+                if self.pending_forget.as_ref().is_some_and(|pending| pending.can_trash_native) =>
+            {
+                self.confirm_trash_via_extension();
             }
             KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                 let origin = self.pending_forget.take().map_or(ForgetOrigin::Search, |p| p.origin);
@@ -97,6 +119,11 @@ impl App {
             self.mode = AppMode::Search;
             return;
         };
+        if self.trash_task.is_some() {
+            self.restore_mode_from_forget_origin(pending.origin);
+            self.status_message = Some("Trash in progress; please wait".to_string());
+            return;
+        }
         if self.sync_in_flight || self.sync_requested {
             self.restore_mode_from_forget_origin(pending.origin);
             self.status_message =
@@ -151,7 +178,127 @@ impl App {
 
         let removed_ids: HashSet<String> =
             pending.items.iter().map(|item| item.session_id.clone()).collect();
-        self.selection.remove_ids(&removed_ids);
+        self.finish_forget_ui_refresh(store, &removed_ids, pending.origin);
+
+        self.status_message =
+            Some(format_forget_status(&outcomes, missing_count, pending.items.len()));
+    }
+
+    fn confirm_trash_via_extension(&mut self) {
+        let Some(pending) = self.pending_forget.take() else {
+            self.mode = AppMode::Search;
+            return;
+        };
+        if self.trash_task.is_some() {
+            self.restore_mode_from_forget_origin(pending.origin);
+            self.status_message = Some("Trash already in progress; please wait".to_string());
+            return;
+        }
+        if self.sync_in_flight || self.sync_requested {
+            self.restore_mode_from_forget_origin(pending.origin);
+            self.status_message =
+                Some("Sync in progress; try again after sync finishes".to_string());
+            return;
+        }
+        let target_ids: Vec<String> = pending
+            .items
+            .iter()
+            .filter(|item| item.native_ignored)
+            .map(|item| item.session_id.clone())
+            .collect();
+        if target_ids.is_empty() {
+            self.restore_mode_from_forget_origin(pending.origin);
+            self.status_message = Some("No local native sessions selected to trash".to_string());
+            return;
+        }
+
+        let count = target_ids.len();
+        let origin = pending.origin;
+        self.restore_mode_from_forget_origin(origin);
+
+        let mut args = Vec::with_capacity(count * 2 + 2);
+        for id in &target_ids {
+            args.push(OsString::from("--id"));
+            args.push(OsString::from(id));
+        }
+        args.push(OsString::from("--format"));
+        args.push(OsString::from("json"));
+
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::extension::run_managed_subcommand_output("delete", "delete", &args);
+            drop(tx.send(TrashOutcome { target_ids, origin, result }));
+        });
+        self.trash_task = Some(TrashTask { count, rx });
+    }
+
+    pub(crate) fn poll_trash(&mut self, store: &Store) {
+        let Some(task) = self.trash_task.take() else {
+            return;
+        };
+        match task.rx.try_recv() {
+            Ok(outcome) => self.apply_trash_outcome(store, outcome),
+            Err(mpsc::TryRecvError::Empty) => {
+                self.trash_task = Some(task);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.status_message = Some("Trash worker stopped unexpectedly".to_string());
+            }
+        }
+    }
+
+    fn apply_trash_outcome(&mut self, store: &Store, outcome: TrashOutcome) {
+        let output = match outcome.result {
+            Ok(Some(output)) => output,
+            Ok(None) => {
+                self.status_message = Some("recall-delete extension is not installed".to_string());
+                return;
+            }
+            Err(error) => {
+                self.status_message = Some(format!("Trash failed: {error}"));
+                return;
+            }
+        };
+
+        let removed_ids: HashSet<String> = if output.status.success() {
+            outcome.target_ids.iter().cloned().collect()
+        } else {
+            outcome
+                .target_ids
+                .iter()
+                .filter(|id| matches!(store.get_session_by_id(id), Ok(None)))
+                .cloned()
+                .collect()
+        };
+
+        if !removed_ids.is_empty() {
+            self.finish_forget_ui_refresh(store, &removed_ids, outcome.origin);
+        }
+
+        if output.status.success() {
+            let trash_id = extract_trash_id(&output.stdout);
+            self.status_message =
+                Some(format_trash_status(outcome.target_ids.len(), trash_id.as_deref()));
+        } else {
+            let detail = extract_extension_error(&output.stderr, &output.stdout);
+            if removed_ids.is_empty() {
+                self.status_message = Some(format!("Trash failed: {detail}"));
+            } else {
+                self.status_message = Some(format!(
+                    "Trashed {} session(s), but error occurred: {detail}",
+                    removed_ids.len()
+                ));
+            }
+        }
+    }
+
+    fn finish_forget_ui_refresh(
+        &mut self,
+        store: &Store,
+        removed_ids: &HashSet<String>,
+        origin: ForgetOrigin,
+    ) {
+        self.selection.remove_ids(removed_ids);
 
         let prev_idx = self.selected_index;
         let prev_scroll = self.result_scroll_offset;
@@ -183,7 +330,7 @@ impl App {
             self.queue_search_now();
         }
 
-        match pending.origin {
+        match origin {
             ForgetOrigin::Viewing => {
                 self.mode = AppMode::Viewing;
                 self.viewing.stack.retain(|frame| !removed_ids.contains(&frame.session.id));
@@ -200,10 +347,38 @@ impl App {
                 self.mode = AppMode::Search;
             }
         }
-
-        self.status_message =
-            Some(format_forget_status(&outcomes, missing_count, pending.items.len()));
     }
+}
+
+fn extract_trash_id(stdout: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    value
+        .get("trash_id")
+        .or_else(|| value.get("id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn format_trash_status(count: usize, trash_id: Option<&str>) -> String {
+    let subject = if count == 1 { "1 session".to_string() } else { format!("{count} sessions") };
+    match trash_id {
+        Some(id) => format!("Trashed {subject} to recall-delete trash ({id})"),
+        None => format!("Trashed {subject} to recall-delete trash"),
+    }
+}
+
+fn extract_extension_error(stderr: &[u8], stdout: &[u8]) -> String {
+    let stderr_text = String::from_utf8_lossy(stderr);
+    if let Some(line) = stderr_text.lines().map(str::trim).find(|line| !line.is_empty()) {
+        return line.to_string();
+    }
+    let stdout_text = String::from_utf8_lossy(stdout);
+    if let Some(line) = stdout_text.lines().map(str::trim).find(|line| !line.is_empty()) {
+        return line.to_string();
+    }
+    "recall-delete exited with an error".to_string()
 }
 
 fn format_forget_status(

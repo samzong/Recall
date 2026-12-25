@@ -318,3 +318,25 @@ fn batch_forget_prunes_reconciled_missing_sessions_without_aborting_transaction(
     assert!(app.selection.is_empty());
     assert_eq!(app.status_message.as_deref(), Some("Selected session is already missing"));
 }
+
+#[test]
+fn confirm_forget_popup_shows_trash_action_only_when_enabled() {
+    let store = Store::open_in_memory().unwrap();
+    seed_session(&store, "s1", "src-1", "First Session", 2000);
+    let mut app = app_for_store(&store);
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+    assert!(!app.pending_forget.as_ref().unwrap().can_trash_native);
+
+    let hidden_screen = render_text(&app, 90, 24);
+    assert!(!hidden_screen.contains("[T]"), "screen:\n{hidden_screen}");
+    // Pressing 't' when trash is unavailable leaves the confirmation popup open.
+    app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE), &store);
+    assert!(matches!(app.mode, AppMode::ConfirmForget));
+
+    app.pending_forget.as_mut().unwrap().can_trash_native = true;
+    let shown_screen = render_text(&app, 90, 24);
+    assert!(shown_screen.contains("[T]"), "screen:\n{shown_screen}");
+    assert!(shown_screen.contains("trash native"), "screen:\n{shown_screen}");
+}

@@ -123,6 +123,7 @@ pub(crate) fn run(usage_start: Option<UsageStart>) -> Result<()> {
         app.poll_share_publish();
         app.poll_export();
         app.poll_retraction();
+        app.poll_trash(&store);
         app.poll_preview();
         app.poll_viewing(&store);
         app.viewing.poll_usage();

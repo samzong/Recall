@@ -53,6 +53,7 @@ pub(crate) struct PendingForgetItem {
 pub(crate) struct PendingForget {
     pub(crate) items: Vec<PendingForgetItem>,
     pub(crate) origin: ForgetOrigin,
+    pub(crate) can_trash_native: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
