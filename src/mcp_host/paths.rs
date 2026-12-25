@@ -41,24 +41,53 @@ pub(super) fn host_config_path_os(
     let Some(spec) = host.config_spec() else {
         bail!("{} does not use an MCP configuration file", host.id());
     };
-    if host == Host::Devin && is_windows {
-        let root = match env("APPDATA") {
-            Some(raw) if raw.to_str().map_or(!raw.is_empty(), |text| !text.trim().is_empty()) => {
-                let path = PathBuf::from(&raw);
-                if !path.is_absolute() {
-                    bail!("APPDATA must be an absolute path: {}", path.display());
+    if host == Host::Devin {
+        let key = if is_windows { "APPDATA" } else { "XDG_CONFIG_HOME" };
+        let root = match env(key) {
+            None => {
+                if is_windows {
+                    home.join("AppData").join("Roaming")
+                } else {
+                    home.join(".config")
                 }
-                path
             }
-            _ => home.join("AppData").join("Roaming"),
+            Some(raw) => require_absolute_env_dir(key, host, &raw)?,
         };
         return Ok(root.join(spec.file));
     }
-    let root = spec
-        .env_var
-        .and_then(|key| env_dir_os(env(key).as_deref(), home))
-        .unwrap_or_else(|| home.join(spec.default_dir));
+    if host == Host::Copilot {
+        let root = match env("COPILOT_HOME") {
+            None => home.join(spec.default_dir),
+            Some(raw) if raw.is_empty() => home.join(spec.default_dir),
+            Some(raw) => require_absolute_env_dir("COPILOT_HOME", host, &raw)?,
+        };
+        return Ok(root.join(spec.file));
+    }
+    let root = match spec.env_var {
+        Some(key) => match env_dir_os(env(key).as_deref(), home) {
+            Some(dir) => {
+                if !dir.is_absolute() {
+                    bail!("{key} must be an absolute path: {}", dir.display());
+                }
+                dir
+            }
+            None => home.join(spec.default_dir),
+        },
+        None => home.join(spec.default_dir),
+    };
     Ok(root.join(spec.file))
+}
+
+fn require_absolute_env_dir(key: &str, host: Host, raw: &OsStr) -> Result<PathBuf> {
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        bail!(
+            "{key} must be an absolute path when set for {} (unset {key} to use the default config): {}",
+            host.id(),
+            path.display()
+        );
+    }
+    Ok(path)
 }
 
 fn env_dir_os(value: Option<&OsStr>, home: &Path) -> Option<PathBuf> {

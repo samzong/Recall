@@ -336,20 +336,27 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         ]
     );
 
-    let home = Path::new("/home/tester");
+    let tmp = tempfile::tempdir().unwrap();
+    let home_buf = tmp.path().join("home");
+    let home = home_buf.as_path();
+    let cop = tmp.path().join("cop");
+    let cop_str = cop.to_string_lossy().into_owned();
+    let xdg = tmp.path().join("xdg");
+    let xdg_str = xdg.to_string_lossy().into_owned();
     let cases = [
         (Host::Copilot, None, home.join(".copilot/mcp-config.json")),
-        (Host::Copilot, Some(("COPILOT_HOME", "/cop")), PathBuf::from("/cop/mcp-config.json")),
+        (Host::Copilot, Some(("COPILOT_HOME", "")), home.join(".copilot/mcp-config.json")),
+        (Host::Copilot, Some(("COPILOT_HOME", cop_str.as_str())), cop.join("mcp-config.json")),
         (Host::Devin, None, home.join(".config/devin/mcp_config.json")),
         (
             Host::Devin,
-            Some(("XDG_CONFIG_HOME", "/xdg")),
-            PathBuf::from("/xdg/devin/mcp_config.json"),
+            Some(("XDG_CONFIG_HOME", xdg_str.as_str())),
+            xdg.join("devin/mcp_config.json"),
         ),
         (
             Host::OpenCode,
-            Some(("XDG_CONFIG_HOME", "/xdg")),
-            PathBuf::from("/xdg/opencode/opencode.json"),
+            Some(("XDG_CONFIG_HOME", xdg_str.as_str())),
+            xdg.join("opencode/opencode.json"),
         ),
         (
             Host::GeminiCli,
@@ -373,7 +380,23 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         assert_eq!(actual, expected_path);
     }
 
-    let tmp = tempfile::tempdir().unwrap();
+    for (host, env_key, bad_val) in [
+        (Host::Devin, "XDG_CONFIG_HOME", ""),
+        (Host::Devin, "XDG_CONFIG_HOME", "   "),
+        (Host::Devin, "XDG_CONFIG_HOME", "~/x"),
+        (Host::Devin, "XDG_CONFIG_HOME", "rel"),
+        (Host::Copilot, "COPILOT_HOME", "   "),
+        (Host::Copilot, "COPILOT_HOME", "~/c"),
+        (Host::Copilot, "COPILOT_HOME", "rel"),
+        (Host::Kimi, "KIMI_CODE_HOME", "rel"),
+    ] {
+        let err =
+            host_config_path_with(host, home, |key| (key == env_key).then(|| bad_val.to_string()))
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains(&format!("{env_key} must be an absolute path")), "{err}");
+    }
+
     let win_appdata = tmp.path().join("appdata");
     assert_eq!(
         super::paths::host_config_path_for_os(Host::Devin, true, home, |key| {
@@ -386,12 +409,14 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         super::paths::host_config_path_for_os(Host::Devin, true, home, |_| None).unwrap(),
         home.join("AppData/Roaming/devin/mcp_config.json")
     );
-    let appdata_err = super::paths::host_config_path_for_os(Host::Devin, true, home, |key| {
-        (key == "APPDATA").then(|| "relative/appdata".to_string())
-    })
-    .unwrap_err()
-    .to_string();
-    assert!(appdata_err.contains("APPDATA must be an absolute path"));
+    for bad_appdata in ["", "relative/appdata"] {
+        let appdata_err = super::paths::host_config_path_for_os(Host::Devin, true, home, |key| {
+            (key == "APPDATA").then(|| bad_appdata.to_string())
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(appdata_err.contains("APPDATA must be an absolute path"), "{appdata_err}");
+    }
 
     let copilot_path = tmp.path().join("mcp-config.json");
     write_mcp_config(Host::Copilot, &copilot_path, "/usr/local/bin/recall").unwrap();
