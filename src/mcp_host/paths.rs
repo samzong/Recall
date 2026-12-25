@@ -17,14 +17,6 @@ pub(super) fn host_config_path_with(
     home: &Path,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<PathBuf> {
-    if host == Host::OpenCode {
-        if let Some(explicit_file) = env_dir(env("OPENCODE_CONFIG").as_deref(), home) {
-            return Ok(explicit_file);
-        }
-        if let Some(explicit_dir) = env_dir(env("OPENCODE_CONFIG_DIR").as_deref(), home) {
-            return Ok(explicit_dir.join("opencode.json"));
-        }
-    }
     let Some(spec) = host.config_spec() else {
         bail!("{} does not use an MCP configuration file", host.id());
     };
@@ -62,27 +54,25 @@ pub(super) fn guard_opencode_jsonc_with(
     if host != Host::OpenCode {
         return Ok(());
     }
-    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc")) {
-        bail!(
-            "cannot {action} opencode: {} is a JSONC file; edit JSONC configuration manually",
-            path.display()
-        );
-    }
-    if env("OPENCODE_CONFIG").is_none_or(|value| value.trim().is_empty()) {
-        let jsonc = path.with_extension("jsonc");
-        match fs::symlink_metadata(&jsonc) {
-            Ok(_) => bail!(
-                "cannot {action} opencode: {} exists; edit JSONC configuration manually",
-                jsonc.display()
-            ),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("failed to inspect {}", jsonc.display()));
-            }
+    for key in ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"] {
+        if let Some(raw) = env(key)
+            && !raw.trim().is_empty()
+        {
+            bail!(
+                "cannot {action} opencode: {key} is set ({}); edit layered OpenCode configuration manually",
+                raw.trim()
+            );
         }
     }
-    Ok(())
+    let jsonc = path.with_extension("jsonc");
+    match fs::symlink_metadata(&jsonc) {
+        Ok(_) => bail!(
+            "cannot {action} opencode: {} exists; edit JSONC configuration manually",
+            jsonc.display()
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("failed to inspect {}", jsonc.display())),
+    }
 }
 
 pub(super) fn cli_host_config_paths_with(

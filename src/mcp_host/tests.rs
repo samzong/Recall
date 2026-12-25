@@ -474,26 +474,21 @@ fn expanded_hosts_resolve_aliases_and_env_config_paths() {
         .is_err()
     );
 
-    assert_eq!(
-        host_config_path_with(Host::OpenCode, home, |key| {
-            (key == "OPENCODE_CONFIG").then(|| "/custom/oc.json".to_string())
-        })
-        .unwrap(),
-        PathBuf::from("/custom/oc.json")
-    );
-    assert_eq!(
-        host_config_path_with(Host::OpenCode, home, |key| {
-            (key == "OPENCODE_CONFIG_DIR").then(|| "/custom/dir".to_string())
-        })
-        .unwrap(),
-        PathBuf::from("/custom/dir/opencode.json")
+    assert!(
+        super::paths::guard_opencode_jsonc_with(
+            Host::OpenCode,
+            Path::new("/xdg/opencode/opencode.json"),
+            "uninstall",
+            |key| (key == "OPENCODE_CONFIG").then(|| "/custom/oc.json".to_string()),
+        )
+        .is_err()
     );
     assert!(
         super::paths::guard_opencode_jsonc_with(
             Host::OpenCode,
-            Path::new("/custom/oc.jsonc"),
+            Path::new("/xdg/opencode/opencode.json"),
             "install",
-            |key| (key == "OPENCODE_CONFIG").then(|| "/custom/oc.jsonc".to_string()),
+            |key| (key == "OPENCODE_CONFIG_DIR").then(|| "/custom/dir".to_string()),
         )
         .is_err()
     );
