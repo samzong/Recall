@@ -389,3 +389,56 @@ fn parse_pi_session_extracts_thinking_level_effort() {
 
     drop(fs::remove_dir_all(&root));
 }
+
+#[test]
+fn parse_pi_session_file_extracts_session_info_name_as_custom_title() {
+    let root = temp_pi_root("session-info-title");
+    let session_dir = root.join("--tmp-pi-project--");
+    let session_id = "019e5af2-5528-7d10-888a-b299c21d0e99";
+    let path = write_pi_session(
+        &session_dir,
+        session_id,
+        &[
+            serde_json::json!({
+                "type": "session",
+                "version": 3,
+                "id": session_id,
+                "timestamp": "2026-12-23T10:00:00.000Z",
+                "cwd": "/tmp/pi-project"
+            }),
+            serde_json::json!({
+                "type": "message",
+                "id": "msg-1",
+                "timestamp": "2026-12-23T10:00:01.000Z",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "very long first prompt text" }]
+                }
+            }),
+            serde_json::json!({
+                "type": "session_info",
+                "id": "info-1",
+                "timestamp": "2026-12-23T10:00:02.000Z",
+                "name": "Initial Pi Title"
+            }),
+            serde_json::json!({
+                "type": "session_info",
+                "id": "info-2",
+                "timestamp": "2026-12-23T10:00:03.000Z",
+                "name": "  Renamed Pi Session  "
+            }),
+        ],
+    );
+
+    let mtime = file_scan::stat_mtime_ms(&path).unwrap();
+    let raw = parse_pi_session_file(
+        FileScanEntry { session_id: session_id.to_string(), stat_target: path, directory: None },
+        mtime,
+        true,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(raw.custom_title.as_deref(), Some("Renamed Pi Session"));
+
+    drop(fs::remove_dir_all(&root));
+}
